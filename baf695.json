@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T23:11:48.277377+00:00",
+      "status": "2026-10-29T23:11:48.277377+00:00",
+      "title": "2026-10-29T23:11:48.277377+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T23:11:48.277377+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Today every approval is a one-off allow or deny. Claude Code's can_use_tool control_request carries permission_suggestions (addRules etc., see docs/agents/claude-code.md \u00a73.1), and an allow response can include updatedPermissions to persist a rule. Skywave drops them. Scope: an agent-agnostic 'allow always for <rule>' option on ApprovalRequested (proto + core ViewState + TUI approval panel), mapped in the claude_code adapter to updatedPermissions; decide where rules live (session vs project vs server) and show them. Keep D3: no Claude names outside the adapter.",
+  "created": "2026-10-29T23:11:48.277377+00:00",
+  "id": "baf695",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "agent: 'always allow' and permission suggestions",
+  "updated": "2026-10-29T23:11:48.277377+00:00"
+}
