@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:11.888926+00:00",
+      "status": "2026-10-29T19:21:11.888926+00:00",
+      "title": "2026-10-29T19:21:11.888926+00:00"
+    },
+    "tags": {
+      "m2": [
+        "2026-10-29T19:21:11.888926+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:11.888926+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a75 Command handling, D7, D12, D14.\nScope: append events with global seq; handle Command in one transaction with dedup on CommandId (stored result returned on resend, including Rejected); CreateSession checks workdir is under roots; read events after seq with limit; wake-up notification for waiting readers; blob put/get.\nNo network, no agent: pure library code driven by tests.\nAcceptance: tests for dedup, ordering across concurrent writers, root validation, wake-up of waiters.\nDepends: T02.",
+  "created": "2026-10-29T19:21:11.888926+00:00",
+  "id": "820782",
+  "status": "open",
+  "tags": [
+    "m2",
+    "mvp"
+  ],
+  "title": "T03 skywaved: event log and command handling",
+  "updated": "2026-10-29T19:21:11.888926+00:00"
+}
