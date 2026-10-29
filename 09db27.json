@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:21:12.487326+00:00",
-      "status": "2026-10-29T19:21:12.487326+00:00",
+      "status": "2026-10-29T20:18:03.769208+00:00",
       "title": "2026-10-29T19:21:12.487326+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md. \u00a74, \u00a76, D15.\nScope: Transport trait; HTTPS impl (reqwest/hyper + rustls) with device cert and pinned CA; pairing client: generate key + CSR, verify server by entered fingerprint, store cert/CA via Identity; hello with protocol version check.\nAcceptance: integration test pairing + hello against T06 server.\nDepends: T06, T11.",
   "created": "2026-10-29T19:21:12.487326+00:00",
   "id": "09db27",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "m4",
     "mvp"
   ],
   "title": "T13 core: transport and pairing client",
-  "updated": "2026-10-29T19:21:12.487326+00:00"
+  "updated": "2026-10-29T20:18:03.769208+00:00"
 }
