@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T23:11:48.372889+00:00",
+      "status": "2026-10-29T23:11:48.372889+00:00",
+      "title": "2026-10-29T23:11:48.372889+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T23:11:48.372889+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Model and permission mode can only be set server-wide via agent.args in skywaved.toml. Add agent-agnostic commands (e.g. SetSessionOptions{model, permission_mode}) recorded in the log, honoured on start/resume and, where the agent supports it, mid-session (Claude Code control_request subtypes set_permission_mode / set_model; unconfirmed in T07, see docs/agents/claude-code.md \u00a77). Show current mode/model in the session view.",
+  "created": "2026-10-29T23:11:48.372889+00:00",
+  "id": "34f66d",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "agent: change permission mode and model per session",
+  "updated": "2026-10-29T23:11:48.372889+00:00"
+}
