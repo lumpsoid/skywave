@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:11.997825+00:00",
+      "status": "2026-10-29T19:21:11.997825+00:00",
+      "title": "2026-10-29T19:21:11.997825+00:00"
+    },
+    "tags": {
+      "m2": [
+        "2026-10-29T19:21:11.997825+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:11.997825+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a76, D9.\nScope: skywaved pair [--ttl] stores a hashed single-use code and prints code, address and CA fingerprint (text + terminal QR); POST /v1/pair verifies the code, signs the CSR with the CA, records the device, returns device cert + CA + DeviceId; rate-limit code attempts; the endpoint exposes nothing else.\nAcceptance: tests for expiry, reuse, wrong code, rate limit, signed cert verifies against CA.\nDepends: T04 (endpoint served by T06; can be built against a test server).",
+  "created": "2026-10-29T19:21:11.997825+00:00",
+  "id": "1786b8",
+  "status": "open",
+  "tags": [
+    "m2",
+    "mvp"
+  ],
+  "title": "T05 skywaved: pairing",
+  "updated": "2026-10-29T19:21:11.997825+00:00"
+}
