@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T20:59:55.207593+00:00",
+      "status": "2026-10-29T20:59:55.207593+00:00",
+      "title": "2026-10-29T20:59:55.207593+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T20:59:55.207593+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "T15 downloader runs two workers; a user DownloadBlob jumps the queue but waits if both workers hold slow/stalled Eager downloads (or retry offline). Consider reserving a worker for wanted blobs or pausing eager ones. See crates/skywave-core/src/blobs.rs.",
+  "created": "2026-10-29T20:59:55.207593+00:00",
+  "id": "d92232",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: let a requested blob preempt eager downloads",
+  "updated": "2026-10-29T20:59:55.207593+00:00"
+}
