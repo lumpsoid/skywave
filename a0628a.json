@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T20:10:11.167695+00:00",
+      "status": "2026-10-29T20:10:11.167695+00:00",
+      "title": "2026-10-29T20:10:11.167695+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T20:10:11.167695+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "T17 parses skywave://pair?addr=&code=&fp= (spec \u00a76) in the TUI (crates/skywave-tui/src/app.rs PairUri) only to fill the pairing form; it passes values to Action::Pair as given, with fp reformatted colon-separated for display. The Android head will need the same parsing (QR scan), and code/fingerprint normalisation (case, '-', spaces, colons) belongs in core/T13. Consider Action::PairUri(String) or a core helper and drop the TUI copy.",
+  "created": "2026-10-29T20:10:11.167695+00:00",
+  "id": "a0628a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: parse the pairing URI and normalise code and fingerprint",
+  "updated": "2026-10-29T20:10:11.167695+00:00"
+}
