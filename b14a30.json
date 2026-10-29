@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:21:12.231116+00:00",
-      "status": "2026-10-29T20:09:59.155296+00:00",
+      "status": "2026-10-29T20:24:38.089018+00:00",
       "title": "2026-10-29T19:21:12.231116+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md. \u00a75, docs/agents/claude-code.md.\nScope: spawn claude with stream-json in/out in the session workdir; translate output to adapter events; permission prompts -> approval wait with no timeout (D8); interrupt; capture resume handle. No Claude-specific names leak outside the adapter module (D3).\nAcceptance: replay tests on T07 fixtures; one manual run against the real CLI documented in the PR/commit.\nDepends: T07, T08.",
   "created": "2026-10-29T19:21:12.231116+00:00",
   "id": "b14a30",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "m3",
     "mvp"
   ],
   "title": "T09 skywaved: Claude Code adapter",
-  "updated": "2026-10-29T20:09:59.155296+00:00"
+  "updated": "2026-10-29T20:24:38.089018+00:00"
 }
