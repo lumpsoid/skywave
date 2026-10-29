@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:21:12.908636+00:00",
-      "status": "2026-10-29T19:21:12.908636+00:00",
+      "status": "2026-10-29T21:01:01.265873+00:00",
       "title": "2026-10-29T19:21:12.908636+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md. \u00a78, F5-F9, F11.\nScope: scrolling timeline; multi-line composer; Outgoing state per own message; approval prompt (approve/deny) and 'resolved on <device>'; interrupt key; expand tool output with BlobState and on-demand download; settings screen for blob policy.\nAcceptance: flows F5-F9 and F11 work against skywaved with the fake agent.\nDepends: T15, T18.",
   "created": "2026-10-29T19:21:12.908636+00:00",
   "id": "de8adb",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "m5",
     "mvp"
   ],
   "title": "T19 tui: session view",
-  "updated": "2026-10-29T19:21:12.908636+00:00"
+  "updated": "2026-10-29T21:01:01.265873+00:00"
 }
