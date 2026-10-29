@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:29:04.747269+00:00",
-      "status": "2026-10-29T19:21:11.785518+00:00",
+      "status": "2026-10-29T19:33:55.953635+00:00",
       "title": "2026-10-29T19:21:11.785518+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md. \u00a74, D12, D14.\nScope: global contiguous seq (D12); EventBatch { from, events } with no per-event seq on the wire; CreateSession{workdir}; Interrupt{session_id}; CommandResult = Accepted{seq}|Rejected{reason}; SessionCreated{workdir}; ApprovalCancelled{id,reason}; TurnInterrupted; ApprovalRequested.input: Option<BlobRef>; pairing request/response; hello response; API path constants.\nAcceptance: round-trip test for every variant; JSON snapshot updated; still agent-agnostic (D3).\nDepends: T00.",
   "created": "2026-10-29T19:21:11.785518+00:00",
   "id": "113100",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "m1",
     "mvp"
   ],
   "title": "T01 Proto v1: complete wire types",
-  "updated": "2026-10-29T19:29:04.747269+00:00"
+  "updated": "2026-10-29T19:33:55.953635+00:00"
 }
