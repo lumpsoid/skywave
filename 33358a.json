@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:21:11.941020+00:00",
-      "status": "2026-10-29T19:44:33.750312+00:00",
+      "status": "2026-10-29T19:55:49.286777+00:00",
       "title": "2026-10-29T19:21:11.941020+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md. \u00a75 Admin CLI, \u00a76, D9, D10.\nScope: first-run CA + server cert generation (rcgen) in data_dir; devices list; devices revoke <id> (sets revoked_at). Admin commands work on the DB directly, so serve can keep running.\nAcceptance: idempotent bootstrap; list/revoke covered by tests.\nDepends: T02.",
   "created": "2026-10-29T19:21:11.941020+00:00",
   "id": "33358a",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "m2",
     "mvp"
   ],
   "title": "T04 skywaved: CA bootstrap and device admin CLI",
-  "updated": "2026-10-29T19:44:33.750312+00:00"
+  "updated": "2026-10-29T19:55:49.286777+00:00"
 }
