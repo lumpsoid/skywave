@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:12.050196+00:00",
+      "status": "2026-10-29T19:21:12.050196+00:00",
+      "title": "2026-10-29T19:21:12.050196+00:00"
+    },
+    "tags": {
+      "m2": [
+        "2026-10-29T19:21:12.050196+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:12.050196+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a74, \u00a75, D15.\nScope: axum + rustls; client cert optional at TLS level, required on every route except /v1/pair; per-request registry check (exists, not revoked) + last_seen update; GET /v1/hello, POST /v1/commands, GET /v1/events?after&wait&limit (long-poll), GET /v1/blobs/{id} with Range; skywaved serve wires it all.\nAcceptance: integration tests with real TLS: no cert \u2192 only /v1/pair works; revoked device \u2192 rejected; long-poll returns on new event and on timeout; ranged blob download.\nDepends: T03, T04, T05.",
+  "created": "2026-10-29T19:21:12.050196+00:00",
+  "id": "485b02",
+  "status": "open",
+  "tags": [
+    "m2",
+    "mvp"
+  ],
+  "title": "T06 skywaved: mTLS HTTPS API",
+  "updated": "2026-10-29T19:21:12.050196+00:00"
+}
