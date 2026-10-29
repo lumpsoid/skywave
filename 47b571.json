@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T20:28:07.533386+00:00",
+      "status": "2026-10-29T20:28:07.533386+00:00",
+      "title": "2026-10-29T20:28:07.533386+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T20:28:07.533386+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "T13's pair_and_report(seam, address, code, fingerprint, device_name, config) takes the device name from the engine, but Request::Pair / Action::Pair carry none and heads have no way to set it (server shows it in 'skywaved devices list'). T14's request loop needs a source: e.g. a Core::open option or Settings field set by the head (TUI: hostname; Android: device model).",
+  "created": "2026-10-29T20:28:07.533386+00:00",
+  "id": "47b571",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: device name for pairing requests",
+  "updated": "2026-10-29T20:28:07.533386+00:00"
+}
