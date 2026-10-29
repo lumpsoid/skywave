@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:21:11.688953+00:00",
-      "status": "2026-10-29T19:21:11.688953+00:00",
+      "status": "2026-10-29T19:21:11.739812+00:00",
       "title": "2026-10-29T19:21:11.688953+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Done in 53a5c21 (docs/handoff-01-workspace.md).",
   "created": "2026-10-29T19:21:11.688953+00:00",
   "id": "e3c2e9",
-  "status": "open",
+  "status": "done",
   "tags": [
     "m0",
     "mvp"
   ],
   "title": "T00 Workspace skeleton and wire types",
-  "updated": "2026-10-29T19:21:11.688953+00:00"
+  "updated": "2026-10-29T19:21:11.739812+00:00"
 }
