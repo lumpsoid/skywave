@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T20:20:46.181205+00:00",
-      "status": "2026-10-29T20:20:46.181205+00:00",
+      "status": "2026-10-29T20:24:38.217314+00:00",
       "title": "2026-10-29T20:20:46.181205+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "T10 landed skywaved::Supervisor::start(adapter, data_dir, log, SupervisorConfig) -> SupervisorHandle (shutdown().await). serve in main.rs (T06) could not be wired yet: no real AgentAdapter exists on main (T09 Claude Code adapter pending), and FakeAgent must not run in production. Once T09 lands: in async fn serve, build the adapter from config.agent, start the supervisor with the same EventLog (log.clone()) and config.data_dir before/next to Server::bind, and after server.serve(shutdown_signal()) returns call supervisor.shutdown().await. Supervisor runs on its own thread, so the multi-thread runtime is fine.",
   "created": "2026-10-29T20:20:46.181205+00:00",
   "id": "cc9a51",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "skywaved serve: start the agent supervisor",
-  "updated": "2026-10-29T20:20:46.181205+00:00"
+  "updated": "2026-10-29T20:24:38.217314+00:00"
 }
