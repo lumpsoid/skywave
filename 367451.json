@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T23:17:38.809182+00:00",
-      "status": "2026-10-29T23:28:47.251472+00:00",
+      "status": "2026-10-29T23:41:42.680191+00:00",
       "title": "2026-10-29T23:17:38.809182+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md \u00a75; D3, D11. Review: tool timeline redesign (2026-10-30).\nScope: AdapterEvent gains AgentCallId, ToolDisplay/ResultDisplay and call on ToolResult/ApprovalRequested; EventMapper mints a CallId per AgentCallId (map cleared at turn end), enforces the proto caps (cut on char boundaries, count lines), makes a blob only when content was cut, omits an approval input identical to its call's, drops the '[error] ' prefix in favour of is_error; generic fallback display (kind Other, first string field) for adapters that give none. Today mapper.rs json_payload inlines up to 4 KiB of compact JSON as the summary.\nAcceptance: unit tests: a 100 KiB input gives an event under 1 KiB plus a blob; call, approval and result share one CallId; a result with an unknown call gets call: None; no '[error]' strings; fake agent and existing supervisor/agent tests updated and green.\nDepends: e555e5.",
   "created": "2026-10-29T23:17:38.809182+00:00",
   "id": "367451",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "followup",
     "timeline"
   ],
   "title": "Tb skywaved mapper: link calls, approvals and results with bounded displays",
-  "updated": "2026-10-29T23:28:47.251472+00:00"
+  "updated": "2026-10-29T23:41:42.680191+00:00"
 }
