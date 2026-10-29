@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:59:30.701549+00:00",
+      "status": "2026-10-29T19:59:30.701549+00:00",
+      "title": "2026-10-29T19:59:30.701549+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T19:59:30.701549+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "T12 lets Action::Pair re-pair a paired device (needed after Rejected(Revoked)). Re-pairing to the same server keeps the replica, which is correct. Pairing to a different server would keep the old server's events, cursor and outbox, mixing two logs. Detect a new ServerId at hello (T13/T14) and wipe or separate the replica.",
+  "created": "2026-10-29T19:59:30.701549+00:00",
+  "id": "fadc50",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: re-pairing to a different server must reset the replica",
+  "updated": "2026-10-29T19:59:30.701549+00:00"
+}
