@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:11.833898+00:00",
+      "status": "2026-10-29T19:21:11.833898+00:00",
+      "title": "2026-10-29T19:21:11.833898+00:00"
+    },
+    "tags": {
+      "m2": [
+        "2026-10-29T19:21:11.833898+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:11.833898+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a75.\nScope: TOML config (listen, data_dir, roots, agent.command/args) with --config / XDG default; data dir layout; rusqlite schema + migrations for events, commands, sessions, devices, pair_codes, blobs; blob file store; tracing setup.\nAcceptance: opening a fresh data dir creates the schema; reopening is a no-op; unit tests on a temp dir.\nDepends: T01.",
+  "created": "2026-10-29T19:21:11.833898+00:00",
+  "id": "548081",
+  "status": "open",
+  "tags": [
+    "m2",
+    "mvp"
+  ],
+  "title": "T02 skywaved: config, data dir, SQLite schema, tracing",
+  "updated": "2026-10-29T19:21:11.833898+00:00"
+}
