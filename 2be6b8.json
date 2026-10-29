@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T23:11:48.470062+00:00",
+      "status": "2026-10-29T23:11:48.470062+00:00",
+      "title": "2026-10-29T23:11:48.470062+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T23:11:48.470062+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The Claude Code 'result' message carries total_cost_usd, usage (input/output/cache tokens), duration and model info; the adapter drops it. Add an agent-agnostic TurnStats/usage payload (e.g. on TurnEnded -> a log event or SessionStateChanged extension), store it, aggregate per session, and show it in the TUI session status line. D3: generic field names (tokens_in/out, cost, model).",
+  "created": "2026-10-29T23:11:48.470062+00:00",
+  "id": "2be6b8",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "agent: keep cost, token usage and model info from turn results",
+  "updated": "2026-10-29T23:11:48.470062+00:00"
+}
