@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:12.293672+00:00",
+      "status": "2026-10-29T19:21:12.293672+00:00",
+      "title": "2026-10-29T19:21:12.293672+00:00"
+    },
+    "tags": {
+      "m3": [
+        "2026-10-29T19:21:12.293672+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:12.293672+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a75 Agent supervisor, F7, F13.\nScope: one agent process per session with an active turn, started lazily; route SendMessage / ResolveApproval / Interrupt commands to it; first approval answer wins, later ones rejected; restart with resume handle after crash; on daemon start emit ApprovalCancelled for approvals left pending; SessionStateChanged events.\nAcceptance: tests with the fake agent: crash + resume, daemon restart, two devices answering the same approval.\nDepends: T08 (T09 for real use).",
+  "created": "2026-10-29T19:21:12.293672+00:00",
+  "id": "d8bbf6",
+  "status": "open",
+  "tags": [
+    "m3",
+    "mvp"
+  ],
+  "title": "T10 skywaved: agent supervisor",
+  "updated": "2026-10-29T19:21:12.293672+00:00"
+}
