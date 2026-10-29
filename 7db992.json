@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:12.168366+00:00",
+      "status": "2026-10-29T19:21:12.168366+00:00",
+      "title": "2026-10-29T19:21:12.168366+00:00"
+    },
+    "tags": {
+      "m3": [
+        "2026-10-29T19:21:12.168366+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:12.168366+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a75 Agent adapter, D3.\nScope: AgentAdapter trait (start/resume, send message, answer approval, interrupt -> stream of adapter events); opaque resume handle stored in sessions.agent_state; mapping adapter events -> EventKind with outputs above threshold (default 4 KiB) moved to blobs; scripted fake agent for tests.\nAcceptance: fake agent drives a full turn incl. approval and interrupt through the mapping in tests.\nDepends: T03.",
+  "created": "2026-10-29T19:21:12.168366+00:00",
+  "id": "7db992",
+  "status": "open",
+  "tags": [
+    "m3",
+    "mvp"
+  ],
+  "title": "T08 skywaved: agent adapter trait and fake agent",
+  "updated": "2026-10-29T19:21:12.168366+00:00"
+}
