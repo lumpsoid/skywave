@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:21:12.420845+00:00",
-      "status": "2026-10-29T19:48:24.834810+00:00",
+      "status": "2026-10-29T20:00:51.141008+00:00",
       "title": "2026-10-29T19:21:12.420845+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md. \u00a77 API and ViewState, architecture.md render states.\nScope: Core::open/dispatch/subscribe; Action set (pair, create session, send, resolve approval, interrupt, open session, download blob, set blob policy, navigate); ViewState for Pairing, SessionList, Session, Settings with Link, Outgoing, SessionState, pending approval, BlobState. Actions persist locally before any I/O. Snapshot pushes, no diffs.\nAcceptance: pure state tests (actions + events -> ViewState) with no network.\nDepends: T11.",
   "created": "2026-10-29T19:21:12.420845+00:00",
   "id": "1e538d",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "m4",
     "mvp"
   ],
   "title": "T12 core: state machine and ViewState",
-  "updated": "2026-10-29T19:48:24.834810+00:00"
+  "updated": "2026-10-29T20:00:51.141008+00:00"
 }
