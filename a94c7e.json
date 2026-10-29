@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:21:12.834600+00:00",
-      "status": "2026-10-29T19:21:12.834600+00:00",
+      "status": "2026-10-29T20:11:44.344084+00:00",
       "title": "2026-10-29T19:21:12.834600+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Spec: docs/mvp-spec.md. \u00a78, F4.\nScope: session list with state badges; create session by entering a server workdir path; sessions created on other devices appear live.\nAcceptance: manual check with two TUI instances on one server.\nDepends: T17.",
   "created": "2026-10-29T19:21:12.834600+00:00",
   "id": "a94c7e",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "m5",
     "mvp"
   ],
   "title": "T18 tui: session list and create session",
-  "updated": "2026-10-29T19:21:12.834600+00:00"
+  "updated": "2026-10-29T20:11:44.344084+00:00"
 }
