@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:37:16.669416+00:00",
-      "status": "2026-10-29T19:37:16.669416+00:00",
+      "status": "2026-10-29T20:05:14.365085+00:00",
       "title": "2026-10-29T19:37:16.669416+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "T01 defined success bodies only. The client must tell Revoked / protocol mismatch / bad or expired pair code / rate-limited apart (F3 Rejected(Revoked), spec \u00a77 'revoked device or protocol mismatch -> Rejected', \u00a711 pair rate limit). Decide between HTTP status codes alone or a typed skywave-proto ErrorBody { code, message } before T05/T06/T13 build on it.",
   "created": "2026-10-29T19:37:16.669416+00:00",
   "id": "9e9d7c",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Proto: HTTP error body type for non-2xx responses",
-  "updated": "2026-10-29T19:37:16.669416+00:00"
+  "updated": "2026-10-29T20:05:14.365085+00:00"
 }
