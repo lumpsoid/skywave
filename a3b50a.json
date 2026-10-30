@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:32:34.656700+00:00",
-      "status": "2026-10-30T09:32:32.565317+00:00",
+      "status": "2026-10-30T09:43:46.898997+00:00",
       "title": "2026-10-30T09:32:32.565317+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Complexity: medium\n\nProblem: the outbox table stores only `command, sending, result`. `Store::init` resets `sending = 0` on every open, so after a restart a command that may already have reached the server looks `Queued` again: `Queued` does not prove \"never sent\". Delivery detail (times, tries) and cancel/edit queued (only never-attempted rows may be withdrawn) need the truth.\n\nInvariant this task establishes: the server can only ever receive a command whose row already has `tries >= 1` on disk.\n\nImplementation (core):\n- New `MIGRATIONS` entry (append; order vs. drafts/unread migrations is landing order): three statements, SQLite allows one column per `ALTER`: `ALTER TABLE outbox ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;` same for `first_sent_at TEXT` and `answered_at TEXT`; then `UPDATE outbox SET tries = 1;` (every pre-existing row may have gone out; answered rows certainly did). `init` keeps resetting `sending`, never `tries`.\n- `Store::mark_sending` becomes `claim_send(id, now) -> bool`: `UPDATE outbox SET sending=1, tries=tries+1, first_sent_at=COALESCE(first_sent_at, ?2) WHERE command_id=?1 AND result IS NULL`; false when no row matched (discarded, or already answered) instead of `UnknownCommand`. It is an autocommit statement on a `synchronous=FULL` connection, so it is durable when it returns.\n- `record_result(id, result, now)` also sets `answered_at`. Times come from `Utc::now()` taken once in `Seam` and passed to store and model, so both hold the same value.\n- `OutboxEntry` gains `tries: u32`, `first_sent_at`, `answered_at: Option<DateTime<Utc>>`. `Model::command_sending(id, now)` / `command_result(id, result, now)` mirror them, so the model (under the same lock) always agrees with the store about `tries`.\n- `Seam::command_sending(id) -> Result<bool, _>` updates the model only when claimed. `engine::send`: `if !claimed { continue }`, and the claim is awaited before `transport.send_command` is called. Seam and `Core::dispatch` share `Shared::update`'s state lock, so a claim and a later discard are serialized.\n- The sender sends one command at a time (no batching today). Write in the `send` doc comment: any future batched send must claim every row of the batch before the request leaves.\n\nEdge cases: a crash or dropped link between claim and HTTP counts as an attempt (safe direction). Rows with a result are never claimed again. `tries` counts claims, not TCP-level deliveries.\n\nTests: tests/store.rs `claim_send_counts_tries_and_keeps_first_time`, `claim_send_refuses_answered_or_missing_rows`, `tries_survive_restart`, `migration_marks_existing_rows_attempted`; engine.rs `send_skips_row_that_cannot_be_claimed` (row deleted between `pending_outbox()` and the claim); engine.rs `server_never_sees_an_unclaimed_command` (fake transport reads the store inside `send_command` and asserts `tries >= 1`).\n\nDepends/relates: prerequisite for delivery detail and cancel/edit queued; 7124c3 (stuck 4xx rows keep counting tries).\n\nRelated: ca29a4, 7262dd",
   "created": "2026-10-30T09:32:32.565317+00:00",
   "id": "a3b50a",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "core",
     "ux"
   ],
   "title": "core: track outbox send attempts and times, and claim rows durably before sending",
-  "updated": "2026-10-30T09:32:34.656700+00:00"
+  "updated": "2026-10-30T09:43:46.898997+00:00"
 }
