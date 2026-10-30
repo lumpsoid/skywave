@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T20:29:51.730974+00:00",
-      "status": "2026-10-30T21:11:35.715347+00:00",
+      "status": "2026-10-30T21:18:33.446892+00:00",
       "title": "2026-10-30T20:29:51.730974+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "R2: Link::Reconnecting.retry_at is wall time, but the engine's wait is a tokio (monotonic) timer, which on Android stops in deep sleep. After a sleep the banner shows 'retrying\u2026' (retry_at passed) while the attempt only happens when the monotonic remainder elapses. Options: on resume()/network change wake the link if retry_at has passed; or have heads dispatch RetryNow on resume. Also consider an injectable wall clock in the engine so backoff tests needn't truncate to whole seconds.",
   "created": "2026-10-30T20:29:51.730974+00:00",
   "id": "72cfeb",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "android",
     "core",
     "followup"
   ],
   "title": "core: reconnect on wall time after deep sleep",
-  "updated": "2026-10-30T21:11:35.715347+00:00"
+  "updated": "2026-10-30T21:18:33.446892+00:00"
 }
