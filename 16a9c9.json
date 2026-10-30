@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T21:57:48.830835+00:00",
-      "status": "2026-10-30T23:00:14.798308+00:00",
+      "status": "2026-10-30T23:07:54.186829+00:00",
       "title": "2026-10-30T21:57:48.830835+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "87fb86 compiler reports: TimelineItemView(row: TimelineRow.Item) can't skip because TimelineRow.Item (ui/screens/SessionTimelineModel.kt:17) is a plain class compared by identity and timelineRows() rebuilds it every snapshot \u2014 make it a data class and confirm via '-Pskywave.composeReports ./gradlew :app:compileDebugKotlin --rerun' that the param is stable. Also List params on Timeline(rows), ComposerBar(prompts), RecallButton(prompts): use kotlinx.collections.immutable or a stable wrapper. Do after A12/A13/A17 land (they edit the same files).",
   "created": "2026-10-30T21:57:48.830835+00:00",
   "id": "16a9c9",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "android",
     "followup"
   ],
   "title": "android: make timeline rows comparable so items skip recomposition",
-  "updated": "2026-10-30T23:00:14.798308+00:00"
+  "updated": "2026-10-30T23:07:54.186829+00:00"
 }
