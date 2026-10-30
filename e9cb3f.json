@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T18:14:24.125498+00:00",
-      "status": "2026-10-30T18:14:24.125498+00:00",
+      "status": "2026-10-30T18:59:24.739888+00:00",
       "title": "2026-10-30T18:14:24.125498+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Spec: docs/architecture.md (android/ row); A01, A02, A05.\nScope: android/ Gradle project (Kotlin DSL, version catalog, AGP + Kotlin + Compose BOM current, JDK 17+), single :app module (split into :core-bindings later only if needed). Gradle tasks: cargoNdkBuild -> src/main/jniLibs (or a generated dir) per ABI, debug/release profile following the variant; generateBindings runs the crate's uniffi-bindgen into build/generated/source/uniffi and adds it to the Kotlin source set; both wired before compile. JNA (aar) dependency for the UniFFI Kotlin runtime. SDK found via local.properties / ANDROID_HOME (here ~/.local/share/android/sdk). .gitignore for build outputs. A placeholder screen showing core_version().\nAcceptance: from a clean checkout './gradlew :app:assembleDebug' builds Rust and the APK; the app runs on an x86_64 emulator and shows the core version; README gains an 'Android build' section.\nDepends: A04 (or at least A02+A05 for the smoke screen).",
   "created": "2026-10-30T18:14:24.125498+00:00",
   "id": "e9cb3f",
-  "status": "open",
+  "status": "doing",
   "tags": [
     " build",
     "android",
     "m7"
   ],
   "title": "A06 android: Gradle project that builds the Rust core",
-  "updated": "2026-10-30T18:14:24.125498+00:00"
+  "updated": "2026-10-30T18:59:24.739888+00:00"
 }
