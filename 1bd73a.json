@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:36:46.156815+00:00",
-      "status": "2026-10-30T09:32:33.881142+00:00",
+      "status": "2026-10-30T12:47:10.121341+00:00",
       "title": "2026-10-30T09:32:33.881142+00:00"
     },
     "tags": {
@@ -33,7 +33,7 @@
   "body": "Complexity: medium\n\nProblem: rows show the raw workdir (ui.rs `session_row_line`); several sessions in one repo are indistinguishable.\n\nUX: each row shows the title in bold and the workdir dimmed. Default title: first line of the first prompt (48 chars, `\u2026`), else workdir basename, else short id. `r` on the list (or `R` in timeline focus; both free) opens a prompt prefilled with the current name; Enter renames; empty restores the default. A queued rename shows at once with a `queued` badge.\n\nImplementation:\n- proto: `CommandKind::RenameSession { session_id, name: Option<String> }`; `EventKind::SessionRenamed { name: Option<String>, by: DeviceId }`; `limits::SESSION_NAME_MAX_CHARS = 80`. `EventKind` has no catch-all, so an old client cannot decode the event: `PROTOCOL_VERSION` 4 is mandatory, and https.rs `hello` requires an exact match, so every device updates. One v4 bump covers every proto change of this batch (archive, delete, baf695, 2be6b8): release them together or bump once per release, never per task.\n- skywaved: commands.rs `apply`: unknown session \u2192 `UnknownSession`. Normalise (strip control chars, trim, cut at a char boundary; empty \u2192 `None`), append with `by: device`. Absolute value + command-id dedup = idempotent under resend. event_log.rs: add to the command-only refusals in `append`, the no-projection arm of `append_in`, and `kind_name` (exhaustive matches). Supervisor ignores it (`_ => {}`).\n- core: `SessionSummary.name`, `first_prompt: Option<String>` (first line, \u2264 200 chars); `apply` sets `first_prompt` only when `None`. `SessionRenamed` must not touch `last_seq`/`last_activity`: renaming is not activity and would reorder the list (projection.rs `apply` updates both for every event today). Next store migration: add columns `name TEXT`, `first_prompt TEXT`; backfill `first_prompt` from `substr(json_extract(event,'$.kind.text'),1,200)` of each session's lowest-seq `user_message` (no `name` backfill: a v3 replica holds no renames). Extend `SESSION_COLUMNS`, `write_session`, `session_from_row`. `Action::RenameSession { session_id, name }`, core trims and caps before `enqueue`. `fn title(&SessionSummary) -> String` in core (D2). `SessionRow`/`SessionView` gain `title`, `named: bool`, `rename: Option<Outgoing>` (latest `RenameSession` of this session via `latest_outgoing`, already hidden once `in_replica`); while it is Queued/Sending the title shows its name. Timeline `Entry::Renamed { name, by, own }`.\n- tui: generalise `CreateInput` into `Prompt { kind: Create | Rename(SessionId), text }`; title in `session_row_line` and the ui/session.rs header.\n\nEdge cases: concurrent renames \u2192 log order, last wins everywhere. Unknown session \u2192 `Failed(UnknownSession)`, overlay drops. Same name still appends (harmless). An old client gets `Rejected(ProtocolMismatch)` at `hello`, never a decode loop.\n\nTests: proto/tests/wire.rs round-trip and snapshot; skywaved/tests/event_log.rs normalisation, unknown session, resend dedup, `append` refuses it; core tests/store.rs migration backfill from a v2 replica; model.rs default-title order, rename keeps list order, overlay lifecycle; core/tests/sync.rs two devices converge on the last name; tests/tui.rs rename prompt, empty resets default.\n\nDepends/relates: archive task (shared bump; migration order: second to land takes the next index), alerts task (title), e4d763 (`by`).\n\nRelated: b9edf5\n\nProtocol (decided 2026-10-30): one PROTOCOL_VERSION bump to 4 carries every wire change in this batch: 1bd73a rename, b9edf5 archive, baf695 always-allow, 2be6b8 usage. Land them in one release. Old clients get no compatibility layer: the exact version check rejects them and they must update. Do not add catch-all event variants or raw-JSON storage.",
   "created": "2026-10-30T09:32:33.881142+00:00",
   "id": "1bd73a",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "core",
     "proto",
@@ -42,5 +42,5 @@
     "ux"
   ],
   "title": "skywaved+core+tui: user-renamable sessions with a derived default title",
-  "updated": "2026-10-30T09:36:46.156815+00:00"
+  "updated": "2026-10-30T12:47:10.121341+00:00"
 }
