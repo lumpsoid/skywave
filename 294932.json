@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T20:17:41.945488+00:00",
-      "status": "2026-10-29T20:17:41.945488+00:00",
+      "status": "2026-10-30T10:24:49.784732+00:00",
       "title": "2026-10-29T20:17:41.945488+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "T18: SessionListView.creating keeps Failed PendingSessions (e.g. WorkdirNotAllowed) forever; the TUI shows them under 'Creating' with the reason but has no way to clear them. Needs a core Action (e.g. DismissPending{command_id}) or a rule that the core drops a failed creation after it was shown; heads must not filter it themselves (D2).",
   "created": "2026-10-29T20:17:41.945488+00:00",
   "id": "294932",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "core: let heads dismiss refused session creations",
-  "updated": "2026-10-29T20:17:41.945488+00:00"
+  "updated": "2026-10-30T10:24:49.784732+00:00"
 }
