@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T20:05:40.817727+00:00",
+      "status": "2026-10-30T20:05:40.817727+00:00",
+      "title": "2026-10-30T20:05:40.817727+00:00"
+    },
+    "tags": {
+      "android": [
+        "2026-10-30T20:05:40.817727+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-30T20:05:40.817727+00:00",
+        false
+      ],
+      "review": [
+        "2026-10-30T20:05:40.817727+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Review findings in android/app. (1) ui/AppShell.kt registers BackHandler before the full-screen Rejected early return: with a Session open and the device revoked, back dispatches Navigate(SessionList) invisibly and a second back exits. Back on the rejection screen should act as 'keep reading' (or nothing); add a Robolectric test. (2) core/CoreStartup.kt: if CoreRepository(...) throws after open() succeeded, the core is never shut down (engine keeps running) \u2014 shut it down on failure. SkywaveApp.onCreate calls native initLogging; an UnsatisfiedLinkError (Error, not Exception) crashes before the Failed screen; the Failed screen calls native coreVersion() too. Catch Throwable around native init and keep the Failed screen native-free. (3) CoreRepository.onNetworkAvailable re-checks link is Reconnecting from the ConnectivityManager thread; the core already ignores RetryNow otherwise (model.rs) \u2014 dispatch unconditionally. (4) Document in CoreClient that an action is durable only once the consumer has passed it to the core (process death between tap and consumer loses it), or make dispatch synchronous for durability-critical actions \u2014 decide.",
+  "created": "2026-10-30T20:05:40.817727+00:00",
+  "id": "c5dbbd",
+  "status": "open",
+  "tags": [
+    "android",
+    "followup",
+    "review"
+  ],
+  "title": "R3 android: back while rejected, startup failure paths, dispatch durability doc",
+  "updated": "2026-10-30T20:05:40.817727+00:00"
+}
