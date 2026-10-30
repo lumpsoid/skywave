@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T18:59:24.452967+00:00",
-      "status": "2026-10-30T21:04:19.053303+00:00",
+      "status": "2026-10-30T21:10:45.319560+00:00",
       "title": "2026-10-30T18:59:24.452967+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "A04 folded ActionError into SkywaveException (InvalidId/OutOfRange); ActionError/ActionException is still exported but nothing throws it. Make it crate-internal so Kotlin doesn't see a dead type.",
   "created": "2026-10-30T18:59:24.452967+00:00",
   "id": "9956b5",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "android",
     "followup"
   ],
   "title": "core-ffi: drop the unused ActionError export",
-  "updated": "2026-10-30T21:04:19.053303+00:00"
+  "updated": "2026-10-30T21:10:45.319560+00:00"
 }
