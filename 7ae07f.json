@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T10:50:48.303660+00:00",
+      "status": "2026-10-30T10:50:48.303660+00:00",
+      "title": "2026-10-30T10:50:48.303660+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T10:50:48.303660+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-30T10:50:48.303660+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T10:50:48.303660+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 4113f6: a session created on this device but never opened has no read mark, so the agent's later output there shows as unread. Fix: when the core sees the SessionCreated event for a CreateSession this device accepted (link outbox command_id to the created session), write a read mark at that seq. Model + store test.",
+  "created": "2026-10-30T10:50:48.303660+00:00",
+  "id": "7ae07f",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "ux"
+  ],
+  "title": "core: a session this device creates should start read",
+  "updated": "2026-10-30T10:50:48.303660+00:00"
+}
