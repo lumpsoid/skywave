@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:32:33.634470+00:00",
-      "status": "2026-10-30T09:32:33.634470+00:00",
+      "status": "2026-10-30T12:14:59.192937+00:00",
       "title": "2026-10-30T09:32:33.634470+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Complexity: small\n\nProblem: size and progress mostly work already (`BlobState::NotDownloaded{size}`, `Downloading{got,size}`, progress every 250 ms, `full 1.2 MiB \u00b7 not downloaded`, `downloading 42%`). Gaps: (1) after `d` the blob stays `NotDownloaded` until a worker claims it, possibly minutes behind Eager downloads (d92232), so the key looks dead; (2) `give_up` silently resets to `NotDownloaded` with only a log line; (3) offline, the bar sits frozen at `downloading 42%`; (4) hidden or empty-preview sections (an input blob, an empty write preview) and the approval panel show no size; (5) the footer always says `d download` without a size.\n\nUX: notes `requested \u00b7 waiting for a slot \u00b7 1.2 MiB`, `download failed: size mismatch \u00b7 d retries`, `downloading 42% \u00b7 paused, offline`. A tool line whose only blob is hidden gets a dim `\u00b7 input 4.2 KiB`. Footer in Timeline focus: `d download (1.2 MiB)` when the selection has a wanted blob.\n\nImplementation:\n- core view.rs `BlobState`: add `Requested { size }`, `Failed { size, reason: String }`, and `Downloading { got, size, paused: bool }` where `paused` = link not `Online`/`CatchingUp`, computed in `Model::blob_view` (D2: the head does not derive state from the link). Model keeps `wanted: HashSet<BlobId>` (set on `Action::DownloadBlob` unless `Available`, cleared on any status change) and `failed: HashMap<BlobId, String>` (cleared on `DownloadBlob`). Both in memory only: after a restart the queue forgets un-started requests too, so `NotDownloaded` is honest.\n- core blobs.rs: `give_up` calls a new `Seam::blob_failed(id, reason)` instead of `blob_status(NotDownloaded)`; it resets the store row and records the reason in one model update (no flicker, one view). Keep tolerating `UnknownBlob` (the delete task's purge).\n- tui: handle the new variants in `Layout::section`, `wanted_blob` (`Requested` is not wanted again; `Failed` is) and the approval panel. `footer_hint` returns `String`.\n\nEdge cases: an Eager download already running when `d` is pressed goes straight to `Downloading`; `Failed` then `d` \u2192 `Requested`; size 0; `d` on `Available` is a no-op; Online again \u2192 `paused` clears without a status change.\n\nTests: model.rs extend `blob_states_follow_download_progress` with requested \u2192 downloading, requested \u2192 failed \u2192 requested, paused follows the link; blobs.rs `a_size_mismatch_reports_failed` (extend `a_server_size_other_than_the_events_is_refused`); tests/tui.rs extend `tool_output_expands_through_every_blob_state` with requested/failed/paused; `footer_names_blob_size`.\n\nDepends/relates: d92232 (the waiting state makes it visible; `Requested` wording stays after it lands); delete task (purged blobs).",
   "created": "2026-10-30T09:32:33.634470+00:00",
   "id": "8a0464",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "core",
     "tui",
     "ux"
   ],
   "title": "core+tui: show when a blob download is requested, failed or paused, and its size everywhere",
-  "updated": "2026-10-30T09:32:33.634470+00:00"
+  "updated": "2026-10-30T12:14:59.192937+00:00"
 }
