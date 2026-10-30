@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T22:55:55.920725+00:00",
+      "status": "2026-10-30T22:55:55.920725+00:00",
+      "title": "2026-10-30T22:55:55.920725+00:00"
+    },
+    "tags": {
+      "android": [
+        "2026-10-30T22:55:55.920725+00:00",
+        false
+      ],
+      "core": [
+        "2026-10-30T22:55:55.920725+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-30T22:55:55.920725+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A14: Attention.alerts is in-memory and Model::new marks every approval pending at start as already alerted, so approvals that arrived while the app process was dead never alert \u2014 a background catch-up after process death (A15 WorkManager) would show nothing. User decision 2026-10-30: fix in core (D2). Persist the set of approval ids this device has alerted on (or has seen while online) in the local store; on start, approvals pending but not in the set are new and alert once after the first catch-up completes; prune ids once resolved. Keep the rules: never alert for approvals answered here or resolved during a catch-up. Update Attention docs. Heads keep comparing alerts growth in memory (A14 ApprovalNotifier).",
+  "created": "2026-10-30T22:55:55.920725+00:00",
+  "id": "035856",
+  "status": "open",
+  "tags": [
+    "android",
+    "core",
+    "followup"
+  ],
+  "title": "core: persist which approvals this device alerted on, so cold starts still alert",
+  "updated": "2026-10-30T22:55:55.920725+00:00"
+}
