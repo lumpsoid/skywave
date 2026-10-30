@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T22:13:53.831794+00:00",
+      "status": "2026-10-30T22:13:53.831794+00:00",
+      "title": "2026-10-30T22:13:53.831794+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T22:13:53.831794+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-30T22:13:53.831794+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-10-30T22:13:53.831794+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A12 emulator run: with an approval pending, stopping skywaved shuts the agent down, so the approval is cancelled ('Approval cancelled: interrupted'). A phone that answered while the server was down had its queued ResolveApproval swallowed: after restart the prompt was gone and the app never showed the answer as refused. Conflicts with D8 (approvals wait indefinitely) across server restarts. Decide: (a) accept agent-lifetime approvals but make the core surface the queued answer as refused/obsolete (CommandResult rejection with a reason the head shows), and/or (b) have skywaved resume the agent session after restart and re-raise the pending permission request so the queued answer applies. Investigate what the server returns today for an answer to a cancelled approval (accepted no-op vs rejection) and fix the silent part at minimum.",
+  "created": "2026-10-30T22:13:53.831794+00:00",
+  "id": "b33e9c",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "skywaved"
+  ],
+  "title": "skywaved+core: a server restart cancels pending approvals and silently drops queued answers",
+  "updated": "2026-10-30T22:13:53.831794+00:00"
+}
