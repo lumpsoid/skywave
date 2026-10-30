@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:32:34.790303+00:00",
-      "status": "2026-10-30T09:32:32.675004+00:00",
+      "status": "2026-10-30T10:01:38.667227+00:00",
       "title": "2026-10-30T09:32:32.675004+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Complexity: medium\n\nProblem: drafts live only in `UiState.drafts` (crates/skywave-tui/src/app.rs ~332), so a restart or crash loses a half-typed prompt, and the Android head would need its own copy. D5: drafts are per device, so the core's local store is the owner; nothing goes on the wire.\n\nUX: reopening a session (also after restart) restores text and cursor. A session row with a draft shows a dim `\u270e draft`. Sending clears it. At most ~1 s of typing is lost on a crash.\n\nImplementation:\n- core store.rs: new `MIGRATIONS` entry `CREATE TABLE drafts (session_id TEXT PRIMARY KEY, text TEXT NOT NULL, cursor INTEGER NOT NULL)`. `cursor` counts Unicode scalars (stable across FFI/UTF-16). `Store::drafts()`, `Store::set_draft(id, Option<&Draft>)` (`None` deletes). `Store::enqueue` becomes one transaction that, for `CommandKind::SendMessage`, also deletes that session's draft, so a crash never leaves both the queued message and its draft (a resend-by-accident). `Snapshot.drafts`.\n- core action.rs: `Action::SaveDraft { session_id, text, cursor }`.\n- core model.rs: `Model.drafts: HashMap<SessionId, Draft>`; `Effect::SaveDraft(SessionId, Option<Draft>)`; whitespace-only text means `None`; no effect if unchanged or the session is unknown; `SendMessage` drops the in-memory draft; `reload` takes `Snapshot.drafts`.\n- core view.rs: `pub struct Draft { text, cursor }`; `SessionView.draft: Option<Draft>`; `SessionRow.has_draft: bool`. client.rs runs the effect.\n- tui: one source of truth. Replace `UiState.drafts` with `SessionUi.composer`, seeded from `view.draft` once when the session opens (`follow_session`); later snapshots never overwrite it (the cancel/edit task adds the one exception). `Composer::from_draft(text, cursor_chars)` (clamps), `Composer::cursor_chars()`, `dirty_since: Option<Instant>` set by every edit and paste.\n- lib.rs run loop: `App::draft_save(now, force) -> Option<Action>`. Forced before dispatching any action other than `SendMessage` (whose enqueue clears the draft anyway) and before returning on quit (`q`, Ctrl-C). Unforced once dirty for 1 s: while dirty use `recv_timeout(remaining)` instead of blocking `recv`. Never per keystroke (`synchronous=FULL` fsyncs).\n- The result of a `SaveDraft` dispatch must not go through `App::dispatched`: that clears composers marked `submitted` on `Ok`, so a flush right before a failing send would wipe the text. Record only its error.\n\nEdge cases: a failed send keeps the composer and the core draft (enqueue transaction rolls back; `resync` restores the model). A blank save when the core has no draft is a no-op (no write). A session leaving the replica (fadc50 reset) drops its draft row.\n\nTests: tests/store.rs `drafts_round_trip_and_blank_deletes`, `enqueue_message_clears_its_draft_atomically`; model.rs `save_draft_is_shown_and_send_clears_it`, `unchanged_draft_emits_no_effect`; tests/core.rs `draft_survives_restart`; composer.rs `from_draft_clamps_cursor_to_chars` (multi-byte text); tests/tui.rs rewrite `drafts_survive_leaving_the_session` through the core, add `drafts_survive_a_restart`, `idle_draft_is_saved_once`, `failed_send_keeps_the_text`.\n\nDepends/relates: fadc50 (reset must clear `drafts`). Prerequisite for cancel/edit queued and composer history.\n\nRelated: ca29a4, c42a12",
   "created": "2026-10-30T09:32:32.675004+00:00",
   "id": "620c52",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "core",
     "tui",
     "ux"
   ],
   "title": "core+tui: persist composer drafts per session in the local store",
-  "updated": "2026-10-30T09:32:34.790303+00:00"
+  "updated": "2026-10-30T10:01:38.667227+00:00"
 }
