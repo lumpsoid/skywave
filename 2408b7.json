@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T20:46:51.954743+00:00",
-      "status": "2026-10-30T21:30:35.992067+00:00",
+      "status": "2026-10-30T21:40:15.471366+00:00",
       "title": "2026-10-30T19:43:06.104049+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "A08: on a fresh unpaired install the core reports Link::Connecting. A09 hides the Android link banner on the Pairing screen while PairingView.paired is None (presentation-only workaround). The TUI likely still shows Connecting. Decide in core: Link::Unpaired, or keep the head-side rule and apply it in the TUI too.",
   "created": "2026-10-30T19:43:06.104049+00:00",
   "id": "2408b7",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "android",
     "core",
     "followup"
   ],
   "title": "core: an unpaired link state instead of Connecting",
-  "updated": "2026-10-30T21:30:35.992067+00:00"
+  "updated": "2026-10-30T21:40:15.471366+00:00"
 }
