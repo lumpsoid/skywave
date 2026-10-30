@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:24.347329+00:00",
+      "status": "2026-10-30T18:14:24.347329+00:00",
+      "title": "2026-10-30T18:14:24.347329+00:00"
+    },
+    "tags": {
+      " ui": [
+        "2026-10-30T18:14:24.347329+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:24.347329+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:24.347329+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: architecture.md core/head contract (cold start is the normal path); spec \u00a77 suspend/resume; A01, A04.\nScope: SkywaveApp (Application) opens one SkywaveCore in filesDir/skywave with device name from Settings.Global.DEVICE_NAME, else Build.MODEL. CoreRepository exposes state: StateFlow<ViewState> (listener posts into a MutableStateFlow, conflated; never blocks the core thread) and dispatch(Action) (errors surfaced as a transient UI message, never thrown into Compose). ProcessLifecycleOwner: onStop -> suspend(), onStart -> resume() (A15 may refine). ConnectivityManager NetworkCallback: on a new network while Reconnecting dispatch RetryNow. Single MainActivity hosting Compose; Hilt/manual DI per A01.\nAcceptance: process death (adb shell am kill) and relaunch shows the local replica before the network; rotating the device keeps state without reopening the core; JVM unit tests for the repository with a fake core interface.\nDepends: A06.",
+  "created": "2026-10-30T18:14:24.347329+00:00",
+  "id": "9eeb78",
+  "status": "open",
+  "tags": [
+    " ui",
+    "android",
+    "m7"
+  ],
+  "title": "A07 android: Core owner, StateFlow bridge and lifecycle",
+  "updated": "2026-10-30T18:14:24.347329+00:00"
+}
