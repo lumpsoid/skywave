@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-10-30T09:32:36.691128+00:00",
+      "body": "2026-10-30T09:36:46.591408+00:00",
       "status": "2026-10-29T23:11:48.470062+00:00",
       "title": "2026-10-29T23:11:48.470062+00:00"
     },
@@ -18,7 +18,7 @@
     },
     "v": 2
   },
-  "body": "The Claude Code 'result' message carries total_cost_usd, usage (input/output/cache tokens), duration and model info; the adapter drops it. Add an agent-agnostic TurnStats/usage payload (e.g. on TurnEnded -> a log event or SessionStateChanged extension), store it, aggregate per session, and show it in the TUI session status line. D3: generic field names (tokens_in/out, cost, model).\n\nUX addendum: the session status line (`status_line` in ui/session.rs) gets a right-aligned dim summary: `last turn 12.4s \u00b7 3.1k in / 812 out \u00b7 $0.04 \u00b7 session $1.27 \u00b7 <model>`; fields drop from the left as width shrinks, keeping session cost and model. A field the agent does not report is omitted, never shown as 0. Compact token counts (`3.1k`, `1.2M`), cost at 2\u20133 significant digits. The session list row shows session cost next to `last_activity` when known. At each turn end a dim `turn \u00b7 12.4s \u00b7 $0.04` after the turn's last item. No new keys; one line in `help_lines`. Aggregation lives in core: `SessionView.usage: Option<SessionUsage { last_turn, total }>` with generic names (D3); the TUI only formats. Correctness: the event must carry per-turn figures. Claude Code's `result.total_cost_usd` (and likely `usage`) is cumulative for the CLI process, which skywave keeps across turns and restarts on resume; the adapter turns it into a per-turn delta (reset when the process restarts) before logging, and core only sums. Verify against a two-turn fixture first. A new event kind or field on an existing event: new kind needs the shared v4 bump (rename task); an optional field on `SessionStateChanged`/turn-end with `#[serde(default)]` decodes on old clients, but they re-serialise events into their replica and lose the field for good, so ride the v4 bump either way. Tests: adapter delta over two turns and over a restart; core sum; status line drops fields by width.",
+  "body": "The Claude Code 'result' message carries total_cost_usd, usage (input/output/cache tokens), duration and model info; the adapter drops it. Add an agent-agnostic TurnStats/usage payload (e.g. on TurnEnded -> a log event or SessionStateChanged extension), store it, aggregate per session, and show it in the TUI session status line. D3: generic field names (tokens_in/out, cost, model).\n\nUX addendum: the session status line (`status_line` in ui/session.rs) gets a right-aligned dim summary: `last turn 12.4s \u00b7 3.1k in / 812 out \u00b7 $0.04 \u00b7 session $1.27 \u00b7 <model>`; fields drop from the left as width shrinks, keeping session cost and model. A field the agent does not report is omitted, never shown as 0. Compact token counts (`3.1k`, `1.2M`), cost at 2\u20133 significant digits. The session list row shows session cost next to `last_activity` when known. At each turn end a dim `turn \u00b7 12.4s \u00b7 $0.04` after the turn's last item. No new keys; one line in `help_lines`. Aggregation lives in core: `SessionView.usage: Option<SessionUsage { last_turn, total }>` with generic names (D3); the TUI only formats. Correctness (observe first): before designing the event, capture a real two-turn session and a resumed session with `claude --output-format stream-json` and record how `result.total_cost_usd` and `usage` behave: per turn or cumulative for the CLI process, and what happens on restart/resume. Write the findings in docs/agents/claude-code.md and add the capture as a fixture. Only then decide whether the adapter logs the figures as-is or converts them to per-turn deltas; core only sums per-turn figures. A new event kind or field on an existing event: new kind needs the shared v4 bump (rename task); an optional field on `SessionStateChanged`/turn-end with `#[serde(default)]` decodes on old clients, but they re-serialise events into their replica and lose the field for good, so ride the v4 bump either way. Tests: adapter over the two-turn and resumed fixtures; core sum; status line drops fields by width.\n\nProtocol (decided 2026-10-30): one PROTOCOL_VERSION bump to 4 carries every wire change in this batch: 1bd73a rename, b9edf5 archive, baf695 always-allow, 2be6b8 usage. Land them in one release. Old clients get no compatibility layer: the exact version check rejects them and they must update. Do not add catch-all event variants or raw-JSON storage.",
   "created": "2026-10-29T23:11:48.470062+00:00",
   "id": "2be6b8",
   "status": "open",
@@ -27,5 +27,5 @@
     "ux"
   ],
   "title": "agent: keep cost, token usage and model info from turn results",
-  "updated": "2026-10-30T09:32:36.691128+00:00"
+  "updated": "2026-10-30T09:36:46.591408+00:00"
 }
