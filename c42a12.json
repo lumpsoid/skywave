@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:32:35.061721+00:00",
-      "status": "2026-10-30T10:34:56.753282+00:00",
+      "status": "2026-10-30T10:40:22.815720+00:00",
       "title": "2026-10-30T09:32:40.872522+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Complexity: small\n\nProblem: resending or tweaking an earlier prompt means retyping it.\n\nUX: in the composer, `Up` on the first logical line recalls the next older prompt; `Down` on the last line goes newer; past the newest restores the draft being written. `Ctrl-P`/`Ctrl-N` do the same from any line (free today). Inside a multi-line buffer Up/Down keep moving between lines (edge = logical line, matching `Composer::vertical`). Any edit ends browsing; the recalled text becomes the draft. Footer shows `history 2/7` while browsing.\n\nImplementation (no new Action or store state):\n- core view.rs: `SessionView::prompts(&self) -> Vec<&str>`: `Entry::UserMessage` texts from all devices plus `TimelineItem::Pending` texts, newest first, consecutive duplicates dropped. Lives in core so the Android head gets the same list (D2); a plain method over view data.\n- composer.rs: `vertical(&mut self, up) -> bool` returns whether it moved (today it returns `()` and silently stops at the edge); `Composer::replace(text)` puts the cursor at the end.\n- tui: `SessionUi.history: Option<HistoryNav { list, index, stash: Composer }>`; the list is snapshotted when browsing starts so new prompts do not shift the index. Works on `SessionUi.composer` (drafts task).\n- `session_key` Composer focus: Up/Down fall through to history when `vertical` returns false; Ctrl-P/N always go to history (both free: the composer ignores Ctrl+chars it does not bind); every other editing key and paste clears `history`.\n- Recall sets the composer's `dirty_since`, so the shown text is saved like typed text; restoring the stash does too.\n\nEdge cases: no prompts \u2192 no-op. Leaving the session drops `history` but keeps the shown text as the draft. A wrapped single line counts as the first line.\n\nTests: view/model unit test `prompts_are_newest_first_without_repeats`; composer.rs `vertical_reports_when_it_hits_an_edge`; tests/tui.rs `up_at_the_top_recalls_earlier_prompts_and_down_restores_the_draft`, `ctrl_p_recalls_from_any_line`, `editing_a_recalled_prompt_ends_browsing`, `history_includes_other_devices_and_pending_messages`.\n\nDepends/relates: drafts task.\n\nBlocked by: 620c52",
   "created": "2026-10-30T09:32:33.035859+00:00",
   "id": "c42a12",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "core",
     "tui",
     "ux"
   ],
   "title": "core+tui: recall earlier prompts of the session in the composer",
-  "updated": "2026-10-30T10:34:56.753282+00:00"
+  "updated": "2026-10-30T10:40:22.815720+00:00"
 }
