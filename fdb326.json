@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T18:14:26.199777+00:00",
-      "status": "2026-10-30T18:14:26.199777+00:00",
+      "status": "2026-10-30T23:14:59.425987+00:00",
       "title": "2026-10-30T18:14:26.199777+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Spec: spec \u00a77 suspend()/resume(); D8 (approvals wait indefinitely); A01.\nScope: decide and implement how the app learns of approvals when not in the foreground, within Android limits (Doze, background execution, FGS types on API 34+): options \u2014 (a) suspend on stop and do a periodic WorkManager catch-up (resume, wait for Online + caught up, post alerts, suspend); (b) opt-in foreground service 'Stay connected' (dataSync / specialUse type) keeping the long-poll alive while sessions are working or approvals pending; (c) both. Record the decision in decisions.md. Respect battery: no wakelocks beyond the work, honour metered networks setting if added.\nAcceptance: with the chosen policy, an approval raised while the phone is locked is notified within the documented bound; battery historian / adb dumpsys shows no runaway wakeups over an hour idle.\nDepends: A07, A14.",
   "created": "2026-10-30T18:14:26.199777+00:00",
   "id": "fdb326",
-  "status": "open",
+  "status": "doing",
   "tags": [
     " ui",
     "android",
     "m7"
   ],
   "title": "A15 android: background sync policy",
-  "updated": "2026-10-30T18:14:26.199777+00:00"
+  "updated": "2026-10-30T23:14:59.425987+00:00"
 }
