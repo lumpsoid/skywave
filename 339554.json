@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T19:43:05.847600+00:00",
-      "status": "2026-10-30T19:43:05.847600+00:00",
+      "status": "2026-10-30T21:16:22.508035+00:00",
       "title": "2026-10-30T19:43:05.847600+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "A08 put the back mapping in the Android head (android/app/.../ui/Back.kt backRoute: Session -> ArchivedSessions if archived else SessionList; Archived/Settings/paired Pairing -> SessionList; else leave app), duplicating the TUI's Esc handling in crates/skywave-tui/src/app.rs. Per D2, move it into core as Action::Back (plus a ViewState flag 'back leaves the app') and make both heads use it.",
   "created": "2026-10-30T19:43:05.847600+00:00",
   "id": "339554",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "android",
     "core",
     "followup"
   ],
   "title": "core: Action::Back so heads share one back rule",
-  "updated": "2026-10-30T19:43:05.847600+00:00"
+  "updated": "2026-10-30T21:16:22.508035+00:00"
 }
