@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T20:05:40.564359+00:00",
-      "status": "2026-10-30T20:14:18.277903+00:00",
+      "status": "2026-10-30T20:29:51.464671+00:00",
       "title": "2026-10-30T20:05:40.564359+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Review finding. Link::Reconnecting carries next_in (full backoff, set once at failure, engine.rs ~483) and offline_since: Instant, which skywave-core-ffi converts per snapshot as SystemTime::now()-elapsed (view.rs instant_ms). Effects: (a) Android LinkBanner keys its countdown on remember(link){elapsedRealtime()} \u2014 rotation restarts 'retry in 25s' at 30s; any jitter in offlineSinceMs makes Link unequal and resets the countdown and defeats StateFlow dedupe. (b) Instant is CLOCK_MONOTONIC, which on Android stops in deep sleep, so offline_since drifts late after sleep. Fix: core records offline_since as wall time (DateTime<Utc>) once at failure and exposes an absolute retry deadline (wall time) instead of/in addition to next_in; ffi maps both without per-snapshot clock reads; TUI and Android countdowns derive from the deadline. Check the TUI banner too. Update architecture.md Link enum and D16 mapping.",
   "created": "2026-10-30T20:05:40.564359+00:00",
   "id": "04a262",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "android",
     "followup",
     "review"
   ],
   "title": "R2 core+ffi+heads: stable reconnect deadline and offline-since wall time",
-  "updated": "2026-10-30T20:14:18.277903+00:00"
+  "updated": "2026-10-30T20:29:51.464671+00:00"
 }
