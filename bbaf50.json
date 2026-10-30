@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T19:59:30.813453+00:00",
-      "status": "2026-10-29T19:59:30.813453+00:00",
+      "status": "2026-10-30T10:24:49.649605+00:00",
       "title": "2026-10-29T19:59:30.813453+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "T12 shows refused own commands (Outgoing::Failed) for good: failed CreateSession rows in SessionListView.creating and failed messages as TimelineItem::Pending. Outbox rows are never deleted, so these never go away. Add a Dismiss(CommandId) action plus a store flag to hide them.",
   "created": "2026-10-29T19:59:30.813453+00:00",
   "id": "bbaf50",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "core: let the user dismiss failed own commands",
-  "updated": "2026-10-29T19:59:30.813453+00:00"
+  "updated": "2026-10-30T10:24:49.649605+00:00"
 }
