@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:32:35.724133+00:00",
-      "status": "2026-10-30T12:23:29.612547+00:00",
+      "status": "2026-10-30T12:32:34.463304+00:00",
       "title": "2026-10-30T09:32:33.760708+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Complexity: medium\n\nProblem: an approval in a session not on screen is easy to miss, and the agent waits forever (D8). The only signal today is `SessionRow.pending_approvals` on the list screen; \"approve from any device\" depends on noticing.\n\nUX: the banner adds ` \u00b7 2 approvals elsewhere (^G)` on every paired screen (excludes the open session). Ctrl-G (unbound today) works on any paired screen, even while typing: opens the session of the oldest pending approval outside the current one, timeline focus so `a`/`x` work at once; repeated Ctrl-G cycles; no-op when there is none. A new approval (any session, the open one included: the terminal may be unfocused) rings once: BEL, or a desktop notification \"skywave: approval needed \u00b7 <title>\", never tool input.\n\nImplementation:\n- core view.rs: `ViewState.attention: Attention { approvals: Vec<PendingApprovalRef { id, session_id, title }>, elsewhere: usize, alerts: u64 }`, ordered by `ApprovalId` (UUIDv7, time order). `alerts` is a generation counter heads compare, never recompute (D2).\n- core model.rs: `alerted: HashSet<ApprovalId>`, `alerts: u64`. Only `Model::new` seeds `alerted` with every pending approval (cold start never alerts). `reload` (also called by `State::resync` after a failed write) must NOT reseed, only prune, or a resync swallows an unalerted approval. `fn note_new_approvals()` at the end of `apply_batch` and in `set_link`: no-op unless the link is `Online` (engine.rs `pull` sets `CatchingUp` while `cursor < head`); otherwise add every pending approval not in `alerted` and without a `local_answer`, bump `alerts` at most once per call; prune ids no longer pending. `Action::OpenNextApproval` \u2192 `Place::Session` + `Effect::LoadSession`.\n- tui: `App.seen_alerts` initialised from the first view; `set_view` sets a pending ring when `alerts` grows. lib.rs `run()` writes it before `terminal.draw`: BEL, OSC 9 (`ESC]9;msg BEL`) or OSC 777 (`ESC]777;notify;skywave;msg BEL`). `--notify bell|osc9|osc777|off` (default `bell`). Escape helpers (sanitise, tmux DCS wrap) live in one `term.rs` shared with the OSC 52 task. Ctrl-G next to Ctrl-R in `on_key`; a `jumped` flag makes `follow_session` create `SessionUi` with `Focus::Timeline`. `banner_text` takes `elsewhere`. Help/footer.\n\nEdge cases: requested and resolved in one batch or during catch-up never alerts; one that arrived offline and is still pending alerts once after catch-up; many at once \u2192 one ring. Answered from this device \u2192 no ring. Sanitise the title (strip C0/C1, `;`, cap 100 chars). OSC 9/777 inside tmux need DCS passthrough and `allow-passthrough on` (document); BEL always works. Approvals in archived sessions still count; a deleted session's vanish.\n\nTests: model.rs: cold start with pending \u2192 0; new while Online \u2192 1; new while CatchingUp \u2192 0, then 1 on Online; request+resolve in one batch \u2192 0; resolved during catch-up \u2192 0; replayed batch unchanged; `reload` after a pending one arrived keeps it alertable; own answer suppresses; `OpenNextApproval` order and cycling. tests/tui.rs: banner count; Ctrl-G from the composer opens the right session in timeline focus; one ring per increment; notification text sanitised.\n\nDepends/relates: rename task (title), archive task, e4d763, OSC 52 task (`term.rs`; `notice` slot: first to land adds it).\n\nRelated: 1bd73a, b9edf5",
   "created": "2026-10-30T09:32:33.760708+00:00",
   "id": "b4830f",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "core",
     "tui",
     "ux"
   ],
   "title": "core+tui: alert on new approvals, jump to the next pending one, count them in the banner",
-  "updated": "2026-10-30T12:23:29.612547+00:00"
+  "updated": "2026-10-30T12:32:34.463304+00:00"
 }
