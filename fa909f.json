@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:32:35.451629+00:00",
-      "status": "2026-10-30T12:05:56.550909+00:00",
+      "status": "2026-10-30T12:14:58.892829+00:00",
       "title": "2026-10-30T09:32:33.385274+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Complexity: small\n\nProblem: over SSH/tmux, mouse selection grabs gutters and wrapping; there is no clean way to copy a command, diff or output.\n\nUX (Timeline focus, `y`/`Y` are free): `y` copies the selected item's main content: message text, else the last non-hidden section of `sections(entry)`: output for shell/read/search, diff or content for edit/write (their output section is hidden), the body when no result yet. Not \"first section\": after the approval-preview task a long shell command has a body, and `y` must still give its output. If the section's blob is `Available`, the whole file; if the preview is complete (`blob: None`), the preview. `Y` copies the call: for `ToolKind::Shell` its body when it has one (the whole command), else the title; title+detail otherwise; a leading `$ ` is dropped on Shell (decided on kind, never tool name, D3; document on `ToolDisplay::title` that Shell titles start with `$ `). Footer notice `copied 3.2 KiB \u00b7 sent to terminal clipboard`. Blob not downloaded: dispatch `DownloadBlob`, notice `downloading 1.2 MiB \u00b7 press y again when it is here`; never copy only the preview (partial copy is a trap). Over the cap: copy nothing, `too large for the terminal clipboard (1.2 MiB > 74 KiB) \u00b7 file: <path>`.\n\nImplementation (tui): `term.rs` (shared with the alerts task) with `osc52(&[u8]) -> String` (`ESC]52;c;<base64>BEL`; `base64` as a workspace dep, 0.22 already in Cargo.lock). `UiState.copy: Option<Copy { Text(String) | File(PathBuf) }>` and `UiState.notice: Option<String>` cleared on next key like `error`. app.rs builds the request, no I/O. `run()` in lib.rs takes it after `on_key`, reads the file capped at `max+1`, writes via `execute!(stdout, Print(..))`, calls `app.copied(Result<usize, CopyError>)` (same shape as `dispatched()`). Cap 74 KiB raw (~100 KB base64); `SKYWAVE_OSC52_MAX` overrides. Plain OSC 52 only: tmux forwards it with `set -g set-clipboard on`; also sending a DCS-wrapped copy could set the clipboard twice and needs `allow-passthrough`, so no wrapping. Help and README mention the tmux setting.\n\nEdge cases: no terminal confirmation (wording says \"sent\"); invalid UTF-8 copied as raw bytes; nothing selected \u2192 no-op; own messages need the selection task; a blob purged by the delete task while copying \u2192 file error notice.\n\nTests: unit tests for `osc52` encoding and the cap; tests/tui.rs `y_copies_agent_text`, `y_copies_shell_output_not_command`, `y_copies_edit_diff`, `y_on_undownloaded_blob_requests_it`, `y_over_cap_names_the_file`, `Y_copies_shell_command_without_dollar`, `Y_copies_long_command_body`; assert on `ui().copy`/`ui().notice`.\n\nDepends/relates: selection task; blob-states task (notice wording); approval-preview task (shell body). The `notice` slot and `term.rs` are shared with the alerts task; whoever lands first adds them.\n\nBlocked by: 9d8016\nRelated: 8a0464",
   "created": "2026-10-30T09:32:33.385274+00:00",
   "id": "fa909f",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "tui",
     "ux"
   ],
   "title": "tui: copy the selected item, its output or its blob to the clipboard via OSC 52",
-  "updated": "2026-10-30T12:05:56.550909+00:00"
+  "updated": "2026-10-30T12:14:58.892829+00:00"
 }
