@@ -4,7 +4,7 @@
     "fields": {
       "body": "2026-10-30T09:32:35.061721+00:00",
       "status": "2026-10-30T09:32:33.035859+00:00",
-      "title": "2026-10-30T09:32:33.035859+00:00"
+      "title": "2026-10-30T09:32:40.872522+00:00"
     },
     "tags": {
       "core": [
@@ -31,6 +31,6 @@
     "tui",
     "ux"
   ],
-  "title": "tui: recall earlier prompts of the session in the composer",
-  "updated": "2026-10-30T09:32:35.061721+00:00"
+  "title": "core+tui: recall earlier prompts of the session in the composer",
+  "updated": "2026-10-30T09:32:40.872522+00:00"
 }
