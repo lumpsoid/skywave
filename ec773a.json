@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:24.575013+00:00",
+      "status": "2026-10-30T18:14:24.575013+00:00",
+      "title": "2026-10-30T18:14:24.575013+00:00"
+    },
+    "tags": {
+      " ui": [
+        "2026-10-30T18:14:24.575013+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:24.575013+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:24.575013+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: architecture.md 'Render states' table; view.rs Screen, Link, Attention; A01.\nScope: root composable switches on ViewState.screen (Pairing, SessionList incl. ListKind::Archived, Session, Settings); system back maps to Action::Navigate / the core's parent route, never local nav state. Link banner for every Link variant: Connecting, Online{latency}, CatchingUp{have,server} subtle indicator, Reconnecting{attempt,next_in,offline_since} with 'offline \u00b7 N queued \u00b7 retry in Xs' countdown and a Retry now button (RetryNow), Rejected(Revoked) full-screen with re-pair action (local data stays readable), Rejected(ProtocolMismatch). Attention banner: N approvals elsewhere, tap -> OpenNextApproval. Material 3 theme, dark mode, dynamic color.\nAcceptance: each Link state has a Compose @Preview and a screenshot/compose UI test from a hand-built ViewState; input stays enabled while offline.\nDepends: A07.",
+  "created": "2026-10-30T18:14:24.575013+00:00",
+  "id": "ec773a",
+  "status": "open",
+  "tags": [
+    " ui",
+    "android",
+    "m7"
+  ],
+  "title": "A08 android: app shell, navigation from ViewState, link and attention banners",
+  "updated": "2026-10-30T18:14:24.575013+00:00"
+}
