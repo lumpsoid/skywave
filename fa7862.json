@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T18:14:25.254795+00:00",
-      "status": "2026-10-30T21:11:35.389611+00:00",
+      "status": "2026-10-30T21:50:40.513725+00:00",
       "title": "2026-10-30T18:14:25.254795+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Spec: view.rs SessionView, TimelineItem, Entry, ToolView (branch on ToolKind, never tool name \u2014 D2/D3), Delivery/Outgoing, Draft; actions SendMessage, SaveDraft, EditQueued, Discard, Interrupt, StopSession, MarkRead. TUI reference: crates/skywave-tui session view.\nScope: LazyColumn timeline with stable keys (item key/seq/command id) so updates don't jump the scroll; follow-bottom unless the user scrolled up, and keep the view still when an item above is logged (cf. f3b668c). Render messages, errors, agent text (markdown-lite), grouped tool items per ToolKind with title/detail/body preview and outcome, turn usage. Own messages show Outgoing + Delivery detail (queued, sent, answered, tries); discardable ones offer Discard / Edit (EditQueued; refill composer when draft_rev changes). 'New' divider at unread_from (never moved by MarkRead); MarkRead sparingly when the newest item is visible. Composer: multiline, send, SaveDraft on pause/leave/back \u2014 not per keystroke; restore draft and cursor. Toolbar: rename, interrupt, stop, archive. Copy item text to clipboard.\nAcceptance: long sessions (1000+ items) scroll smoothly on a mid-range emulator; sending while offline shows Queued and later Accepted; draft survives process death.\nDepends: A08, A10.",
   "created": "2026-10-30T18:14:25.254795+00:00",
   "id": "fa7862",
-  "status": "doing",
+  "status": "done",
   "tags": [
     " ui",
     "android",
     "m7"
   ],
   "title": "A11 android: session view \u2014 timeline and composer",
-  "updated": "2026-10-30T21:11:35.389611+00:00"
+  "updated": "2026-10-30T21:50:40.513725+00:00"
 }
