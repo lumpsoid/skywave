@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T18:14:23.705208+00:00",
-      "status": "2026-10-30T18:46:02.953412+00:00",
+      "status": "2026-10-30T18:59:23.878430+00:00",
       "title": "2026-10-30T18:14:23.705208+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Spec: crates/skywave-core/src/client.rs (Core::open_with, dispatch, subscribe, unsubscribe, view, suspend, resume), pairing.rs, blobs.rs; A01.\nScope: #[derive(uniffi::Object)] SkywaveCore wrapping Core: constructor open(data_dir, device_name: Option<String>) (device name goes into EngineConfig.device_name, since gethostname on Android is useless); dispatch(Action) -> Result; subscribe(listener: Box<dyn ViewListener>) -> u64 with a #[uniffi::export(with_foreign)] ViewListener trait; unsubscribe; view(); suspend(); resume(); shutdown/drop that stops the runtime cleanly. CoreError as uniffi::Error with messages. Free functions: parse_pair_uri (feeds the QR/deep-link path; see follow-up a0628a), read_head(path, max) for blob previews, default_device_name. Document on the listener that it is called on a core thread and must not block (Kotlin hops to its own scope).\nAcceptance: a Rust test drives SkywaveCore through the FFI types against Core::open_detached / the testkit server: pair, create session, send message, receive ViewState via the listener; a panicking listener doesn't take down the core.\nDepends: A03.",
   "created": "2026-10-30T18:14:23.705208+00:00",
   "id": "578521",
-  "status": "doing",
+  "status": "done",
   "tags": [
     " ffi",
     "android",
     "m7"
   ],
   "title": "A04 core-ffi: Core object, subscription callback and helpers",
-  "updated": "2026-10-30T18:46:02.953412+00:00"
+  "updated": "2026-10-30T18:59:23.878430+00:00"
 }
