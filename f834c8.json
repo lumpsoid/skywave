@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:23.083223+00:00",
+      "status": "2026-10-30T18:14:23.083223+00:00",
+      "title": "2026-10-30T18:14:23.083223+00:00"
+    },
+    "tags": {
+      " design": [
+        "2026-10-30T18:14:23.083223+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:23.083223+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:23.083223+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/architecture.md (android/ row, core/head contract), docs/decisions.md D1, D2, D9, D13.\nScope: record the choices the later A-tasks build on, as new D-entries and an 'Android head' section in architecture.md: UniFFI proc-macro mode (no UDL); FFI mirror types live in skywave-core-ffi only, skywave-core stays FFI-free; one Core per process, owned by the Application; ViewState delivered via a foreign callback and exposed to Kotlin as StateFlow; Compose UI, single Activity, navigation driven by ViewState.screen (core owns the route, D2); minSdk/targetSdk; ABIs (arm64-v8a, x86_64 for the emulator); QR library (ZXing/zxing-embedded vs ML Kit, no Play Services dependency preferred); background policy (see A15); device key in app-private filesDir (D9 MVP, Keystore deferred).\nAcceptance: decisions.md and architecture.md updated; open questions listed as follow-up tasks.\nDepends: none.",
+  "created": "2026-10-30T18:14:23.083223+00:00",
+  "id": "f834c8",
+  "status": "open",
+  "tags": [
+    " design",
+    "android",
+    "m7"
+  ],
+  "title": "A01 Android head: design decisions",
+  "updated": "2026-10-30T18:14:23.083223+00:00"
+}
