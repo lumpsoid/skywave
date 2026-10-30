@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T09:32:35.319572+00:00",
-      "status": "2026-10-30T09:32:33.269243+00:00",
+      "status": "2026-10-30T10:50:48.448217+00:00",
       "title": "2026-10-30T09:32:33.269243+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Complexity: medium\n\nProblem: no way to find an earlier command, path or error in a long session; PgUp and `[`/`]` are the only tools.\n\nUX: in Timeline focus `/` (or Ctrl-F from either focus; free today, only Ctrl-C/R/X/J/U are bound) opens a prompt in the footer (`/query\u258f`), incremental. Smart case (case-insensitive unless the query has an upper-case letter). Enter keeps the search and jumps to the nearest match at or above the selection (or top of screen). `n` next older, `N` next newer (both free in Timeline focus; `n` is only bound on the session list), both wrap (\"search wrapped\"). Matches reverse yellow, current match also bold. Status: `/foo \u00b7 3 of 17` or `no matches`. Esc in the prompt cancels; Esc in the timeline with an active search clears it first, the next Esc leaves the session as today.\n\nScope cut: v1 searches only what the view already holds (texts and bounded previews). Searching downloaded blob content (file reads, a cache, \"blob became Available mid-search\", auto-expand) is a follow-up task; file it when this lands.\n\nImplementation:\n- core: new `search.rs` (re-exported): `Query::new(&str)` (case rule), `Query::ranges(&str) -> Vec<Range<usize>>`, `find(timeline: &[TimelineItem], q: &Query) -> Vec<usize>` (item indices). Fields: user/pending/agent messages, `AgentErrored`, tool name/title/detail/`body.preview`/`Done.status`/`preview`, legacy `ToolCall`/`ToolResult` summary. Matching rules live in core (D2, reachable over FFI); query and cursor are presentation state, so no Action/ViewState field.\n- tui: `SessionUi.search: Option<Search { query, editing, hits: Vec<usize>, current: Option<ItemKey> }>`. `current` is an `ItemKey`, not an index, so items arriving or a pending message becoming logged do not move it; recompute `hits` on edit and in `set_view`. `typing()` is true while editing (so `?`, `q`, `n` are text). A jump selects the item (every hit is selectable after the selection task, except non-selectable entries like `Interrupted`, which only scroll) and calls `reveal(index)`; it expands the item when the match is only in a collapsed section. Layout takes `Option<&Query>` and splits spans with `ranges()` before `wrap()` (per-char style survives wrapping). Footer and help updated.\n\nEdge cases: match deep inside a tall expanded item (reveal shows its top; acceptable for v1); `clean()` tab\u2192space changes offsets, so highlight on the cleaned text; empty query shows nothing; current match disappearing \u2192 nearest remaining hit.\n\nTests: core unit tests for the case rule, every field, pending items, multi-byte ranges; tests/tui.rs `slash_searches_and_n_jumps_between_matches`, `n_wraps_and_says_so`, `esc_clears_search_before_leaving`, `current_match_survives_new_items`, highlight check on `Buffer` cell modifiers.\n\nDepends/relates: selection task (jump onto user messages). Later: blob-content search, cross-session search (FTS5 over `events` in store.rs).\n\nBlocked by: 9d8016",
   "created": "2026-10-30T09:32:33.269243+00:00",
   "id": "a735aa",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "core",
     "tui",
     "ux"
   ],
   "title": "core+tui: search the open session's timeline with / and n/N",
-  "updated": "2026-10-30T09:32:35.319572+00:00"
+  "updated": "2026-10-30T10:50:48.448217+00:00"
 }
