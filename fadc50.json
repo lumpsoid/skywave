@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-10-29T19:59:30.701549+00:00",
+      "body": "2026-10-30T10:11:43.463187+00:00",
       "status": "2026-10-29T19:59:30.701549+00:00",
       "title": "2026-10-29T19:59:30.701549+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "T12 lets Action::Pair re-pair a paired device (needed after Rejected(Revoked)). Re-pairing to the same server keeps the replica, which is correct. Pairing to a different server would keep the old server's events, cursor and outbox, mixing two logs. Detect a new ServerId at hello (T13/T14) and wipe or separate the replica.",
+  "body": "T12 lets Action::Pair re-pair a paired device (needed after Rejected(Revoked)). Re-pairing to the same server keeps the replica, which is correct. Pairing to a different server would keep the old server's events, cursor and outbox, mixing two logs. Detect a new ServerId at hello (T13/T14) and wipe or separate the replica.\n\nNote (2026-10-30): the local store now also holds per-device tables that a reset must clear: `drafts` (620c52), and later `read_marks` (4113f6) and `deleted_sessions` (57baa6) if they land first.",
   "created": "2026-10-29T19:59:30.701549+00:00",
   "id": "fadc50",
   "status": "open",
@@ -22,5 +22,5 @@
     "followup"
   ],
   "title": "core: re-pairing to a different server must reset the replica",
-  "updated": "2026-10-29T19:59:30.701549+00:00"
+  "updated": "2026-10-30T10:11:43.463187+00:00"
 }
