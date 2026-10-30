@@ -4,7 +4,7 @@
     "fields": {
       "body": "2026-10-30T09:32:34.525478+00:00",
       "status": "2026-10-30T09:32:32.446218+00:00",
-      "title": "2026-10-30T09:32:32.446218+00:00"
+      "title": "2026-10-30T09:32:40.746923+00:00"
     },
     "tags": {
       "core": [
@@ -31,6 +31,6 @@
     "tui",
     "ux"
   ],
-  "title": "tui: select user and pending messages in the timeline (ItemKey selection)",
-  "updated": "2026-10-30T09:32:34.525478+00:00"
+  "title": "core+tui: select user and pending messages in the timeline (ItemKey selection)",
+  "updated": "2026-10-30T09:32:40.746923+00:00"
 }
