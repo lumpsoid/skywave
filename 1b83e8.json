@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T20:12:57.618233+00:00",
-      "status": "2026-10-30T21:40:47.668079+00:00",
+      "status": "2026-10-30T22:08:35.394274+00:00",
       "title": "2026-10-30T20:12:57.618233+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "R1 assessment: today whoever publishes or finds a snapshot pending drains all subscribers, so Core::dispatch (on Android the Kotlin IO action consumer) can be kept busy converting and delivering full ViewStates during catch-up, delaying queued user actions. Proper fix: a delivery thread owned by an engine core (open/open_with): publish stores into pending and signals a Condvar; only that thread drains; detached cores keep inline delivery for tests. Changes observable semantics (after dispatch returns subscribers have seen the change) \u2014 update core/FFI/Kotlin tests; join on shutdown. Do it if catch-up stalls actions in practice.",
   "created": "2026-10-30T20:12:57.618233+00:00",
   "id": "1b83e8",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "android",
     "core",
     "followup"
   ],
   "title": "core: deliver snapshots on a core-owned thread, not the dispatching caller",
-  "updated": "2026-10-30T21:40:47.668079+00:00"
+  "updated": "2026-10-30T22:08:35.394274+00:00"
 }
