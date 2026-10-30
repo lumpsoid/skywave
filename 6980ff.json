@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T21:50:52.809765+00:00",
+      "status": "2026-10-30T21:50:52.809765+00:00",
+      "title": "2026-10-30T21:50:52.809765+00:00"
+    },
+    "tags": {
+      "android": [
+        "2026-10-30T21:50:52.809765+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-30T21:50:52.809765+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A11 found that ExtendedFloatingActionButton text doesn't reach merged semantics, so the session list's 'New session' FAB (ui/screens/SessionListScreen.kt) has no accessible label for TalkBack/uiautomator. Give it an explicit contentDescription (as A11's jump-to-latest button does) and add a Robolectric semantics assertion.",
+  "created": "2026-10-30T21:50:52.809765+00:00",
+  "id": "6980ff",
+  "status": "open",
+  "tags": [
+    "android",
+    "followup"
+  ],
+  "title": "android: session list FAB text invisible to TalkBack and uiautomator",
+  "updated": "2026-10-30T21:50:52.809765+00:00"
+}
