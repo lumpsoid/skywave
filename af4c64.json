@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T20:05:40.317961+00:00",
-      "status": "2026-10-30T20:07:41.687775+00:00",
+      "status": "2026-10-30T20:12:57.367340+00:00",
       "title": "2026-10-30T20:05:40.317961+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Review of a616855..6f49102. (1) crates/skywave-core/src/client.rs Core::unsubscribe holds the subscribers lock without calling delivery.drain() afterwards (subscribe does). A publish that fails try_lock while unsubscribe holds the lock is never delivered: listener B keeps a stale view (e.g. old Link) until some unrelated change. Fix: drain after releasing, add a concurrent test. (2) skywave-core-ffi ViewListener doc, D17 and the architecture diagram say the listener runs 'on a core thread, never the caller's' \u2014 false: subscribe calls it inline on the subscribing thread (Android main thread) and dispatch->publish->drain runs it on the dispatching thread (the Kotlin IO action consumer). Correct the docs; consider whether dispatch should hand delivery to a core thread so queued user actions don't wait behind full ViewState conversions during catch-up.",
   "created": "2026-10-30T20:05:40.317961+00:00",
   "id": "af4c64",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "android",
     "followup",
     "review"
   ],
   "title": "R1 core: unsubscribe must drain pending snapshots; fix listener-thread docs",
-  "updated": "2026-10-30T20:07:41.687775+00:00"
+  "updated": "2026-10-30T20:12:57.367340+00:00"
 }
