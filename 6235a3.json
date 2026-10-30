@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T20:05:41.075856+00:00",
-      "status": "2026-10-30T20:05:41.075856+00:00",
+      "status": "2026-10-30T20:07:42.204913+00:00",
       "title": "2026-10-30T20:05:41.075856+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Review finding: build-android.sh/cargo-ndk locate the NDK only via ANDROID_NDK_HOME/ANDROID_HOME. Android Studio launched from a desktop entry without those vars fails. Have app/build.gradle.kts pass the NDK path to the Exec task (from AGP's sdkComponents.ndkDirectory with ndkVersion pinned, or from local.properties ndk.dir) via ANDROID_NDK_HOME. Also check whether gen-kotlin.sh's alternating feature sets (build --lib vs run --features bindgen) rebuild skywave-core-ffi every time; if so, build the lib with the same features.",
   "created": "2026-10-30T20:05:41.075856+00:00",
   "id": "6235a3",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "android",
     "followup",
     "review"
   ],
   "title": "R4 android build: find the NDK without env vars",
-  "updated": "2026-10-30T20:05:41.075856+00:00"
+  "updated": "2026-10-30T20:07:42.204913+00:00"
 }
