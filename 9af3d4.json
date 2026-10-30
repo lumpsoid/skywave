@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:32:34.395872+00:00",
+      "status": "2026-10-30T09:32:34.395872+00:00",
+      "title": "2026-10-30T09:32:34.395872+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T09:32:34.395872+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T09:32:34.395872+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:32:34.395872+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Complexity: small\n\nProblem: timeline search v1 covers only what the view already holds (messages, tool titles, previews). Matches inside the full content of downloaded blobs (long test logs, file reads) are missed.\n\nUX: same `/`, `n`/`N` flow. A match inside a blob expands that section and scrolls to the matching line. Undownloaded blobs are never fetched by search; status shows `\u00b7 3 outputs not downloaded` so the user knows the search is partial.\n\nImplementation:\n- core: move `read_head` from ui/timeline.rs to `blobs::read_head(path, max)` so both heads share one bounded reader. Extend `search::find` with a `blob_text: &mut dyn FnMut(&BlobView) -> Option<Arc<str>>` callback called only for `BlobState::Available`; `Hit` gains `in_blob: bool` and a line index.\n- tui: `Search.blob_cache: HashMap<BlobId, Arc<str>>` (bounded head per blob, e.g. 1 MiB); hits recomputed when a blob becomes Available mid-search. A jump with `in_blob` inserts the item into `expanded` and records the matching line in `Geometry` so the next frame pins to it.\n\nEdge cases: very large blobs (search only the bounded head; say so in status), invalid UTF-8 (lossy), tab\u2192space offsets from `clean()`.\n\nTests: core `blob_callback_not_called_for_undownloaded_blobs`; tests/tui.rs `search_finds_downloaded_blob_text_and_expands`, `status_counts_undownloaded_outputs`.\n\nDepends/relates: the timeline search task.",
+  "created": "2026-10-30T09:32:34.395872+00:00",
+  "id": "9af3d4",
+  "status": "open",
+  "tags": [
+    "core",
+    "tui",
+    "ux"
+  ],
+  "title": "core+tui: extend timeline search into downloaded blob content",
+  "updated": "2026-10-30T09:32:34.395872+00:00"
+}
