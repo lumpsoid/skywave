@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-31T12:46:43.658206+00:00",
-      "status": "2026-10-31T14:38:09.454398+00:00",
+      "status": "2026-10-31T15:07:37.944032+00:00",
       "title": "2026-10-31T12:46:43.658206+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md. Depends on G4; parallel with G5 (disjoint lib/ dirs). Timeline with keyed sliver list, every Entry kind, sections collapsed/expanded, blob states, unread rule, delivery detail, EditQueued/Discard; composer multi-line, history, draft; approval panel with approve/deny/always + rule picker, reveal call; search with highlighted UTF-16 ranges and n/N; copy main/call; interrupt/stop/rename; usage/status line. Desktop shortcuts matching TUI. Widget tests per plan.",
   "created": "2026-10-31T12:46:43.658206+00:00",
   "id": "3fa0b1",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "gui"
   ],
   "title": "G6 gui screens: session view - timeline, composer, approvals, search, copy, interrupt/stop/rename",
-  "updated": "2026-10-31T14:38:09.454398+00:00"
+  "updated": "2026-10-31T15:07:37.944032+00:00"
 }
