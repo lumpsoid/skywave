@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-10-31T12:46:43.244480+00:00",
+      "body": "2026-10-31T14:05:29.627586+00:00",
       "status": "2026-10-31T12:46:43.244480+00:00",
       "title": "2026-10-31T12:46:43.244480+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Decision 2, 5). Depends on G2, G3. Signals: LinkUpdate, ScreenUpdate, TimelineUpdate (Snapshot/Upserted/Removed keyed by ItemKey, replaces for pending->logged), SearchUpdate, PlatformEffect, AppReady handshake, intents (ActionIntent enum + DraftEdited, ComposerSubmit, History, FollowingChanged, ExpandItem, Search*, Completion*, Copy, AppBackgrounded/Foregrounded). Hub select loop drives present policies and a wake arm. Hub tests: timeline diff cases, pending->logged, FIFO dispatch order. Dart: one ChangeNotifier holder per feature listening with rustSignalStream.listen, Navigator driven by ScreenUpdate, placeholder screens; flutter test folding tests.",
+  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Decision 2, 5). Depends on G2, G3. Signals: LinkUpdate, ScreenUpdate, TimelineUpdate (Snapshot/Upserted/Removed keyed by ItemKey, replaces for pending->logged), SearchUpdate, PlatformEffect, AppReady handshake, intents (ActionIntent enum + DraftEdited, ComposerSubmit, History, FollowingChanged, ExpandItem, Search*, Completion*, Copy, AppBackgrounded/Foregrounded). Hub select loop drives present policies and a wake arm. Hub tests: timeline diff cases, pending->logged, FIFO dispatch order. Dart: one ChangeNotifier holder per feature listening with rustSignalStream.listen, Navigator driven by ScreenUpdate, placeholder screens; flutter test folding tests. NOTE from G3: hot restart re-runs Rust main and reopens the core (CORE_SLOT); hub package is 'hub' (cargo test -p hub). Build on dispatcher/boot/run API in the plan's Findings log.",
   "created": "2026-10-31T12:46:43.244480+00:00",
   "id": "2792ad",
   "status": "open",
@@ -22,5 +22,5 @@
     "gui"
   ],
   "title": "G4 hub signals + mapping + Dart holders and routing skeleton",
-  "updated": "2026-10-31T12:46:43.244480+00:00"
+  "updated": "2026-10-31T14:05:29.627586+00:00"
 }
