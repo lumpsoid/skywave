@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T01:06:57.763362+00:00",
+      "status": "2026-10-31T01:06:57.763362+00:00",
+      "title": "2026-10-31T01:06:57.763362+00:00"
+    },
+    "tags": {
+      "acceptance": [
+        "2026-10-31T01:06:57.763362+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-31T01:06:57.763362+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-31T01:06:57.763362+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Found by A18 (Android acceptance pass), flow F9/F12.\n\nRepro (scripts/android-acceptance, emulator skywave_a18 paired through the link proxy):\n1. run.sh start; pair the app; TUI as second device.\n2. Phone in airplane mode; from the TUI send 100 'quick' messages (tuiburst) so the server log grows by ~500 events (seq 588 -> 1088).\n3. run.sh link 'profile latency=300 jitter=500 bw=1400' (about 11 kbit/s: EDGE/weak satellite).\n4. Airplane mode off (Wi-Fi only).\n\nExpected: CatchingUp progresses ('Syncing N of 1088' climbs) and finishes.\nActual: 'Syncing 588 of 1088' for 59.6 s, then 'Offline \u00b7 retry in 29s', reconnect, 'Syncing 588 of 1088' again for 60 s, and so on: no progress in 4 min (3 identical cycles). At bw=3000 a single batch took ~32 s and only just fit.\n\nCause: pull() asks GET /v1/events with limit=None (server default 500 events, ~95 KB here) and wait=30; HttpsTransport::request applies request_timeout (30 s) + wait (30 s) = 60 s to the whole exchange including the body (crates/skywave-core/src/https.rs request(), events timeout line ~324). A batch that needs > 60 s to download is thrown away and asked for again from the same cursor: a livelock. Same waste when the network changes mid-batch: on airplane-off the first catch-up ran on cellular and died when Android tore the lingering cellular network down 30 s later (after 'Syncing 87 of 588' for 30 s), discarding the partial batch.\n\nEvidence: /tmp/a18 run log in the A18 report; logs of the watch: 8.8s Syncing 588 of 1088 -> 68.4s Offline (attempt 10) -> 100.7s Syncing 588 of 1088 -> 160.6s Offline (attempt 11) -> 183.5s Syncing 588 of 1088. LinkStats bytes_down grew 600 KB with zero events applied.\n\nIdeas: bound the timeout per body chunk instead of per exchange (as blob downloads already do), and/or adapt limit to the measured throughput (smaller batches after a timeout), and/or apply a batch incrementally. Suspected layer: core (skywave-core engine/https).",
+  "created": "2026-10-31T01:06:57.763362+00:00",
+  "id": "865a15",
+  "status": "open",
+  "tags": [
+    "acceptance",
+    "android",
+    "followup"
+  ],
+  "title": "core: catch-up never finishes on a link slower than ~2 KB/s (500-event batch must arrive within 60 s)",
+  "updated": "2026-10-31T01:06:57.763362+00:00"
+}
