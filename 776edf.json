@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-10-31T12:46:44.071335+00:00",
+      "body": "2026-10-31T16:19:06.475641+00:00",
       "status": "2026-10-31T12:46:44.071335+00:00",
       "title": "2026-10-31T12:46:44.071335+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Verification, manual acceptance 1-9). Depends on G7. Use scripts/android-acceptance/run.sh. Pair, create, offline send, approvals incl. answered on another device, interrupt/stop/rename/archive/delete, search+copy, revoke + re-pair, cold start offline, hot restart. Record findings as #gui #followup tasks.",
+  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Verification, manual acceptance 1-9). Depends on G7. Use scripts/android-acceptance/run.sh. Pair, create, offline send, approvals incl. answered on another device, interrupt/stop/rename/archive/delete, search+copy, revoke + re-pair, cold start offline, hot restart. Record findings as #gui #followup tasks. RESULT (user, manual): step 3 offline send passes \u2014 offline \u2192 queued \u2192 online sent all queued messages.",
   "created": "2026-10-31T12:46:44.071335+00:00",
   "id": "776edf",
   "status": "open",
@@ -22,5 +22,5 @@
     "gui"
   ],
   "title": "G8 gui acceptance: linux desktop + android emulator against the acceptance rig",
-  "updated": "2026-10-31T12:46:44.071335+00:00"
+  "updated": "2026-10-31T16:19:06.475641+00:00"
 }
