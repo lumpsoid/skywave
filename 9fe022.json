@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-29T20:09:00.774073+00:00",
-      "status": "2026-10-29T20:09:00.774073+00:00",
+      "status": "2026-10-31T10:56:51.133822+00:00",
       "title": "2026-10-29T20:09:00.774073+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "T08's EventMapper takes the blob threshold via EventMapper::with_blob_threshold (default DEFAULT_BLOB_THRESHOLD = 4096, spec \u00a75 '4 KiB by default'), but no config key sets it. If wanted, add e.g. agent.blob_threshold to Config and have the supervisor (T10) pass it to each mapper.",
   "created": "2026-10-29T20:09:00.774073+00:00",
   "id": "9fe022",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "skywaved: config key for the agent blob threshold",
-  "updated": "2026-10-29T20:09:00.774073+00:00"
+  "updated": "2026-10-31T10:56:51.133822+00:00"
 }
