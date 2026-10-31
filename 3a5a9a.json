@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-31T12:46:43.446947+00:00",
-      "status": "2026-10-31T12:46:43.446947+00:00",
+      "status": "2026-10-31T14:38:09.250469+00:00",
       "title": "2026-10-31T12:46:43.446947+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md. Depends on G4. Widgets only, against G4 holders. Parity with TUI features: banner states + queued + elsewhere (Ctrl-G), pairing form + URI paste, revoked full screen with re-pair/browse, settings (blob policy, server, device id, fingerprint, re-pair), session list active/archived with badges, rename, archive, delete-locally confirm, creating panel + dismiss, new-session workdir completion popup. Widget tests per plan Verification.",
   "created": "2026-10-31T12:46:43.446947+00:00",
   "id": "3a5a9a",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "gui"
   ],
   "title": "G5 gui screens: link banner, pairing, revoked, settings, session list, new session completion",
-  "updated": "2026-10-31T12:46:43.446947+00:00"
+  "updated": "2026-10-31T14:38:09.250469+00:00"
 }
