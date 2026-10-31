@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T11:54:31.613542+00:00",
+      "status": "2026-10-31T11:54:31.613542+00:00",
+      "title": "2026-10-31T11:54:31.613542+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-31T11:54:31.613542+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From b1163a (dca07c6): after an unreadable reply (Decode) the sender waits for the log to settle the command. A rejected command logs no event, so it waits until the connection drops, then resends and gets the same unreadable reply: the queue stays blocked. Settle it definitively instead of with a timeout: an accepted command's event is logged before the reply, so once the pull has applied the log through a head read after the reply and the command is still unsettled, it was not logged -> mark it Undeliverable (safe: it never applied, so a user resend cannot duplicate it).",
+  "created": "2026-10-31T11:54:31.613542+00:00",
+  "id": "939a53",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: fail a command whose unreadable reply was a rejection",
+  "updated": "2026-10-31T11:54:31.613542+00:00"
+}
