@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-31T12:46:42.843068+00:00",
-      "status": "2026-10-31T13:57:37.854435+00:00",
+      "status": "2026-10-31T14:09:57.690940+00:00",
       "title": "2026-10-31T12:46:42.843068+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Decision 1). Depends on G1. Add present::policy: DraftSaver (1 s debounce, forced flush, retry, refill on draft_rev; tui app.rs:31,1081-1115, lib.rs:212-226), ReadMarker (2 s throttle while following, forced on leave; app.rs:36,1122-1166), AlertWatcher (attention.alerts growth, never first snapshot, sanitised title; app.rs:873-882, notify.rs:74-88), PromptHistory (stash; app.rs:541-550,716-745), CompletionSettle (app.rs:141-210,893-901), TimelineSearch (app.rs:393-539 + core-ffi search.rs UTF-16 ranges). Policies take now as argument, return Actions + next_wake. TUI uses them; tui tests unchanged. Unit tests per plan Verification.",
   "created": "2026-10-31T12:46:42.843068+00:00",
   "id": "fdf93a",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "gui"
   ],
   "title": "G2 present: clock-free head policies; TUI migrated onto them",
-  "updated": "2026-10-31T13:57:37.854435+00:00"
+  "updated": "2026-10-31T14:09:57.690940+00:00"
 }
