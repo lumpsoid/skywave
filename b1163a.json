@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T11:30:01.739068+00:00",
+      "status": "2026-10-31T11:30:01.739068+00:00",
+      "title": "2026-10-31T11:30:01.739068+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-31T11:30:01.739068+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 7124c3 (d328993): the core settles a command only from the POST /v1/commands reply. If that reply is unreadable it resends the same CommandId (safe: the server returns the original result) but never settles, so the command blocks the queue. Add command_id to every command-caused event (today only UserMessage carries it; SessionCreated, rename, archive, ApprovalResolved etc. don't) and have the core mark the outbox entry Accepted(seq) when the pull delivers its event. Alpha, no compat: change the wire freely, one bump with any other wire changes in the batch.",
+  "created": "2026-10-31T11:30:01.739068+00:00",
+  "id": "b1163a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: settle an outbox command when its event arrives in the log",
+  "updated": "2026-10-31T11:30:01.739068+00:00"
+}
