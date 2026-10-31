@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-31T15:24:09.970280+00:00",
-      "status": "2026-10-31T15:24:09.970280+00:00",
+      "status": "2026-10-31T15:34:26.808400+00:00",
       "title": "2026-10-31T15:24:09.970280+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "On AppBackgrounded the hub suspends the core (mobile) but does not force a DraftSaver flush, so a process kill within the 1 s debounce loses the draft. Force a save in head.rs moved() before suspending (like the TUI forces on quit, crates/skywave-tui/src/lib.rs:223-226), dispatched FIFO before suspend takes effect. Add a hub test.",
   "created": "2026-10-31T15:24:09.970280+00:00",
   "id": "957803",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "followup",
     "gui"
   ],
   "title": "gui hub: save the draft when the app is backgrounded",
-  "updated": "2026-10-31T15:24:09.970280+00:00"
+  "updated": "2026-10-31T15:34:26.808400+00:00"
 }
