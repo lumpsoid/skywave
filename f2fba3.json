@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T15:34:26.436284+00:00",
+      "status": "2026-10-31T15:34:26.436284+00:00",
+      "title": "2026-10-31T15:34:26.436284+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-31T15:34:26.436284+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-31T15:34:26.436284+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Same limitation the GUI hub had (fixed in the hub by fetch_expanded, gui/native/hub/src/head.rs): the TUI's toggle only sends DownloadBlob at expand time. An Edit awaiting approval is expanded (v reveals the gated call) before its result logs; the result's output blob then replaces the input section and shows 'not downloaded \u00b7 press d' although the row is open. Consider moving the 'fetch what wanted_blob picks for every expanded row, once' rule into skywave-present so both heads share it.",
+  "created": "2026-10-31T15:34:26.436284+00:00",
+  "id": "f2fba3",
+  "status": "open",
+  "tags": [
+    "followup",
+    "tui"
+  ],
+  "title": "tui: a row expanded before its tool result never downloads the output blob",
+  "updated": "2026-10-31T15:34:26.436284+00:00"
+}
