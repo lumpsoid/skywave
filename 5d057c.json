@@ -2,9 +2,9 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-10-29T19:54:45.974150+00:00",
+      "body": "2026-10-31T10:56:51.530384+00:00",
       "status": "2026-10-29T19:54:45.974150+00:00",
-      "title": "2026-10-29T19:54:45.974150+00:00"
+      "title": "2026-10-31T10:56:51.530384+00:00"
     },
     "tags": {
       "followup": [
@@ -14,13 +14,13 @@
     },
     "v": 2
   },
-  "body": "T04 put skywaved::identity::Fingerprint (SHA-256 of DER, Display = colon-separated uppercase hex, lenient FromStr) in skywaved. skywave-core must parse the fingerprint the user enters in the pairing TUI and compare it to the CA cert in the TLS chain, using the same format; move the type (and sha2/hex deps) to skywave-proto when T05/core needs it.",
+  "body": "skywaved::identity::Fingerprint (with FromStr) and skywave_core::tls::Fingerprint (with parse) are two copies of the same type: SHA-256 of DER, Display = colon-separated uppercase hex, lenient parsing. Move one type (and sha2/hex deps) into skywave-proto and use it from both crates.",
   "created": "2026-10-29T19:54:45.974150+00:00",
   "id": "5d057c",
   "status": "open",
   "tags": [
     "followup"
   ],
-  "title": "Move Fingerprint to skywave-proto",
-  "updated": "2026-10-29T19:54:45.974150+00:00"
+  "title": "Unify the two Fingerprint types in skywave-proto",
+  "updated": "2026-10-31T10:56:51.530384+00:00"
 }
