@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T12:46:43.864073+00:00",
+      "status": "2026-10-31T12:46:43.864073+00:00",
+      "title": "2026-10-31T12:46:43.864073+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-10-31T12:46:43.864073+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Decisions 5,6). Depends on G5,G6. Notifications (flutter_local_notifications or narrower plugin; verify Linux/Windows support), clipboard, OpenFile, AppLifecycleListener -> hub suspend/resume+RetryNow on mobile only. macOS network-client entitlement, iOS local-network string, Windows notes, gui/README.md build notes stating mac/iOS/Windows unverified. docs/architecture.md and docs/decisions.md entries (presentation in Rust, rinf head, separate data dir, platform scope / no web). README mention.",
+  "created": "2026-10-31T12:46:43.864073+00:00",
+  "id": "3774dc",
+  "status": "open",
+  "tags": [
+    "gui"
+  ],
+  "title": "G7 platform effects, lifecycle, non-Linux scaffolding, docs",
+  "updated": "2026-10-31T12:46:43.864073+00:00"
+}
