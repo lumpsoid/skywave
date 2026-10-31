@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-31T12:46:43.047963+00:00",
-      "status": "2026-10-31T12:46:43.047963+00:00",
+      "status": "2026-10-31T13:49:45.177232+00:00",
       "title": "2026-10-31T12:46:43.047963+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Decisions 3,4,5,6). Independent of G1/G2. flutter create gui/ --platforms=linux,macos,windows,android,ios --org dev.skywave --project-name skywave_gui (android id dev.skywave.gui, no web). rinf ^8.11.0; gui/native/hub package skywave-hub with [lib] name=hub (fallback hub), added to root workspace members. Hub: current_thread main, Boot{dir,device_name}->Core::open_with / Booted / BootFailed, hot-restart Boot answers Booted without reopening, subscribe callback forwards ViewState over mpsc, FIFO dispatcher std::thread with results channel, shutdown on plain thread after draining, clippy deny unwrap/expect/panic. Dart: boot screen with spinner/retry, path_provider, finalizeRust on exit. Gate: cargo test/clippy, rinf gen, flutter analyze, flutter build linux, flutter build apk --debug.",
   "created": "2026-10-31T12:46:43.047963+00:00",
   "id": "eb75f1",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "gui"
   ],
   "title": "G3 gui scaffold: flutter project, rinf wiring, hub crate skeleton, boot/dispatcher/shutdown",
-  "updated": "2026-10-31T12:46:43.047963+00:00"
+  "updated": "2026-10-31T13:49:45.177232+00:00"
 }
