@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "deleted": null,
+    "deleted": "2026-11-02T20:01:31.698994+00:00",
     "fields": {
       "body": "2026-11-02T19:02:19.947963+00:00",
       "status": "2026-11-02T19:02:19.947963+00:00",
@@ -22,5 +22,5 @@
     "followup"
   ],
   "title": "Reap orphans the subreaper daemon adopts from outside shell runs",
-  "updated": "2026-11-02T19:02:19.947963+00:00"
+  "updated": "2026-11-02T20:01:31.698994+00:00"
 }
