@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T17:27:55.212119+00:00",
+      "status": "2026-11-02T17:27:55.212119+00:00",
+      "title": "2026-11-02T17:27:55.212119+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-02T17:27:55.212119+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Any error in the shell runner's loop (e.g. SQLITE_FULL appending ShellOutput) ends its thread, but serve only checks the result at shutdown and log.shell_enabled() stays true, so RunShell keeps being accepted for runs that never start, and the killed runs show Running until the next restart marks them Lost. Decide: restart the runner, stop the daemon, or turn shell off and refuse. Found in the phase 4 review of the shell-commands plan.",
+  "created": "2026-11-02T17:27:55.212119+00:00",
+  "id": "fff2ce",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Surface a dead shell runner instead of accepting runs it will never start",
+  "updated": "2026-11-02T17:27:55.212119+00:00"
+}
