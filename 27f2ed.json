@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T22:55:16.502136+00:00",
+      "status": "2026-11-02T22:55:16.502136+00:00",
+      "title": "2026-11-02T22:55:16.502136+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-02T22:55:16.502136+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "workdir/changes.rs buffers 'ls-files --others -z' and 'diff -z --raw --numstat' whole and lstats/sorts every untracked path before the 500 cap; a workdir with millions of untracked files grows server memory for up to the 15 s deadline. Stream and cap the metadata too.",
+  "created": "2026-11-02T22:55:16.502136+00:00",
+  "id": "27f2ed",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Bound workdir changes metadata reads",
+  "updated": "2026-11-02T22:55:16.502136+00:00"
+}
