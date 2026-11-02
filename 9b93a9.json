@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T15:22:35.620237+00:00",
+      "status": "2026-11-02T15:22:35.620237+00:00",
+      "title": "2026-11-02T15:22:35.620237+00:00"
+    },
+    "tags": {
+      "feature": [
+        "2026-11-02T15:22:35.620237+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Keep the Android app receiving live notifications from skywaved while it is backgrounded, via an SSE stream held by a foreground/background service. Opt-in: a separate toggle in Settings, off by default, since a persistent connection costs battery and data. Open questions: what the server streams (turn finished, permission prompt, errors), how it reuses the paired device credentials, and reconnect behaviour on bad networks (resume from log position, not timeouts).",
+  "created": "2026-11-02T15:22:35.620237+00:00",
+  "id": "9b93a9",
+  "status": "open",
+  "tags": [
+    "feature"
+  ],
+  "title": "Android background service for live server notifications over SSE",
+  "updated": "2026-11-02T15:22:35.620237+00:00"
+}
