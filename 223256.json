@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T20:06:21.939022+00:00",
+      "status": "2026-11-02T20:06:21.939022+00:00",
+      "title": "2026-11-02T20:06:21.939022+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-02T20:06:21.939022+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "serve checks SupervisorHandle only at shutdown, like the shell runner did before fff2ce: an error in the supervisor's loop ends its thread while the API keeps accepting commands nothing acts on. Mirror ShellHandle::failed and select on it in serve's stop future (crates/skywaved/src/main.rs).",
+  "created": "2026-11-02T20:06:21.939022+00:00",
+  "id": "223256",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Stop the daemon when the agent supervisor dies",
+  "updated": "2026-11-02T20:06:21.939022+00:00"
+}
