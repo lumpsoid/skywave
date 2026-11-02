@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T17:27:53.140083+00:00",
+      "status": "2026-11-02T17:27:53.140083+00:00",
+      "title": "2026-11-02T17:27:53.140083+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-02T17:27:53.140083+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Shell runs (skywaved/src/shell.rs) wait for a run's group to empty after SIGTERM. A zombie still counts as a group member, so with no reaping PID 1 above the daemon (a container without --init, or CI as PID 1), every run that left a cmd & child waits the full DEFAULT_TERM_GRACE and zombies pile up. Consider PR_SET_CHILD_SUBREAPER plus reaping in the runner. Found in the phase 4 review of the shell-commands plan.",
+  "created": "2026-11-02T17:27:53.140083+00:00",
+  "id": "772e14",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Reap orphaned shell-run children when the daemon has no reaping init",
+  "updated": "2026-11-02T17:27:53.140083+00:00"
+}
