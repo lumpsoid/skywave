@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-02T14:02:04.971719+00:00",
-      "status": "2026-11-02T14:02:04.971719+00:00",
+      "status": "2026-11-03T12:52:39.381654+00:00",
       "title": "2026-11-02T14:02:04.971719+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Today nothing checks a new claude binary in one go. Only two probes are committed (probe-subagent-message.py, probe-foreground-subagent.py, which duplicate each other's rec/note/send/control/reader code), and the ~12 Python drivers behind permission_modes, model_switch, effort_switch, background_bash, subagent, loop, stop_task, stop_hook, interrupt_*_tasks and subagent_approval were never committed, so those scenarios cannot be re-run. Upgrade knowledge is scattered in docs/agents/claude-code.md (pin 2.1.310 only warns; \u00a73.12 re-check; \u00a73.5 rules_granted runbook).\n\nBuild a Rust bin (e.g. skywave-claude-compat, or skywaved src/bin/) that reuses the adapter's protocol types/parser, so a decode failure on new output is itself the signal. Scenarios as code replace the Python probes and the lost drivers. Each check is tagged:\n- contract: behaviour we rely on (stop_task event order, aborted_tools on interrupt, agent_id on subagent can_use_tool...). Failure = upgrade breaks us.\n- watch: things we're waiting for (send_task_message succeeding -> revisit D33, durable crons honoured, always-allow reply shape d29758). Change = good news, name the decision to revisit.\nAssert on structure (event types, order, fields, ids), not model text.\nTiers: --quick (control requests only: model_switch, effort_switch, permission_mode_errors, send_task_message; seconds, ~no tokens) and --full (timed: loop ~330s, background_bash ~200s).\nOutput: per-scenario report (pass / broken / newly available) with CLI version; --record <dir> writes scrubbed fixtures so re-recording is the same command.\nRuns the real CLI (haiku, scratch dir, trivial prompts), so manual/opt-in, never under cargo test. When done, retire the Python probes and point the docs' re-check steps at it.",
   "created": "2026-11-02T14:02:04.971719+00:00",
   "id": "225882",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "skywaved"
   ],
   "title": "Add a Claude CLI compatibility binary to run after every CLI upgrade",
-  "updated": "2026-11-02T14:02:04.971719+00:00"
+  "updated": "2026-11-03T12:52:39.381654+00:00"
 }
