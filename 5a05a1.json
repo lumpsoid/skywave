@@ -2,9 +2,9 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-03T13:53:18.817604+00:00",
+      "body": "2026-11-03T13:56:14.032565+00:00",
       "status": "2026-10-31T01:07:24.869979+00:00",
-      "title": "2026-11-03T13:53:18.817604+00:00"
+      "title": "2026-11-03T13:56:14.032565+00:00"
     },
     "tags": {
       "acceptance": [
@@ -26,7 +26,7 @@
     },
     "v": 2
   },
-  "body": "Rewritten 2026-11-03. Decision: no OS connectivity watching and no extra reconnect button. The link stays driven by its own timeouts plus app lifecycle events (gui/native/hub/src/lifecycle.rs: mobile Foregrounded -> Resume + RetryNow). A dead connection should simply time out fast enough that the user loses nothing.\n\nOrigin (A18): after the network went away mid catch-up the banner stayed on 'Syncing 87 of 588' ~54 s until the in-flight request timed out.\n\nChange: TransportConfig::request_timeout default 30 s -> 20 s (crates/skywave-core/src/https.rs ~line 50). Since ccda12d it bounds the response head and then each body chunk, so a live slow link is unaffected; a dead one is noticed within 20 s. A sent command is its own request, so it also fails within 20 s and triggers the reconnect; an idle long-poll's head still gets wait (30 s) on top, which is fine because nothing is pending.\n\nSide effect: the slowest workable link rises from ~550 B/s to ~820 B/s (one 16 KB TLS record per request_timeout). Update the 'Slowest link' bullet in docs/architecture.md.\n\nAcceptance: a stalled events body and a stalled command both time out within ~20 s (existing tests in crates/skywave-core/tests/transport.rs use a shrunk timeout; check nothing else hard-codes 30 s); docs updated.",
+  "body": "Decided 2026-11-03: no change. The A18 stall (banner on 'Syncing' ~54 s after the network went away, found on the old Kotlin app) is bounded by the existing timeouts: since ccda12d every request ends on its own (connect 10 s, request 30 s, event/blob bodies 30 s per chunk), so nothing hangs and the link recovers by itself. Rejected alternatives: watching OS connectivity (flaky signal), a manual reconnect intent (not needed), lowering request_timeout to 20 s (raises the slow-link floor from ~550 to ~820 B/s for little gain). App lifecycle (mobile Foregrounded -> Resume + RetryNow) stays the only outside nudge.",
   "created": "2026-10-31T01:07:24.869979+00:00",
   "id": "5a05a1",
   "status": "open",
@@ -35,6 +35,6 @@
     "android",
     "followup"
   ],
-  "title": "core: lower the request timeout to 20 s so a dead link gives up on its own",
-  "updated": "2026-11-03T13:53:18.817604+00:00"
+  "title": "Link stuck on a dead connection: accepted as is (no change)",
+  "updated": "2026-11-03T13:56:14.032565+00:00"
 }
