@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:20.930546+00:00",
+      "status": "2026-11-03T14:59:20.930546+00:00",
+      "title": "2026-11-03T14:59:20.930546+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:20.930546+00:00",
+        false
+      ],
+      "present": [
+        "2026-11-03T14:59:20.930546+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:20.930546+00:00",
+        false
+      ],
+      "security": [
+        "2026-11-03T14:59:20.930546+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "clean() (skywave-tui/src/ui/timeline.rs:1268) and the hub filter (gui/native/hub/src/timeline.rs:881) drop only Cc characters; U+202E and U+2066-2069 (Cf) pass. A tool command containing them renders reordered in Flutter and bidi-aware terminals, so an approval can read differently from what runs. Fix: one sanitiser in skywave-present that strips or visibly escapes them, at least for approval content. Also pass the TUI's session-list error (ui.rs:536) and footer error (ui.rs:91) through clean().",
+  "created": "2026-11-03T14:59:20.930546+00:00",
+  "id": "a310f8",
+  "status": "open",
+  "tags": [
+    "followup",
+    "present",
+    "robustness",
+    "security"
+  ],
+  "title": "Strip or escape bidi control characters in agent content",
+  "updated": "2026-11-03T14:59:20.930546+00:00"
+}
