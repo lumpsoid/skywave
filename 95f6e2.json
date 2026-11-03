@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T15:21:38.238033+00:00",
+      "status": "2026-11-03T15:21:38.238033+00:00",
+      "title": "2026-11-03T15:21:38.238033+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-03T15:21:38.238033+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-03T15:21:38.238033+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T15:21:38.238033+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Since 0834ce3 (ebb5ce) fetch() in crates/skywave-core/src/blobs.rs flushes and sync_data()s the .part file before every Downloading { got } report (PROGRESS_EVERY = 250 ms, also during stalls), about 4 fsyncs a second per download. Unmeasured on slow storage (phone flash, SD cards, network file systems). Measure throughput with and without; if it hurts, report less often (time or byte based) while keeping the rule that a recorded count never runs past synced data.",
+  "created": "2026-11-03T15:21:38.238033+00:00",
+  "id": "95f6e2",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "robustness"
+  ],
+  "title": "Measure the cost of fsyncing blob downloads every 250 ms",
+  "updated": "2026-11-03T15:21:38.238033+00:00"
+}
