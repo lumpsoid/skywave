@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:22.803277+00:00",
+      "status": "2026-11-03T14:59:22.803277+00:00",
+      "title": "2026-11-03T14:59:22.803277+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:22.803277+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:22.803277+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T14:59:22.803277+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "supervisor.rs:530 stops warm agents one at a time, each with up to 10s+10s grace (claude_code/mod.rs:171), which can exceed systemd's 90s TimeoutStopSec and end in SIGKILL. Recovery handles it, but it is noisy and slow. Fix: stop them concurrently.",
+  "created": "2026-11-03T14:59:22.803277+00:00",
+  "id": "ea712b",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Stop warm agents concurrently on shutdown",
+  "updated": "2026-11-03T14:59:22.803277+00:00"
+}
