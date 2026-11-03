@@ -10,6 +10,10 @@
       "followup": [
         "2026-11-02T22:22:28.922991+00:00",
         false
+      ],
+      "robustness": [
+        "2026-11-03T15:04:55.777460+00:00",
+        false
       ]
     },
     "v": 2
@@ -19,8 +23,9 @@
   "id": "8138bd",
   "status": "open",
   "tags": [
-    "followup"
+    "followup",
+    "robustness"
   ],
   "title": "Garbage-collect server blobs",
-  "updated": "2026-11-02T22:22:28.922991+00:00"
+  "updated": "2026-11-03T15:04:55.777460+00:00"
 }
