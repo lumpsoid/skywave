@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:22.009205+00:00",
+      "status": "2026-11-03T14:59:22.009205+00:00",
+      "title": "2026-11-03T14:59:22.009205+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-03T14:59:22.009205+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-03T14:59:22.009205+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:22.009205+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "view() rebuilds the open session's whole timeline from every event on each change plus a HashMap of the entire outbox, then clones it per subscriber (model.rs:1590-1599, 1804-1808, 2478-2486). Answered outbox rows are only deleted by local session delete or reset (store.rs:837, 873), so RAM and render cost grow over months. Fix: prune outbox rows once the log has settled them; fold the timeline incrementally.",
+  "created": "2026-11-03T14:59:22.009205+00:00",
+  "id": "b0e7d1",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "robustness"
+  ],
+  "title": "Prune settled outbox rows and fold the open session incrementally",
+  "updated": "2026-11-03T14:59:22.009205+00:00"
+}
