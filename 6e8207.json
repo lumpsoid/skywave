@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:20.670026+00:00",
+      "status": "2026-11-03T14:59:20.670026+00:00",
+      "title": "2026-11-03T14:59:20.670026+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:20.670026+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:20.670026+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T14:59:20.670026+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "SendMessage.text has no limit beyond axum's 2MB default body (commands.rs:307-322; only shell commands are checked). A buggy client minting new command ids writes about 2MB of permanent log per request. Event batches are capped by count (500-5000), not bytes (event_log.rs:243-244), so one response can be huge in memory on server and phone. Fix: a text cap in limits (or large text as a blob) and a byte budget in read.",
+  "created": "2026-11-03T14:59:20.670026+00:00",
+  "id": "6e8207",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Cap message text and give event batches a byte budget",
+  "updated": "2026-11-03T14:59:20.670026+00:00"
+}
