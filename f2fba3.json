@@ -11,6 +11,10 @@
         "2026-10-31T15:34:26.436284+00:00",
         false
       ],
+      "robustness": [
+        "2026-11-03T15:04:56.875485+00:00",
+        false
+      ],
       "tui": [
         "2026-10-31T15:34:26.436284+00:00",
         false
@@ -24,8 +28,9 @@
   "status": "open",
   "tags": [
     "followup",
+    "robustness",
     "tui"
   ],
   "title": "tui: a row expanded before its tool result never downloads the output blob",
-  "updated": "2026-10-31T15:34:26.436284+00:00"
+  "updated": "2026-11-03T15:04:56.875485+00:00"
 }
