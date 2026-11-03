@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:21.190036+00:00",
+      "status": "2026-11-03T14:59:21.190036+00:00",
+      "title": "2026-11-03T14:59:21.190036+00:00"
+    },
+    "tags": {
+      "android": [
+        "2026-11-03T14:59:21.190036+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-03T14:59:21.190036+00:00",
+        false
+      ],
+      "gui": [
+        "2026-11-03T14:59:21.190036+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:21.190036+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "gui/lib/effects/notifications.dart:19 uses a single fixed id and never cancels it. Answering on the laptop leaves the phone saying approval needed; two sessions waiting at once show only the newest. Fix: a notification id per session and a Dismiss effect when the session no longer needs attention.",
+  "created": "2026-11-03T14:59:21.190036+00:00",
+  "id": "262eda",
+  "status": "open",
+  "tags": [
+    "android",
+    "followup",
+    "gui",
+    "robustness"
+  ],
+  "title": "One approval notification per session, cleared when answered",
+  "updated": "2026-11-03T14:59:21.190036+00:00"
+}
