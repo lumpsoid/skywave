@@ -2,9 +2,9 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-10-31T01:07:24.869979+00:00",
+      "body": "2026-11-03T13:45:05.024749+00:00",
       "status": "2026-10-31T01:07:24.869979+00:00",
-      "title": "2026-10-31T01:07:24.869979+00:00"
+      "title": "2026-11-03T13:45:05.024749+00:00"
     },
     "tags": {
       "acceptance": [
@@ -18,19 +18,24 @@
       "followup": [
         "2026-10-31T01:07:24.869979+00:00",
         false
+      ],
+      "gui": [
+        "2026-11-03T13:45:05.024749+00:00",
+        false
       ]
     },
     "v": 2
   },
-  "body": "Found by A18 (Android acceptance pass), Render states table (CatchingUp / Reconnecting) and F9.\n\nRepro (scripts/android-acceptance):\n1. Pair the emulator app through the proxy; put it in airplane mode; generate ~500 events from the TUI (tuiburst p 100).\n2. run.sh link 'profile latency=300 jitter=500 bw=3000'; airplane mode off; wait for 'Syncing 87 of 588'.\n3. net.sh airplane on (01:22:42).\n\nExpected: the head notices the network is gone and shows 'Offline \u00b7 retry in Xs' within a few seconds (input stays enabled either way).\nActual: 'Syncing 87 of 588' stayed on screen for ~54 s with no network at all; 'Offline \u00b7 retry in 14s \u00b7 attempt 16' only appeared at 01:23:36, when the in-flight request timed out. Screens: /tmp/a18/shots/f9-airplane-mid-catchup.png.\n\nCause: android/app/src/main/kotlin/dev/skywave/android/core/CoreWatchers.kt NetworkWatcher only overrides onAvailable (-> Action::RetryNow). Nothing tells the core when the default network is lost (onLost) or changes, so the link waits for TCP/request timeouts (up to request_timeout + wait = 60 s). The reconnect side works well: network back -> online in ~4-9 s even with a 25 s retry pending, and Retry now -> online in 6.3 s.\n\nIdeas: on onLost (and on a default-network change while a request is in flight) dispatch an action that drops the current connection and shows Reconnecting at once (e.g. a core 'network lost' action that cancels in-flight requests), so the banner matches reality. Suspected layer: android (plus a small core action).",
+  "body": "Rewritten 2026-11-03 for the Flutter head (the Kotlin app this was found on, A18, is gone; its CoreWatchers.kt had onAvailable but no onLost).\n\nToday the GUI watches no connectivity at all: gui/android/app/src/main/AndroidManifest.xml says so and does not even ask ACCESS_NETWORK_STATE. The only nudges to the link are lifecycle ones (gui/native/hub/src/lifecycle.rs: mobile Foregrounded -> Resume + RetryNow). So both directions wait for timers:\n- Network back: the link sits out its backoff wait (up to the 30 s cap) instead of retrying at once. The Kotlin app reconnected in ~4-9 s via onAvailable -> RetryNow.\n- Network lost (A18 repro: airplane mode mid catch-up): the banner stayed on 'Syncing 87 of 588' ~54 s until the in-flight request timed out (now a per-chunk bound since ccda12d, still up to 30 s).\n- Default network changed (Wi-Fi <-> cellular): the old connection lingers until it dies; A18 lost a partial batch this way.\n\nScope:\n1. Watch connectivity in the GUI (Android first: ConnectivityManager default-network callback through a plugin such as connectivity_plus, or a small platform channel; desktop where the platform offers it). Add ACCESS_NETWORK_STATE and fix the manifest comment.\n2. Network available / default network changed -> Action::RetryNow (exists).\n3. Network lost or changed -> a new core action that drops the current connection and in-flight requests at once and shows Reconnecting (agent-agnostic name, e.g. Action::NetworkChanged). Decide from the OS signal, not a timeout. Engine: crates/skywave-core/src/engine.rs (Request::RetryNow ~line 342 is the pattern).\n4. Keep the rule in the hub (like lifecycle.rs calls()) so it is unit-tested without a device.\n\nAcceptance: on the emulator rig (scripts/android-acceptance), airplane on mid catch-up shows Reconnecting/Offline within ~1 s; airplane off reconnects within a few seconds despite a long pending retry; Wi-Fi<->cellular switch reconnects on the new network without waiting for a timeout.",
   "created": "2026-10-31T01:07:24.869979+00:00",
   "id": "5a05a1",
   "status": "open",
   "tags": [
     "acceptance",
     "android",
-    "followup"
+    "followup",
+    "gui"
   ],
-  "title": "android: losing the network leaves the banner on 'Syncing'/online for up to a minute (no onLost handling)",
-  "updated": "2026-10-31T01:07:24.869979+00:00"
+  "title": "gui: watch the network so the link banner follows connectivity (Android and desktop)",
+  "updated": "2026-11-03T13:45:05.024749+00:00"
 }
