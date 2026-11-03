@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:18.159226+00:00",
+      "status": "2026-11-03T14:59:18.159226+00:00",
+      "title": "2026-11-03T14:59:18.159226+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:18.159226+00:00",
+        false
+      ],
+      "gui": [
+        "2026-11-03T14:59:18.159226+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:18.159226+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "gui/native/hub/src/lib.rs:42-48 and run.rs run the hub in one tokio::spawn with no panic hook or catch_unwind; the join error is only logged after Dart shuts down, and Dart has no watchdog. Clippy denies unwrap/expect/panic but not indexing or debug overflow. On a panic the UI keeps its last state while intents go nowhere and nothing syncs. Fix: a panic hook or catch_unwind per head step that sends a HubFailed signal, shown as the boot-failure page with a restart button.",
+  "created": "2026-11-03T14:59:18.159226+00:00",
+  "id": "50e1b9",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui",
+    "robustness"
+  ],
+  "title": "Report a hub panic to the GUI instead of freezing",
+  "updated": "2026-11-03T14:59:18.159226+00:00"
+}
