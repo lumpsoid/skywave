@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-02T14:07:43.447436+00:00",
-      "status": "2026-11-02T14:07:43.447436+00:00",
+      "status": "2026-11-03T00:06:19.990832+00:00",
       "title": "2026-11-02T14:07:43.447436+00:00"
     },
     "tags": {
@@ -33,7 +33,7 @@
   "body": "Why: the timeline shows each tool call, not the state of the code. It misses changes made through Bash (sed -i, formatters, codegen), gives no net picture after many edits to the same files, and offers no way to read code the agent didn't touch. Today that means asking the agent to cat files (tokens, context, needs the link) or SSH plus less, which is the setup Skywave replaces.\n\nUse cases: review the net diff before telling the agent to commit or push; read a script before approving a Bash call that runs it; check real names and layout before writing a prompt.\n\nWhat:\n1. Changes (do this first): git status plus the diff of the workdir, per file, on request.\n2. Files: browse the directory tree and open a file read-only.\n\nNotes:\n- A snapshot taken on request, refreshed by hand. No live push of file changes: that would spend the bandwidth we save elsewhere.\n- Read-only on purpose: editing from a device brings conflicts with the agent.\n- The listing and the diff summary are small; file content and full diffs are blobs, fetched on demand, resumable, kept in the replica so they read offline.\n- New request types: a wire change, bump PROTOCOL_VERSION once for the batch. The server must refuse paths outside the configured roots (watch symlinks and ..).\n- Not agent-specific: git and the filesystem, no Claude Code names.\n- Decide what a workdir that isn't a git repo shows under Changes.",
   "created": "2026-11-02T14:07:43.447436+00:00",
   "id": "8436e1",
-  "status": "open",
+  "status": "done",
   "tags": [
     "core",
     "followup",
@@ -42,5 +42,5 @@
     "ux"
   ],
   "title": "skywaved+core+heads: read-only Changes and Files view of a session's workdir",
-  "updated": "2026-11-02T14:07:43.447436+00:00"
+  "updated": "2026-11-03T00:06:19.990832+00:00"
 }
