@@ -10,6 +10,10 @@
       "gui": [
         "2026-10-31T12:46:44.071335+00:00",
         false
+      ],
+      "robustness": [
+        "2026-11-03T15:04:57.429065+00:00",
+        false
       ]
     },
     "v": 2
@@ -19,8 +23,9 @@
   "id": "776edf",
   "status": "open",
   "tags": [
-    "gui"
+    "gui",
+    "robustness"
   ],
   "title": "G8 gui acceptance: linux desktop + android emulator against the acceptance rig",
-  "updated": "2026-10-31T16:19:06.475641+00:00"
+  "updated": "2026-11-03T15:04:57.429065+00:00"
 }
