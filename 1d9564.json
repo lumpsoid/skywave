@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T13:39:34.988390+00:00",
+      "status": "2026-11-03T13:39:34.988390+00:00",
+      "title": "2026-11-03T13:39:34.988390+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T13:39:34.988390+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Left by 29668f (e335a27): a not-wanted eager claim let go unfinished under OnDemand is no longer requeued in-process, but its replica status stays Downloading, so BlobQueue::restore queues it again as wanted on the next start, under either policy. Fix: reset the status to NotDownloaded when that claim is dropped, or let restore tell an eager download from a wanted one. Touches the blob store, not just the queue.",
+  "created": "2026-11-03T13:39:34.988390+00:00",
+  "id": "1d9564",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: an eager blob dropped under OnDemand comes back after a restart",
+  "updated": "2026-11-03T13:39:34.988390+00:00"
+}
