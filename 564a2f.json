@@ -14,6 +14,10 @@
       "mvp": [
         "2026-10-29T19:21:12.985082+00:00",
         false
+      ],
+      "robustness": [
+        "2026-11-03T15:04:57.152542+00:00",
+        false
       ]
     },
     "v": 2
@@ -24,8 +28,9 @@
   "status": "open",
   "tags": [
     "m6",
-    "mvp"
+    "mvp",
+    "robustness"
   ],
   "title": "T20 MVP acceptance pass and runbook",
-  "updated": "2026-10-29T19:21:12.985082+00:00"
+  "updated": "2026-11-03T15:04:57.152542+00:00"
 }
