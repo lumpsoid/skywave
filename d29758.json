@@ -11,6 +11,10 @@
         "2026-10-30T15:54:41.014024+00:00",
         false
       ],
+      "robustness": [
+        "2026-11-03T15:04:56.600122+00:00",
+        false
+      ],
       "skywaved": [
         "2026-10-30T15:54:41.014024+00:00",
         false
@@ -24,8 +28,9 @@
   "status": "open",
   "tags": [
     "followup",
+    "robustness",
     "skywaved"
   ],
   "title": "agent: confirm the 'always allow' reply shape against the real Claude CLI",
-  "updated": "2026-10-30T15:54:41.014024+00:00"
+  "updated": "2026-11-03T15:04:56.600122+00:00"
 }
