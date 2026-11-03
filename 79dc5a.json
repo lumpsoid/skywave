@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:17.434096+00:00",
-      "status": "2026-11-03T14:59:17.434096+00:00",
+      "status": "2026-11-03T15:16:34.372996+00:00",
       "title": "2026-11-03T14:59:17.434096+00:00"
     },
     "tags": {
@@ -29,7 +29,7 @@
   "body": "The failed-attempt window in crates/skywaved/src/pairing.rs:255-300 (5 per minute) is one window for the whole server, and a full window answers 429 even to the right code. Anyone reaching the port can send one bad code every 12s and keep pairing locked for everyone, localhost included. Fix: per-IP limit with a larger global cap (50-bit codes leave brute force hopeless even at 100/min), or exempt loopback, or let skywaved pair clear the window.",
   "created": "2026-11-03T14:59:17.434096+00:00",
   "id": "79dc5a",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
@@ -37,5 +37,5 @@
     "skywaved"
   ],
   "title": "Rate-limit pairing per source address, not server-wide",
-  "updated": "2026-11-03T14:59:17.434096+00:00"
+  "updated": "2026-11-03T15:16:34.372996+00:00"
 }
