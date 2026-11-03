@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T13:07:01.726192+00:00",
+      "status": "2026-11-03T13:07:01.726192+00:00",
+      "title": "2026-11-03T13:07:01.726192+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T13:07:01.726192+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Task 122e45 made a connection reset the reconnect attempt count only on progress (a pull returned or a command was settled). hello alone does not count, so a server that answers hello and then fails keeps backing off. Left over: on an idle session behind a proxy or NAT that cuts quiet connections in under the 30 s long-poll wait, no pull ever returns, so the attempt count still climbs to the 30 s cap ('Offline \u00b7 retry in 26s \u00b7 attempt 7') although hello and catch-up succeed every time. offline_since does start over per connection now. Fix by shortening the wait or having the server send a keep-alive byte, so the poll returns (progress) before the middlebox cuts it.",
+  "created": "2026-11-03T13:07:01.726192+00:00",
+  "id": "f29738",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Keep idle long-polls alive through middleboxes that cut quiet connections",
+  "updated": "2026-11-03T13:07:01.726192+00:00"
+}
