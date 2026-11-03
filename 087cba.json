@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:23.074340+00:00",
-      "status": "2026-11-03T14:59:23.074340+00:00",
+      "status": "2026-11-03T15:09:22.279311+00:00",
       "title": "2026-11-03T14:59:23.074340+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "The TUI has no SIGHUP/SIGTERM handler, and a terminal read error returns from lib.rs:121 without the forced save_draft; saves are debounced 1s (DRAFT_SAVE_AFTER). An SSH drop outside tmux loses up to a second of typing and leaves the terminal unrestored. Fix: feed the signals into the message channel (signal-hook) and force-save on every exit path.",
   "created": "2026-11-03T14:59:23.074340+00:00",
   "id": "087cba",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "tui"
   ],
   "title": "Save the TUI draft on SIGHUP and SIGTERM",
-  "updated": "2026-11-03T14:59:23.074340+00:00"
+  "updated": "2026-11-03T15:09:22.279311+00:00"
 }
