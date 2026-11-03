@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T11:42:09.621499+00:00",
-      "status": "2026-11-03T11:42:09.621499+00:00",
+      "status": "2026-11-03T12:46:18.987832+00:00",
       "title": "2026-11-03T11:42:09.621499+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "can_move needs an AgentWorking in the context; an adopted first context holds a real agent conversation but only Imported events until a live turn runs. Check whether the server would accept MoveContext there and decide whether the core should offer it.",
   "created": "2026-11-03T11:42:09.621499+00:00",
   "id": "3e558a",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "core: an adopted context with only imported history cannot be moved",
-  "updated": "2026-11-03T11:42:09.621499+00:00"
+  "updated": "2026-11-03T12:46:18.987832+00:00"
 }
