@@ -2,9 +2,9 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-03T13:45:05.024749+00:00",
+      "body": "2026-11-03T13:50:10.436737+00:00",
       "status": "2026-10-31T01:07:24.869979+00:00",
-      "title": "2026-11-03T13:45:05.024749+00:00"
+      "title": "2026-11-03T13:50:10.436737+00:00"
     },
     "tags": {
       "acceptance": [
@@ -20,13 +20,13 @@
         false
       ],
       "gui": [
-        "2026-11-03T13:45:05.024749+00:00",
+        "2026-11-03T13:50:10.436737+00:00",
         false
       ]
     },
     "v": 2
   },
-  "body": "Rewritten 2026-11-03 for the Flutter head (the Kotlin app this was found on, A18, is gone; its CoreWatchers.kt had onAvailable but no onLost).\n\nToday the GUI watches no connectivity at all: gui/android/app/src/main/AndroidManifest.xml says so and does not even ask ACCESS_NETWORK_STATE. The only nudges to the link are lifecycle ones (gui/native/hub/src/lifecycle.rs: mobile Foregrounded -> Resume + RetryNow). So both directions wait for timers:\n- Network back: the link sits out its backoff wait (up to the 30 s cap) instead of retrying at once. The Kotlin app reconnected in ~4-9 s via onAvailable -> RetryNow.\n- Network lost (A18 repro: airplane mode mid catch-up): the banner stayed on 'Syncing 87 of 588' ~54 s until the in-flight request timed out (now a per-chunk bound since ccda12d, still up to 30 s).\n- Default network changed (Wi-Fi <-> cellular): the old connection lingers until it dies; A18 lost a partial batch this way.\n\nScope:\n1. Watch connectivity in the GUI (Android first: ConnectivityManager default-network callback through a plugin such as connectivity_plus, or a small platform channel; desktop where the platform offers it). Add ACCESS_NETWORK_STATE and fix the manifest comment.\n2. Network available / default network changed -> Action::RetryNow (exists).\n3. Network lost or changed -> a new core action that drops the current connection and in-flight requests at once and shows Reconnecting (agent-agnostic name, e.g. Action::NetworkChanged). Decide from the OS signal, not a timeout. Engine: crates/skywave-core/src/engine.rs (Request::RetryNow ~line 342 is the pattern).\n4. Keep the rule in the hub (like lifecycle.rs calls()) so it is unit-tested without a device.\n\nAcceptance: on the emulator rig (scripts/android-acceptance), airplane on mid catch-up shows Reconnecting/Offline within ~1 s; airplane off reconnects within a few seconds despite a long pending retry; Wi-Fi<->cellular switch reconnects on the new network without waiting for a timeout.",
+  "body": "Rewritten 2026-11-03. Decision: do NOT watch OS connectivity (Android onLost/onAvailable, connectivity_plus); that signal is flaky and not a basis for link logic. The link stays driven by its own definitive signals plus app lifecycle events (gui/native/hub/src/lifecycle.rs: mobile Foregrounded -> Resume + RetryNow, which already restarts the link from Connecting), and the user gets an explicit intent for when something looks off.\n\nOrigin (A18, old Kotlin app): after the network went away mid catch-up, the banner stayed on 'Syncing 87 of 588' ~54 s until the in-flight request timed out (now a per-chunk bound since ccda12d, up to 30 s). During that time the user has no way to act: 'Retry now' (can_retry_now in gui/native/hub/src/link.rs ~line 62) is offered only while Reconnecting or Rejected(ProtocolMismatch), and Action::RetryNow only cuts short a backoff wait (crates/skywave-core/src/engine.rs module doc ~line 13, Request::RetryNow ~line 342).\n\nScope: an explicit 'Reconnect' user intent, available also while Connecting/CatchingUp/Online, that drops the current connection and any in-flight request at once and starts over from Connecting (no backoff wait). Either widen RetryNow to do this when connected, or add a separate core action; keep one predictable rule. Offer it in the GUI banner (and the TUI if cheap). The rule for when it is offered lives in skywave-present / the hub so it is unit-tested.\n\nAcceptance: with a link whose connection is dead but not yet timed out (link harness drop or airplane mode on the emulator rig), pressing Reconnect shows Connecting at once and reconnects as soon as the network allows; on a healthy link it costs one reconnect and no lost or duplicated commands/events.",
   "created": "2026-10-31T01:07:24.869979+00:00",
   "id": "5a05a1",
   "status": "open",
@@ -36,6 +36,6 @@
     "followup",
     "gui"
   ],
-  "title": "gui: watch the network so the link banner follows connectivity (Android and desktop)",
-  "updated": "2026-11-03T13:45:05.024749+00:00"
+  "title": "gui: let the user force a reconnect when the link looks stuck",
+  "updated": "2026-11-03T13:50:10.436737+00:00"
 }
