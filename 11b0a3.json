@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T13:16:39.773727+00:00",
-      "status": "2026-11-03T13:16:39.773727+00:00",
+      "status": "2026-11-03T13:37:56.505470+00:00",
       "title": "2026-11-03T13:16:39.773727+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "User decision 2026-11-03 (settles docs/agents/claude-code.md 3.6). Bypass (every tool runs, no prompts) is available only when skywaved.toml opts in explicitly; then heads offer it behind the existing extra confirmation. Without the opt-in, heads hide it, the server refuses a SetPermissionMode Bypass itself, and the 'every tool' rule suggestion is not offered.",
   "created": "2026-11-03T13:16:39.773727+00:00",
   "id": "11b0a3",
-  "status": "open",
+  "status": "done",
   "tags": [
     "feature"
   ],
   "title": "Offer bypass mode only when the server's config accepts the risk",
-  "updated": "2026-11-03T13:16:39.773727+00:00"
+  "updated": "2026-11-03T13:37:56.505470+00:00"
 }
