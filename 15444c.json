@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:19.406371+00:00",
+      "status": "2026-11-03T14:59:19.406371+00:00",
+      "title": "2026-11-03T14:59:19.406371+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-03T14:59:19.406371+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-03T14:59:19.406371+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:19.406371+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "https.rs:321-322 decodes the whole HelloResponse before comparing versions. A client with a newly required field (v17 added bypass) talking to an older server fails with missing field, a TransportError::Decode that is not a rejection, so the link loops in Reconnecting. Fix: read protocol_version alone first, report the mismatch on that, then decode the rest.",
+  "created": "2026-11-03T14:59:19.406371+00:00",
+  "id": "15444c",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "robustness"
+  ],
+  "title": "Report protocol mismatch when a newer client meets an older server",
+  "updated": "2026-11-03T14:59:19.406371+00:00"
+}
