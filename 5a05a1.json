@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T13:56:14.032565+00:00",
-      "status": "2026-10-31T01:07:24.869979+00:00",
+      "status": "2026-11-03T13:56:14.268969+00:00",
       "title": "2026-11-03T13:56:14.032565+00:00"
     },
     "tags": {
@@ -29,12 +29,12 @@
   "body": "Decided 2026-11-03: no change. The A18 stall (banner on 'Syncing' ~54 s after the network went away, found on the old Kotlin app) is bounded by the existing timeouts: since ccda12d every request ends on its own (connect 10 s, request 30 s, event/blob bodies 30 s per chunk), so nothing hangs and the link recovers by itself. Rejected alternatives: watching OS connectivity (flaky signal), a manual reconnect intent (not needed), lowering request_timeout to 20 s (raises the slow-link floor from ~550 to ~820 B/s for little gain). App lifecycle (mobile Foregrounded -> Resume + RetryNow) stays the only outside nudge.",
   "created": "2026-10-31T01:07:24.869979+00:00",
   "id": "5a05a1",
-  "status": "open",
+  "status": "done",
   "tags": [
     "acceptance",
     "android",
     "followup"
   ],
   "title": "Link stuck on a dead connection: accepted as is (no change)",
-  "updated": "2026-11-03T13:56:14.032565+00:00"
+  "updated": "2026-11-03T13:56:14.268969+00:00"
 }
