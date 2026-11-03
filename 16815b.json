@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:20.418199+00:00",
+      "status": "2026-11-03T14:59:20.418199+00:00",
+      "title": "2026-11-03T14:59:20.418199+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:20.418199+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:20.418199+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T14:59:20.418199+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "exit_error prefers an old stray_output or error over stderr (protocol.rs:522-527, claude_code/mod.rs:685-692), so a harmless non-JSON line from hours earlier becomes the crash reason and a clean exit after it is reported as an error (mod.rs:784-785). The Errored message is never truncated (mapper.rs:611-621), unlike refusals (REFUSAL_MAX_CHARS), so a multi-MB stray line goes to the log and every device. Fix: clear stray_output after the handshake, prefer stderr tail plus exit status, cut with cut_line.",
+  "created": "2026-11-03T14:59:20.418199+00:00",
+  "id": "16815b",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Bound and correct the agent's crash messages",
+  "updated": "2026-11-03T14:59:20.418199+00:00"
+}
