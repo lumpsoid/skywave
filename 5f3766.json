@@ -10,6 +10,10 @@
       "followup": [
         "2026-10-29T20:15:13.292236+00:00",
         false
+      ],
+      "robustness": [
+        "2026-11-03T15:04:55.499483+00:00",
+        false
       ]
     },
     "v": 2
@@ -19,8 +23,9 @@
   "id": "5f3766",
   "status": "open",
   "tags": [
-    "followup"
+    "followup",
+    "robustness"
   ],
   "title": "skywaved API: one SQLite connection serializes all API requests",
-  "updated": "2026-10-29T20:15:13.292236+00:00"
+  "updated": "2026-11-03T15:04:55.499483+00:00"
 }
