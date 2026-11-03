@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:20.171308+00:00",
+      "status": "2026-11-03T14:59:20.171308+00:00",
+      "title": "2026-11-03T14:59:20.171308+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:20.171308+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:20.171308+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T14:59:20.171308+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Delivery is deliberately at-most-once (supervisor.rs:556): the cursor is stored before the agent gets the message. If the daemon dies before AgentWorking is logged, recovery does nothing and the session shows Idle with an unanswered message. Fix: on recovery, if the event at the stored cursor is a UserMessage with nothing logged after it for that session, log Errored (message lost with the daemon) - a definitive signal.",
+  "created": "2026-11-03T14:59:20.171308+00:00",
+  "id": "444585",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Settle a message lost when skywaved dies before delivering it",
+  "updated": "2026-11-03T14:59:20.171308+00:00"
+}
