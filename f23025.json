@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:19.918844+00:00",
+      "status": "2026-11-03T14:59:19.918844+00:00",
+      "title": "2026-11-03T14:59:19.918844+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:19.918844+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:19.918844+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T14:59:19.918844+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "When stdout ends the driver waits in exited() (claude_code/mod.rs:731,776) with the request channel still open, so send_message returns Ok (supervisor.rs:833) and the message is dropped with the driver. On a clean exit with no turn open the mapper logs nothing (mapper.rs:611-615), so the message stays unanswered with no error. Fix: close requests when stdout ends so deliver restarts the agent; log Errored if the agent exits with owed_turns > 0 and no turn open.",
+  "created": "2026-11-03T14:59:19.918844+00:00",
+  "id": "f23025",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Fail the send when the agent CLI exited between turns",
+  "updated": "2026-11-03T14:59:19.918844+00:00"
+}
