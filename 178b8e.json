@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-03T15:21:35.868249+00:00",
+      "body": "2026-11-03T19:57:17.687558+00:00",
       "status": "2026-11-03T15:21:35.868249+00:00",
       "title": "2026-11-03T15:21:35.868249+00:00"
     },
@@ -22,7 +22,7 @@
     },
     "v": 2
   },
-  "body": "Since 0834ce3 (ebb5ce) a blob download resumes only from fsynced, recorded progress, but bytes inside the recorded range are still trusted unchecked: BlobId is a random UUID, not a content hash. Bit rot or a file system that broke its fsync promise would go unnoticed. Fix: add a content hash (e.g. sha256) to BlobRef (wire change: bump PROTOCOL_VERSION, update wire snapshots) and verify the completed .part file before the rename in crates/skywave-core/src/blobs.rs; refetch on mismatch.",
+  "body": "Since 0834ce3 (ebb5ce) a blob download resumes only from fsynced, recorded progress, but bytes inside the recorded range are still trusted unchecked: BlobId is a random UUID, not a content hash. Fix: add a content hash (sha256) to BlobRef and verify the completed .part file before the rename in crates/skywave-core/src/blobs.rs; refetch on mismatch. APPROVED by the owner 2026-11-03: do it as part of the current wire batch, under PROTOCOL_VERSION 18 (bumped in 0cab5b9, unreleased) \u2014 do NOT bump again; regenerate snapshots with UPDATE_SNAPSHOTS=1 cargo test -p skywave-proto --test wire and update the v18 note.",
   "created": "2026-11-03T15:21:35.868249+00:00",
   "id": "178b8e",
   "status": "open",
@@ -32,5 +32,5 @@
     "robustness"
   ],
   "title": "Check downloaded blob content against a hash in BlobRef",
-  "updated": "2026-11-03T15:21:35.868249+00:00"
+  "updated": "2026-11-03T19:57:17.687558+00:00"
 }
