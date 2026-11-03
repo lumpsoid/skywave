@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-02T12:22:04.802664+00:00",
-      "status": "2026-11-02T12:22:04.802664+00:00",
+      "status": "2026-11-03T12:52:39.150402+00:00",
       "title": "2026-11-02T12:22:04.802664+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Agents in this repo re-read large Rust files piecemeal: 1,740 `sed -n a,bp` range reads across 57 sessions; protocol.rs, docs/agents/claude-code.md, mod.rs reopened 11-16 times each (transcript analysis 2026-11-02).\n\nBuild a rust-index tool + skill, the Rust counterpart of the existing dart-index skill: for every .rs file in a crate/workspace, list modules, structs/enums (with fields/variants), traits, impls, and fn signatures with line numbers; bodies omitted. Options: by crate, by path, filter by symbol.\n\nCandidates to build on: rust-analyzer (`rust-analyzer symbols` / LSP documentSymbol), syn-based small binary, or ctags. Prefer one with stable line numbers and no full build.\n\nAcceptance: one call shows the shape of crates/skywaved/src/agent/claude_code/ fast enough to run per phase; skill description triggers before agents open 5+ files by hand; CLAUDE.md points agents at it. Lives in the agent-kit repo if that gets created.",
   "created": "2026-11-02T12:22:04.802664+00:00",
   "id": "107d07",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Rust structural index skill (signatures only) to cut repeated sed -n reads",
-  "updated": "2026-11-02T12:22:04.802664+00:00"
+  "updated": "2026-11-03T12:52:39.150402+00:00"
 }
