@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T15:03:46.023843+00:00",
-      "status": "2026-11-03T15:03:46.023843+00:00",
+      "status": "2026-11-03T19:52:05.121864+00:00",
       "title": "2026-11-03T15:03:46.023843+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Timeouts drop the future, not the blocking thread. /v1/dirs runs dirs::list_dirs in spawn_blocking under DIRS_TIMEOUT (crates/skywaved/src/api.rs:494-496; also 611-612): a root on a hung NFS or sshfs mount strands one thread per call. Workdir reads lock the workdir mutex inside a blocking closure (workdir.rs:230), so refreshes pile up threads waiting on a lock held by a stuck one. At tokio's 512 blocking-thread limit authenticate cannot run and every request stalls. Unverified in practice. Fix: take the workdir lock with a deadline (try_lock loop or a timed lock) and put a small semaphore in front of file-system-bound blocking work, refusing with 503 when it is full.",
   "created": "2026-11-03T15:03:46.023843+00:00",
   "id": "b91590",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Keep a hung file system from using up the server's blocking threads",
-  "updated": "2026-11-03T15:03:46.023843+00:00"
+  "updated": "2026-11-03T19:52:05.121864+00:00"
 }
