@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T15:45:36.181072+00:00",
-      "status": "2026-11-04T12:46:07.482985+00:00",
+      "status": "2026-11-04T13:11:52.681777+00:00",
       "title": "2026-11-03T15:45:36.181072+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Since 8db923f recovery checks only the event at the supervisor cursor. If the supervisor delivers a message, handles a later event (cursor moves past it), then shuts down cleanly (record_stop with map_exit = false) or crashes before the agent starts the message's turn, the message stays unanswered with no Errored. Widening the recovery check would also flag messages whose agent was deliberately stopped. Fix in the shutdown path: log Errored for owed turns at shutdown, from the protocol's queued/owed bookkeeping. Related to bc8d17.",
   "created": "2026-11-03T15:45:36.181072+00:00",
   "id": "365b74",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Log Errored for a delivered message whose turn never started when skywaved stops",
-  "updated": "2026-11-04T12:46:07.482985+00:00"
+  "updated": "2026-11-04T13:11:52.681777+00:00"
 }
