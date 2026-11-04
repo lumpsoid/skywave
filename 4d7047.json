@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-04T12:19:42.878987+00:00",
-      "status": "2026-11-04T12:19:42.878987+00:00",
+      "status": "2026-11-04T22:41:08.916430+00:00",
       "title": "2026-11-04T12:19:42.878987+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "From d5b778: a missing ca/ is recreated with only an info log ('creating certificate authority'), which locks out every paired device (they now get the re-pair screen as ServerChanged). Warn on serve/pair when a CA is created while devices are registered, and print dropped cert names (ServerIdentity::dropped_names) on the CLI after bootstrap() in main.rs, not only via tracing.",
   "created": "2026-11-04T12:19:42.878987+00:00",
   "id": "4d7047",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Warn loudly when skywaved recreates its certificate authority",
-  "updated": "2026-11-04T12:19:42.878987+00:00"
+  "updated": "2026-11-04T22:41:08.916430+00:00"
 }
