@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:16.721125+00:00",
-      "status": "2026-11-03T14:59:16.721125+00:00",
+      "status": "2026-11-04T11:45:32.379025+00:00",
       "title": "2026-11-03T14:59:16.721125+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "check_version (crates/skywaved/src/agent/claude_code/protocol.rs:771-785) only logs a tracing warn when the CLI differs from PINNED_VERSION; nothing reaches the devices. spawn (claude_code/mod.rs:250-264) does not disable the CLI auto-updater. After an overnight update that changes the result or control_response shape, unknown messages are skipped (protocol.rs:693-698), turn_open never clears and sessions sit in working until Stop. Fix: log a visible event when the version is not the pinned one, and set DISABLE_AUTOUPDATER=1 (verify the variable) for the spawned CLI or document pinning it.",
   "created": "2026-11-03T14:59:16.721125+00:00",
   "id": "5bdcf6",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Surface agent CLI version drift to devices and stop silent self-updates",
-  "updated": "2026-11-03T14:59:16.721125+00:00"
+  "updated": "2026-11-04T11:45:32.379025+00:00"
 }
