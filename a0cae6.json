@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T20:25:26.765655+00:00",
-      "status": "2026-11-03T20:25:26.765655+00:00",
+      "status": "2026-11-04T11:49:29.434180+00:00",
       "title": "2026-11-03T20:25:26.765655+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Found reviewing 612799. engine.rs checks the server log run only on a connection's first hello; send_entry, the next events request and the extra hellos run without the check over a pool that opens fresh TCP connections. If the server is rolled back without closing client sockets (VM snapshot restore, hard reboot), the long-poll hangs on the dead socket while a command goes over a fresh connection to the rolled-back log and is accepted there. Caught at the next reconnect, so nothing is lost silently, but a command can land on the stale log first. Fix: carry the run id on every request (or a header the server checks) so a request reaching another run is refused definitively.",
   "created": "2026-11-03T20:25:26.765655+00:00",
   "id": "a0cae6",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "core",
     "followup",
     "robustness"
   ],
   "title": "Check every server run a device talks to, not only the first hello per connection",
-  "updated": "2026-11-03T20:25:26.765655+00:00"
+  "updated": "2026-11-04T11:49:29.434180+00:00"
 }
