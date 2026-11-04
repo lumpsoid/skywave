@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-04T13:04:35.910658+00:00",
+      "status": "2026-11-04T13:04:35.910658+00:00",
+      "title": "2026-11-04T13:04:35.910658+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-04T13:04:35.910658+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-04T13:04:35.910658+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-04T13:04:35.910658+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 365b74: the supervisor settles the oldest owed message of a session on AgentWorking. A turn the agent starts on its own (a wakeup/schedule) while messages are queued is counted as that message's turn, so a crash right after such a turn ends could miss one lost message. Fix: have the adapter's TurnStarted say which delivered message (seq) it is for, and settle that row.",
+  "created": "2026-11-04T13:04:35.910658+00:00",
+  "id": "c48616",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Tie each agent turn to the message it answers",
+  "updated": "2026-11-04T13:04:35.910658+00:00"
+}
