@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:19.659581+00:00",
-      "status": "2026-11-04T12:04:50.599930+00:00",
+      "status": "2026-11-04T12:34:21.158433+00:00",
       "title": "2026-11-03T14:59:19.659581+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "The supervisor awaits each agent start (handshake up to 60s, claude_code/mod.rs:173,365) and stop (about 25s: 10s+10s grace then 5s term, mod.rs:793-830, awaited at supervisor.rs:1029) inline. Meanwhile other sessions' approvals and interrupts are not delivered and their 256-slot event channels fill and stall their CLIs. Fix: run start and shutdown as spawned tasks that report completion back into the run loop as a wake event.",
   "created": "2026-11-03T14:59:19.659581+00:00",
   "id": "2c7c06",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Start and stop agents off the supervisor loop",
-  "updated": "2026-11-04T12:04:50.599930+00:00"
+  "updated": "2026-11-04T12:34:21.158433+00:00"
 }
