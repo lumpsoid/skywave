@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T19:57:17.387518+00:00",
-      "status": "2026-11-04T11:45:32.971190+00:00",
+      "status": "2026-11-04T11:49:22.888495+00:00",
       "title": "2026-11-03T19:57:17.387518+00:00"
     },
     "tags": {
@@ -29,7 +29,7 @@
   "body": "Decided 2026-11-03 by the owner, after review of 79dc5a (e725205): when the server-wide cap (100 failed codes/min) is full, the right code from a remote address is refused too, so ~20 attacker addresses (or 20 IPv6 /64s) can keep remote pairing blocked. Keep both caps, but issuing a new code with 'skywaved pair' clears the per-source and global failure windows (crates/skywaved/src/pairing.rs RateLimit/Attempts), so the owner can always get unstuck. Test with the existing ManualClock.",
   "created": "2026-11-03T19:57:17.387518+00:00",
   "id": "f26b1b",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
@@ -37,5 +37,5 @@
     "skywaved"
   ],
   "title": "Let skywaved pair clear the pairing failure windows",
-  "updated": "2026-11-04T11:45:32.971190+00:00"
+  "updated": "2026-11-04T11:49:22.888495+00:00"
 }
