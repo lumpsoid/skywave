@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-04T13:04:36.208344+00:00",
+      "status": "2026-11-04T13:04:36.208344+00:00",
+      "title": "2026-11-04T13:04:36.208344+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-04T13:04:36.208344+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-04T13:04:36.208344+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-04T13:04:36.208344+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 365b74: this supervisor test (claude adapter) relies on a 1 s linger and failed twice under load (file run ~11.5 s instead of ~7 s). Tests here must be deterministic (CLAUDE.md); replace the linger with a definitive signal.",
+  "created": "2026-11-04T13:04:36.208344+00:00",
+  "id": "e2e985",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Make a_message_sent_after_the_agent_left_between_turns_is_answered_once_by_a_new_one deterministic",
+  "updated": "2026-11-04T13:04:36.208344+00:00"
+}
