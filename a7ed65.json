@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-04T13:24:40.023462+00:00",
-      "status": "2026-11-04T13:24:40.023462+00:00",
+      "status": "2026-11-04T22:42:38.066116+00:00",
       "title": "2026-11-04T13:24:40.023462+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "A shell run reports its output tail at 2, 5, 10, 30 s and then every 60 s with no limit (D35 defers timeouts), so a long-running command such as npm run dev logs ~1440 ShellOutput events a day, each replicated to every device and kept forever in the log. Options: coarser progress after N minutes (e.g. back off to 5 then 15 min), or progress that replaces rather than appends (a latest-tail projection the device fetches, with only start/finish in the log). Found while bounding restart recovery (task 4e6481).",
   "created": "2026-11-04T13:24:40.023462+00:00",
   "id": "a7ed65",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Bound the ShellOutput events a long-running shell command logs",
-  "updated": "2026-11-04T13:24:40.023462+00:00"
+  "updated": "2026-11-04T22:42:38.066116+00:00"
 }
