@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:16.955590+00:00",
-      "status": "2026-11-04T12:34:21.445358+00:00",
+      "status": "2026-11-04T12:46:07.190045+00:00",
       "title": "2026-11-03T14:59:16.955590+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Resume needs ~/.claude/projects/<dir>/<id>.jsonl, and the CLI's cleanupPeriodDays (default believed 30, unverified) deletes old ones; the repo never mentions it. A session idle longer than that fails with No conversation found (claude_code/mod.rs:376), and every later message is logged Errored (supervisor.rs:846-852) with no hint that a new context is the way out. Fix: start the CLI with settings that raise cleanupPeriodDays or document it in setup; make the resume error tell the user to clear the context. Confirm the default against the real CLI and write down the version.",
   "created": "2026-11-03T14:59:16.955590+00:00",
   "id": "e1a94c",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Keep sessions resumable after the CLI deletes old transcripts",
-  "updated": "2026-11-04T12:34:21.445358+00:00"
+  "updated": "2026-11-04T12:46:07.190045+00:00"
 }
