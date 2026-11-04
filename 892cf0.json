@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:16.251285+00:00",
-      "status": "2026-11-04T11:56:46.398930+00:00",
+      "status": "2026-11-04T12:04:50.301250+00:00",
       "title": "2026-11-03T14:59:16.251285+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "main.rs:208-216 ends serve when the supervisor or shell runner returns an error, and both propagate every SQLite or I/O error with ? (supervisor.rs:973 -> mapper.rs:321 -> put_blob; shell.rs:660). A full disk kills every running turn and restart recovery fails the same way, so a service manager restart-loops; a write lock held past BUSY_TIMEOUT=5s (db.rs:22) by an import, workdir or admin command does the same. Fix: retry SQLITE_BUSY longer and make a failed blob write non-fatal by logging the event cut with truncated, as ShellFinished already does (shell.rs:622).",
   "created": "2026-11-03T14:59:16.251285+00:00",
   "id": "892cf0",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Keep skywaved running through database and blob write errors",
-  "updated": "2026-11-04T11:56:46.398930+00:00"
+  "updated": "2026-11-04T12:04:50.301250+00:00"
 }
