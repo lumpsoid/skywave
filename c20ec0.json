@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:17.200862+00:00",
-      "status": "2026-11-03T14:59:17.200862+00:00",
+      "status": "2026-11-04T11:45:32.673735+00:00",
       "title": "2026-11-03T14:59:17.200862+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "crates/skywave-claude-compat/src has no scenario for resume, fork, transcripts or SIGTERM, yet resume runs on nearly every message after DEFAULT_IDLE_TIMEOUT=300s (supervisor.rs:216). Also unchecked: the UNKNOWN_SESSION string match (claude_code/mod.rs:186), the transcript fields transcripts.rs reads (cwd, isSidechain, ai-title, parent links) and the project_dir hashing. Add quick-tier scenarios for resume, fork of an unknown id (error text) and the written transcript shape.",
   "created": "2026-11-03T14:59:17.200862+00:00",
   "id": "c20ec0",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "Cover resume, fork and transcript shape in skywave-claude-compat",
-  "updated": "2026-11-03T14:59:17.200862+00:00"
+  "updated": "2026-11-04T11:45:32.673735+00:00"
 }
