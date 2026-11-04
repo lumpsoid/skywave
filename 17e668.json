@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-04T23:03:45.021503+00:00",
+      "status": "2026-11-04T23:03:45.021503+00:00",
+      "title": "2026-11-04T23:03:45.021503+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-04T23:03:45.021503+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 76975d: when ApprovalRequested for a logged call carries an input other than the call's, the mapper stores it as the approval's own blob, but both heads build the prompt from the gated call's sections, so that kept input is unreachable from the prompt (only its loss is now said). Predates 76975d.",
+  "created": "2026-11-04T23:03:45.021503+00:00",
+  "id": "17e668",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Offer an approval's own kept input when it differs from its call's",
+  "updated": "2026-11-04T23:03:45.021503+00:00"
+}
