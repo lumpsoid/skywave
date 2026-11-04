@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-04T11:53:51.430001+00:00",
-      "status": "2026-11-04T11:53:51.430001+00:00",
+      "status": "2026-11-04T22:42:19.692590+00:00",
       "title": "2026-11-04T11:53:51.430001+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "transcripts.rs titles a conversation from ai-title only, which -p never writes. /rename (interactive and -p, CLI 2.1.310) writes a custom-title line (customTitle) and agent-name instead, plus <id>/custom-title.json, so a conversation the user named shows untitled. Seen by skywave-claude-compat's resume/fork/transcript scenarios.",
   "created": "2026-11-04T11:53:51.430001+00:00",
   "id": "7d4fe2",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Show a /rename title in the outside-conversations listing",
-  "updated": "2026-11-04T11:53:51.430001+00:00"
+  "updated": "2026-11-04T22:42:19.692590+00:00"
 }
