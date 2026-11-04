@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-04T12:03:51.560114+00:00",
+      "status": "2026-11-04T12:03:51.560114+00:00",
+      "title": "2026-11-04T12:03:51.560114+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-04T12:03:51.560114+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Since 'Keep skywaved running through database and blob write errors', a blob the event mapper cannot store (full disk) is left out of ToolCall input / Body.full / ToolResult.output / ApprovalRequested input. Those events have no truncated flag (only ShellFinished does), and None means 'the preview holds it all', so a head cannot tell the content was lost (only ToolResult/Body lines hints). Add a wire marker (one PROTOCOL_VERSION bump) and show it in heads; matters most for approvals, where the user decides on the summary.",
+  "created": "2026-11-04T12:03:51.560114+00:00",
+  "id": "76975d",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Mark agent events whose blob could not be stored",
+  "updated": "2026-11-04T12:03:51.560114+00:00"
+}
