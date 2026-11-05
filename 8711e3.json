@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T12:44:48.924378+00:00",
+      "status": "2026-11-05T12:44:48.924378+00:00",
+      "title": "2026-11-05T12:44:48.924378+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T12:44:48.924378+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "If skywave-gui.json fails to save on toggle-on (only logged), and the hub then fails and restarts, the fresh head reads 'off', so AppReady does not re-ask the service, and a running report dropped by the Gate leaves Service unheld: backgrounding suspends the core under a running service. Low severity; found in review of f00bda1.",
+  "created": "2026-11-05T12:44:48.924378+00:00",
+  "id": "8711e3",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Stay connected: recover the Service holder when a prefs write fails before a hub failure",
+  "updated": "2026-11-05T12:44:48.924378+00:00"
+}
