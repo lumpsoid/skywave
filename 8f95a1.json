@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T15:25:06.118525+00:00",
+      "status": "2026-11-05T15:25:06.118525+00:00",
+      "title": "2026-11-05T15:25:06.118525+00:00"
+    },
+    "tags": {
+      "robustness": [
+        "2026-11-05T15:25:06.118525+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Needs a design discussion before work starts. After a carrier NAT drops an idle mapping silently, recovery takes 1-3 min: the long-poll times out (wait + 30 s), then the reconnect's hello picks another dead pooled connection (https.rs picks by is_ready() only, no age cap, no TCP keepalive, pool not flushed on failure; engine.rs reuses one transport across reconnects; up to 4 idle kept) and waits again, plus backoff. Android has no ConnectivityManager callback (AndroidManifest says so), so coming back online is noticed only by a timeout. Options to weigh: flush the pool / rebuild the transport when a connection ends with Timeout or Io; TCP keepalive; idle-age cap; RetryNow from a connectivity callback. Related: f29738 (middleboxes cutting quiet long-polls).",
+  "created": "2026-11-05T15:25:06.118525+00:00",
+  "id": "8f95a1",
+  "status": "open",
+  "tags": [
+    "robustness"
+  ],
+  "title": "Recover faster from silently dropped connections (pool, keepalive, connectivity)",
+  "updated": "2026-11-05T15:25:06.118525+00:00"
+}
