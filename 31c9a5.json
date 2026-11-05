@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T15:24:56.003914+00:00",
+      "status": "2026-11-05T15:24:56.003914+00:00",
+      "title": "2026-11-05T15:24:56.003914+00:00"
+    },
+    "tags": {
+      "later": [
+        "2026-11-05T15:24:56.003914+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Follows the full-disk fix. An admin view in a head showing how much space the server uses (event log, blobs, shell output, log file) and the free space on the data dir, a way to drill down to what takes the most (by session, by blob, by shell run), and actions to crop or delete it. A deletion leaves a tombstone ('This was deleted') in place of the content so the timeline and seqs stay intact, rather than removing events. Overlaps 899242 (archive/compact the log, server-side session delete) and 061eb1 (crop a shell run's output): design them together.",
+  "created": "2026-11-05T15:24:56.003914+00:00",
+  "id": "31c9a5",
+  "status": "open",
+  "tags": [
+    "later"
+  ],
+  "title": "Admin storage view: see usage, find what takes the most, crop or delete",
+  "updated": "2026-11-05T15:24:56.003914+00:00"
+}
