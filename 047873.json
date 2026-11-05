@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T12:44:49.645860+00:00",
+      "status": "2026-11-05T12:44:49.645860+00:00",
+      "title": "2026-11-05T12:44:49.645860+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T12:44:49.645860+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "37ab30c finishes a MainActivity evicted by a second instance (a notification tap while the QR scanner or a file viewer is on top). Not exercised on a device: the scanner is reachable only while unpaired.",
+  "created": "2026-11-05T12:44:49.645860+00:00",
+  "id": "047873",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Verify the evicted-MainActivity finish on a device",
+  "updated": "2026-11-05T12:44:49.645860+00:00"
+}
