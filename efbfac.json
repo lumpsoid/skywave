@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T15:25:12.549064+00:00",
+      "status": "2026-11-05T15:25:12.549064+00:00",
+      "title": "2026-11-05T15:25:12.549064+00:00"
+    },
+    "tags": {
+      "later": [
+        "2026-11-05T15:25:12.549064+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Today PROTOCOL_VERSION must match exactly, and a bump wipes the device replica and its outbox: queued, unsent messages are lost (store.rs clear_replica), and every bump forces a full re-pull over the phone network. That is fine in alpha (no compatibility layers, per CLAUDE.md), but before a production release the stance changes: a newer server serves older clients within a stated range. Features they know keep working, and unknown event or message types are skipped, never a crash or a reset. Decide the range and how it is negotiated in hello, make decoding tolerant of unknown variants on both sides, and convert unsent outbox rows (tries = 0) to drafts when a reset is still unavoidable. Update decisions.md and the CLAUDE.md 'Rules' section when this lands.",
+  "created": "2026-11-05T15:25:12.549064+00:00",
+  "id": "efbfac",
+  "status": "open",
+  "tags": [
+    "later"
+  ],
+  "title": "Before release: support a range of older protocol versions",
+  "updated": "2026-11-05T15:25:12.549064+00:00"
+}
