@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T12:44:51.105435+00:00",
+      "status": "2026-11-05T12:44:51.105435+00:00",
+      "title": "2026-11-05T12:44:51.105435+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T12:44:51.105435+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Deferred in android-stay-connected: after a hub panic in the background the core stays closed until the user opens the app and taps Restart, while the ongoing service notification still claims the link is open.",
+  "created": "2026-11-05T12:44:51.105435+00:00",
+  "id": "d1ec59",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Recover a hub failure while backgrounded with Stay connected on",
+  "updated": "2026-11-05T12:44:51.105435+00:00"
+}
