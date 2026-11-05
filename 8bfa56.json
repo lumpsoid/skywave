@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-03T14:59:22.539216+00:00",
-      "status": "2026-11-03T14:59:22.539216+00:00",
+      "status": "2026-11-05T23:17:02.239579+00:00",
       "title": "2026-11-03T14:59:22.539216+00:00"
     },
     "tags": {
@@ -29,7 +29,7 @@
   "body": "No systemd unit, no unauthenticated health signal (hello needs mTLS), no backup instructions (copying skywave.db under WAL is unsafe; use sqlite3 .backup), no startup PRAGMA quick_check. log_file is opened once in append mode (logging.rs:25) and never reopened, so logrotate needs copytruncate (or reopen on SIGHUP). Every CLI stderr and stray stdout line is logged at warn (claude_code/mod.rs:704, protocol.rs:666) with no rate limit. Leftover blobs/.tmp-* files are never swept (blobs.rs:127). Overlaps T20 runbook (564a2f).",
   "created": "2026-11-03T14:59:22.539216+00:00",
   "id": "8bfa56",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "ops",
@@ -37,5 +37,5 @@
     "skywaved"
   ],
   "title": "Operations runbook: systemd unit, health check, backup, log rotation",
-  "updated": "2026-11-03T14:59:22.539216+00:00"
+  "updated": "2026-11-05T23:17:02.239579+00:00"
 }
