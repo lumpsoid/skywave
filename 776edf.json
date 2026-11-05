@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-10-31T16:19:06.475641+00:00",
+      "body": "2026-11-05T19:55:46.668851+00:00",
       "status": "2026-10-31T12:46:44.071335+00:00",
       "title": "2026-10-31T12:46:44.071335+00:00"
     },
@@ -18,7 +18,7 @@
     },
     "v": 2
   },
-  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Verification, manual acceptance 1-9). Depends on G7. Use scripts/android-acceptance/run.sh. Pair, create, offline send, approvals incl. answered on another device, interrupt/stop/rename/archive/delete, search+copy, revoke + re-pair, cold start offline, hot restart. Record findings as #gui #followup tasks. RESULT (user, manual): step 3 offline send passes \u2014 offline \u2192 queued \u2192 online sent all queued messages.",
+  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Verification, manual acceptance 1-9). Depends on G7. Use scripts/android-acceptance/run.sh. Pair, create, offline send, approvals incl. answered on another device, interrupt/stop/rename/archive/delete, search+copy, revoke + re-pair, cold start offline, hot restart. Record findings as #gui #followup tasks. RESULT (user, manual): step 3 offline send passes \u2014 offline \u2192 queued \u2192 online sent all queued messages. LATER (2026-11-05): natural-Doze soak on the OnePlus 6 with Stay connected on: hours unplugged, screen off, then raise approvals from the rig and time the notifications (D21 has only the forced-idle probe). process-death.py --engine passed on the phone (c2c4f3a).",
   "created": "2026-10-31T12:46:44.071335+00:00",
   "id": "776edf",
   "status": "open",
@@ -27,5 +27,5 @@
     "robustness"
   ],
   "title": "G8 gui acceptance: linux desktop + android emulator against the acceptance rig",
-  "updated": "2026-11-03T15:04:57.429065+00:00"
+  "updated": "2026-11-05T19:55:46.668851+00:00"
 }
