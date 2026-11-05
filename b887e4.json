@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T15:25:09.153059+00:00",
+      "status": "2026-11-05T15:25:09.153059+00:00",
+      "title": "2026-11-05T15:25:09.153059+00:00"
+    },
+    "tags": {
+      "robustness": [
+        "2026-11-05T15:25:09.153059+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Needs a design discussion first, starting with how it actually behaves on a device. transport.rs maps an UnknownIssuer or name-mismatch handshake error to Rejected(ServerChanged / NameMismatch), which stops retrying. RetryNow, or a foreground with the service running, can reconnect (model.rs can_retry), but an app left on screen, or in the background under Stay connected, never recovers by itself after the user gets past the portal. It also tells the user to re-pair, which is wrong for this case (re-pairing with the same CA keeps the replica, so it isn't destructive, just needless). Ideas: treat a handshake rejection right after a network change as retryable with a long backoff; retry on a connectivity change; tell 'this network intercepts the connection' apart from 'the server changed'.",
+  "created": "2026-11-05T15:25:09.153059+00:00",
+  "id": "b887e4",
+  "status": "open",
+  "tags": [
+    "robustness"
+  ],
+  "title": "Captive portals and TLS-intercepting networks leave the link stuck",
+  "updated": "2026-11-05T15:25:09.153059+00:00"
+}
