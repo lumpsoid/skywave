@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-05T15:24:59.437811+00:00",
-      "status": "2026-11-05T15:24:59.437811+00:00",
+      "status": "2026-11-05T22:42:58.649894+00:00",
       "title": "2026-11-05T15:24:59.437811+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Today a restart is a SIGTERM (systemctl, Ctrl-C). Shutdown stops every agent with its grace period, so a running turn is lost (D8) and reported as TURN_LOST. The user does not want agents to outlive the daemon unsupervised (a runaway task could then spin with nobody able to stop it), so keep D8 and add guard rails instead: (1) a first restart request while turns or shell runs are active is refused with a warning that lists them, and a second one confirms and does today's graceful stop; (2) a 'stop after the current turn' request that refuses new turns, waits for running ones to end (decided from turn-end events, not a timer) and then exits. There is no restart action anywhere yet, so this also decides where it lives: a skywaved CLI subcommand and/or an admin action in the heads.",
   "created": "2026-11-05T15:24:59.437811+00:00",
   "id": "ee78c4",
-  "status": "open",
+  "status": "done",
   "tags": [
     "robustness"
   ],
   "title": "Restart the server safely while agents are running",
-  "updated": "2026-11-05T15:24:59.437811+00:00"
+  "updated": "2026-11-05T22:42:58.649894+00:00"
 }
