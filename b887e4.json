@@ -7,6 +7,10 @@
       "title": "2026-11-05T15:25:09.153059+00:00"
     },
     "tags": {
+      "deferred": [
+        "2026-11-05T21:14:10.398360+00:00",
+        false
+      ],
       "robustness": [
         "2026-11-05T15:25:09.153059+00:00",
         false
@@ -19,8 +23,9 @@
   "id": "b887e4",
   "status": "open",
   "tags": [
+    "deferred",
     "robustness"
   ],
   "title": "Captive portals and TLS-intercepting networks leave the link stuck",
-  "updated": "2026-11-05T15:25:09.153059+00:00"
+  "updated": "2026-11-05T21:14:10.398360+00:00"
 }
