@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-10-30T15:54:41.014024+00:00",
-      "status": "2026-10-30T15:54:41.014024+00:00",
+      "status": "2026-11-05T16:57:18.840596+00:00",
       "title": "2026-10-30T15:54:41.014024+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "From baf695: granting a rule sends Claude Code's own suggestion back unchanged as updatedPermissions in the can_use_tool allow response. The shape comes from the SDK's documented reply type; the recorded fixtures contain no 'always allow' reply, so it is unverified. Capture a real session where a rule is granted (tool rule, acceptEdits, addDirectories), confirm the CLI applies it (the next matching call is not asked again), record the capture as a fixture and document it in docs/agents/claude-code.md. Also decide whether skywave should ever offer bypassPermissions ('every tool') remotely; today it is offered only when the CLI suggests it. Fold into the T20 acceptance pass (564a2f) if convenient.",
   "created": "2026-10-30T15:54:41.014024+00:00",
   "id": "d29758",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "robustness",
     "skywaved"
   ],
   "title": "agent: confirm the 'always allow' reply shape against the real Claude CLI",
-  "updated": "2026-11-03T15:04:56.600122+00:00"
+  "updated": "2026-11-05T16:57:18.840596+00:00"
 }
