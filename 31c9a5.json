@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-05T15:24:56.003914+00:00",
+      "body": "2026-11-06T00:06:12.092524+00:00",
       "status": "2026-11-05T15:24:56.003914+00:00",
       "title": "2026-11-05T15:24:56.003914+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "Follows the full-disk fix. An admin view in a head showing how much space the server uses (event log, blobs, shell output, log file) and the free space on the data dir, a way to drill down to what takes the most (by session, by blob, by shell run), and actions to crop or delete it. A deletion leaves a tombstone ('This was deleted') in place of the content so the timeline and seqs stay intact, rather than removing events. Overlaps 899242 (archive/compact the log, server-side session delete) and 061eb1 (crop a shell run's output): design them together.",
+  "body": "Follows the full-disk fix. An admin view in a head showing how much space the server uses (event log, blobs, shell output, log file) and the free space on the data dir, a way to drill down to what takes the most (by session, by blob, by shell run), and actions to crop or delete it. A deletion leaves a tombstone ('This was deleted') in place of the content so the timeline and seqs stay intact, rather than removing events. Overlaps 899242 (archive/compact the log, server-side session delete) and 061eb1 (crop a shell run's output): design them together.\n\nView: done (GET /v1/storage, protocol v22, Route::Storage in core, TUI S, GUI storage icon).\n\nActions still to do: delete a blob / tool output / shell output, and crop one to some lines. Device sync, as the user decided (2026-11-06): no convergence protocol for bytes already downloaded. A crop or delete changes what the server serves from then on, so it reaches only devices that have not fetched the full blob yet, plus the device that made the decision, which knows exactly what it changed and applies it to its own copy. Other devices that already hold the bits keep them.",
   "created": "2026-11-05T15:24:56.003914+00:00",
   "id": "31c9a5",
   "status": "open",
@@ -22,5 +22,5 @@
     "later"
   ],
   "title": "Admin storage view: see usage, find what takes the most, crop or delete",
-  "updated": "2026-11-05T15:24:56.003914+00:00"
+  "updated": "2026-11-06T00:06:12.092524+00:00"
 }
