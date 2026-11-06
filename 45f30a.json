@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T19:24:41.012551+00:00",
+      "status": "2026-11-06T19:24:41.012551+00:00",
+      "title": "2026-11-06T19:24:41.012551+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Why: when the agent hits a usage limit, the session just stops. From a phone on a bad link you can't see that a limit is close or when it resets. The cost and token figures (2be6b8, 992a62) don't cover this: they track spend, not how much of the plan's limit is left.\n\nThe data is already there. Claude Code emits {\"type\":\"rate_limit_event\",\"rate_limit_info\":{...}} on stream-json, and every recorded fixture has one. It carries status (allowed / allowed_warning / rejected), utilization, surpassedThreshold, resetsAt, rateLimitType, and unifiedWindows.{five_hour,seven_day} with per-window utilization, status and resetsAt, plus overage fields. The adapter drops it today (agent/claude_code/protocol.rs, the 'rate_limit_event' arm in the progress fallthrough), and docs/agents/claude-code.md:165 calls it informational only.\n\nWhat:\n- Adapter: map rate_limit_event to an agent-agnostic limits payload (D3: e.g. windows[{kind, utilization, status, resets_at}]). Leave out fields the agent doesn't send; never default them to 0.\n- The limits belong to the account, not the session. Decide where they live: per-agent server state that's pushed to devices, or a log event on whichever session last reported. The replica has to show the latest value offline, with its age.\n- Heads: a compact indicator (e.g. '5h 7% \u00b7 wk 88% \u26a0 resets Fri 14:00') in the status line or session list. Make it prominent when the status is allowed_warning or rejected. A rejected turn should say it hit the limit and when the limit resets.\n- Wire change: bump PROTOCOL_VERSION once with the rest of its batch. No compatibility layer.\n- Update docs/agents/claude-code.md (the field semantics) and docs/architecture.md if the data flow changes.\n- Tests: adapter over the existing fixtures; core keeps the latest value; present formats it, including the warning and rejected states.\n- Open question: is the event sent only on change or on every turn? Check against the fixtures before designing staleness.",
+  "created": "2026-11-06T19:24:41.012551+00:00",
+  "id": "45f30a",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "skywaved",
+    "ux"
+  ],
+  "title": "Show the agent's usage limits (5-hour and weekly windows) in the heads",
+  "updated": "2026-11-06T19:24:41.012551+00:00"
+}
