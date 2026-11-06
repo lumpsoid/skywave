@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-06T19:24:41.012551+00:00",
+      "body": "2026-11-06T19:33:50.904411+00:00",
       "status": "2026-11-06T19:24:41.012551+00:00",
       "title": "2026-11-06T19:24:41.012551+00:00"
     },
@@ -26,7 +26,7 @@
     },
     "v": 2
   },
-  "body": "Why: when the agent hits a usage limit, the session just stops. From a phone on a bad link you can't see that a limit is close or when it resets. The cost and token figures (2be6b8, 992a62) don't cover this: they track spend, not how much of the plan's limit is left.\n\nThe data is already there. Claude Code emits {\"type\":\"rate_limit_event\",\"rate_limit_info\":{...}} on stream-json, and every recorded fixture has one. It carries status (allowed / allowed_warning / rejected), utilization, surpassedThreshold, resetsAt, rateLimitType, and unifiedWindows.{five_hour,seven_day} with per-window utilization, status and resetsAt, plus overage fields. The adapter drops it today (agent/claude_code/protocol.rs, the 'rate_limit_event' arm in the progress fallthrough), and docs/agents/claude-code.md:165 calls it informational only.\n\nWhat:\n- Adapter: map rate_limit_event to an agent-agnostic limits payload (D3: e.g. windows[{kind, utilization, status, resets_at}]). Leave out fields the agent doesn't send; never default them to 0.\n- The limits belong to the account, not the session. Decide where they live: per-agent server state that's pushed to devices, or a log event on whichever session last reported. The replica has to show the latest value offline, with its age.\n- Heads: a compact indicator (e.g. '5h 7% \u00b7 wk 88% \u26a0 resets Fri 14:00') in the status line or session list. Make it prominent when the status is allowed_warning or rejected. A rejected turn should say it hit the limit and when the limit resets.\n- Wire change: bump PROTOCOL_VERSION once with the rest of its batch. No compatibility layer.\n- Update docs/agents/claude-code.md (the field semantics) and docs/architecture.md if the data flow changes.\n- Tests: adapter over the existing fixtures; core keeps the latest value; present formats it, including the warning and rejected states.\n- Open question: is the event sent only on change or on every turn? Check against the fixtures before designing staleness.",
+  "body": "Why: when the agent hits its usage limit (5-hour or weekly), the session just stops. On a phone you can't see that a limit is close or when it resets.\n\nData: Claude Code already sends {\"type\":\"rate_limit_event\",\"rate_limit_info\":{...}} during each turn. It holds utilization, status (allowed / allowed_warning / rejected) and resetsAt for each window (unifiedWindows.five_hour, seven_day). The adapter currently drops it (protocol.rs, rate_limit_event arm). Every fixture has one.\n\nUI: make the cost on the status bar ('$N \u00b7 session $N') tappable. It opens the usage dashboard (992a62) with the limits at the top: each window's % used, when it resets, and when we last heard. Also, a turn rejected by the limit should say so and show when the limit resets.\n\nData placement: the limits belong to the account, not a session. The server keeps one latest value and devices sync it, so the page works offline.\n\nFirst, probe: can we ask for the limits without starting a turn? Try '/usage' sent as a stream-json message and look for an unlisted control request. Write down the CLI version. If neither works, show the last value with its age.\n\nNotes: agent-agnostic names (D3). Leave out missing fields rather than showing 0. Bump the protocol version once for the batch. Update docs/agents/claude-code.md.",
   "created": "2026-11-06T19:24:41.012551+00:00",
   "id": "45f30a",
   "status": "open",
@@ -37,5 +37,5 @@
     "ux"
   ],
   "title": "Show the agent's usage limits (5-hour and weekly windows) in the heads",
-  "updated": "2026-11-06T19:24:41.012551+00:00"
+  "updated": "2026-11-06T19:33:50.904411+00:00"
 }
