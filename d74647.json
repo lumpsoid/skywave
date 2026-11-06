@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T11:02:03.631454+00:00",
+      "status": "2026-11-06T11:02:03.631454+00:00",
+      "title": "2026-11-06T11:02:03.631454+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-06T11:02:03.631454+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Core purges blob rows in a transaction (apply_batch fates, workdir answers, delete_session_locally) and removes the files after commit in the seam. A crash in between leaves blobs/<id> or <id>.part with no row, and the client has no startup sweep for them (the server has BlobStore::sweep). Found reviewing storage-actions phase 3.",
+  "created": "2026-11-06T11:02:03.631454+00:00",
+  "id": "d74647",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Sweep blob files without a row on device startup",
+  "updated": "2026-11-06T11:02:03.631454+00:00"
+}
