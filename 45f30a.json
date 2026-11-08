@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-08T20:01:42.029206+00:00",
-      "status": "2026-11-06T19:24:41.012551+00:00",
+      "status": "2026-11-08T20:44:14.918123+00:00",
       "title": "2026-11-08T20:01:42.029206+00:00"
     },
     "tags": {
@@ -29,7 +29,7 @@
   "body": "Why: when the agent hits its usage limit (5-hour or weekly), the session just stops. On a phone you can't see that a limit is close or when it resets. Scope: only get_usage. The per-turn cost and usage already shown (2be6b8) is not part of this.\n\nProbe (claude 2.1.310, 2026-11-08, no prompt and no turn, the argv skywaved uses):\n  in:  {\"type\":\"control_request\",\"request_id\":\"<id>\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n  out: control_response, subtype success, answering within about 2s of starting the process. response holds:\n  - rate_limits_available: bool, subscription_type: \"max\".\n  - rate_limits.limits[]: the clean list to use. Each entry: {kind: session|weekly_all|weekly_scoped, group: session|weekly, percent: 0-100, severity: \"normal\" (other values unseen), resets_at: RFC3339, is_active: bool, scope: null | {model:{display_name}, surface}}.\n  - rate_limits.five_hour / seven_day: {utilization (percent 0-100, NOT the 0-1 fraction rate_limit_event uses), resets_at, *_dollars}. Redundant with limits[].\n  - rate_limits.extra_usage / spend: overage credits (enabled, used, limit). Optional to show.\n  - Many codename keys (tangelo, amber_cistern, ...) are null. Ignore them; never depend on them.\n  - session: this process's cost/duration; not wanted.\n  - behaviors: without skip_behaviors the CLI adds per-day/week recommendations (agent and skill share). Always send skip_behaviors:true; we don't want them.\nThe SDK names it usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(), so add a get_usage check to skywave-claude-compat and record a fixture (scrub it).\n\nUI: tap the cost on the status bar ('$N \u00b7 session $N') to open a usage limits page: one row per limit with percent, a bar, when it resets and the scope (e.g. the per-model weekly limit), plus when it was fetched. It works like the file and directory views: the page shows the last fetched result with its age, and the user refreshes it explicitly. Offline, or with no server reachable, it shows the stored result.\n\nServer: get_usage needs a running claude process. Decide whether to send it to a live session's process or start a short-lived one (it answers without a turn, so a throwaway process is cheap). The result belongs to the account, not a session.\n\nNotes: agent-agnostic names (D3). Leave out missing fields rather than showing 0. A protocol bump needs a PROTOCOL_STEPS migration (D43). Document get_usage in docs/agents/claude-code.md.",
   "created": "2026-11-06T19:24:41.012551+00:00",
   "id": "45f30a",
-  "status": "open",
+  "status": "done",
   "tags": [
     "core",
     "followup",
@@ -37,5 +37,5 @@
     "ux"
   ],
   "title": "Usage limits page backed by the agent's get_usage control request",
-  "updated": "2026-11-08T20:01:42.029206+00:00"
+  "updated": "2026-11-08T20:44:14.918123+00:00"
 }
