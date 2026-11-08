@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:35.190924+00:00",
+      "status": "2026-11-08T00:32:35.190924+00:00",
+      "title": "2026-11-08T00:32:35.190924+00:00"
+    },
+    "tags": {
+      "C": [
+        "2026-11-08T00:32:35.190924+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:35.190924+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:35.190924+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "AgentMessage text is logged whole (mapper.rs:317), as are imported messages; UserMessage is capped at 256 KiB but also inline. A long agent report reaches every device as event data, against architecture.md 'event metadata is small'. Consider a preview plus a Full blob like tool bodies. Wire change. Found in the blob audit.",
+  "created": "2026-11-08T00:32:35.190924+00:00",
+  "id": "a35aa4",
+  "status": "open",
+  "tags": [
+    "C",
+    "blobs",
+    "followup"
+  ],
+  "title": "Cap agent messages and keep the rest as a blob",
+  "updated": "2026-11-08T00:32:35.190924+00:00"
+}
