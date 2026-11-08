@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T19:42:00.610533+00:00",
+      "status": "2026-11-06T19:42:00.610533+00:00",
+      "title": "2026-11-06T19:42:00.610533+00:00"
+    },
+    "tags": {
+      "agent": [
+        "2026-11-06T19:42:00.610533+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-06T19:42:00.610533+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Why: Claude Code's AskUserQuestion tool asks the user 1-4 questions, each with 2-4 options (label, description, optional preview), multiSelect, plus a free-text 'Other'. The Claude Code harness renders it as an interactive picker. Skywave has no handling for it (nothing in src/agent/claude_code/ or docs/agents/claude-code.md), so a remote user sees a generic tool call/approval and can't pick an answer.\n\nScope:\n- Probe with the real CLI (scratch dir, trivial prompt, write down the version): how AskUserQuestion arrives over stdio. Expected but [U]: a can_use_tool control request with tool_name AskUserQuestion and input {questions:[...]}; the SDK answers with behavior allow and updatedInput carrying the chosen answers (e.g. an 'answers' map keyed by question text). Confirm the exact reply shape, deny/cancel behaviour, and what the tool_result looks like. Record a fixture; document it in docs/agents/claude-code.md \u00a73.\n- Adapter: map it to an agent-agnostic event (D3), e.g. a question request with questions/options/multi-select, distinct from a plain ApprovalRequested; map the device's answer command back to the allow reply. Settle by request id, not timeout.\n- Proto: new event + answer command (wire change, bump PROTOCOL_VERSION once with its batch, update snapshots).\n- Core/present: replica state for a pending question; one answer per request id through the outbox.\n- Heads: TUI picker (arrow/space/enter, 'Other' free text, multiSelect) and a GUI equivalent; show option descriptions and previews.\n\nAcceptance: a fixture-driven test covers ask -> answer -> tool_result for single, multi-select and 'Other'; TUI and GUI let the user answer; docs/architecture.md and claude-code.md updated.",
+  "created": "2026-11-06T19:42:00.610533+00:00",
+  "id": "fae0f7",
+  "status": "open",
+  "tags": [
+    "agent",
+    "followup"
+  ],
+  "title": "agent+heads: answer AskUserQuestion with an interactive choice",
+  "updated": "2026-11-06T19:42:00.610533+00:00"
+}

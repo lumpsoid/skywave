@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T18:39:26.588230+00:00",
+      "status": "2026-11-02T19:42:55.119235+00:00",
+      "title": "2026-11-02T18:39:26.588230+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-02T18:39:26.588230+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI run list shows only the stripped tail (8 lines) and offers no copy; the full output is reachable only by Download then Open, where ANSI codes show raw. The TUI's run list cannot scroll past the first screen of a long expanded output and has no search. Add an expanded, ANSI-stripped output view (and copy in the GUI).",
+  "created": "2026-11-02T18:39:26.588230+00:00",
+  "id": "07c0a9",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Show a shell run's whole output in the heads",
+  "updated": "2026-11-02T19:42:55.119235+00:00"
+}

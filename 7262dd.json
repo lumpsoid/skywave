@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:32:35.192784+00:00",
+      "status": "2026-10-30T10:34:56.621599+00:00",
+      "title": "2026-10-30T09:32:33.147374+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T09:32:33.147374+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T09:32:33.147374+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:32:33.147374+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Complexity: medium\n\nProblem: on a bad link the user sees only `[queued]`/`[sending]` (`Outgoing`): no answer to \"how long has this been stuck\" or \"how long did it take\". `CommandId` is a UUIDv7 (encodes local queue time); send/answer times and tries come from the outbox-attempts task.\n\nUX: when an own message (logged or pending) is selected, a dim line appears under it: `queued 14:02:11 \u00b7 sent +3.2s \u00b7 2 tries \u00b7 answered +8.1s`. A pending message shows a live count: `queued 2m10s ago \u00b7 sending, try 3`, or `queued 2m10s ago \u00b7 sent once, waiting for the server` (`Queued` with `tries > 0`; also explains why it can no longer be cancelled). The approval answer line gets the same suffix: `you approved \u00b7 queued 40s ago`.\n\nImplementation:\n- core view.rs: `pub struct Delivery { queued_at: DateTime<Utc>, first_sent_at: Option<DateTime<Utc>>, answered_at: Option<DateTime<Utc>>, tries: u32 }`; `queued_at` from the `CommandId`'s UUIDv7 timestamp. Field `delivery: Option<Delivery>` on `Entry::UserMessage`, `TimelineItem::Pending` and `Answer`, filled in `Model::timeline` and `local_answer` from the mirrored `OutboxEntry` (the mirroring itself is in the outbox-attempts task).\n- All durations are local-clock minus local-clock (`first_sent_at - queued_at`, `answered_at - queued_at`). The server's `at` is not mixed in, so server clock skew cannot produce negative or bogus waits. The item's own timestamp already shows `at`.\n- tui: render the line in `Layout::message` only when the item is selected (selection task). The run loop only ticks while `Reconnecting` or `App::live()`; extend `live()` to be true while the selected item is a `Pending` with a delivery line, so the \"ago\" count advances on a healthy-but-slow link too.\n\nEdge cases: rows from before the migration have `tries = 1` and no `first_sent_at`: show `queued \u2026 \u00b7 sent` without a time. Messages from other devices, and own messages whose outbox row is gone (none today; a withdrawn message is gone entirely), have `delivery: None` and no line. A refused message shows `refused +2.1s`.\n\nTests: model.rs extend `own_message_moves_through_outgoing_states_and_appears_once` to assert `Delivery` at each step; tests/tui.rs `selected_own_message_shows_delivery_detail`, `pending_message_shows_try_count`, `attempted_queued_message_says_sent_once`, `delivery_line_ticks_while_selected`.\n\nDepends/relates: selection task, outbox-attempts task; cancel/edit task (shares the \"sent once\" wording); bbaf50/7124c3 (refused or stuck commands).\n\nBlocked by: 9d8016, a3b50a",
+  "created": "2026-10-30T09:32:33.147374+00:00",
+  "id": "7262dd",
+  "status": "done",
+  "tags": [
+    "core",
+    "tui",
+    "ux"
+  ],
+  "title": "core+tui: per-message delivery detail (queued, sent, answered, tries) on own messages",
+  "updated": "2026-10-30T10:34:56.621599+00:00"
+}

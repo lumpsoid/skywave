@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:18.904023+00:00",
+      "status": "2026-11-03T15:17:21.777884+00:00",
+      "title": "2026-11-03T14:59:18.904023+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:18.904023+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:18.904023+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T14:59:18.904023+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Schema migrations are versioned, but events.kind holds wire JSON. A build that changes an EventKind without a migration fails at serde_json::from_str (event_log.rs:282): 500 on catch-up and a startup failure if recovery reads the row, with no clear message. Fix: store PROTOCOL_VERSION in the DB and refuse to start on a mismatch with a wipe-the-data-dir message (alpha, no compat layers).",
+  "created": "2026-11-03T14:59:18.904023+00:00",
+  "id": "7030dd",
+  "status": "done",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Refuse to start skywaved on a database written by another protocol version",
+  "updated": "2026-11-03T15:17:21.777884+00:00"
+}

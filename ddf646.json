@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T11:42:26.313950+00:00",
+      "status": "2026-11-03T11:42:26.313950+00:00",
+      "title": "2026-11-03T11:42:26.313950+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T11:42:26.313950+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Deferred when the picker and import landed (D37 lists the rest): reading tool-results/*.txt for persisted outputs (shown as the CLI's stub); showing abandoned branches/rewinds or pre-compaction text beyond the active chain; server-side filtering/search and paging past CONVERSATIONS_MAX, and listing outside roots; a filter-by-typing in the TUI/GUI picker; persisting the picker list; an agent capability flag so heads hide the picker (today: Unavailable); a RejectReason for an unknown conversation (existence check at command time); handing a conversation back to the terminal (D32).",
+  "created": "2026-11-03T11:42:26.313950+00:00",
+  "id": "ddf646",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "outside conversations: remaining deferred items from the plan",
+  "updated": "2026-11-03T11:42:26.313950+00:00"
+}

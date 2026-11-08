@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:38.011902+00:00",
+      "status": "2026-11-08T01:08:48.721855+00:00",
+      "title": "2026-11-08T00:32:38.011902+00:00"
+    },
+    "tags": {
+      "C": [
+        "2026-11-08T00:32:38.011902+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:38.011902+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:38.011902+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Besides the crop toggle (0cf1bf), the heads each hold copies of: the download-state wording (hub timeline.rs:818 blob_facts, tui ui/timeline.rs:979 blob_note and the collapsed 'more' list :829), the capped clipboard read (tui clipboard.rs:113, hub clip.rs:115) and the output-fetch rule (hub shell.rs:111, tui app.rs:1290). D23 puts these in present. Found in the blob audit.",
+  "created": "2026-11-08T00:32:38.011902+00:00",
+  "id": "5f77ce",
+  "status": "done",
+  "tags": [
+    "C",
+    "blobs",
+    "followup"
+  ],
+  "title": "Move duplicated blob head logic into skywave-present",
+  "updated": "2026-11-08T01:08:48.721855+00:00"
+}

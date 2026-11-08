@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T12:00:21.090225+00:00",
+      "status": "2026-11-05T12:00:21.090225+00:00",
+      "title": "2026-11-05T12:00:21.090225+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T12:00:21.090225+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Needs core Attention counters, a present watcher and TUI parity; deferred from android-stay-connected (Q4)",
+  "created": "2026-11-05T12:00:21.090225+00:00",
+  "id": "b75f0a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Notify on turn finished and on errors",
+  "updated": "2026-11-05T12:00:21.090225+00:00"
+}

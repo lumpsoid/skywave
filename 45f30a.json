@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T19:33:50.904411+00:00",
+      "status": "2026-11-06T19:24:41.012551+00:00",
+      "title": "2026-11-06T19:24:41.012551+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-06T19:24:41.012551+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Why: when the agent hits its usage limit (5-hour or weekly), the session just stops. On a phone you can't see that a limit is close or when it resets.\n\nData: Claude Code already sends {\"type\":\"rate_limit_event\",\"rate_limit_info\":{...}} during each turn. It holds utilization, status (allowed / allowed_warning / rejected) and resetsAt for each window (unifiedWindows.five_hour, seven_day). The adapter currently drops it (protocol.rs, rate_limit_event arm). Every fixture has one.\n\nUI: make the cost on the status bar ('$N \u00b7 session $N') tappable. It opens the usage dashboard (992a62) with the limits at the top: each window's % used, when it resets, and when we last heard. Also, a turn rejected by the limit should say so and show when the limit resets.\n\nData placement: the limits belong to the account, not a session. The server keeps one latest value and devices sync it, so the page works offline.\n\nFirst, probe: can we ask for the limits without starting a turn? Try '/usage' sent as a stream-json message and look for an unlisted control request. Write down the CLI version. If neither works, show the last value with its age.\n\nNotes: agent-agnostic names (D3). Leave out missing fields rather than showing 0. Bump the protocol version once for the batch. Update docs/agents/claude-code.md.",
+  "created": "2026-11-06T19:24:41.012551+00:00",
+  "id": "45f30a",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "skywaved",
+    "ux"
+  ],
+  "title": "Show the agent's usage limits (5-hour and weekly windows) in the heads",
+  "updated": "2026-11-06T19:33:50.904411+00:00"
+}

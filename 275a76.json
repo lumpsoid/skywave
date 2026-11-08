@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:21.445916+00:00",
+      "status": "2026-11-03T15:13:51.008128+00:00",
+      "title": "2026-11-03T14:59:21.445916+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-03T14:59:21.445916+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-03T14:59:21.445916+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:21.445916+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "store.rs:566-569 sets no busy_timeout and takes no lock. Two TUIs on one data dir get immediate SQLITE_BUSY, which shows as dispatch errors and link Core errors, and each model goes stale against the other's writes. Fix: an exclusive lock file at open with a clear refusal, plus a busy_timeout.",
+  "created": "2026-11-03T14:59:21.445916+00:00",
+  "id": "275a76",
+  "status": "done",
+  "tags": [
+    "core",
+    "followup",
+    "robustness"
+  ],
+  "title": "Refuse a second core on the same data dir",
+  "updated": "2026-11-03T15:13:51.008128+00:00"
+}

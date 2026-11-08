@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T20:44:44.133049+00:00",
+      "status": "2026-10-31T11:09:52.339213+00:00",
+      "title": "2026-10-29T20:44:44.133049+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T20:44:44.133049+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "T14's outbox sender resends the oldest command until it gets a CommandResult (D7). A non-retryable, non-rejection error on POST /v1/commands (400 malformed body, a Decode error) is treated like a link failure: back off (capped 30 s) and resend the same command forever, so every later command waits behind it. Today the core only builds well-formed commands, so this needs a server bug or version skew to trigger. Options: mark such a command Failed locally (needs a local FailReason, CommandResult::Rejected reasons are server-side only), or skip it after N attempts. See crates/skywave-core/src/engine.rs send().",
+  "created": "2026-10-29T20:44:44.133049+00:00",
+  "id": "7124c3",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: outbox command the server refuses with 4xx blocks the queue",
+  "updated": "2026-10-31T11:09:52.339213+00:00"
+}

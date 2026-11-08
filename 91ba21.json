@@ -1,0 +1,46 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:32:34.266061+00:00",
+      "status": "2026-10-30T12:47:09.955146+00:00",
+      "title": "2026-10-30T09:32:34.266061+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T09:32:34.266061+00:00",
+        false
+      ],
+      "proto": [
+        "2026-10-30T09:32:34.266061+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-10-30T09:32:34.266061+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T09:32:34.266061+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:32:34.266061+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Complexity: medium\n\nProblem: the full server path is typed blind; a typo shows up later as a `Failed(WorkdirNotFound)` row in `creating`.\n\nUX: Tab in the create prompt completes: one candidate fills in with a trailing `/`; several extend the common prefix and open a popup (\u2264 8 rows) above the prompt; \u2191\u2193 select, Tab/Enter accept (Enter then does not submit); Esc closes the popup, a second Esc closes the prompt. Recent workdirs from the replica show instantly, marked `recent`; server entries replace them on arrival. Dim `listing\u2026` / `offline \u00b7 recent only`.\n\nImplementation:\n- proto: `path::DIRS = \"/v1/dirs\"`; `DirsQuery { dir }`; `DirsResult` tagged `Roots { roots } | Listed { dir, names, truncated } | NotAllowed { roots } | NotFound`, always HTTP 200: https.rs maps 401/403 to `Unauthorized`/`Revoked` and `rejection()` turns both into `Rejected(Revoked)`. Additive endpoint, no version bump; an old server's 404 is `TransportError::NotFound` \u2192 \"unavailable\".\n- skywaved: new dirs.rs `list_dirs(roots, dir)`; move the canonical-under-roots check out of commands.rs `resolve_workdir` into one helper both use. Empty `dir` \u2192 canonical roots. `dir` must be absolute; canonicalise, then require it under a root, else `NotAllowed { roots }` (so typing `/home/` above a root still offers the roots). Entries: directories only; a symlink only if its canonical target is a directory under a root; skip names that are not UTF-8 or contain control chars (escape injection in the TUI); dotfiles included, filtered in core. Scan stops at 10,000 entries, reply \u2264 500 sorted names (`truncated`). `spawn_blocking` with a 2 s reply timeout (the scan cap bounds the uncancelled thread), outside `Api.db` (5f3766). Route in `api::router`.\n- core: `Transport::list_dirs` with a default method returning `Err(TransportError::NotFound)` so test fakes compile; `HttpsTransport` implements it. `Request::ListDirs { req, dir }`, spawned by the engine with a short timeout, answered via `Seam::dirs_listed(req, Result)`. `Action::CompleteWorkdir { input }` on Tab and on every keystroke while the popup is open: split at the last `/`; keep only the last listing (one dir); ask the server when the dir differs or on Tab; prefix and dotfile filtering (`.` prefix only) in core. `SessionListView.completion: Option<Completion { input, candidates: Vec<Candidate { path, source: Server | Recent }>, status: Loading | Ready { truncated } | Unavailable }>`; recent = distinct `SessionSummary.workdir` by `last_seq`; replies whose `req` is stale are ignored.\n- tui: `create_key` handles Tab and \u2191\u2193; `render_session_list` draws the popup.\n\nEdge cases: relative input matches roots and recents only; `..`/symlinks cannot escape (canonicalisation before the check); slow link shows recents first; `Rejected`/`Reconnecting` \u2192 recents only. Listing reveals names under roots to any paired device, the same trust as creating sessions there (D14).\n\nTests: skywaved dirs.rs unit tests with a tempdir (`..` escape, symlink out of a root, symlink to a file, cap and `truncated`, control-char name skipped, roots listing, dir above a root); tests/api.rs 200 for every variant; model.rs filtering, stale reply, listing reuse, offline fallback; core/tests/transport.rs `list_dirs` incl. old-server 404; tests/tui.rs Tab single candidate, popup, Esc twice.\n\nDepends/relates: 294932 (failed creations), 5f3766, D14.",
+  "created": "2026-10-30T09:32:34.266061+00:00",
+  "id": "91ba21",
+  "status": "done",
+  "tags": [
+    "core",
+    "proto",
+    "skywaved",
+    "tui",
+    "ux"
+  ],
+  "title": "skywaved+core+tui: workdir completion in the create-session prompt",
+  "updated": "2026-10-30T12:47:09.955146+00:00"
+}

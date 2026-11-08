@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T18:23:55.727156+00:00",
+      "status": "2026-11-05T18:23:55.727156+00:00",
+      "title": "2026-11-05T15:25:06.118525+00:00"
+    },
+    "tags": {
+      "robustness": [
+        "2026-11-05T15:25:06.118525+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Done in e1380ba: options A (a request ending in Timeout/Io drops every idle connection) and B (TCP_USER_TIMEOUT 20 s on client sockets, without keepalive, to save battery). Idle-age cap (D) dropped: A and B cover it, and it would only guess at NAT timeouts. The Android connectivity callback (C) moved to a76b5e. Related: f29738.",
+  "created": "2026-11-05T15:25:06.118525+00:00",
+  "id": "8f95a1",
+  "status": "done",
+  "tags": [
+    "robustness"
+  ],
+  "title": "Recover faster from silently dropped connections (pool, keepalive, connectivity)",
+  "updated": "2026-11-05T18:23:55.727156+00:00"
+}

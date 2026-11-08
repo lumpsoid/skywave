@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T11:49:51.658430+00:00",
+      "status": "2026-11-08T11:49:51.658430+00:00",
+      "title": "2026-11-08T11:49:51.658430+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-08T11:49:51.658430+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywave-claude-compat's context_fill, context_autocompact and subagent_context scenarios check the raw CLI fields; they could also assert the adapter's AdapterEvent::SubagentUsage and TurnUsage.context_tokens/context_window, so a CLI upgrade that moves these fields fails the compat run, not only the replay tests. Needs a real claude run to confirm.",
+  "created": "2026-11-08T11:49:51.658430+00:00",
+  "id": "3991b6",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Check SubagentUsage and the context fill in the compat scenarios",
+  "updated": "2026-11-08T11:49:51.658430+00:00"
+}

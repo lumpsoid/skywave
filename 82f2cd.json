@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T10:01:38.530353+00:00",
+      "status": "2026-10-30T17:50:11.213854+00:00",
+      "title": "2026-10-30T10:01:38.530353+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-30T10:01:38.530353+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T10:01:38.530353+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T10:01:38.530353+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 9d8016: SessionUi.scroll pinned to ItemKey::Pending(cmd) is not moved to the logged UserMessage with that command_id when it is logged; the renderer falls back to its missing-anchor behaviour. Re-anchor in set_view using timeline::find (which already resolves pending\u2192logged). Test in tests/tui.rs.",
+  "created": "2026-10-30T10:01:38.530353+00:00",
+  "id": "82f2cd",
+  "status": "done",
+  "tags": [
+    "followup",
+    "tui",
+    "ux"
+  ],
+  "title": "tui: a scroll anchor on a pending message should follow it once logged",
+  "updated": "2026-10-30T17:50:11.213854+00:00"
+}

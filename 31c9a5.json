@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T10:09:44.343780+00:00",
+      "status": "2026-11-06T12:27:38.700912+00:00",
+      "title": "2026-11-05T15:24:56.003914+00:00"
+    },
+    "tags": {
+      "later": [
+        "2026-11-05T15:24:56.003914+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Follows the full-disk fix. An admin view in a head showing how much space the server uses (event log, blobs, shell output, log file) and the free space on the data dir, a way to drill down to what takes the most (by session, by blob, by shell run), and actions to crop or delete it. A deletion leaves a tombstone ('This was deleted') in place of the content so the timeline and seqs stay intact, rather than removing events. Overlaps 899242 (archive/compact the log, server-side session delete) and 061eb1 (crop a shell run's output): design them together.\n\nView: done (GET /v1/storage, protocol v22, Route::Storage in core, TUI S, GUI storage icon).\n\nActions: in progress (plan storage-actions, protocol v23, D42). Device sync, as the user decided (2026-11-06, superseding the earlier 'other devices keep the bits'): every device applies the BlobDeleted / BlobCropped event to what it holds. The event reaches every device through the log and carries everything needed: a device holding a deleted blob removes it; a device holding the full bytes of a cropped blob crops its own copy and checks it against the new blob's hash; a device that holds nothing downloads the cropped blob or shows the tombstone. Nobody re-downloads what it already has, and the server never tracks who holds what. Accepted consequence: after a delete or crop no device keeps the full content.\n\nThe user's answers on the actions (2026-11-06):\n- Crop is its own interactive page, opened from the item. It offers presets (first N lines, last N lines, and the like). If no preset fits, the user selects the parts of the output to keep and presses Crop. Every crop is confirmed in a modal (\"are you sure?\") before it is sent. Crop is only for tool outputs and shell output; inputs, diffs and approval inputs can only be deleted.\n- Delete removes only the blob. The preview text stays in the event. Deleting the preview may later be a separate action the user asks for; it is not part of this. Every delete is confirmed first.",
+  "created": "2026-11-05T15:24:56.003914+00:00",
+  "id": "31c9a5",
+  "status": "done",
+  "tags": [
+    "later"
+  ],
+  "title": "Admin storage view: see usage, find what takes the most, crop or delete",
+  "updated": "2026-11-06T12:27:38.700912+00:00"
+}

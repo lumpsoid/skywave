@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T12:27:39.384976+00:00",
+      "status": "2026-11-06T12:27:39.384976+00:00",
+      "title": "2026-11-06T12:27:39.384976+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-06T12:27:39.384976+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "storage-actions phase 8 tested BlobMenu only through the storage page. Nothing taps the menu in row_tile/shell_view/shell_output, and the hub has no test for ShellRunRow.output_note (needs a BlobDeleted in the replica). The shell output dialog must pop before OpenCrop: reasoned, not run.",
+  "created": "2026-11-06T12:27:39.384976+00:00",
+  "id": "4fd473",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Widget-test the delete and crop menu inside a session",
+  "updated": "2026-11-06T12:27:39.384976+00:00"
+}

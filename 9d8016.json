@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:32:34.525478+00:00",
+      "status": "2026-10-30T10:01:38.402611+00:00",
+      "title": "2026-10-30T09:32:40.746923+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T09:32:32.446218+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T09:32:32.446218+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:32:32.446218+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Complexity: small\n\nProblem: `SessionUi.selected` is `Option<Seq>` and `selectable()` (crates/skywave-tui/src/timeline.rs) skips every `Entry::UserMessage` (own and other devices') and every `TimelineItem::Pending`. Delivery detail, cancel/edit queued, OSC 52 copy and search jumps all need to act on messages; do the refactor once, first.\n\nUX: j/k and `[`/`]` also stop on user messages (any device; logged and pending). A selected message gets the usual `> ` marker. `[`/`]` now land on the turn's user message itself (it is the turn's first selectable item). Nothing else changes.\n\nImplementation:\n- core view.rs: `Entry::UserMessage` gains `command_id: CommandId` (the event already carries it; `Model::timeline` drops it today). Needed to follow a message from pending to logged.\n- tui timeline.rs: `enum ItemKey { Logged(Seq), Pending(CommandId) }`; `selectable()` returns `Option<ItemKey>` and includes `UserMessage` and `Pending`. `SessionUi.selected: Option<ItemKey>`; `expanded` stays `HashSet<Seq>` (only logged items expand; `toggle` ignores `Pending`).\n- app.rs: update `select`, `step_turn`, `selected_entry`, `toggle` and the `selected` comparison in `Layout::item` (ui/timeline.rs). `selected_entry` keeps returning only logged entries, so `d` (download) is unaffected.\n- `App::set_view` re-anchors the session selection (new; there is no timeline equivalent of the session list's `keep_selection` today): if the key is still in the timeline, keep it; `Pending(cmd)` that is gone maps to the `Logged` user message with `command_id == cmd`; otherwise (discarded) select the item at the old index, clamped, or `None`. Compute the old index from the previous view before swapping it.\n\nEdge cases: a pending item that fails stays selectable. The `Accepted`-but-not-yet-pulled window keeps it `Pending`, so the mapping happens exactly once. Selection only shows in Timeline focus, as today.\n\nTests (tests/tui.rs): `user_messages_are_selectable`, `selection_follows_pending_to_logged`, `selection_moves_to_neighbour_when_pending_vanishes`, `turn_stepping_lands_on_the_user_message`; model.rs: logged `UserMessage` carries its `command_id`.\n\nDepends/relates: prerequisite for delivery detail, cancel/edit queued, OSC 52 copy, timeline search.\n\nRelated: ca29a4, 7262dd, a735aa, fa909f",
+  "created": "2026-10-30T09:32:32.446218+00:00",
+  "id": "9d8016",
+  "status": "done",
+  "tags": [
+    "core",
+    "tui",
+    "ux"
+  ],
+  "title": "core+tui: select user and pending messages in the timeline (ItemKey selection)",
+  "updated": "2026-10-30T10:01:38.402611+00:00"
+}

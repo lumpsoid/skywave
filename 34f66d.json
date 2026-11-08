@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T12:21:33.539691+00:00",
+      "status": "2026-11-03T13:01:44.432794+00:00",
+      "title": "2026-10-29T23:11:48.372889+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T23:11:48.372889+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Model and permission mode can only be set server-wide via agent.args in skywaved.toml. Add agent-agnostic commands (e.g. SetSessionOptions{model, permission_mode}) recorded in the log, honoured on start/resume and, where the agent supports it, mid-session. Show current mode/model in the session view.\n\nPermission mode, CLI side confirmed 2026-10-31 (docs/agents/claude-code.md \u00a73.7; fixtures permission_modes*.ndjson, permission_mode_errors.ndjson; tests recorded_* in tests/claude_code.rs):\n- control_request {subtype:set_permission_mode, mode} works any time, also with an approval pending. Modes: default (UI 'manual'), acceptEdits, plan, auto, dontAsk, bypassPermissions.\n- Ack is control_response {mode}; a system/status {permissionMode} follows but can lag past the next stdin line, so settle the command on the control_response, not the status.\n- Errors keep the old mode: bypass_not_launched (bypassPermissions without --dangerously-skip-permissions), invalid_mode.\n- The CLI changes the mode on its own too: an approved ExitPlanMode (a normal can_use_tool, permission_suggestions null, plan text in input.plan) returns to the pre-plan mode. The adapter must report every system/status as the session's mode, not just the ones it asked for.\n- A mode change does not settle a pending approval; it stays shown until answered.\n- Mode is lost on --resume: reapply it as --permission-mode on restart (the resume handle already does this for granted setMode rules, \u00a73.2).\n- Decide with \u00a73.6 whether clients may pick bypassPermissions at all.\n- Model: set_model is still unconfirmed against the real CLI (\u00a77); probe it the same way (control requests only, no model call) before building on it.\nThe stub agent (scripts/android-acceptance/stub-agent.py) already answers set_permission_mode like the real CLI.",
+  "created": "2026-10-29T23:11:48.372889+00:00",
+  "id": "34f66d",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "agent: change permission mode and model per session",
+  "updated": "2026-11-03T13:01:44.432794+00:00"
+}

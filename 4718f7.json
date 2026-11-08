@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T19:42:55.337749+00:00",
+      "status": "2026-11-02T19:42:55.337749+00:00",
+      "title": "2026-11-02T19:42:55.337749+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-02T19:42:55.337749+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "07c0a9 added paging for long expanded run output, but / and n only walk timeline items and shell runs aren't timeline items. Searching run output needs its own search path.",
+  "created": "2026-11-02T19:42:55.337749+00:00",
+  "id": "4718f7",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Search a shell run's output in the TUI",
+  "updated": "2026-11-02T19:42:55.337749+00:00"
+}

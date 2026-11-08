@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T15:07:38.152104+00:00",
+      "status": "2026-10-31T15:34:26.062280+00:00",
+      "title": "2026-10-31T15:07:38.152104+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-31T15:07:38.152104+00:00",
+        false
+      ],
+      "gui": [
+        "2026-10-31T15:07:38.152104+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Found in the G6 e2e run (skywaved + stub agent): after ExpandItem on an Edit tool row, its section still showed 'not downloaded \u00b7 70 B' with a Download button, while a Bash row's blob downloaded on expand. The section note and the blob label both read 'not downloaded \u00b7 70 B'; Dart currently hides the label when it equals the note (gui/lib/session/section_block.dart) \u2014 fix in the hub (gui/native/hub/src/timeline.rs, ExpandItem path in head.rs) and remove the Dart workaround. Compare the TUI: app.rs expand path sends DownloadBlob via present::sections::wanted_blob.",
+  "created": "2026-10-31T15:07:38.152104+00:00",
+  "id": "1d6427",
+  "status": "done",
+  "tags": [
+    "followup",
+    "gui"
+  ],
+  "title": "hub: expanding an Edit tool item does not download its blob, and its note duplicates the blob label",
+  "updated": "2026-10-31T15:34:26.062280+00:00"
+}

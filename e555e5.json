@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T23:17:38.700983+00:00",
+      "status": "2026-10-29T23:28:04.762366+00:00",
+      "title": "2026-10-29T23:17:38.700983+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T23:17:38.700983+00:00",
+        false
+      ],
+      "timeline": [
+        "2026-10-29T23:17:38.700983+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md \u00a74; D3, D4, D11. Review: tool timeline redesign (2026-10-30).\nScope: CallId (uuid newtype, minted by the mapper; agent ids never reach clients); ToolKind = FileWrite|FileEdit|FileRead|Shell|Search|Fetch|Subagent|Other; ToolDisplay { kind, title (<=120 chars), detail: Option (<=120), body: Option<Body> }; Body { format: Text|Diff, preview (<=8 lines, <=512 B), lines: u32, full: Option<BlobRef> }; ToolCall { call, name, display, input: Option<BlobRef> } replacing free-form summary; ToolResult { call: Option<CallId>, is_error, status: Option<String> (<=60, e.g. created / exit 1 / 3 matches), preview (<=8 lines, <=512 B, real newlines), lines, output: Option<BlobRef> }; ApprovalRequested gains call: Option<CallId> (summary = call title; input None unless it differs from the call's). PROTOCOL_VERSION 2; new fields #[serde(default)] so v1 log events still decode. Size caps as documented constants in proto.\nAcceptance: serde round-trip for every new variant; v1 JSON for ToolCall/ToolResult/ApprovalRequested still decodes; snapshot updated; grep shows no agent or tool names in proto; spec \u00a74 updated.\nDepends: none.",
+  "created": "2026-10-29T23:17:38.700983+00:00",
+  "id": "e555e5",
+  "status": "done",
+  "tags": [
+    "followup",
+    "timeline"
+  ],
+  "title": "Ta proto: tool call ids and display shapes",
+  "updated": "2026-10-29T23:28:04.762366+00:00"
+}

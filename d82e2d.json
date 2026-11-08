@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:34:45.495932+00:00",
+      "status": "2026-10-30T21:04:18.761946+00:00",
+      "title": "2026-10-30T18:34:45.495932+00:00"
+    },
+    "tags": {
+      "android": [
+        "2026-10-30T18:34:45.495932+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-30T18:34:45.495932+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A03 found Draft.cursor and Action::SaveDraft.cursor count Unicode scalar values (chars), but Kotlin/Compose TextFieldValue selection indexes UTF-16 code units. Converting in the head is logic (D2). Options: core offers the cursor in both units, or skywave-core-ffi exports a helper char_to_utf16(text, idx)/utf16_to_char. Decide before A11's composer.",
+  "created": "2026-10-30T18:34:45.495932+00:00",
+  "id": "d82e2d",
+  "status": "done",
+  "tags": [
+    "android",
+    "followup"
+  ],
+  "title": "core: draft cursor in UTF-16 units for the Android head",
+  "updated": "2026-10-30T21:04:18.761946+00:00"
+}

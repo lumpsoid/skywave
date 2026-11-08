@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T11:42:09.376266+00:00",
+      "status": "2026-11-03T12:46:18.752174+00:00",
+      "title": "2026-11-03T11:42:09.376266+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T11:42:09.376266+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The hub repeats the TUI's literals ('listing\u2026', 'only the newest are listed', the empty-list sentences) because present has no helper for them.",
+  "created": "2026-11-03T11:42:09.376266+00:00",
+  "id": "fe6bee",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "present: helpers for the conversation picker's status and empty texts",
+  "updated": "2026-11-03T12:46:18.752174+00:00"
+}

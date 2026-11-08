@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T01:59:25.729777+00:00",
+      "status": "2026-11-08T01:59:25.729777+00:00",
+      "title": "2026-11-08T01:59:25.729777+00:00"
+    },
+    "tags": {
+      "blobs": [
+        "2026-11-08T01:59:25.729777+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T01:59:25.729777+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 68c4f1: blob_actions::entry_target only covers outputs and messages, and hidden input sections are not copy targets, so neither a call's own input blob nor an approval's input can be deleted or copied from the timeline; only the storage page can delete them.",
+  "created": "2026-11-08T01:59:25.729777+00:00",
+  "id": "4af361",
+  "status": "open",
+  "tags": [
+    "blobs",
+    "followup"
+  ],
+  "title": "Offer delete and copy on a call's input sections from the timeline",
+  "updated": "2026-11-08T01:59:25.729777+00:00"
+}

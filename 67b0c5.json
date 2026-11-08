@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T12:44:48.186088+00:00",
+      "status": "2026-11-05T19:55:40.463069+00:00",
+      "title": "2026-11-05T12:44:48.186088+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T12:44:48.186088+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Added in fc93f88 but never run on the phone (the user drove the checks by hand). It assumes BACK destroys the root MainActivity; on Android 12+ a root launcher activity may only move to the back, and the script then fails its own check. Make it robust (e.g. guide the user to enable Don't keep activities, which must be set in Developer options, not over adb) and run it once.",
+  "created": "2026-11-05T12:44:48.186088+00:00",
+  "id": "67b0c5",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Run process-death.py --engine on a device",
+  "updated": "2026-11-05T19:55:40.463069+00:00"
+}

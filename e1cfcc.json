@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:28.519501+00:00",
+      "status": "2026-11-08T01:12:46.982579+00:00",
+      "title": "2026-11-08T00:32:28.519501+00:00"
+    },
+    "tags": {
+      "A": [
+        "2026-11-08T00:32:28.519501+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:28.519501+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:28.519501+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "mapper.rs:966 tool_result makes an output blob whenever the adapter's preview differs from the output, at any size. Claude's display.rs previews nearly always differ: Edit/Write preview is empty, so the ~100-byte model note ('file state is current...') is a blob on every edit; Read's preview lacks the line numbers; Grep drops the 'Found N files' header. Each costs a file, two fsyncs and a row on the server and, under Eager, one request per device. Keep small outputs in the event (a size threshold) instead. Wire change: goes in a protocol bump. Found in the blob audit.",
+  "created": "2026-11-08T00:32:28.519501+00:00",
+  "id": "e1cfcc",
+  "status": "done",
+  "tags": [
+    "A",
+    "blobs",
+    "followup"
+  ],
+  "title": "Stop making tiny blobs for most tool results",
+  "updated": "2026-11-08T01:12:46.982579+00:00"
+}

@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T19:57:26.987933+00:00",
+      "status": "2026-11-03T14:59:22.009205+00:00",
+      "title": "2026-11-03T14:59:22.009205+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-03T14:59:22.009205+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-03T14:59:22.009205+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:22.009205+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "view() rebuilds the open session's whole timeline from every event on each change plus a HashMap of the entire outbox, then clones it per subscriber (model.rs:1590-1599, 1804-1808, 2478-2486). Answered outbox rows are only deleted by local session delete or reset (store.rs:837, 873), so RAM and render cost grow over months. Fix: prune outbox rows once the log has settled them; fold the timeline incrementally.\n\nON HOLD (owner, 2026-11-03): skipped for now. Open question to settle first: a logged own message shows its delivery detail (sent once, times, tries) from its outbox row (model.rs timeline(), skywave-present sections.rs delivery(), TUI ui/timeline.rs), so pruning settled SendMessage rows loses that detail. Options: (a) prune all and lose detail; (b) keep a small persisted delivery record; (c) prune only kinds nothing shows after settling. Incremental-fold design notes from the first attempt: a model-free Fold on OpenSession updated where apply_batch extends open.events, created in session_loaded; the view step re-resolves BlobView/DeviceRef/SessionRef refs in one exhaustive walk, then one outbox pass sets me/outgoing/delivery and appends pending; client.rs moves the snapshot into the last subscriber instead of cloning.",
+  "created": "2026-11-03T14:59:22.009205+00:00",
+  "id": "b0e7d1",
+  "status": "open",
+  "tags": [
+    "core",
+    "followup",
+    "robustness"
+  ],
+  "title": "Prune settled outbox rows and fold the open session incrementally",
+  "updated": "2026-11-03T19:57:26.987933+00:00"
+}

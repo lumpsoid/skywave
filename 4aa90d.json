@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:12.107905+00:00",
+      "status": "2026-10-29T19:48:24.736215+00:00",
+      "title": "2026-10-29T19:21:12.107905+00:00"
+    },
+    "tags": {
+      "m3": [
+        "2026-10-29T19:21:12.107905+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:12.107905+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a711.\nScope: pin a Claude Code CLI version; verify against it: stream-json input/output message shapes, permission prompts over the stdio control channel, approve/deny reply, interrupt, session id + --resume. Record real NDJSON transcripts as test fixtures.\nOutput: docs/agents/claude-code.md (what works, exact messages, version) + fixtures under crates/skywaved/tests/fixtures/claude-code/.\nAcceptance: each capability needed by T09 is confirmed or a fallback is written down.\nDepends: none (can run any time before T09).",
+  "created": "2026-10-29T19:21:12.107905+00:00",
+  "id": "4aa90d",
+  "status": "done",
+  "tags": [
+    "m3",
+    "mvp"
+  ],
+  "title": "T07 Spike: Claude Code stream-json protocol",
+  "updated": "2026-10-29T19:48:24.736215+00:00"
+}

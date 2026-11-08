@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T11:42:10.143946+00:00",
+      "status": "2026-11-03T12:46:19.235339+00:00",
+      "title": "2026-11-03T11:42:10.143946+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T11:42:10.143946+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "prepare_import computes the deadline before canonicalising on spawn_blocking, but only the history read is under timeout_at. A hung mount blocks the leader and joined resends without bound (pre-existing: handle already canonicalised unbounded).",
+  "created": "2026-11-03T11:42:10.143946+00:00",
+  "id": "9f2ecf",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "skywaved: bound the adopting create's workdir canonicalise by the import deadline",
+  "updated": "2026-11-03T12:46:19.235339+00:00"
+}

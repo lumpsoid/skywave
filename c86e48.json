@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-04T11:59:49.058691+00:00",
+      "status": "2026-11-04T23:29:26.119432+00:00",
+      "title": "2026-11-04T11:59:49.058691+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-04T11:59:49.058691+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-04T11:59:49.058691+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-04T11:59:49.058691+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From a0cae6: only the link's transport sends the skywave-run header. The blob downloader and the side transport (listings, workdir reads) build their own transports through the Connector and are never told the run, so a rolled-back server can still answer those read-only requests (they move no cursor and settle no command). Needs a shared, updatable expected run that every transport reads, so a clean restart doesn't get them refused forever.",
+  "created": "2026-11-04T11:59:49.058691+00:00",
+  "id": "c86e48",
+  "status": "done",
+  "tags": [
+    "core",
+    "followup",
+    "robustness"
+  ],
+  "title": "Check the server run on the blob and side transports too",
+  "updated": "2026-11-04T23:29:26.119432+00:00"
+}

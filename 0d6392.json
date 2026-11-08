@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T19:56:54.117859+00:00",
+      "status": "2026-11-05T19:56:54.117859+00:00",
+      "title": "2026-11-05T19:56:54.117859+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T19:56:54.117859+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-05T19:56:54.117859+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Split from 776edf (G8 gui acceptance). On the OnePlus 6 (Android 14) with Stay connected on: leave it unplugged with the screen off for hours so it reaches Doze on its own, then raise approvals from the acceptance rig (scripts/android-acceptance/run.sh, HOST_NAME=<LAN ip> PROXY_BIND=0.0.0.0) and time each notification. D21 records only a forced-idle probe (dumpsys deviceidle force-idle, approval within ~4 s). The service holds no wakelock: this decides whether one is needed before approval alerts are trusted.",
+  "created": "2026-11-05T19:56:54.117859+00:00",
+  "id": "0d6392",
+  "status": "open",
+  "tags": [
+    "followup",
+    "robustness"
+  ],
+  "title": "Natural-Doze soak of approval delivery with Stay connected",
+  "updated": "2026-11-05T19:56:54.117859+00:00"
+}

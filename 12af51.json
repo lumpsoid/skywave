@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:23.354276+00:00",
+      "status": "2026-11-03T15:16:34.648654+00:00",
+      "title": "2026-11-03T14:59:23.354276+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:23.354276+00:00",
+        false
+      ],
+      "gui": [
+        "2026-11-03T14:59:23.354276+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:23.354276+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "On stop, run.rs:64 calls Running::close (boot.rs:88) without applying Call::SaveDraft first, so closing the Linux window within a second of typing can lose it (unverified whether Flutter's onHide fires first on Linux). Fix: save the draft and mark read before hub.close().",
+  "created": "2026-11-03T14:59:23.354276+00:00",
+  "id": "12af51",
+  "status": "done",
+  "tags": [
+    "followup",
+    "gui",
+    "robustness"
+  ],
+  "title": "Save the draft before the GUI hub closes",
+  "updated": "2026-11-03T15:16:34.648654+00:00"
+}

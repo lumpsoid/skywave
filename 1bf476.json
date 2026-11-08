@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T19:53:41.226397+00:00",
+      "status": "2026-11-04T11:58:04.876171+00:00",
+      "title": "2026-11-03T19:53:41.226397+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T19:53:41.226397+00:00",
+        false
+      ],
+      "gui": [
+        "2026-11-03T19:53:41.226397+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T19:53:41.226397+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Since 5b90367 (50e1b9) a panic in the hub task's boot phase or select! loop sends HubFailed and Restart reopens the core. Gaps: a panic on the dispatch thread or core threads isn't caught (its result arm goes quiet, later actions dropped with an error log, no HubFailed); a panic inside boot::open drops the half-built core without closing it, so the first Restart can fail 'in use'. Intents sent between panic and restart reach the new head.",
+  "created": "2026-11-03T19:53:41.226397+00:00",
+  "id": "1bf476",
+  "status": "done",
+  "tags": [
+    "followup",
+    "gui",
+    "robustness"
+  ],
+  "title": "Catch panics on the hub's dispatch thread and during boot",
+  "updated": "2026-11-04T11:58:04.876171+00:00"
+}
