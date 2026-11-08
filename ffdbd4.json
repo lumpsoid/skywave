@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:26.894106+00:00",
+      "status": "2026-11-08T00:32:26.894106+00:00",
+      "title": "2026-11-08T00:32:26.894106+00:00"
+    },
+    "tags": {
+      "A": [
+        "2026-11-08T00:32:26.894106+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:26.894106+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:26.894106+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "crates/skywave-core/src/blobs.rs:913: with size 0 and no .part, from == size, so fetch opens .part with write(true) but no create(true), gets NotFound, a non-retryable FetchError::File, and give_up marks the blob failed. The server makes empty blobs (skywaved blobs.rs empty_blob_is_allowed; workdir/changes.rs:2099, a conflicted file's diff). So that diff never shows, and under Eager it fails again on every start. Found in the blob audit.",
+  "created": "2026-11-08T00:32:26.894106+00:00",
+  "id": "ffdbd4",
+  "status": "open",
+  "tags": [
+    "A",
+    "blobs",
+    "followup"
+  ],
+  "title": "Download an empty blob",
+  "updated": "2026-11-08T00:32:26.894106+00:00"
+}
