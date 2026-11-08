@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T16:01:26.966090+00:00",
+      "status": "2026-11-08T16:01:26.966090+00:00",
+      "title": "2026-11-08T16:01:26.966090+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-08T16:01:26.966090+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "One of its 122 tests failed once in a full cargo test --workspace run on 2026-11-08 (after 'Make the sessions list readable on a phone', which touched only the hub and GUI) and passed in 4 reruns; the failing name wasn't captured.",
+  "created": "2026-11-08T16:01:26.966090+00:00",
+  "id": "9e5e9a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Find the flaky test in skywaved tests/claude_code.rs",
+  "updated": "2026-11-08T16:01:26.966090+00:00"
+}
