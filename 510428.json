@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-08T00:32:32.379551+00:00",
-      "status": "2026-11-08T00:32:32.379551+00:00",
+      "status": "2026-11-08T01:18:20.923371+00:00",
       "title": "2026-11-08T00:32:32.379551+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "A big Write/Edit/long Bash call keeps its content twice: the body blob and the ToolInput blob (mapper.rs:864 call_display). Deleting the body leaves the hidden input blob with the same bytes, and present's sections never offer it, so only the storage page can reach it. Fixed by the input-download work (input blob only when it holds something the display doesn't); verify the storage effect there. Found in the blob audit.",
   "created": "2026-11-08T00:32:32.379551+00:00",
   "id": "510428",
-  "status": "open",
+  "status": "done",
   "tags": [
     "B",
     "blobs",
     "followup"
   ],
   "title": "Make deleting a duplicated body blob free its bytes",
-  "updated": "2026-11-08T00:32:32.379551+00:00"
+  "updated": "2026-11-08T01:18:20.923371+00:00"
 }
