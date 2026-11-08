@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-08T12:49:47.169122+00:00",
+      "body": "2026-11-08T13:47:58.677392+00:00",
       "status": "2026-11-08T12:49:47.169122+00:00",
       "title": "2026-11-08T12:49:47.169122+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "present's markdown::blocks is head-agnostic; the TUI still shows raw text (D47).",
+  "body": "present's markdown::blocks is head-agnostic; the TUI still shows raw text (D48).",
   "created": "2026-11-08T12:49:47.169122+00:00",
   "id": "af07d6",
   "status": "open",
@@ -22,5 +22,5 @@
     "followup"
   ],
   "title": "Markdown in the TUI's agent messages",
-  "updated": "2026-11-08T12:49:47.169122+00:00"
+  "updated": "2026-11-08T13:47:58.677392+00:00"
 }
