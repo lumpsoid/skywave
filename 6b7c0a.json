@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T11:49:52.023166+00:00",
+      "status": "2026-11-08T11:49:52.023166+00:00",
+      "title": "2026-11-08T11:49:52.023166+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-08T11:49:52.023166+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The task_id -> Agent call map (task_started) lives in Protocol, so a background subagent that finishes after skywaved restarts the CLI reports no SubagentUsage. Would need the map persisted, or the notification's own tool_use_id trusted (it carries one) once the mapper can link a call from a previous process.",
+  "created": "2026-11-08T11:49:52.023166+00:00",
+  "id": "6b7c0a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Keep a background subagent's figures across a restart",
+  "updated": "2026-11-08T11:49:52.023166+00:00"
+}
