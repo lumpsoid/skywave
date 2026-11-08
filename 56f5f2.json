@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:27.975733+00:00",
+      "status": "2026-11-08T00:32:27.975733+00:00",
+      "title": "2026-11-08T00:32:27.975733+00:00"
+    },
+    "tags": {
+      "A": [
+        "2026-11-08T00:32:27.975733+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:27.975733+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:27.975733+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Nothing in the workspace uses gzip/zstd and the docs never discuss it. The blob handler (skywaved api.rs:866) and event batches send raw bytes. Most blob content is text (tool output, logs, diffs) that shrinks several times. For a client built for bad networks this is likely the largest cost. Mind Range resume: compressing per response breaks byte offsets, so consider storing compressed or compressing only full GETs. Wire change: goes in a protocol bump. Found in the blob audit.",
+  "created": "2026-11-08T00:32:27.975733+00:00",
+  "id": "56f5f2",
+  "status": "open",
+  "tags": [
+    "A",
+    "blobs",
+    "followup"
+  ],
+  "title": "Compress blobs and event batches on the wire",
+  "updated": "2026-11-08T00:32:27.975733+00:00"
+}
