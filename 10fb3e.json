@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:29.063556+00:00",
+      "status": "2026-11-08T00:32:29.063556+00:00",
+      "title": "2026-11-08T00:32:29.063556+00:00"
+    },
+    "tags": {
+      "A": [
+        "2026-11-08T00:32:29.063556+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:29.063556+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:29.063556+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "ENOSPC from write_all/sync_data is a non-retryable FetchError::File (core blobs.rs:746), so give_up deletes the .part (blobs.rs:759). That frees space, so the next Eager blob downloads until the disk fills, fails and is deleted in turn: bandwidth burned through the whole queue, nothing kept. Needs a disk-full state that pauses Eager and keeps .part. Related: 50aa70. Found in the blob audit.",
+  "created": "2026-11-08T00:32:29.063556+00:00",
+  "id": "10fb3e",
+  "status": "open",
+  "tags": [
+    "A",
+    "blobs",
+    "followup"
+  ],
+  "title": "Don't throw away download progress on a full device disk",
+  "updated": "2026-11-08T00:32:29.063556+00:00"
+}
