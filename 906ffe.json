@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:36.855864+00:00",
+      "status": "2026-11-08T00:32:36.855864+00:00",
+      "title": "2026-11-08T00:32:36.855864+00:00"
+    },
+    "tags": {
+      "C": [
+        "2026-11-08T00:32:36.855864+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:36.855864+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:36.855864+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "tui ui/timeline.rs:776-806: expanded, the note is only blob_note(state) or the read cut; change_note and pending_note are added only while collapsed (:848). Expanding a cropped output loses 'Cropped by X: kept 12 of 400' and a pending or refused delete is not shown. The GUI puts change_note in blob_facts in both states. Found in the blob audit.",
+  "created": "2026-11-08T00:32:36.855864+00:00",
+  "id": "906ffe",
+  "status": "open",
+  "tags": [
+    "C",
+    "blobs",
+    "followup"
+  ],
+  "title": "Keep crop and pending notes on expanded TUI sections",
+  "updated": "2026-11-08T00:32:36.855864+00:00"
+}
