@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:31.827871+00:00",
+      "status": "2026-11-08T00:32:31.827871+00:00",
+      "title": "2026-11-08T00:32:31.827871+00:00"
+    },
+    "tags": {
+      "B": [
+        "2026-11-08T00:32:31.827871+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:31.827871+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:31.827871+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "After a switch to OnDemand, a downloader stop (suspend) drops the claim as Unfinished and does not requeue it (core blobs.rs:577). The row stays Downloading { got } with its .part: a frozen download in the UI. On restart restore (blobs.rs:302) queues every Downloading row as wanted, so it downloads under OnDemand after all, against blobs.rs:9. A slot-Any worker in back_off also never checks the policy and keeps retrying while the link is down. Found in the blob audit.",
+  "created": "2026-11-08T00:32:31.827871+00:00",
+  "id": "ff19a4",
+  "status": "open",
+  "tags": [
+    "B",
+    "blobs",
+    "followup"
+  ],
+  "title": "Drop an eager download when the policy turns OnDemand",
+  "updated": "2026-11-08T00:32:31.827871+00:00"
+}
