@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-08T00:32:33.491780+00:00",
-      "status": "2026-11-08T00:32:33.491780+00:00",
+      "status": "2026-11-08T01:53:59.637653+00:00",
       "title": "2026-11-08T00:32:33.491780+00:00"
     },
     "tags": {
@@ -25,12 +25,12 @@
   "body": "Queue::holds scans waiting linearly (core blobs.rs:226) and push_back calls it per id, so set_policy(Eager) on every start and each pulled batch's registration are O(N^2) under the queue mutex; purged is O(n*m) via ids.contains. A first sync or reset with tens of thousands of blobs costs billions of comparisons holding the lock. Keep a HashSet beside the VecDeque. Found in the blob audit.",
   "created": "2026-11-08T00:32:33.491780+00:00",
   "id": "0d951d",
-  "status": "open",
+  "status": "done",
   "tags": [
     "B",
     "blobs",
     "followup"
   ],
   "title": "Make the blob queue's membership check constant time",
-  "updated": "2026-11-08T00:32:33.491780+00:00"
+  "updated": "2026-11-08T01:53:59.637653+00:00"
 }
