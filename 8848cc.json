@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:36.300891+00:00",
+      "status": "2026-11-08T00:32:36.300891+00:00",
+      "title": "2026-11-08T00:32:36.300891+00:00"
+    },
+    "tags": {
+      "C": [
+        "2026-11-08T00:32:36.300891+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:36.300891+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:36.300891+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "present blob_actions.rs:141 DELETE_CONFIRMATION reads 'Delete this output...' and both heads use it for every holds, so a storage row for a tool input, diff or approval input asks to delete 'this output'. Word it from BlobUse. Found in the blob audit.",
+  "created": "2026-11-08T00:32:36.300891+00:00",
+  "id": "8848cc",
+  "status": "open",
+  "tags": [
+    "C",
+    "blobs",
+    "followup"
+  ],
+  "title": "Name what a blob holds in the delete question",
+  "updated": "2026-11-08T00:32:36.300891+00:00"
+}
