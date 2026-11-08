@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:32.935836+00:00",
+      "status": "2026-11-08T00:32:32.935836+00:00",
+      "title": "2026-11-08T00:32:32.935836+00:00"
+    },
+    "tags": {
+      "B": [
+        "2026-11-08T00:32:32.935836+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:32.935836+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:32.935836+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywaved shell.rs:731 put_output copies <run>.out into a new blob, then removes the file. Up to 64 MiB needs twice the space briefly, and on a nearly full disk the copy fails where a rename (same filesystem as blobs/?) would work, logging the run truncated with no blob. Hash while renaming or hash the file then rename. Found in the blob audit.",
+  "created": "2026-11-08T00:32:32.935836+00:00",
+  "id": "f4cb0f",
+  "status": "open",
+  "tags": [
+    "B",
+    "blobs",
+    "followup"
+  ],
+  "title": "Move shell output into its blob instead of copying it",
+  "updated": "2026-11-08T00:32:32.935836+00:00"
+}
