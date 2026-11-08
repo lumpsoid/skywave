@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:31.272505+00:00",
+      "status": "2026-11-08T00:32:31.272505+00:00",
+      "title": "2026-11-08T00:32:31.272505+00:00"
+    },
+    "tags": {
+      "B": [
+        "2026-11-08T00:32:31.272505+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:31.272505+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:31.272505+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "sections::wanted_blob (present sections.rs:417) returns the first blob that is NotDownloaded or Failed; policy/expand.rs:52 then filters out Failed. A call whose body blob failed (hash) and whose output blob is not downloaded never fetches the output on expand, and d only retries the body. Found in the blob audit.",
+  "created": "2026-11-08T00:32:31.272505+00:00",
+  "id": "4555c4",
+  "status": "open",
+  "tags": [
+    "B",
+    "blobs",
+    "followup"
+  ],
+  "title": "Don't let a failed blob stall expanding",
+  "updated": "2026-11-08T00:32:31.272505+00:00"
+}
