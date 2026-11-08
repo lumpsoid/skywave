@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-08T12:49:47.113844+00:00",
+      "body": "2026-11-08T13:47:58.049063+00:00",
       "status": "2026-11-08T12:49:47.113844+00:00",
       "title": "2026-11-08T12:49:47.113844+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "D47 left it out to keep the first cut cheap; the block carries the fence's lang already.",
+  "body": "D48 left it out to keep the first cut cheap; the block carries the fence's lang already.",
   "created": "2026-11-08T12:49:47.113844+00:00",
   "id": "23044a",
   "status": "open",
@@ -22,5 +22,5 @@
     "followup"
   ],
   "title": "Syntax highlighting in markdown code blocks",
-  "updated": "2026-11-08T12:49:47.113844+00:00"
+  "updated": "2026-11-08T13:47:58.049063+00:00"
 }
