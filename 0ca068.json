@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:35.748196+00:00",
+      "status": "2026-11-08T00:32:35.748196+00:00",
+      "title": "2026-11-08T00:32:35.748196+00:00"
+    },
+    "tags": {
+      "C": [
+        "2026-11-08T00:32:35.748196+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:35.748196+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:35.748196+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "present policy/search.rs:51 blob_cache keeps up to HEAD_BYTES (1 MiB) per downloaded blob for the session's lifetime, never evicting. Under Eager a long session with hundreds of large outputs holds hundreds of MB after one search. A cached None (unreadable file) also never retries. Found in the blob audit.",
+  "created": "2026-11-08T00:32:35.748196+00:00",
+  "id": "0ca068",
+  "status": "open",
+  "tags": [
+    "C",
+    "blobs",
+    "followup"
+  ],
+  "title": "Bound the search blob cache",
+  "updated": "2026-11-08T00:32:35.748196+00:00"
+}
