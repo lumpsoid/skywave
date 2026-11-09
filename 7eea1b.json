@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-09T15:21:50.019999+00:00",
+      "status": "2026-11-09T15:21:50.019999+00:00",
+      "title": "2026-11-09T15:21:50.019999+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-09T15:21:50.019999+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "LoginFlows' Finishing has no deadline by design (the CLI's answer is the outcome). If the CLI's token exchange hangs without exiting, the slot stays Finishing: every start answers Busy until skywaved restarts. Decide whether a definitive recovery (e.g. CLI exit detection already covers crashes; a hang does not) is worth adding.",
+  "created": "2026-11-09T15:21:50.019999+00:00",
+  "id": "7eea1b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Bound or recover a login finish the CLI never answers",
+  "updated": "2026-11-09T15:21:50.019999+00:00"
+}
