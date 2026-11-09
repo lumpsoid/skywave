@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-09T15:21:50.433398+00:00",
+      "status": "2026-11-09T15:21:50.433398+00:00",
+      "title": "2026-11-09T15:21:50.433398+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-09T15:21:50.433398+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The fake's auth.fifo/callback.fifo waits run a head child and rely on bash running the TERM trap after the foreground child exits; /bin/sh is bash on the dev machine. Under dash the login tests that expect term.txt may hang or fail. Make the wait portable or use #!/bin/bash.",
+  "created": "2026-11-09T15:21:50.433398+00:00",
+  "id": "49fb13",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "fake-claude.sh fifo waits rely on bash",
+  "updated": "2026-11-09T15:21:50.433398+00:00"
+}
