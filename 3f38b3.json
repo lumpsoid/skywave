@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-09T15:16:22.576606+00:00",
+      "status": "2026-11-09T15:16:22.576606+00:00",
+      "title": "2026-11-09T15:16:22.576606+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-09T15:16:22.576606+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The TUI is in maintenance; phase plan agent-login gave it no login UI (a Settings key, a code prompt, a URL display). Core actions StartAgentLogin/FinishAgentLogin/RetryAgentLogin/DismissAgentLogin and skywave-present::login::flow_lines are ready for it.",
+  "created": "2026-11-09T15:16:22.576606+00:00",
+  "id": "3f38b3",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI agent login UI",
+  "updated": "2026-11-09T15:16:22.576606+00:00"
+}
