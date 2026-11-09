@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-09T15:16:27.660514+00:00",
+      "status": "2026-11-09T15:16:27.660514+00:00",
+      "title": "2026-11-09T15:16:27.660514+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-09T15:16:27.660514+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "screen_navigator.dart removes the top padding only while link.label is non-empty, but the banner also shows (with its SafeArea) for loginLabel or loggedOutLabel alone. While online and logged out on a phone, both the banner and the screen pad for the status bar. Use the same visibility rule as LinkBanner.",
+  "created": "2026-11-09T15:16:27.660514+00:00",
+  "id": "925745",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "GUI: screen below the banner takes the top inset twice with only a login warning",
+  "updated": "2026-11-09T15:16:27.660514+00:00"
+}
