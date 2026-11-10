@@ -2,8 +2,8 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-10T14:24:30.763592+00:00",
-      "status": "2026-11-10T14:24:30.763592+00:00",
+      "body": "2026-11-10T14:39:45.063764+00:00",
+      "status": "2026-11-10T14:39:45.063764+00:00",
       "title": "2026-11-10T14:24:30.763592+00:00"
     },
     "tags": {
@@ -14,13 +14,13 @@
     },
     "v": 2
   },
-  "body": "Shared::update sends a change's requests only when it returns Ok. A dispatch whose later effect fails after an earlier one persisted and queued a request (e.g. DeleteLocally's BlobsPurged, a ResetReplica's BlobsPurged/Connect) loses that request although the store changed. pairing_succeeded now returns its save error inside Ok to keep its BlobsPurged/Connect; the general case is unhandled.",
+  "body": "Shared::update sends a change's requests only when it returns Ok. A dispatch whose later effect fails after an earlier one persisted and queued a request (e.g. DeleteLocally's BlobsPurged, a ResetReplica's BlobsPurged/Connect) loses that request although the store changed. pairing_succeeded now returns its save error inside Ok to keep its BlobsPurged/Connect; the general case is unhandled.\n\nFixed in 3e714ce: update hands the change a request sink and sends everything pushed, Ok or Err; pairing_succeeded returns Err again. Followup 8216a3 (failed ResetReplica leaves the link Connecting).",
   "created": "2026-11-10T14:24:30.763592+00:00",
   "id": "bc0170",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Shared::update drops requests prepared before a failing step",
-  "updated": "2026-11-10T14:24:30.763592+00:00"
+  "updated": "2026-11-10T14:39:45.063764+00:00"
 }
