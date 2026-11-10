@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-10T14:34:21.387010+00:00",
-      "status": "2026-11-10T14:05:45.348446+00:00",
+      "status": "2026-11-10T14:34:22.070731+00:00",
       "title": "2026-11-10T14:05:45.348446+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Model::completer and Model::conversations only mean something on the session list; Model::go ended them on every screen change. Holding them in Place::SessionList would drop them by construction, like the per-screen data moved in the Place refactor.\n\nDone in af84981: Place::SessionList(ListPage) holds both; request counters stay on Model (dirs_req, conversations_req) so ids are never reused across visits.",
   "created": "2026-11-10T14:05:45.348446+00:00",
   "id": "77ef3f",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Move the session list's completer and conversation picker into Place::SessionList",
-  "updated": "2026-11-10T14:34:21.387010+00:00"
+  "updated": "2026-11-10T14:34:22.070731+00:00"
 }
