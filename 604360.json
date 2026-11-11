@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-11T23:51:53.306617+00:00",
+      "status": "2026-11-11T23:51:53.306617+00:00",
+      "title": "2026-11-11T23:51:53.306617+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-11T23:51:53.306617+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Found by the timeline scroll-hold tests (drive stress-test-timeline-scroll): at a 400 px wide view the subagent page's app bar title row (gui/lib/session/session_page.dart:917, the link title row) throws 'A RenderFlex overflowed by 206 pixels on the right'. Phones are ~360-412 px wide.",
+  "created": "2026-11-11T23:51:53.306617+00:00",
+  "id": "604360",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Subagent app bar title overflows on a narrow screen",
+  "updated": "2026-11-11T23:51:53.306617+00:00"
+}
