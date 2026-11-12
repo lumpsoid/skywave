@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T15:41:09.106987+00:00",
+      "status": "2026-11-12T15:41:09.106987+00:00",
+      "title": "2026-11-12T15:41:09.106987+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T15:41:09.106987+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Paste/drop use pasteboard + desktop_drop (super_clipboard fails on Android with Gradle 9: irondash cargokit calls project.exec). Mobile has keyboard image insertion only; a context-menu paste needs an Android clipboard image reader.",
+  "created": "2026-11-12T15:41:09.106987+00:00",
+  "id": "a226d1",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: a Paste image item in the mobile composer context menu",
+  "updated": "2026-11-12T15:41:09.106987+00:00"
+}
