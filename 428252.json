@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-12T09:38:19.274677+00:00",
-      "status": "2026-11-12T09:38:19.274677+00:00",
+      "status": "2026-11-12T10:50:07.539541+00:00",
       "title": "2026-11-12T09:38:19.274677+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Panicked at crates/skywaved/tests/claude_code.rs:3619 (assert_eq on take(&mut events, 1)) during a full cargo test --workspace on 2026-11-12, passed 3/3 alone. Likely a timing assumption in the fake agent flow; find the race.",
   "created": "2026-11-12T09:38:19.274677+00:00",
   "id": "428252",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "skywaved: messages_queued_behind_a_turn_stopped_by_an_escalation_are_counted_unsent is flaky under load",
-  "updated": "2026-11-12T09:38:19.274677+00:00"
+  "updated": "2026-11-12T10:50:07.539541+00:00"
 }
