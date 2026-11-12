@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-12T09:36:10.139593+00:00",
-      "status": "2026-11-12T09:25:48.848594+00:00",
+      "status": "2026-11-12T09:51:08.867243+00:00",
       "title": "2026-11-12T09:36:10.139593+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "68ada78 made _RowsDelegate.estimateMaxScrollOffset (gui/lib/session/timeline_view.dart) do two passes on every sliver layout, so every frame while scrolling: it averages every cached height in _heights, and loops over every unbuilt row to sum its cached height (or the mean). Both are O(rows).\n\nSteps:\n1. Add a cost-measurement test: a timeline of 5,000 mixed-height rows, scrolled through, that times the per-frame layout (or the estimate itself) and reports the numbers. Record the numbers before any change.\n2. Keep a running sum and count of known heights, updated in _RenderSlotBox.performLayout (old height out, new height in), so the mean is O(1).\n3. Only if step 1 shows the unbuilt-row loop costs something real: precomputed sums over the current rows, rebuilt only when the rows or a height change (not per scroll frame), so the remaining extent is a subtraction. Must keep 'the scrollbar keeps its size while scrolling over rows it has seen' green and keep the cache keyed by row key so a conversation-only switch keeps it.\nRe-run step 1's measurement after each change and put the numbers in the commit body.",
   "created": "2026-11-12T09:25:48.848594+00:00",
   "id": "e78f30",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "gui: measure, then cut, the timeline extent estimate's per-frame cost",
-  "updated": "2026-11-12T09:36:10.139593+00:00"
+  "updated": "2026-11-12T09:51:08.867243+00:00"
 }
