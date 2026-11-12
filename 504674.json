@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T00:39:03.473436+00:00",
+      "status": "2026-11-12T00:39:03.473436+00:00",
+      "title": "2026-11-12T00:39:03.473436+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T00:39:03.473436+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From review of the scroll-hold work (task 252aca). page() / a scrollbar track tap runs animateTo (DrivenScrollActivity), which has no applyNewDimensions override (scroll_activity.dart:695) and on each tick calls setPixels(controller.value) with a target computed before rows were inserted (:750-766). Rows arriving at the newest end during the animation are held for one layout, then the next tick jumps the view by the inserted height and the animation ends that far off. Pre-existing; flings, drags and jumpTo are fine. Fix idea: in TimelineView, re-target or cancel the page animation when a hold corrects (e.g. jumpTo the animation's end shifted by the correction).",
+  "created": "2026-11-12T00:39:03.473436+00:00",
+  "id": "504674",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Timeline hold is undone by an animated scroll in progress",
+  "updated": "2026-11-12T00:39:03.473436+00:00"
+}
