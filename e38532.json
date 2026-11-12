@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T15:41:08.663661+00:00",
+      "status": "2026-11-12T15:41:08.663661+00:00",
+      "title": "2026-11-12T15:41:08.663661+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T15:41:08.663661+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The outbox sends one entry at a time for every kind; a slow image upload holds interrupts and approval answers behind it. The draft stager shrinks this for images; it does not remove it (plan Deferred, D50).",
+  "created": "2026-11-12T15:41:08.663661+00:00",
+  "id": "e38532",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "outbox: a priority lane for control commands",
+  "updated": "2026-11-12T15:41:08.663661+00:00"
+}
