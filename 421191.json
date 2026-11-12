@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T15:41:07.780084+00:00",
+      "status": "2026-11-12T15:41:07.780084+00:00",
+      "title": "2026-11-12T15:41:07.780084+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T15:41:07.780084+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "attachment::prepare keeps the original PNG bytes when already small, so metadata chunks (incl. eXIf) leave the device; JPEGs are always re-encoded.",
+  "created": "2026-11-12T15:41:07.780084+00:00",
+  "id": "421191",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: strip tEXt/eXIf chunks from a PNG kept as is",
+  "updated": "2026-11-12T15:41:07.780084+00:00"
+}
