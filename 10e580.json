@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T11:09:33.349829+00:00",
+      "status": "2026-11-12T11:09:33.349829+00:00",
+      "title": "2026-11-12T11:09:33.349829+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T11:09:33.349829+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Process::write_lines (30 s write timeout) and, since 249af1c, Process::kill (5 s term grace) read stdout into an unbounded backlog. A group member spamming short lines can grow it to hundreds of MB. Previously the pipe bounded kill. Consider a byte cap that drops (and counts) lines past it.",
+  "created": "2026-11-12T11:09:33.349829+00:00",
+  "id": "10e580",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "skywaved: bound the stdout backlog by size",
+  "updated": "2026-11-12T11:09:33.349829+00:00"
+}
