@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T09:25:48.848594+00:00",
+      "status": "2026-11-12T09:25:48.848594+00:00",
+      "title": "2026-11-12T09:25:48.848594+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T09:25:48.848594+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "68ada78 sums cached row heights over every unbuilt row (and averages the whole cache) on each sliver layout, O(rows) per frame while scrolling. Fine at test sizes; unmeasured on thousands of rows. A running total would make it O(1).",
+  "created": "2026-11-12T09:25:48.848594+00:00",
+  "id": "e78f30",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: measure the timeline extent estimate's cost on a long session",
+  "updated": "2026-11-12T09:25:48.848594+00:00"
+}
