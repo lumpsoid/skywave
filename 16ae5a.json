@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T13:36:36.973006+00:00",
+      "status": "2026-11-12T13:36:36.973006+00:00",
+      "title": "2026-11-12T13:36:36.973006+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T13:36:36.973006+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The workdir list box is bounded by the dialog's Flexible (up to 6 rows); widget tests cover 800x600 and 320x640 but no real keyboard inset. Verify on Android that the dialog does not overflow or jump when the keyboard opens.",
+  "created": "2026-11-12T13:36:36.973006+00:00",
+  "id": "16ae5a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: check the new-session dialog on a phone with the soft keyboard up",
+  "updated": "2026-11-12T13:36:36.973006+00:00"
+}
