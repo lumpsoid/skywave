@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T23:28:24.776813+00:00",
+      "status": "2026-11-12T23:28:24.776813+00:00",
+      "title": "2026-11-12T23:28:24.776813+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T23:28:24.776813+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "38afc89 added SessionState::BackgroundWork; TUI shows 'background work running' and the working badge but no TUI test covers it",
+  "created": "2026-11-12T23:28:24.776813+00:00",
+  "id": "09138a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Pin the TUI BackgroundWork status line and badge in a test",
+  "updated": "2026-11-12T23:28:24.776813+00:00"
+}
