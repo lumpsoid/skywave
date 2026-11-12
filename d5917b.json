@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T19:00:48.608258+00:00",
+      "status": "2026-11-12T19:00:48.608258+00:00",
+      "title": "2026-11-12T19:00:48.608258+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T19:00:48.608258+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "drive/ability added WorkdirPane::Commits; the TUI has compile-only arms (body says 'Commits are shown in the GUI.', head_lines reuses the Changes label, the tab highlight at crates/skywave-tui/src/ui/workdir.rs:88 treats Commits as Files) and no key opens it.",
+  "created": "2026-11-12T19:00:48.608258+00:00",
+  "id": "d5917b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI: show the workdir commits pane",
+  "updated": "2026-11-12T19:00:48.608258+00:00"
+}
