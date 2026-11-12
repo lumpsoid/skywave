@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T10:41:31.561585+00:00",
+      "status": "2026-11-12T10:41:31.561585+00:00",
+      "title": "2026-11-12T10:41:31.561585+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T10:41:31.561585+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Panicked at crates/skywaved/tests/claude_code.rs:5554 ('no SIGTERM came: Elapsed') in 17 of 90 runs on 2026-11-12, under stress: 3 claude_code test binaries in parallel, --test-threads=64 each. A wall-clock timeout waits for the SIGTERM; find what it really waits on.",
+  "created": "2026-11-12T10:41:31.561585+00:00",
+  "id": "bc2837",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "skywaved: dropping_an_open_login_attempt_stops_its_process is flaky under load",
+  "updated": "2026-11-12T10:41:31.561585+00:00"
+}
