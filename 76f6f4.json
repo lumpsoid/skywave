@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T15:41:08.235675+00:00",
+      "status": "2026-11-12T15:41:08.235675+00:00",
+      "title": "2026-11-12T15:41:08.235675+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T15:41:08.235675+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "identity.rs, engine.rs and tests/store.rs address migrations as SCHEMA_VERSION - k, which shifts with every appended migration; each image-attachment migration had to touch them.",
+  "created": "2026-11-12T15:41:08.235675+00:00",
+  "id": "76f6f4",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core tests: make SCHEMA_VERSION - k offsets absolute",
+  "updated": "2026-11-12T15:41:08.235675+00:00"
+}
