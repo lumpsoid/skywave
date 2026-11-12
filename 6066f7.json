@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T15:41:06.901055+00:00",
+      "status": "2026-11-12T15:41:06.901055+00:00",
+      "title": "2026-11-12T15:41:06.901055+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T15:41:06.901055+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Image attachments landed GUI-first (D50); the TUI only compiles. Core has attachment::prepare/store and Action::Attach; Entry::UserMessage.images and TimelineItem::Pending.images carry them.",
+  "created": "2026-11-12T15:41:06.901055+00:00",
+  "id": "6066f7",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: /attach <path> and show message images as [image 340 KB]",
+  "updated": "2026-11-12T15:41:06.901055+00:00"
+}
