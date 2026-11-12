@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T10:19:45.234075+00:00",
+      "status": "2026-11-12T10:19:45.234075+00:00",
+      "title": "2026-11-12T10:19:45.234075+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T10:19:45.234075+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The on-device measurement (gui/integration_test/timeline_cost_test.dart, profile mode) prints a per-frame mean of 35-41 ms at 500, 5000 and 20000 rows, both before and after the extent estimate went to ~0.2 \u00b5s (3a1b4f6). It doesn't grow with row count, so it isn't the estimate. It may be the integration harness (pump waits on a real vsync) rather than the app: confirm with a DevTools profile-mode timeline while scrolling a real session before optimising anything.",
+  "created": "2026-11-12T10:19:45.234075+00:00",
+  "id": "c0dd37",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: find what costs ~35-41 ms per timeline scroll frame on the OnePlus 6",
+  "updated": "2026-11-12T10:19:45.234075+00:00"
+}
