@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T15:41:07.326761+00:00",
+      "status": "2026-11-12T15:41:07.326761+00:00",
+      "title": "2026-11-12T15:41:07.326761+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T15:41:07.326761+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "transcripts.rs keeps only text blocks, so imported image-only messages vanish. The CLI also writes an isMeta companion line per image; skip it.",
+  "created": "2026-11-12T15:41:07.326761+00:00",
+  "id": "5b2001",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "transcripts: import a conversation's images",
+  "updated": "2026-11-12T15:41:07.326761+00:00"
+}
