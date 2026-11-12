@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-12T18:36:36.629235+00:00",
-      "status": "2026-11-12T18:36:36.629235+00:00",
+      "status": "2026-11-12T23:10:31.911884+00:00",
       "title": "2026-11-12T18:36:36.629235+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "skywaved workdir/changes.rs runs 'rev-parse --short -q --verify HEAD'; on an unborn branch with refs/tags/HEAD or refs/heads/HEAD that resolves to that ref, so the changes diff against another ref's commit. The log route resolves symbolic-ref first (drive/ability); apply the same to changes.",
   "created": "2026-11-12T18:36:36.629235+00:00",
   "id": "621c21",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Changes route: don't let a ref named HEAD stand in for an unborn branch",
-  "updated": "2026-11-12T18:36:36.629235+00:00"
+  "updated": "2026-11-12T23:10:31.911884+00:00"
 }
