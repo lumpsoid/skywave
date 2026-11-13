@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T16:26:19.314350+00:00",
+      "status": "2026-11-13T16:26:19.314350+00:00",
+      "title": "2026-11-13T16:26:19.314350+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T16:26:19.314350+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "worktree::sweep force-removes a registered orphan whose branch is still at its start, so uncommitted edits made in it between the crash and the restart are lost. Check status --porcelain first and keep a dirty one, with a warning.",
+  "created": "2026-11-13T16:26:19.314350+00:00",
+  "id": "43aaa1",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Keep a dirty orphan worktree in the startup sweep",
+  "updated": "2026-11-13T16:26:19.314350+00:00"
+}
