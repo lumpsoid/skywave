@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-13T14:22:41.616101+00:00",
-      "status": "2026-11-13T14:22:41.616101+00:00",
+      "status": "2026-11-13T15:57:17.985854+00:00",
       "title": "2026-11-13T14:22:41.616101+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Remove checks turn_active only; a queued-but-unstarted turn or a running RunShell can race the removal (D52 Deferred).",
   "created": "2026-11-13T14:22:41.616101+00:00",
   "id": "3eeeee",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "RemoveWorktree: count queued turns and running RunShell as busy",
-  "updated": "2026-11-13T14:22:41.616101+00:00"
+  "updated": "2026-11-13T15:57:17.985854+00:00"
 }
