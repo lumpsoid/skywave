@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T14:22:40.220667+00:00",
+      "status": "2026-11-13T14:22:40.220667+00:00",
+      "title": "2026-11-13T14:22:40.220667+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T14:22:40.220667+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "GUI has it (drive/worktrees); TUI only compiles. Memory: GUI primary, TUI followups.",
+  "created": "2026-11-13T14:22:40.220667+00:00",
+  "id": "95c845",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI: worktree UI (create field, repo grouping, remove)",
+  "updated": "2026-11-13T14:22:40.220667+00:00"
+}
