@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T16:47:41.502778+00:00",
+      "status": "2026-11-13T16:47:41.502778+00:00",
+      "title": "2026-11-13T16:47:41.502778+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T16:47:41.502778+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Since 30ac84e the dir is the branch with / as - (feat/x -> <repo>.worktrees/feat-x); the GUI dialog shows no preview, and a flattened-name collision only surfaces as a generic WorktreeFailed.",
+  "created": "2026-11-13T16:47:41.502778+00:00",
+  "id": "aafe97",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Show the worktree path a branch name will get in the create-session dialog",
+  "updated": "2026-11-13T16:47:41.502778+00:00"
+}
