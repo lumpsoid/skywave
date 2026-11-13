@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T16:26:18.806642+00:00",
+      "status": "2026-11-13T16:26:18.806642+00:00",
+      "title": "2026-11-13T16:26:18.806642+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T16:26:18.806642+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Two cases leave a .git/worktrees/<name> entry behind. (1) undo_failed_add after a kill: the locked admin entry is skipped by prune. Harmless, since git picks <name>1, but entries pile up. (2) The startup sweep (d292a70) when the orphan's dir was deleted by hand before restart: worktree remove on a missing path is unprobed, and the sweep no longer runs a repo-wide prune (that would drop a user's unmounted worktrees). Probe git's behaviour; scope any cleanup to the one admin entry.",
+  "created": "2026-11-13T16:26:18.806642+00:00",
+  "id": "b3ccd0",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Clear stale worktree registrations the add-undo and sweep leave",
+  "updated": "2026-11-13T16:26:18.806642+00:00"
+}
