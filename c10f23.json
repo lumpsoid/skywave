@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T11:25:10.080389+00:00",
+      "status": "2026-11-13T11:25:10.080389+00:00",
+      "title": "2026-11-13T11:25:10.080389+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T11:25:10.080389+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "If git is killed between its mkdir and writing the worktree admin dir, the target directory is not a registered worktree, so worktree remove --force refuses it and later creates on that branch get WorktreeFailed until it is deleted by hand. undo_failed_add in crates/skywaved/src/worktree.rs would need a guarded filesystem removal under the CREATING lock.",
+  "created": "2026-11-13T11:25:10.080389+00:00",
+  "id": "c10f23",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Remove a half-made worktree directory left by a killed git worktree add",
+  "updated": "2026-11-13T11:25:10.080389+00:00"
+}
