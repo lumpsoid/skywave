@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-14T23:39:13.149570+00:00",
+      "status": "2026-11-14T23:39:13.149570+00:00",
+      "title": "2026-11-14T23:39:13.149570+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-14T23:39:13.149570+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Running dart format on lib and test rewrites the tracked gui/test/session/session_page_test.dart. That makes 'dart format lib test' unusable as a spec gate. Format it in its own commit.",
+  "created": "2026-11-14T23:39:13.149570+00:00",
+  "id": "e2f70f",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: dart format drift in session_page_test.dart",
+  "updated": "2026-11-14T23:39:13.149570+00:00"
+}
