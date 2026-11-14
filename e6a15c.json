@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-14T13:30:58.265702+00:00",
+      "status": "2026-11-14T13:30:58.265702+00:00",
+      "title": "2026-11-14T13:30:58.265702+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-14T13:30:58.265702+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The app bar's LinearProgressIndicator (gui/lib/link/link_status.dart:206) animates while the link is connecting or catching up, which on a bad network can last long and is continuous rendering. Flutter 3.50 on Wayland deadlocks when the app renders continuously while the window is set up or resized (flutter/flutter#196529). The startup spinners were replaced by a static page (692d867); the link bar was left out of scope on purpose because it shows connection state on every page and needs its own design.",
+  "created": "2026-11-14T13:30:58.265702+00:00",
+  "id": "e6a15c",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Make the link progress bar static",
+  "updated": "2026-11-14T13:30:58.265702+00:00"
+}
