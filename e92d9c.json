@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-14T23:39:13.619856+00:00",
+      "status": "2026-11-14T23:39:13.619856+00:00",
+      "title": "2026-11-14T23:39:13.619856+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-14T23:39:13.619856+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywaved's is_repo_dir (workdir/worktrees.rs) also returns Gone when the repo path no longer canonicalises under the roots to itself. The proto doc and architecture.md:174 mention only 'missing' and 'not its own top level'.",
+  "created": "2026-11-14T23:39:13.619856+00:00",
+  "id": "e92d9c",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "proto: RepoListing::Gone doc misses the outside-roots case",
+  "updated": "2026-11-14T23:39:13.619856+00:00"
+}
