@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T16:49:44.436221+00:00",
+      "status": "2026-11-15T16:49:44.436221+00:00",
+      "title": "2026-11-15T16:49:44.436221+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T16:49:44.436221+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "GUI has Download/Save and push into a workdir (D54, D56): Action::DownloadWorkdirFile, Action::PushWorkdirFile, WorkdirView.downloads/.pushes. The TUI has neither.",
+  "created": "2026-11-15T16:49:44.436221+00:00",
+  "id": "5885f8",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: download and push workdir files",
+  "updated": "2026-11-15T16:49:44.436221+00:00"
+}
