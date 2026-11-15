@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T09:48:22.467480+00:00",
+      "status": "2026-11-15T09:48:22.467480+00:00",
+      "title": "2026-11-15T09:48:22.467480+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T09:48:22.467480+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywave-core reads a staged file whole (engine.rs stage_one tokio::fs::read) and PUTs Full<Bytes>; Conn's SendRequest is typed Full<Bytes> (https.rs:89-92), so streaming needs a boxed body type across Http. With [files] upload_max up to 256 MiB that is up to 256 MiB in memory, and a dropped link restarts the upload from zero on a bad network. Consider a streaming body plus a resumable (offset/HEAD-size) PUT.",
+  "created": "2026-11-15T09:48:22.467480+00:00",
+  "id": "1525e7",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Stream and resume large device uploads",
+  "updated": "2026-11-15T09:48:22.467480+00:00"
+}
