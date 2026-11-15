@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T17:23:27.748984+00:00",
+      "status": "2026-11-15T17:23:27.748984+00:00",
+      "title": "2026-11-15T17:23:27.748984+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T17:23:27.748984+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywave-core/tests/sync.rs:79 asserts the last observed link is Online right after daemon.pair returns; under a loaded full-workspace run it saw [Unpaired, Unpaired, Connecting, Connecting, Connecting]. Passes 10/10 alone. Wait for Online (a definitive signal) before snapshotting the links.",
+  "created": "2026-11-15T17:23:27.748984+00:00",
+  "id": "9734f2",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Deflake an_unpaired_device_is_unpaired_until_it_pairs",
+  "updated": "2026-11-15T17:23:27.748984+00:00"
+}
