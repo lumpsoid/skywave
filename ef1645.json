@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-15T17:59:39.916511+00:00",
-      "status": "2026-11-15T17:59:39.916511+00:00",
+      "status": "2026-11-15T20:07:21.348484+00:00",
       "title": "2026-11-15T17:59:39.916511+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Audit (feat/ui-blocking-behavior): gui/lib/session/shell_output.dart ~127-130 splits a finished run's whole output (up to 512 KiB) with split('\\n') in build, on the UI isolate, each rebuild. Split once per text (cache keyed on the string) or have the hub send lines.",
   "created": "2026-11-15T17:59:39.916511+00:00",
   "id": "ef1645",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "gui: shell output splits its whole text on every build",
-  "updated": "2026-11-15T17:59:39.916511+00:00"
+  "updated": "2026-11-15T20:07:21.348484+00:00"
 }
