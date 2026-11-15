@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-15T09:45:11.374997+00:00",
-      "status": "2026-11-15T09:45:11.374997+00:00",
+      "status": "2026-11-15T22:49:05.312686+00:00",
       "title": "2026-11-15T09:45:11.374997+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "PUT /v1/attachments answers DiskLow before reading the body and TooLarge mid-body; hyper http1 closes with unread bytes, and Linux can RST, dropping the 200 JSON answer so the device sees a transport error and retries instead of showing the refusal. Since 1771525 DiskLow always answers unread and TooLarge can hit large non-image files the device cannot check locally (it doesn't know upload_max). Options: Expect: 100-continue on the device, a size header checked first, or a bounded drain.",
   "created": "2026-11-15T09:45:11.374997+00:00",
   "id": "37b41c",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Answer early upload refusals without a connection reset",
-  "updated": "2026-11-15T09:45:11.374997+00:00"
+  "updated": "2026-11-15T22:49:05.312686+00:00"
 }
