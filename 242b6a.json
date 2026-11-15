@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-15T17:59:50.941201+00:00",
-      "status": "2026-11-15T17:59:50.941201+00:00",
+      "status": "2026-11-15T20:19:30.023507+00:00",
       "title": "2026-11-15T17:59:50.941201+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Audit (feat/ui-blocking-behavior): timeline_holder.dart rows getter copies the list on each read (:17); Upserted does removeWhere+insert (:42-47); indexOf is indexWhere (:27), called from findChildIndexCallback (timeline_view.dart ~462) and per slot in _keysInView (~156); build re-indexes heights when revision changes (~420-423, 587). On long sessions each streamed update costs O(n) to O(visible*n) on the UI isolate. A key->index map would make lookups O(1).",
   "created": "2026-11-15T17:59:50.941201+00:00",
   "id": "242b6a",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "gui: timeline holder is O(n) per update and per key lookup",
-  "updated": "2026-11-15T17:59:50.941201+00:00"
+  "updated": "2026-11-15T20:19:30.023507+00:00"
 }
