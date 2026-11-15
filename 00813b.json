@@ -2,25 +2,30 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-15T20:07:22.112038+00:00",
-      "status": "2026-11-15T20:07:22.112038+00:00",
+      "body": "2026-11-15T20:11:18.878602+00:00",
+      "status": "2026-11-15T20:11:18.878602+00:00",
       "title": "2026-11-15T20:07:22.112038+00:00"
     },
     "tags": {
       "followup": [
         "2026-11-15T20:07:22.112038+00:00",
         false
+      ],
+      "wontfix": [
+        "2026-11-15T20:11:18.878602+00:00",
+        false
       ]
     },
     "v": 2
   },
-  "body": "Seen during ef1645: gui/lib/session/shell_view.dart:108 splits run.tail with split('\\n') in ShellRunTile.build on every shell update. The tail is a short preview, so this is cheap; it would only matter if the tail grows.",
+  "body": "Seen during ef1645: gui/lib/session/shell_view.dart:108 splits run.tail with split('\\n') in ShellRunTile.build on every shell update. The tail is a short preview, so this is cheap; it would only matter if the tail grows.\n\nClosed without a change (2026-11-15): the tail cannot grow. The server caps it at limits::PREVIEW_MAX_LINES (8) and PREVIEW_MAX_BYTES (512) (crates/skywave-proto/src/lib.rs:1211-1213, enforced by preview_tail in crates/skywaved/src/shell.rs:905-919, pinned by tests/wire.rs). Splitting <=512 bytes per visible tile per update is negligible; a cache would make ShellRunTile stateful for no gain. Reopen if those limits are raised.",
   "created": "2026-11-15T20:07:22.112038+00:00",
   "id": "00813b",
-  "status": "open",
+  "status": "done",
   "tags": [
-    "followup"
+    "followup",
+    "wontfix"
   ],
   "title": "gui: shell run tile splits its tail on every build",
-  "updated": "2026-11-15T20:07:22.112038+00:00"
+  "updated": "2026-11-15T20:11:18.878602+00:00"
 }
