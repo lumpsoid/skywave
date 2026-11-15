@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-15T17:47:45.453544+00:00",
-      "status": "2026-11-15T17:47:45.453544+00:00",
+      "status": "2026-11-15T21:47:52.270419+00:00",
       "title": "2026-11-15T17:47:45.453544+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Split from 1525e7 (streaming landed in 40d32c0). A dropped link still restarts a PUT /v1/attachments/{sha256} from byte zero; on a bad network a 256 MiB push may never finish. Needs a server change (keep the partial temp file per sha256, answer its size on HEAD) and an offset/Content-Range PUT on the device: a wire change, so a PROTOCOL_VERSION bump with a migration step.",
   "created": "2026-11-15T17:47:45.453544+00:00",
   "id": "0e589d",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Resume an interrupted device upload",
-  "updated": "2026-11-15T17:47:45.453544+00:00"
+  "updated": "2026-11-15T21:47:52.270419+00:00"
 }
