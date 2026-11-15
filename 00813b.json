@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T20:07:22.112038+00:00",
+      "status": "2026-11-15T20:07:22.112038+00:00",
+      "title": "2026-11-15T20:07:22.112038+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T20:07:22.112038+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Seen during ef1645: gui/lib/session/shell_view.dart:108 splits run.tail with split('\\n') in ShellRunTile.build on every shell update. The tail is a short preview, so this is cheap; it would only matter if the tail grows.",
+  "created": "2026-11-15T20:07:22.112038+00:00",
+  "id": "00813b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: shell run tile splits its tail on every build",
+  "updated": "2026-11-15T20:07:22.112038+00:00"
+}
