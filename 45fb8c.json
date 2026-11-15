@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T17:59:38.115946+00:00",
+      "status": "2026-11-15T17:59:38.115946+00:00",
+      "title": "2026-11-15T17:59:38.115946+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T17:59:38.115946+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Audit (feat/ui-blocking-behavior): ContentHash::of over whole files after tokio::fs::read in write_one/push_workdir_file (engine.rs ~1316, ~1388) and zstd decode_all of whole bodies in https request/read (encoding.rs:29, https.rs ~473, ~539) run on core async workers. Move to spawn_blocking (as blobs.rs ~1562 already does) so big files don't starve the 2-worker runtime.",
+  "created": "2026-11-15T17:59:38.115946+00:00",
+  "id": "45fb8c",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: whole-file hash and zstd decode on async tasks",
+  "updated": "2026-11-15T17:59:38.115946+00:00"
+}
