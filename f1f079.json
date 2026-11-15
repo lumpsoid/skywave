@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-15T18:45:55.683823+00:00",
-      "status": "2026-11-15T18:45:55.683823+00:00",
+      "status": "2026-11-15T19:15:08.356576+00:00",
       "title": "2026-11-15T18:45:55.683823+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Since perf/a886b0, Seam::apply_events makes blobs/<id>.own (hard link, or copy+fsync on link failure) for EVERY blob ref in a batch whose attachment file exists, before the lock, then deletes the unused ones. Blobs already registered/Available still pay that I/O on each batch that references them (e.g. a full re-pull of history on a filesystem without hard links). Outside the lock, so not a stall, but wasted disk work; could skip ids the store already has (needs a cheap read).",
   "created": "2026-11-15T18:45:55.683823+00:00",
   "id": "f1f079",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "core: own-image prepare relinks attachments for already-registered blobs",
-  "updated": "2026-11-15T18:45:55.683823+00:00"
+  "updated": "2026-11-15T19:15:08.356576+00:00"
 }
