@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T20:56:51.189547+00:00",
+      "status": "2026-11-16T20:56:51.189547+00:00",
+      "title": "2026-11-16T20:56:51.189547+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T20:56:51.189547+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Data-management design (2026-11-16): an explicit opt-in tool that has an agent extract the important parts of a long session into a new seeded session, after which the user can delete the original. Lossy and token-costly, so never what Archive does.",
+  "created": "2026-11-16T20:56:51.189547+00:00",
+  "id": "96eae8",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Distill a session into a new one with an agent digest",
+  "updated": "2026-11-16T20:56:51.189547+00:00"
+}
