@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T07:53:12.909499+00:00",
+      "status": "2026-11-16T07:53:12.909499+00:00",
+      "title": "2026-11-16T07:53:12.909499+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T07:53:12.909499+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "RemoveWorktree takes a session id, so linked worktrees with no skywave session (made by hand, or whose sessions were deleted) show on the worktrees page with no remove action. Needs a path-addressed removal on the server.",
+  "created": "2026-11-16T07:53:12.909499+00:00",
+  "id": "66ed75",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Remove a worktree no session runs in from the worktrees page",
+  "updated": "2026-11-16T07:53:12.909499+00:00"
+}
