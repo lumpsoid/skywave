@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T07:53:14.047746+00:00",
+      "status": "2026-11-16T07:53:14.047746+00:00",
+      "title": "2026-11-16T07:53:14.047746+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T07:53:14.047746+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The worktrees page is GUI-only; the hub now orders worktrees and splits archived sessions, which the TUI would have to repeat or move into skywave-present.",
+  "created": "2026-11-16T07:53:14.047746+00:00",
+  "id": "a6065e",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Show worktrees in the TUI with the GUI's order and archive fold",
+  "updated": "2026-11-16T07:53:14.047746+00:00"
+}
