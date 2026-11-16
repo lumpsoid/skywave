@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T10:16:47.219534+00:00",
+      "status": "2026-11-16T10:16:47.219534+00:00",
+      "title": "2026-11-16T10:16:47.219534+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T10:16:47.219534+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "GUI has the switch and 'approved by the safety check (<reason>)'; the TUI gets the label via skywave-present tool labels only if it uses them, and has no switch. TUI is maintenance-only, so filed.",
+  "created": "2026-11-16T10:16:47.219534+00:00",
+  "id": "f21044",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: safety check toggle and approval badge",
+  "updated": "2026-11-16T10:16:47.219534+00:00"
+}
