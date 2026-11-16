@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T14:10:03.900908+00:00",
+      "status": "2026-11-16T14:10:03.900908+00:00",
+      "title": "2026-11-16T14:10:03.900908+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T14:10:03.900908+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The session status is icon-only since feat/icon-session-desktop, but a subagent's view still shows its status as a text StateBadge (gui/lib/session/session_page.dart:960, subagent.statusLabel). Decide whether subagent statuses get their own icons in the same ionosphere/ray family (gui/assets/status/).",
+  "created": "2026-11-16T14:10:03.900908+00:00",
+  "id": "69c097",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Subagent status as an icon in the session title",
+  "updated": "2026-11-16T14:10:03.900908+00:00"
+}
