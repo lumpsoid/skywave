@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T21:02:30.127281+00:00",
+      "status": "2026-11-16T21:02:30.127281+00:00",
+      "title": "2026-11-16T21:02:30.127281+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T21:02:30.127281+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "D61 defers the TUI's way to trust a shell row's commands and list/remove rules; GUI has it (row menu Trust command\u2026, Settings section).",
+  "created": "2026-11-16T21:02:30.127281+00:00",
+  "id": "8a5793",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI: add and list safety rules (D61)",
+  "updated": "2026-11-16T21:02:30.127281+00:00"
+}
