@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T10:16:45.692407+00:00",
+      "status": "2026-11-16T10:16:45.692407+00:00",
+      "title": "2026-11-16T10:16:45.692407+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T10:16:45.692407+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "D59 v1 allows only 24 basic read-only programs. Planned options: find (ask -exec/-execdir/-ok/-delete/-fprint*/-fls), rg (ask --pre, -L/--follow), sort (ask -o/--output, --compress-program), uniq (<=1 positional), file (ask -C), du (ask -L), tree (ask -o, -l). Re-probe with the reviewer probe crate, independent review after.",
+  "created": "2026-11-16T10:16:45.692407+00:00",
+  "id": "3a1c87",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "safety check: widen the allowlist (find, rg, sort, uniq, file, du, tree)",
+  "updated": "2026-11-16T10:16:45.692407+00:00"
+}
