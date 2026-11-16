@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T10:16:47.728888+00:00",
+      "status": "2026-11-16T10:16:47.728888+00:00",
+      "title": "2026-11-16T10:16:47.728888+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T10:16:47.728888+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The desktop app-bar safety button is hidden on a subagent's view because it overflowed the title at 800 px (bc8c8d2). Find room or a different place if users want it there.",
+  "created": "2026-11-16T10:16:47.728888+00:00",
+  "id": "bf8fd9",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: safety check button on a subagent's view",
+  "updated": "2026-11-16T10:16:47.728888+00:00"
+}
