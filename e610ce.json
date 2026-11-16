@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T12:54:39.232318+00:00",
+      "status": "2026-11-16T12:54:39.232318+00:00",
+      "title": "2026-11-16T12:54:39.232318+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T12:54:39.232318+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI sends safety check feedback from a shell tool row's menu (43d152e, ToolView.safety_feedback in skywave-core). The TUI has no way to send it or to show it was sent; add an action on eligible tool rows and a note prompt.",
+  "created": "2026-11-16T12:54:39.232318+00:00",
+  "id": "e610ce",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: offer safety check feedback on shell rows",
+  "updated": "2026-11-16T12:54:39.232318+00:00"
+}
