@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T21:26:36.006828+00:00",
+      "status": "2026-11-16T21:26:36.006828+00:00",
+      "title": "2026-11-16T21:26:36.006828+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T21:26:36.006828+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Review of DeleteSession (feat/data-management): WorkdirStore::answered (crates/skywaved/src/workdir.rs:712-745) does not re-check the session in its transaction; a read that passed the check at workdir.rs:404 before a DeleteSession commits inserts workdir_answer_blobs rows for the deleted session, so those workdir blobs are never collected. file_written has a similar window.",
+  "created": "2026-11-16T21:26:36.006828+00:00",
+  "id": "c051e8",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Workdir answer can re-pin blobs of a session deleted mid-read",
+  "updated": "2026-11-16T21:26:36.006828+00:00"
+}
