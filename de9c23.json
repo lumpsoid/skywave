@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T11:41:38.950871+00:00",
+      "status": "2026-11-17T11:41:38.950871+00:00",
+      "title": "2026-11-17T11:41:38.950871+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T11:41:38.950871+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "install.sh's systemctl branches (first install, unit changed, graceful restart --after-work, --now) were only shellchecked, never run on a device; the aarch64 musl build was verified.",
+  "created": "2026-11-17T11:41:38.950871+00:00",
+  "id": "de9c23",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Run scripts/deploy/deploy.sh against a real device",
+  "updated": "2026-11-17T11:41:38.950871+00:00"
+}
