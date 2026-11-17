@@ -2,9 +2,9 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-05T12:00:21.090225+00:00",
+      "body": "2026-11-17T13:37:58.871519+00:00",
       "status": "2026-11-05T12:00:21.090225+00:00",
-      "title": "2026-11-05T12:00:21.090225+00:00"
+      "title": "2026-11-17T13:37:58.871519+00:00"
     },
     "tags": {
       "followup": [
@@ -14,13 +14,13 @@
     },
     "v": 2
   },
-  "body": "Needs core Attention counters, a present watcher and TUI parity; deferred from android-stay-connected (Q4)",
+  "body": "Turn finished is done on feat/idle-notify (2026-11-17): the GUI notifies when a session's agent goes from working to idle (core Attention.idle_alerts, present IdleWatcher, hub Kind::Idle, Settings -> Notifications switches). Still open: notify when a session errors (SessionState::Errored). Needs a core counter like idle_alerts, a present watcher, a hub Notify kind and a switch on the Notifications page; TUI parity.",
   "created": "2026-11-05T12:00:21.090225+00:00",
   "id": "b75f0a",
   "status": "open",
   "tags": [
     "followup"
   ],
-  "title": "Notify on turn finished and on errors",
-  "updated": "2026-11-05T12:00:21.090225+00:00"
+  "title": "Notify on agent errors",
+  "updated": "2026-11-17T13:37:58.871519+00:00"
 }
