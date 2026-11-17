@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T09:59:59.840901+00:00",
+      "status": "2026-11-17T09:59:59.840901+00:00",
+      "title": "2026-11-17T09:59:59.840901+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T09:59:59.840901+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The core Approvals screen (D63) has only a TUI stub that counts approvals; the TUI needs its own list and answers.",
+  "created": "2026-11-17T09:59:59.840901+00:00",
+  "id": "aedb11",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI approvals screen",
+  "updated": "2026-11-17T09:59:59.840901+00:00"
+}
