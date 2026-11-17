@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T00:09:40.365158+00:00",
+      "status": "2026-11-17T00:09:40.365158+00:00",
+      "title": "2026-11-17T00:09:40.365158+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T00:09:40.365158+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywave-core engine ReclaimDeviceStorage arm: a JoinError from spawn_blocking only logs, so StorageView.device_reclaiming stays true until the storage screen is reopened and refresh asks no device report meanwhile.",
+  "created": "2026-11-17T00:09:40.365158+00:00",
+  "id": "208152",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Clear device_reclaiming when the reclaim task panics",
+  "updated": "2026-11-17T00:09:40.365158+00:00"
+}
