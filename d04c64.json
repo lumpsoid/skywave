@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T13:38:00.406527+00:00",
+      "status": "2026-11-17T13:38:00.406527+00:00",
+      "title": "2026-11-17T13:38:00.406527+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T13:38:00.406527+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI notifies when a session's agent goes idle (feat/idle-notify: skywave_present::IdleWatcher over Attention.idle). The TUI uses AlertWatcher and ShellAlertWatcher (crates/skywave-tui/src/app.rs:1438-1600) but not IdleWatcher; ring the bell with notice() like the shell alert.",
+  "created": "2026-11-17T13:38:00.406527+00:00",
+  "id": "d04c64",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: idle notice parity",
+  "updated": "2026-11-17T13:38:00.406527+00:00"
+}
