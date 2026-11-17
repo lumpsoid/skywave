@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T00:09:39.830410+00:00",
+      "status": "2026-11-17T00:09:39.830410+00:00",
+      "title": "2026-11-17T00:09:39.830410+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T00:09:39.830410+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "data-management built the storage hub (both stores, kind bars, reclaim, bulk session actions) in the GUI only; the TUI storage screen compiles but shows only the server report and the merged session rows. GUI primary, TUI maintenance.",
+  "created": "2026-11-17T00:09:39.830410+00:00",
+  "id": "7885a3",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Storage hub in the TUI",
+  "updated": "2026-11-17T00:09:39.830410+00:00"
+}
