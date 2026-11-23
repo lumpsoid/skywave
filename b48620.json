@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T13:13:17.468951+00:00",
+      "status": "2026-11-23T13:13:17.468951+00:00",
+      "title": "2026-11-23T13:13:17.468951+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T13:13:17.468951+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T13:13:17.468951+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. Once started, a workdir download, blob download or push cannot be cancelled: skywave-core/src/action.rs:457-479 has DownloadBlob, DownloadWorkdirFile, PushWorkdirFile and no cancel; the push dialog only cancels before sending (gui/lib/workdir/workdir_page.dart:428-431). Add a cancel action, its core/server handling, and a Cancel button on the Downloads/Pushes rows (workdir_page.dart:285-316, :446-477).",
+  "created": "2026-11-23T13:13:17.468951+00:00",
+  "id": "b48620",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "core: cancel a started download or push",
+  "updated": "2026-11-23T13:13:17.468951+00:00"
+}
