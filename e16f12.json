@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:25:18.639878+00:00",
+      "status": "2026-11-23T18:25:18.639878+00:00",
+      "title": "2026-11-23T18:25:18.639878+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:25:18.639878+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T18:25:18.639878+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. Usage rows for sessions no longer on the device read 'session <last 8 hex digits>' (skywave-present/src/usage.rs:239, :274-277), which the user cannot recognise. Use the last known title or workdir if the replica kept one, else say 'removed session' with its workdir/date.",
+  "created": "2026-11-23T18:25:18.639878+00:00",
+  "id": "e16f12",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "usage: name removed sessions by something better than their id",
+  "updated": "2026-11-23T18:25:18.639878+00:00"
+}
