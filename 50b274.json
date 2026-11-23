@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:05.276523+00:00",
+      "status": "2026-11-23T18:23:05.276523+00:00",
+      "title": "2026-11-23T18:23:05.276523+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:05.276523+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "When the hit's item is not in the shown timeline (another context view, or conversation-only hiding a tool call), the reveal opens the in-place search with no current match. Switch the view to show the item, or jump to the nearest match.",
+  "created": "2026-11-23T18:23:05.276523+00:00",
+  "id": "50b274",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Opening a hit hidden by the session's view jumps nowhere",
+  "updated": "2026-11-23T18:23:05.276523+00:00"
+}
