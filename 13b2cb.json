@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:04.927244+00:00",
+      "status": "2026-11-23T18:23:04.927244+00:00",
+      "title": "2026-11-23T18:23:04.927244+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:04.927244+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "When the blocking Core::search task fails (JoinError), run.rs logs it and answers with an empty SessionsFound, so the page says 'no matches'. Show the failure instead.",
+  "created": "2026-11-23T18:23:04.927244+00:00",
+  "id": "13b2cb",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Search: a failed search reads as 'no matches'",
+  "updated": "2026-11-23T18:23:04.927244+00:00"
+}
