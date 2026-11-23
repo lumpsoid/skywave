@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T13:13:16.958959+00:00",
+      "status": "2026-11-23T13:13:16.958959+00:00",
+      "title": "2026-11-23T13:13:16.958959+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T13:13:16.958959+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T13:13:16.958959+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. The session list shows last activity as 'YYYY-MM-DD HH:MM UTC' (gui/native/hub/src/screen.rs:299, gui/lib/sessions/session_row.dart:144-147). Show local time, relative for recent ('5 min ago'). Check tests that pin the format.",
+  "created": "2026-11-23T13:13:16.958959+00:00",
+  "id": "e54983",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "gui: show session activity times local and relative",
+  "updated": "2026-11-23T13:13:16.958959+00:00"
+}
