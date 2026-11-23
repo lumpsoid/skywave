@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:05.454168+00:00",
+      "status": "2026-11-23T18:23:05.454168+00:00",
+      "title": "2026-11-23T18:23:05.454168+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:05.454168+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Since the bar went read-only, focus goes to the timeline when it opens; the bar's Up/Down step keys only work after clicking the bar. Consider handling them on the timeline, or dropping them.",
+  "created": "2026-11-23T18:23:05.454168+00:00",
+  "id": "9a2f45",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Session search bar: Up/Down need the bar focused",
+  "updated": "2026-11-23T18:23:05.454168+00:00"
+}
