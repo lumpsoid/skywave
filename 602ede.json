@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T17:15:47.650676+00:00",
+      "status": "2026-11-23T17:15:47.650676+00:00",
+      "title": "2026-11-23T17:15:47.650676+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T17:15:47.650676+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The search page (D66) is GUI only; the TUI keeps its in-session / search and has inert Screen::Search arms. Give the TUI a results view over Core::search.",
+  "created": "2026-11-23T17:15:47.650676+00:00",
+  "id": "602ede",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI: use the global search page",
+  "updated": "2026-11-23T17:15:47.650676+00:00"
+}
