@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T12:23:49.330583+00:00",
+      "status": "2026-11-23T12:23:49.330583+00:00",
+      "title": "2026-11-23T12:23:49.330583+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T12:23:49.330583+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "crates/skywaved/tests/api.rs:2282 timed out (SOON) waiting for HEAD to report upload offset 4000 on CI run 45173310325 (branch test/f35152, which only touched skywave-core/tests/sync.rs). The client drops the TLS stream right after writing 4000 body bytes; check whether the server can lose or discard bytes on an abrupt close, and replace the 10 ms HEAD poll with a definitive signal.",
+  "created": "2026-11-23T12:23:49.330583+00:00",
+  "id": "f6a481",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Deflake an_upload_cut_off_midway_keeps_its_partial_and_resumes",
+  "updated": "2026-11-23T12:23:49.330583+00:00"
+}
