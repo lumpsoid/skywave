@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T15:41:57.973079+00:00",
+      "status": "2026-11-23T15:41:57.973079+00:00",
+      "title": "2026-11-23T15:41:57.973079+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T15:41:57.973079+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Push cancel (feat/ux-followups) is tested in push_workdir_file and the model, but nothing drives Engine::handle(Request::CancelPush) or the pushes map (insert, prune, cancel of a finished push), nor a cancel arriving mid-upload or after the write is sent. Deleting the CancelPush arm passes every test.",
+  "created": "2026-11-23T15:41:57.973079+00:00",
+  "id": "609ae0",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "engine: test the push cancel map end to end",
+  "updated": "2026-11-23T15:41:57.973079+00:00"
+}
