@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-23T12:05:12.262187+00:00",
-      "status": "2026-11-23T12:05:12.262187+00:00",
+      "status": "2026-11-23T12:28:07.006958+00:00",
       "title": "2026-11-23T12:05:12.262187+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "crates/skywave-core/tests/sync.rs:79 asserts the last link view is Online right after daemon.pair returns; on CI (run 45170490563, seed 16134845831782238127) it ended at Connecting. Wait for Online on a definitive signal instead of reading the list at once.",
   "created": "2026-11-23T12:05:12.262187+00:00",
   "id": "f35152",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Deflake an_unpaired_device_is_unpaired_until_it_pairs",
-  "updated": "2026-11-23T12:05:12.262187+00:00"
+  "updated": "2026-11-23T12:28:07.006958+00:00"
 }
