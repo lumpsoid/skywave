@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:22:46.975208+00:00",
+      "status": "2026-11-23T18:22:46.975208+00:00",
+      "title": "2026-11-23T18:22:46.975208+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:22:46.975208+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T18:22:46.975208+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Action::StopBlobDownload (feat/ux-followups) stops any blob download and keeps its .part, but only the workdir Downloads rows offer Cancel (through CancelWorkdirDownload). A big tool output or a capture downloading in the timeline has no Cancel: add a StopBlobDownload intent in the hub and a button where BlobFacts shows Requested/Downloading.",
+  "created": "2026-11-23T18:22:46.975208+00:00",
+  "id": "485979",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "gui: cancel a blob download from the timeline and captures",
+  "updated": "2026-11-23T18:22:46.975208+00:00"
+}
