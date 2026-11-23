@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T13:51:49.503353+00:00",
+      "status": "2026-11-23T13:51:49.503353+00:00",
+      "title": "2026-11-23T13:51:49.503353+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T13:51:49.503353+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "head_tests the_session_list_wakes_each_minute_for_its_ages has no negative control (another wake under 60 s would pass it); row_view's Local zone and wall_ms->now wiring are untested.",
+  "created": "2026-11-23T13:51:49.503353+00:00",
+  "id": "c22255",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: test the hub's session-list wake and Local activity label",
+  "updated": "2026-11-23T13:51:49.503353+00:00"
+}
