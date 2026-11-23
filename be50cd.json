@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-17T19:45:06.094626+00:00",
+      "body": "2026-11-23T18:23:02.636324+00:00",
       "status": "2026-11-17T19:45:06.094626+00:00",
       "title": "2026-11-17T19:45:06.094626+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "In a full --no-fail-fast run on the Pi, skywave-core tests/link.rs lossy_link_delivers_every_event_once (seed 5337517107190521814, link.rs:304) and tests/sync.rs an_answer_to_an_approval_cancelled_while_offline_is_shown_refused (seed 5153783473187736592, sync.rs:850) failed; both pass alone with the same seed. Something waits on wall-clock time.",
+  "body": "In a full --no-fail-fast run on the Pi, skywave-core tests/link.rs lossy_link_delivers_every_event_once (seed 5337517107190521814, link.rs:304) and tests/sync.rs an_answer_to_an_approval_cancelled_while_offline_is_shown_refused (seed 5153783473187736592, sync.rs:850) failed; both pass alone with the same seed. Something waits on wall-clock time.\n\nAgain 2026-11-23: lossy_link_delivers_every_event_once failed in a narrow local run (seed 16111646866266553595, link.rs:305 'dropped mid-transfer', dropped_bytes 0, dropped_time 6) and passed on CI.",
   "created": "2026-11-17T19:45:06.094626+00:00",
   "id": "be50cd",
   "status": "open",
@@ -22,5 +22,5 @@
     "followup"
   ],
   "title": "Find why two link-harness tests fail under load",
-  "updated": "2026-11-17T19:45:06.094626+00:00"
+  "updated": "2026-11-23T18:23:02.636324+00:00"
 }
