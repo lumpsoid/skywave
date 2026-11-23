@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:04.579170+00:00",
+      "status": "2026-11-23T18:23:04.579170+00:00",
+      "title": "2026-11-23T18:23:04.579170+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:04.579170+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Core::search sets SessionsFound::more once 200 item hits are kept and any later session exists, without searching it, so the page can say 'first 200 matches' when exactly 200 matched. Search later sessions only to learn whether one more hit exists, or word the label to fit.",
+  "created": "2026-11-23T18:23:04.579170+00:00",
+  "id": "a874a3",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Search: 'more' can over-report the 200-hit cap",
+  "updated": "2026-11-23T18:23:04.579170+00:00"
+}
