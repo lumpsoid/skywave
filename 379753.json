@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T17:15:47.806819+00:00",
+      "status": "2026-11-23T17:15:47.806819+00:00",
+      "title": "2026-11-23T17:15:47.806819+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T17:15:47.806819+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Opening a hit dispatches OpenSession, so Back goes to the session list and the results are gone; the hub still holds the query. Consider a Place that remembers it came from the search page.",
+  "created": "2026-11-23T17:15:47.806819+00:00",
+  "id": "379753",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Back from an opened search hit returns to the results",
+  "updated": "2026-11-23T17:15:47.806819+00:00"
+}
