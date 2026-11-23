@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-23T13:13:17.210173+00:00",
-      "status": "2026-11-23T13:13:17.210173+00:00",
+      "status": "2026-11-23T15:41:57.459592+00:00",
       "title": "2026-11-23T13:13:17.210173+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "UX audit 2026-11-23. Action::CreateSession (skywave-core/src/model.rs:697-729) does not set 'opening', so after Create the user must find and tap the new row (3 taps + typing). CreateSessionLike ('New session here') opens it once logged (model.rs:731-750; test 'a session created like another opens once it is logged', model.rs:9489). Do the same for CreateSession.",
   "created": "2026-11-23T13:13:17.210173+00:00",
   "id": "7cbab2",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "ux"
   ],
   "title": "gui: open a session created from the New session dialog",
-  "updated": "2026-11-23T13:13:17.210173+00:00"
+  "updated": "2026-11-23T15:41:57.459592+00:00"
 }
