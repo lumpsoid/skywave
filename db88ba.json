@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:05.629916+00:00",
+      "status": "2026-11-23T18:23:05.629916+00:00",
+      "title": "2026-11-23T18:23:05.629916+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:05.629916+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "gui/lib/session/timeline_view.dart newestVisibleKey() lost its only lib caller when the search bar's Enter step was removed; session_page_test and timeline_hold_test still call it. Remove it or give it a use.",
+  "created": "2026-11-23T18:23:05.629916+00:00",
+  "id": "db88ba",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Timeline: newestVisibleKey is only used by tests",
+  "updated": "2026-11-23T18:23:05.629916+00:00"
+}
