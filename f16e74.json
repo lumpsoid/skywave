@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:22:47.159676+00:00",
+      "status": "2026-11-23T18:22:47.159676+00:00",
+      "title": "2026-11-23T18:22:47.159676+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:22:47.159676+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "lossy_link_delivers_every_event_once failed again locally on 2026-11-23 (seed 16111646866266553595, link.rs:305: 'dropped mid-transfer', dropped_bytes 0, dropped_time 6) and passed on CI. Add this seed to be50cd's evidence when working it.",
+  "created": "2026-11-23T18:22:47.159676+00:00",
+  "id": "f16e74",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Record why the flaky link test fails, with its seeds",
+  "updated": "2026-11-23T18:22:47.159676+00:00"
+}
