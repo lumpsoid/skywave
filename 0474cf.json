@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:25:18.276184+00:00",
+      "status": "2026-11-23T18:25:18.276184+00:00",
+      "title": "2026-11-23T18:25:18.276184+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:25:18.276184+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T18:25:18.276184+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. Approve/Deny (gui/lib/session/approval_panel.dart:54-60) and question Send (gui/lib/session/question_panel.dart:109-120) send at once with no local guard; the buttons hide only once the hub's next snapshot shows a non-retryable answer (skywave-present/src/policy/mod.rs:64-76, skywave-core/src/model.rs:5132-5163). First check whether a double tap really queues two answers (and what the server does with the second); if it does, guard it in core by the approval's id, not by a UI timer.",
+  "created": "2026-11-23T18:25:18.276184+00:00",
+  "id": "0474cf",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "gui: check and guard double answers to approvals and questions",
+  "updated": "2026-11-23T18:25:18.276184+00:00"
+}
