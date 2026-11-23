@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T13:51:49.366917+00:00",
+      "status": "2026-11-23T13:51:49.366917+00:00",
+      "title": "2026-11-23T13:51:49.366917+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T13:51:49.366917+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI list now uses skywave_present::format::activity_label (ago under 24 h, then local date and minute); the TUI row (crates/skywave-tui/src/ui.rs session_row_line) still prints UTC and has no clock in reach nor a tick on the list. Tests pin it at tests/tui.rs:1034,1135.",
+  "created": "2026-11-23T13:51:49.366917+00:00",
+  "id": "bb9327",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: show session activity local and relative",
+  "updated": "2026-11-23T13:51:49.366917+00:00"
+}
