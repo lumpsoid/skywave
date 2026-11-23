@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:04.760052+00:00",
+      "status": "2026-11-23T18:23:04.760052+00:00",
+      "title": "2026-11-23T18:23:04.760052+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:04.760052+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "GlobalSearch keeps the last answer's rows (marked for found_query) and shows 'searching\u2026' while a newer query is pending. Decide whether to clear or dim them.",
+  "created": "2026-11-23T18:23:04.760052+00:00",
+  "id": "8d7496",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Search page: rows of the previous query stay up while the next search runs",
+  "updated": "2026-11-23T18:23:04.760052+00:00"
+}
