@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:25:18.879370+00:00",
+      "status": "2026-11-23T18:25:18.879370+00:00",
+      "title": "2026-11-23T18:25:18.879370+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:25:18.879370+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T18:25:18.879370+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. The workdir Files view navigates only by tapping folders and a '../' row (gui/lib/workdir/workdir_page.dart:224-231); the header is './<path> \u00b7 taken <time>' (gui/native/hub/src/workdir.rs:294-299). Make each path segment tappable to jump straight up several levels. Back already goes to the parent (skywave-core/src/model.rs:1584-1598).",
+  "created": "2026-11-23T18:25:18.879370+00:00",
+  "id": "d0f438",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "workdir: add breadcrumbs to the file browser",
+  "updated": "2026-11-23T18:25:18.879370+00:00"
+}
