@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T13:13:17.338532+00:00",
+      "status": "2026-11-23T13:13:17.338532+00:00",
+      "title": "2026-11-23T13:13:17.338532+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T13:13:17.338532+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T13:13:17.338532+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. The approval panel (gui/lib/session/approval_panel.dart; Deny :296-301, Approve :303-308) and question panel have no key bindings; desktop users must click. Add shortcuts (e.g. Ctrl+Enter approve, Ctrl+Backspace deny) scoped to the visible panel, listed in tooltips. Mind the double-send: there is no local guard between tap and the next snapshot (approval_panel.dart:54-60).",
+  "created": "2026-11-23T13:13:17.338532+00:00",
+  "id": "d5c768",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "gui: keyboard shortcuts to approve and deny",
+  "updated": "2026-11-23T13:13:17.338532+00:00"
+}
