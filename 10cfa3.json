@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:05.100436+00:00",
+      "status": "2026-11-23T18:23:05.100436+00:00",
+      "title": "2026-11-23T18:23:05.100436+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:05.100436+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "GlobalSearch holds one query for every scope, so Ctrl+F in a session that was never searched opens the scoped page with the last query and runs it at once. Decide whether a scoped page should start empty.",
+  "created": "2026-11-23T18:23:05.100436+00:00",
+  "id": "10cfa3",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Search page opens pre-filled with the last global query",
+  "updated": "2026-11-23T18:23:05.100436+00:00"
+}
