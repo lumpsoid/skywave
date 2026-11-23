@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T15:41:58.115687+00:00",
+      "status": "2026-11-23T15:41:58.115687+00:00",
+      "title": "2026-11-23T15:41:58.115687+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T15:41:58.115687+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "session_page.dart:30-34 now lists Ctrl+Shift+A/D, which are GUI-only (the TUI uses a/x); reword the sentence.",
+  "created": "2026-11-23T15:41:58.115687+00:00",
+  "id": "482099",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: SessionPage doc says its keys are 'as in the TUI'",
+  "updated": "2026-11-23T15:41:58.115687+00:00"
+}
