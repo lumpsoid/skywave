@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "deleted": null,
+    "deleted": "2026-11-23T18:23:02.799171+00:00",
     "fields": {
       "body": "2026-11-23T18:22:47.159676+00:00",
       "status": "2026-11-23T18:22:47.159676+00:00",
@@ -22,5 +22,5 @@
     "followup"
   ],
   "title": "Record why the flaky link test fails, with its seeds",
-  "updated": "2026-11-23T18:22:47.159676+00:00"
+  "updated": "2026-11-23T18:23:02.799171+00:00"
 }
