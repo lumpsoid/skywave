@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T17:15:47.964373+00:00",
+      "status": "2026-11-23T17:15:47.964373+00:00",
+      "title": "2026-11-23T17:15:47.964373+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T17:15:47.964373+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Rig::log_in in gui/native/hub/src/head_tests.rs sets command_id None for every event; the core drops a UserMessage without one from the timeline, so tests using log_in with user messages see nothing. fox_data works around it; fix log_in like Rig::log (logged_by_command).",
+  "created": "2026-11-23T17:15:47.964373+00:00",
+  "id": "12e69b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Hub test rig: log_in writes events without a command id",
+  "updated": "2026-11-23T17:15:47.964373+00:00"
+}
