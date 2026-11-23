@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-23T13:13:16.710619+00:00",
-      "status": "2026-11-23T13:13:16.710619+00:00",
+      "status": "2026-11-23T13:51:48.964819+00:00",
       "title": "2026-11-23T13:13:16.710619+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "UX audit 2026-11-23. Boot failure page 'Reset local data' acts without a confirm and loses unsent messages (gui/lib/boot/boot_failure_page.dart:38-42, app.dart:126-128); the link banner's twin already confirms (gui/lib/link/link_banner.dart:151-173). Re-pair (gui/lib/settings/settings_page.dart:206-209) and Forget this address (gui/lib/settings/server_addresses_page.dart:134-138) also act on one tap.",
   "created": "2026-11-23T13:13:16.710619+00:00",
   "id": "5626ab",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "ux"
   ],
   "title": "gui: confirm boot-page reset, re-pair and forget address",
-  "updated": "2026-11-23T13:13:16.710619+00:00"
+  "updated": "2026-11-23T13:51:48.964819+00:00"
 }
