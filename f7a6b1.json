@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T13:13:16.835390+00:00",
+      "status": "2026-11-23T13:13:16.835390+00:00",
+      "title": "2026-11-23T13:13:16.835390+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T13:13:16.835390+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T13:13:16.835390+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. On desktop, Escape only goes back from the session page (gui/lib/session/session_page.dart:351-361) and dialogs; list, settings, pairing, usage, storage, worktrees, approvals, workdir, crop pages ignore it. System back already routes through Rust can_go_back/back() (gui/lib/screen/screen_navigator.dart:71-79, skywave-core/src/model.rs:1553-1606); bind Esc to the same Back.",
+  "created": "2026-11-23T13:13:16.835390+00:00",
+  "id": "f7a6b1",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "gui: Escape goes back on every page",
+  "updated": "2026-11-23T13:13:16.835390+00:00"
+}
