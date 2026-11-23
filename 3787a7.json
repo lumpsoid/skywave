@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:25:18.457600+00:00",
+      "status": "2026-11-23T18:25:18.457600+00:00",
+      "title": "2026-11-23T18:25:18.457600+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:25:18.457600+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T18:25:18.457600+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. The storage page shows the server report with no 'as of' time; StorageReport has no timestamp (skywave-proto/src/lib.rs:3089-3120), and offline it only says 'Offline: this report may be out of date.' (skywave-present/src/storage.rs:154). Show 'read <ago>' like the usage limits page does (skywave-present/src/limits.rs:57-58). A proto field means a PROTOCOL_VERSION bump and a migration step; recording the receive time on the device may avoid that.",
+  "created": "2026-11-23T18:25:18.457600+00:00",
+  "id": "3787a7",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "storage: show when the server's storage report was read",
+  "updated": "2026-11-23T18:25:18.457600+00:00"
+}
