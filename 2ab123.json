@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T12:09:23.129728+00:00",
+      "status": "2026-11-23T12:09:23.129728+00:00",
+      "title": "2026-11-23T12:09:23.129728+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T12:09:23.129728+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Review of c62a11 (unverified): session_deleted repoints only Session/SessionInfo/Workdir; Place::UsageLimits(Some(id)) and Place::Crop of a deleted session stay, and back() sends a gone UsageLimits to the active list regardless of last_list (model.rs ~1566). Check and align with the list-last-shown rule if real.",
+  "created": "2026-11-23T12:09:23.129728+00:00",
+  "id": "2ab123",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Check list fallback for UsageLimits/Crop of a deleted session",
+  "updated": "2026-11-23T12:09:23.129728+00:00"
+}
