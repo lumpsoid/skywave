@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-23T11:39:25.122272+00:00",
-      "status": "2026-11-23T11:39:25.122272+00:00",
+      "status": "2026-11-23T12:09:17.409167+00:00",
       "title": "2026-11-23T11:39:25.122272+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "session_deleted (crates/skywave-core/src/model.rs ~2615) falls back to the archived list unless last_list is All, while Back now returns to last_list; align them if delete can happen from the active list.",
   "created": "2026-11-23T11:39:25.122272+00:00",
   "id": "c62a11",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Fall back to the list last shown when the open session is deleted",
-  "updated": "2026-11-23T11:39:25.122272+00:00"
+  "updated": "2026-11-23T12:09:17.409167+00:00"
 }
