@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T17:15:48.129760+00:00",
+      "status": "2026-11-23T17:15:48.129760+00:00",
+      "title": "2026-11-23T17:15:48.129760+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T17:15:48.129760+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Core::search keeps every read blob text (up to 1 MiB each) of a session in a map while matching it, and no test covers a hit from a downloaded output (ItemHit.output, not_downloaded, cut).",
+  "created": "2026-11-23T17:15:48.129760+00:00",
+  "id": "8eb720",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Core::search: bound blob memory and test the output path",
+  "updated": "2026-11-23T17:15:48.129760+00:00"
+}
