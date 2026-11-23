@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T18:23:05.852095+00:00",
+      "status": "2026-11-23T18:23:05.852095+00:00",
+      "title": "2026-11-23T18:23:05.852095+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T18:23:05.852095+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "session_list_page.dart registers a HardwareKeyboard handler for Ctrl+F while mounted, without a ModalRoute.isCurrent check; during a page transition an outgoing list page could open the search.",
+  "created": "2026-11-23T18:23:05.852095+00:00",
+  "id": "6cfe37",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Sessions list: Ctrl+F handler can fire during a route transition",
+  "updated": "2026-11-23T18:23:05.852095+00:00"
+}
