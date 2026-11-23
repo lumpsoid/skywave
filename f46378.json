@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-23T13:13:17.083920+00:00",
+      "status": "2026-11-23T13:13:17.083920+00:00",
+      "title": "2026-11-23T13:13:17.083920+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-23T13:13:17.083920+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-23T13:13:17.083920+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "UX audit 2026-11-23. Pairing errors (skywave-core/src/pairing.rs:34-68), shown as 'pairing with <addr> failed: <reason>' (gui/native/hub/src/screen.rs:174-181), name only the cause for a wrong/used/expired code, rate limit, unreachable server and HTTP errors. Add the next step (get a new code from the server, wait N s, check address and port). Only the fingerprint mismatch does this today.",
+  "created": "2026-11-23T13:13:17.083920+00:00",
+  "id": "f46378",
+  "status": "open",
+  "tags": [
+    "followup",
+    "ux"
+  ],
+  "title": "pairing: say what to do next on each failure",
+  "updated": "2026-11-23T13:13:17.083920+00:00"
+}
