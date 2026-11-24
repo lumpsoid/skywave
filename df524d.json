@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-24T17:42:47.858532+00:00",
+      "status": "2026-11-24T17:42:47.858532+00:00",
+      "title": "2026-11-24T17:42:47.858532+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-24T17:42:47.858532+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "askSnippetName's dialog says 'Save as snippet' even when saving a shell command from a run tile (snippets.dart ~229); the sheet calls them 'Saved commands'.",
+  "created": "2026-11-24T17:42:47.858532+00:00",
+  "id": "df524d",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Name the save dialog for shell commands",
+  "updated": "2026-11-24T17:42:47.858532+00:00"
+}
