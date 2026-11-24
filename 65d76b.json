@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-24T06:51:50.738558+00:00",
+      "status": "2026-11-24T06:51:50.738558+00:00",
+      "title": "2026-11-24T06:51:50.738558+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-24T06:51:50.738558+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "With Stay connected on, AppForegrounded only dispatches RetryNow, a no-op while Online (gui/native/hub/src/lifecycle.rs:127-133, crates/skywave-core/src/model.rs:1498-1506). If the path died while backgrounded (e.g. a Tor circuit via Orbot, whose local tun acks so TCP_USER_TIMEOUT never fires), the in-flight long-poll is found dead only by its 60 s head deadline and the user sees 'timed out'. Option: on foreground while Online, drop the long-poll and reconnect (one onion round trip per return). Found in drive connect-timeout, 2026-11-24.",
+  "created": "2026-11-24T06:51:50.738558+00:00",
+  "id": "65d76b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Re-check the link when the app returns to the foreground while online",
+  "updated": "2026-11-24T06:51:50.738558+00:00"
+}
