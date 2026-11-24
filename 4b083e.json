@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-24T06:52:35.226437+00:00",
+      "status": "2026-11-24T06:52:35.226437+00:00",
+      "title": "2026-11-24T06:52:35.226437+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-24T06:52:35.226437+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "DIRS_TIMEOUT (5 s), CONVERSATIONS_TIMEOUT/STORAGE_TIMEOUT (12 s), USAGE_LIMITS/LOGIN (25 s), WORKTREES (20 s), WORKDIR (30 s) in crates/skywave-core/src/engine.rs:155-177 wrap the whole transport call. Since fix/connect-timeout a new connection may take up to connect_timeout (30 s), e.g. a Tor onion rendezvous, so these fetches can time out on a connect that would have succeeded. Decide whether they should start after the connection is open too.",
+  "created": "2026-11-24T06:52:35.226437+00:00",
+  "id": "4b083e",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Engine-level fetch timeouts include a fresh connect",
+  "updated": "2026-11-24T06:52:35.226437+00:00"
+}
