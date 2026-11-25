@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-25T07:02:48.081761+00:00",
+      "status": "2026-11-25T07:02:48.081761+00:00",
+      "title": "2026-11-25T07:02:48.081761+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-25T07:02:48.081761+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A CreateSession with a worktree is prepared (git branch + worktree made) before apply runs, so BypassDisabled/BadConversation refusals (D67) create and then drop a branch. Check mode/conversation in the prepare path first.",
+  "created": "2026-11-25T07:02:48.081761+00:00",
+  "id": "7440bd",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "skywaved: refuse a bad CreateSession before preparing its worktree",
+  "updated": "2026-11-25T07:02:48.081761+00:00"
+}
