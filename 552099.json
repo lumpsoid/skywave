@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-25T07:02:47.796988+00:00",
+      "status": "2026-11-25T07:02:47.796988+00:00",
+      "title": "2026-11-25T07:02:47.796988+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-25T07:02:47.796988+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "D67 added per-device defaults for new sessions, settable only from the GUI Settings. The TUI's settings screen (crates/skywave-tui/src/ui.rs render_settings, app.rs settings keys) has no way to set Action::SetDefaultMode / SetDefaultSafetyCheck.",
+  "created": "2026-11-25T07:02:47.796988+00:00",
+  "id": "552099",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI: set the new-session defaults (mode, safety check)",
+  "updated": "2026-11-25T07:02:47.796988+00:00"
+}
