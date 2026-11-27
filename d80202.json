@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-27T05:46:13.392525+00:00",
+      "status": "2026-11-27T05:46:13.392525+00:00",
+      "title": "2026-11-27T05:46:13.392525+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-27T05:46:13.392525+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Recreate on a creating session's page opens the create prompt there, but core answers CompleteWorkdir only on the session list (model.rs CompleteWorkdir guard), so Tab/arrows do nothing in GUI and TUI recreate prompts. D68 Deferred.",
+  "created": "2026-11-27T05:46:13.392525+00:00",
+  "id": "d80202",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Workdir completion in the recreate prompt",
+  "updated": "2026-11-27T05:46:13.392525+00:00"
+}
