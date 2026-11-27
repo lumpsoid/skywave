@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-27T05:46:13.603317+00:00",
+      "status": "2026-11-27T05:46:13.603317+00:00",
+      "title": "2026-11-27T05:46:13.603317+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-27T05:46:13.603317+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI's creating rows reopen their page (OpenSession); the TUI's Creating block on the list is not selectable, so after leaving a creating page the TUI can't get back to it until the create lands.",
+  "created": "2026-11-27T05:46:13.603317+00:00",
+  "id": "ec3ae5",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI: open a creating session from the list",
+  "updated": "2026-11-27T05:46:13.603317+00:00"
+}
