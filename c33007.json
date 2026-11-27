@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-27T05:46:14.109567+00:00",
+      "status": "2026-11-27T05:46:14.109567+00:00",
+      "title": "2026-11-27T05:46:14.109567+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-27T05:46:14.109567+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Core refuses SetComposerMode and RunShell on a creating session (only messages, drafts, attachments queue behind a create), but GUI and TUI composers still offer the shell toggle there; it silently does nothing.",
+  "created": "2026-11-27T05:46:14.109567+00:00",
+  "id": "c33007",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Hide the shell toggle on a creating session",
+  "updated": "2026-11-27T05:46:14.109567+00:00"
+}
