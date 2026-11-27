@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-27T03:08:20.987201+00:00",
+      "status": "2026-11-27T03:08:20.987201+00:00",
+      "title": "2026-11-27T03:08:20.987201+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-27T03:08:20.987201+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "With TimelineItem::Change rows, the TUI header lines 'new context [state]' / 'switch [state]' (skywave-tui ui/session.rs ~204) and the GUI clear/switch labels show the same state as the timeline row. Decide whether to keep both.",
+  "created": "2026-11-27T03:08:20.987201+00:00",
+  "id": "e2b548",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Drop header labels a switch row now duplicates",
+  "updated": "2026-11-27T03:08:20.987201+00:00"
+}
