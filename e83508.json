@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-27T05:46:13.896077+00:00",
+      "status": "2026-11-27T05:46:13.896077+00:00",
+      "title": "2026-11-27T05:46:13.896077+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-27T05:46:13.896077+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "TUI ui.rs help ('dismiss a refused one', 'dismiss the oldest refused new session') and the _CreatingRow doc in gui session_list_page.dart still say only refused creations are dismissable; a queued create's page Dismiss works too since feat/optimistic-create.",
+  "created": "2026-11-27T05:46:13.896077+00:00",
+  "id": "e83508",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Help texts: dismiss also takes a queued create",
+  "updated": "2026-11-27T05:46:13.896077+00:00"
+}
