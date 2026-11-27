@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-27T03:50:09.198727+00:00",
-      "status": "2026-11-27T03:50:09.198727+00:00",
+      "status": "2026-11-27T08:35:17.931552+00:00",
       "title": "2026-11-27T03:50:09.198727+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Dismissing a failed switch emits one Effect::Withdraw per id (model.rs withdraw), each its own store transaction; the client stops at the first error, so a crash or refusal part-way leaves earlier failures in the store. Earlier ones go first, so the newest row stays and can be dismissed again; one transaction would make it whole.",
   "created": "2026-11-27T03:50:09.198727+00:00",
   "id": "eb92fc",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Withdraw a switch and its earlier failures in one store transaction",
-  "updated": "2026-11-27T03:50:09.198727+00:00"
+  "updated": "2026-11-27T08:35:17.931552+00:00"
 }
