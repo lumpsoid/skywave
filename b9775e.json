@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-27T03:50:09.415804+00:00",
+      "status": "2026-11-27T03:50:09.415804+00:00",
+      "title": "2026-11-27T03:50:09.415804+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-27T03:50:09.415804+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Covered: SetPermissionMode rejected, ClearContext undeliverable+rejected, kind/session filters. Not covered: SwitchContext/SetModel/SetEffort discardability, AttachmentRefused, Sending not discardable, store reload after a dismissal (tests/sync.rs), skywave-present editable()/selectable() unit tests, TUI test feeding the Discard back to see the row and header go.",
+  "created": "2026-11-27T03:50:09.415804+00:00",
+  "id": "b9775e",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Widen tests for dismissing a failed switch",
+  "updated": "2026-11-27T03:50:09.415804+00:00"
+}
