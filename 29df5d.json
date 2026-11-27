@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-27T05:46:14.319813+00:00",
+      "status": "2026-11-27T05:46:14.319813+00:00",
+      "title": "2026-11-27T05:46:14.319813+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-27T05:46:14.319813+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Dismissing a create withdraws only discardable messages; one in Sending stays and fails UnknownSession with no page left to show it (review of feat/optimistic-create).",
+  "created": "2026-11-27T05:46:14.319813+00:00",
+  "id": "29df5d",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Dismiss a create while a message to it is sending",
+  "updated": "2026-11-27T05:46:14.319813+00:00"
+}
