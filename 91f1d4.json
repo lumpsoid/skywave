@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-11-27T03:08:19.649803+00:00",
-      "status": "2026-11-27T03:08:19.649803+00:00",
+      "status": "2026-11-27T03:50:08.981661+00:00",
       "title": "2026-11-27T03:08:19.649803+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "A rejected or undeliverable ClearContext/SwitchContext/Set* stays as a TimelineItem::Change row at the timeline's end (and in the header) until a newer command of its kind; these kinds are not discardable, so the user cannot clear it. Consider Discard for failed ones (not EditQueued).",
   "created": "2026-11-27T03:08:19.649803+00:00",
   "id": "91f1d4",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Let a failed context or setting switch row be dismissed",
-  "updated": "2026-11-27T03:08:19.649803+00:00"
+  "updated": "2026-11-27T03:50:08.981661+00:00"
 }
