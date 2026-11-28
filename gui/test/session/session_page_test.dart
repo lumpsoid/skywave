@@ -1773,6 +1773,31 @@ void main() {
       );
     });
 
+    testWidgets('scrolling the composer does not tint the app bar', (
+      tester,
+    ) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: [],
+      );
+      // The app bar tints on what the scaffold's observer hears.
+      final heard = <ScrollNotification>[];
+      ScrollNotificationObserver.of(tester.element(composer()))
+          .addListener(heard.add);
+      await tester.enterText(
+        composer(),
+        List.generate(30, (i) => 'line $i').join('\n'),
+      );
+      await tester.pump();
+      await tester.drag(composer(), const Offset(0, -80));
+      await tester.pump();
+      // It tints when content lies scrolled under it. (The timeline
+      // reports its resize as the field grows; nothing is scrolled.)
+      expect(heard.where((n) => n.metrics.extentBefore > 0), isEmpty);
+    });
+
     testWidgets('on desktop Enter sends text and Shift+Enter does not', (
       tester,
     ) async {

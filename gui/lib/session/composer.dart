@@ -448,50 +448,59 @@ class ComposerState extends State<Composer> {
                   ),
                   const SizedBox(width: 2),
                   Expanded(
-                    child: TextField(
-                      controller: _field,
-                      focusNode: _focus,
-                      minLines: 1,
-                      maxLines: 8,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      textCapitalization: shell
-                          ? TextCapitalization.none
-                          : TextCapitalization.sentences,
-                      autocorrect: !shell,
-                      enableSuggestions: !shell,
-                      // The phone keyboard's images (agent mode only).
-                      contentInsertionConfiguration: shell
-                          ? null
-                          : ContentInsertionConfiguration(
-                              allowedMimeTypes: const [
-                                'image/png',
-                                'image/jpeg',
-                                'image/gif',
-                                'image/webp',
-                              ],
-                              onContentInserted: _contentInserted,
+                    // Its scrolling stays in the field: it must not tint
+                    // the app bar, as the panels' scrolling doesn't.
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: (_) => true,
+                      child: NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (_) => true,
+                        child: TextField(
+                          controller: _field,
+                          focusNode: _focus,
+                          minLines: 1,
+                          maxLines: 8,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          textCapitalization: shell
+                              ? TextCapitalization.none
+                              : TextCapitalization.sentences,
+                          autocorrect: !shell,
+                          enableSuggestions: !shell,
+                          // The phone keyboard's images (agent mode only).
+                          contentInsertionConfiguration: shell
+                              ? null
+                              : ContentInsertionConfiguration(
+                                  allowedMimeTypes: const [
+                                    'image/png',
+                                    'image/jpeg',
+                                    'image/gif',
+                                    'image/webp',
+                                  ],
+                                  onContentInserted: _contentInserted,
+                                ),
+                          style: shell
+                              ? const TextStyle(
+                                  fontFamily: monoFamily,
+                                  fontFamilyFallback: monoFallback,
+                                )
+                              : null,
+                          decoration: InputDecoration(
+                            hintText: shell
+                                ? 'Run a shell command'
+                                : 'Message the agent',
+                            filled: true,
+                            fillColor:
+                                theme.colorScheme.surfaceContainerHighest,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
                             ),
-                      style: shell
-                          ? const TextStyle(
-                              fontFamily: monoFamily,
-                              fontFamilyFallback: monoFallback,
-                            )
-                          : null,
-                      decoration: InputDecoration(
-                        hintText: shell
-                            ? 'Run a shell command'
-                            : 'Message the agent',
-                        filled: true,
-                        fillColor: theme.colorScheme.surfaceContainerHighest,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(24),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
                         ),
                       ),
                     ),
