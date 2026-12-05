@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:03.697298+00:00",
+      "status": "2026-12-05T20:54:03.697298+00:00",
+      "title": "2026-12-05T20:54:03.697298+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:03.697298+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-05T20:54:03.697298+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the flutter-head plan (deferred).",
+  "created": "2026-12-05T20:54:03.697298+00:00",
+  "id": "756f5f",
+  "status": "open",
+  "tags": [
+    "deferred",
+    "gui"
+  ],
+  "title": "gui: localisation",
+  "updated": "2026-12-05T20:54:03.697298+00:00"
+}
