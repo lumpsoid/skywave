@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:03.154256+00:00",
+      "status": "2026-12-05T20:54:03.154256+00:00",
+      "title": "2026-12-05T20:54:03.154256+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:03.154256+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-05T20:54:03.154256+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the flutter-head plan (deferred). Manual acceptance is used instead; integration_test holds only timeline_cost_test.",
+  "created": "2026-12-05T20:54:03.154256+00:00",
+  "id": "40836e",
+  "status": "open",
+  "tags": [
+    "deferred",
+    "gui"
+  ],
+  "title": "gui: integration tests driving the app against a live skywaved",
+  "updated": "2026-12-05T20:54:03.154256+00:00"
+}
