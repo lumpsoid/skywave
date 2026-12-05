@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:01.769678+00:00",
+      "status": "2026-12-05T20:54:01.769678+00:00",
+      "title": "2026-12-05T20:54:01.769678+00:00"
+    },
+    "tags": {
+      "meta": [
+        "2026-12-05T20:54:01.769678+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Image attachments on user messages landed (plan image-attachments, archived in agent-store). What it deferred:\n\nFollowups\n 1. bc2541  show images in imported transcripts as [image]\n 2. 8b33d9  a priority lane for control commands in the outbox\n 3. a68475  TUI /attach and image label\nDeferred, decide before building\n 4. f43ba2  non-image attachments (PDF, text)\n 5. 13605e  full-size image in-app\n 6. 6f64f6  share one blob for a repeated image (D44)\n 7. c4273b  user-tunable resize\n\nAlready tracked elsewhere: images the agent produces (bbadb0). Done since: resumable uploads.",
+  "created": "2026-12-05T20:54:01.769678+00:00",
+  "id": "413fd6",
+  "status": "open",
+  "tags": [
+    "meta"
+  ],
+  "title": "Meta: image attachments follow-ups",
+  "updated": "2026-12-05T20:54:01.769678+00:00"
+}
