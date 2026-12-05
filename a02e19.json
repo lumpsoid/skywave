@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:02.022286+00:00",
+      "status": "2026-12-05T20:54:02.022286+00:00",
+      "title": "2026-12-05T20:54:02.022286+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:02.022286+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-05T20:54:02.022286+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the flutter-head plan (deferred). The pairing page accepts a pasted skywave:// URI and scans a QR code, but the OS doesn't open the app from the link.",
+  "created": "2026-12-05T20:54:02.022286+00:00",
+  "id": "a02e19",
+  "status": "open",
+  "tags": [
+    "deferred",
+    "gui"
+  ],
+  "title": "gui: register skywave://pair as a deep link on every platform",
+  "updated": "2026-12-05T20:54:02.022286+00:00"
+}
