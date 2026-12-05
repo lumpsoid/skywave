@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:02.780058+00:00",
+      "status": "2026-12-05T20:54:02.780058+00:00",
+      "title": "2026-12-05T20:54:02.780058+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:02.780058+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-05T20:54:02.780058+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the flutter-head plan (deferred, D26). Also signing, notarisation, store packaging, Flatpak or AppImage. Includes clipboard image paste on those platforms (image-attachments plan) and open_filex under the macOS sandbox.",
+  "created": "2026-12-05T20:54:02.780058+00:00",
+  "id": "c9b35a",
+  "status": "open",
+  "tags": [
+    "deferred",
+    "gui"
+  ],
+  "title": "gui: verify iOS, macOS and Windows builds on real toolchains",
+  "updated": "2026-12-05T20:54:02.780058+00:00"
+}
