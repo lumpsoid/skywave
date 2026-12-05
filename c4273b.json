@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:01.523245+00:00",
+      "status": "2026-12-05T20:54:01.523245+00:00",
+      "title": "2026-12-05T20:54:01.523245+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:01.523245+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the image-attachments plan (deferred). Images are shrunk with a fixed size and quality today.",
+  "created": "2026-12-05T20:54:01.523245+00:00",
+  "id": "c4273b",
+  "status": "open",
+  "tags": [
+    "deferred"
+  ],
+  "title": "attachments: user-tunable resize size and quality",
+  "updated": "2026-12-05T20:54:01.523245+00:00"
+}
