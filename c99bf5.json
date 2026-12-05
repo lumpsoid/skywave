@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:04.002879+00:00",
+      "status": "2026-12-05T20:54:04.002879+00:00",
+      "title": "2026-12-05T20:54:04.002879+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-05T20:54:04.002879+00:00",
+        false
+      ],
+      "meta": [
+        "2026-12-05T20:54:04.002879+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The Flutter head landed (plan flutter-head, archived in agent-store). What it deferred that is still open:\n\n 1. a02e19  skywave://pair deep link\n 2. 5aad57  Keystore/Keychain device key\n 3. 783876  Windows key-file ACL\n 4. c9b35a  iOS/macOS/Windows builds verified, packaging\n 5. 40836e  integration tests against a live skywaved\n 6. 543aba  web target\n 7. 756f5f  localisation\n\nDone since: QR pairing, Android stay-connected service, backup exclusion, Kotlin head retired. Declined: theming as Rust state (system theme).",
+  "created": "2026-12-05T20:54:04.002879+00:00",
+  "id": "c99bf5",
+  "status": "open",
+  "tags": [
+    "gui",
+    "meta"
+  ],
+  "title": "Meta: Flutter GUI platform reach",
+  "updated": "2026-12-05T20:54:04.002879+00:00"
+}
