@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:02.278034+00:00",
+      "status": "2026-12-05T20:54:02.278034+00:00",
+      "title": "2026-12-05T20:54:02.278034+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:02.278034+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-05T20:54:02.278034+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the flutter-head plan (deferred), D22/A19. The key is a file in app-private storage; identity.rs already leaves room for a Keystore-backed signer.",
+  "created": "2026-12-05T20:54:02.278034+00:00",
+  "id": "5aad57",
+  "status": "open",
+  "tags": [
+    "deferred",
+    "gui"
+  ],
+  "title": "gui: keep the device key in Keystore/Keychain",
+  "updated": "2026-12-05T20:54:02.278034+00:00"
+}
