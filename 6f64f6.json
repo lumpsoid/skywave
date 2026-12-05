@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:01.282542+00:00",
+      "status": "2026-12-05T20:54:01.282542+00:00",
+      "title": "2026-12-05T20:54:01.282542+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:01.282542+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the image-attachments plan (deferred). See D44.",
+  "created": "2026-12-05T20:54:01.282542+00:00",
+  "id": "6f64f6",
+  "status": "open",
+  "tags": [
+    "deferred"
+  ],
+  "title": "attachments: share one blob between messages that use the same image",
+  "updated": "2026-12-05T20:54:01.282542+00:00"
+}
