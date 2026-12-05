@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:00.577296+00:00",
+      "status": "2026-12-05T20:54:00.577296+00:00",
+      "title": "2026-12-05T20:54:00.577296+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-05T20:54:00.577296+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the image-attachments plan (deferred). The TUI can't attach an image and shows no label for one. Low priority: the TUI is in maintenance.",
+  "created": "2026-12-05T20:54:00.577296+00:00",
+  "id": "a68475",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "attachments: TUI /attach <path> and the TUI image label",
+  "updated": "2026-12-05T20:54:00.577296+00:00"
+}
