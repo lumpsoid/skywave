@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:00.809728+00:00",
+      "status": "2026-12-05T20:54:00.809728+00:00",
+      "title": "2026-12-05T20:54:00.809728+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:00.809728+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the image-attachments plan (deferred). PDFs would go as Claude Code document blocks; text files inline. Refused with a message today.",
+  "created": "2026-12-05T20:54:00.809728+00:00",
+  "id": "f43ba2",
+  "status": "open",
+  "tags": [
+    "deferred"
+  ],
+  "title": "attachments: non-image attachments (PDF documents, text files)",
+  "updated": "2026-12-05T20:54:00.809728+00:00"
+}
