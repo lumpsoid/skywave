@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:00.349438+00:00",
+      "status": "2026-12-05T20:54:00.349438+00:00",
+      "title": "2026-12-05T20:54:00.349438+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-05T20:54:00.349438+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the image-attachments plan (deferred). The outbox sends one entry at a time for every kind, so a slow command (an image upload) holds interrupts and approval answers behind it. Staging on attach shrinks this; it does not remove it. Decide ordering from definitive signals, not timers.",
+  "created": "2026-12-05T20:54:00.349438+00:00",
+  "id": "8b33d9",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "attachments: a priority lane for control commands in the outbox",
+  "updated": "2026-12-05T20:54:00.349438+00:00"
+}
