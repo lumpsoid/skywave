@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:01.045650+00:00",
+      "status": "2026-12-05T20:54:01.045650+00:00",
+      "title": "2026-12-05T20:54:01.045650+00:00"
+    },
+    "tags": {
+      "deferred": [
+        "2026-12-05T20:54:01.045650+00:00",
+        false
+      ],
+      "ux": [
+        "2026-12-05T20:54:01.045650+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the image-attachments plan (deferred). Tapping opens the file with the platform viewer, like other blobs.",
+  "created": "2026-12-05T20:54:01.045650+00:00",
+  "id": "13605e",
+  "status": "open",
+  "tags": [
+    "deferred",
+    "ux"
+  ],
+  "title": "attachments: show an attached image full-size in-app",
+  "updated": "2026-12-05T20:54:01.045650+00:00"
+}
