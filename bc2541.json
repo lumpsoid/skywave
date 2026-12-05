@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-05T20:54:00.109001+00:00",
+      "status": "2026-12-05T20:54:00.109001+00:00",
+      "title": "2026-12-05T20:54:00.109001+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-05T20:54:00.109001+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the image-attachments plan (deferred). transcripts.rs drops image blocks on import, so an image-only user message vanishes from an imported session. Show an [image] placeholder (or the image, if the blob can be recovered). A one-function change.",
+  "created": "2026-12-05T20:54:00.109001+00:00",
+  "id": "bc2541",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "attachments: show images in imported transcripts as [image]",
+  "updated": "2026-12-05T20:54:00.109001+00:00"
+}
