@@ -117,7 +117,22 @@ void main() {
     // Text.rich wraps the block's span in one carrying the default style.
     final title = (heading.text as TextSpan).children!.single;
     expect(title.style?.fontWeight, FontWeight.bold);
-    expect(of('cargo').style?.backgroundColor, isNotNull);
+    // The tint is painted under the paragraph, not by the text, so a
+    // selection highlight still shows over it.
+    expect(of('cargo').style?.backgroundColor, isNull);
+    final tint = Theme.of(tester.element(find.byType(MarkdownBody)))
+        .colorScheme
+        .surfaceContainerHighest;
+    final backdrop = find.byWidgetPredicate(
+      (w) => w is CodeBackdrop && w.ranges.isNotEmpty,
+    );
+    expect(backdrop, findsOneWidget);
+    expect(
+      tester.renderObject(backdrop),
+      paints
+        ..rect(color: tint)
+        ..paragraph(),
+    );
     expect(of(' now').style?.fontWeight, FontWeight.bold);
     expect(find.text('1.'), findsOneWidget);
     expect(find.byType(Divider), findsOneWidget);
