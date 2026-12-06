@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-06T07:49:04.125235+00:00",
+      "status": "2026-12-06T07:49:04.125235+00:00",
+      "title": "2026-12-06T07:49:04.125235+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-06T07:49:04.125235+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "highlight.dart:14,18 put TextStyle.backgroundColor on search marks; RenderParagraph paints it over the selection, so selected marked text (row_tile.dart:671, inside the message SelectionArea) shows no highlight. Same fix as CodeBackdrop in markdown_body.dart.",
+  "created": "2026-12-06T07:49:04.125235+00:00",
+  "id": "80fcb6",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Search marks hide the selection highlight",
+  "updated": "2026-12-06T07:49:04.125235+00:00"
+}
