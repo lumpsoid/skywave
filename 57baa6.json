@@ -1,0 +1,44 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:36:45.712860+00:00",
+      "status": "2026-10-30T16:23:44.552189+00:00",
+      "title": "2026-10-30T09:36:45.712860+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T09:32:34.144494+00:00",
+        false
+      ],
+      "proto": [
+        "2026-10-30T09:36:45.712860+00:00",
+        true
+      ],
+      "skywaved": [
+        "2026-10-30T09:36:45.712860+00:00",
+        true
+      ],
+      "tui": [
+        "2026-10-30T09:32:34.144494+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:32:34.144494+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Complexity: medium\n\nDecided 2026-10-30: local-only delete, as D6 already says (\"user can delete sessions locally; they stay on the server\"). No protocol, server or log change; no D16.\n\nProblem: archive hides a session but its events and blobs stay in this device's replica forever, taking space and keeping content on a device the user may not trust as much as the server.\n\nUX: on the archived list, `D` asks \"Delete <title> from this device? It stays on the server and other devices. y/N\". The row disappears and its blob files are removed. Refused with a footer note while the session has a pending approval, a running turn, or unanswered outbox commands for it (\"answer or cancel first\").\n\nImplementation (core + tui only):\n- store: next migration `CREATE TABLE deleted_sessions (session_id TEXT PRIMARY KEY, at TEXT NOT NULL)`. `Store::delete_session_locally(id) -> Vec<BlobId>`, one transaction: collect blob ids from the session's stored events (`blob_refs`; the client `blobs` table has no session column), delete its events, `sessions` row, blob rows, drafts and read marks (if those tasks landed), failed/answered outbox rows; insert the tombstone. `Snapshot.deleted`.\n- store `apply_batch`: events for a tombstoned session advance the cursor but are not stored and do not create a `SessionSummary`. Contiguity is checked against the cursor only, and `session_events` selects per session, so per-session holes are safe (verify in a test).\n- model: `Action::DeleteSessionLocally { session_id }`, allowed only when the session is archived, has no pending approval, is not running and has no unanswered outbox command. Drops the summary, its blobs and `alerted` entries; if open, navigate to the list. `Effect::DeleteLocally`.\n- engine/blobs: delete the purged files (`<id>`, `<id>.part`) and drop them from `BlobQueue`. Race: an in-flight worker's `complete`/progress gets `StoreError::UnknownBlob`, which `FetchError::Core` retries today; treat it as purged (remove both files, no retry).\n- A replica reset/re-pair (fadc50) clears `deleted_sessions` along with everything else.\n- tui: `D` + y/N confirm on the archived list (key is free there).\n\nEdge cases: later activity on the session from another device (a message unarchives it everywhere else) is not shown here; the tombstone is permanent on this device. Document it in the confirm text and help. Approvals arriving later for a deleted session do not alert here; other devices still can answer. A deleted session never comes back without a replica reset.\n\nTests: tests/store.rs `local_delete_is_one_transaction`, `events_for_deleted_session_advance_cursor_but_are_not_stored`, `cursor_stays_contiguous_after_local_delete`; model.rs `delete_refused_while_pending_or_running`, `delete_requires_archived`; blobs.rs `purge_during_download_leaves_no_file_and_no_retry`; tests/core.rs `deleted_session_stays_gone_after_restart`; tests/tui.rs `D_confirms_and_removes_row`.\n\nBlocked by: b9edf5 (archive). Related: fadc50, D6.",
+  "created": "2026-10-30T09:32:34.144494+00:00",
+  "id": "57baa6",
+  "status": "done",
+  "tags": [
+    "core",
+    "tui",
+    "ux"
+  ],
+  "title": "core+tui: delete an archived session from this device (local only)",
+  "updated": "2026-10-30T16:23:44.552189+00:00"
+}

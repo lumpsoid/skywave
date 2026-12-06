@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T11:24:49.873706+00:00",
+      "status": "2026-11-06T11:24:49.873706+00:00",
+      "title": "2026-11-06T11:24:49.873706+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-06T11:24:49.873706+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A worker running when Core::shutdown drops the runtime gets io 'background task failed' from tokio::fs (try_exists reads false, create_dir_all errors). fetch maps it to FetchError::File, which is not retryable, so give_up marks the blob NotDownloaded (an Available blob too) and deletes its .part, losing resume progress. Seen in tests/blobs.rs when a holder both ran Eager and asked for the blob (the 'again' re-claim races the stop). Treat a shut-down blocking pool as an interruption, not a failure.",
+  "created": "2026-11-06T11:24:49.873706+00:00",
+  "id": "50aa70",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Keep a blob download's state when the engine shuts down mid-fetch",
+  "updated": "2026-11-06T11:24:49.873706+00:00"
+}

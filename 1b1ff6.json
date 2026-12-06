@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T10:16:46.705063+00:00",
+      "status": "2026-11-16T10:16:46.705063+00:00",
+      "title": "2026-11-16T10:16:46.705063+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T10:16:46.705063+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Core leaves SafetyCheckSet without a timeline line and a SafetyCheckApproved with no linked call without an entry (bfcca64). Both should be visible so who turned it on and what it approved stays auditable.",
+  "created": "2026-11-16T10:16:46.705063+00:00",
+  "id": "1b1ff6",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "safety check: show the switch and unlinked approvals in the timeline",
+  "updated": "2026-11-16T10:16:46.705063+00:00"
+}

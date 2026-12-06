@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:12.692323+00:00",
+      "status": "2026-10-29T21:09:55.787237+00:00",
+      "title": "2026-10-29T19:21:12.692323+00:00"
+    },
+    "tags": {
+      "m4": [
+        "2026-10-29T19:21:12.692323+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:12.692323+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a79, D11.\nScope: in-process TCP proxy that injects latency, jitter, bandwidth caps and connection drops; end-to-end tests core <-> skywaved (fake agent) through it.\nAcceptance: assert no lost commands, no duplicated events, cursor convergence, two devices converge to the same state incl. first-wins approval; runs in cargo test (long variants behind #[ignore]).\nDepends: T06, T10, T14.",
+  "created": "2026-10-29T19:21:12.692323+00:00",
+  "id": "0f4a8d",
+  "status": "done",
+  "tags": [
+    "m4",
+    "mvp"
+  ],
+  "title": "T16 Link harness and end-to-end sync tests",
+  "updated": "2026-10-29T21:09:55.787237+00:00"
+}

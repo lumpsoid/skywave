@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:18.655130+00:00",
+      "status": "2026-11-03T15:44:01.748323+00:00",
+      "title": "2026-11-03T14:59:18.655130+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-03T14:59:18.655130+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-03T14:59:18.655130+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:18.655130+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Core::open fails if Store::open or load() cannot read a row (client.rs:441-443, store.rs:1680-1699); the TUI exits (skywave-tui/src/main.rs:54-59) and the GUI only offers Retry. An event that no longer decodes makes its session unopenable and undeletable, since delete_session_locally decodes every event for its blobs (store.rs:795-799). Fix: record the protocol version the replica was built with; on a mismatch or decode/corruption error offer reset replica and re-sync, keeping identity, drafts and snippets.",
+  "created": "2026-11-03T14:59:18.655130+00:00",
+  "id": "793040",
+  "status": "done",
+  "tags": [
+    "core",
+    "followup",
+    "robustness"
+  ],
+  "title": "Offer a replica reset when the device store is corrupt or from another build",
+  "updated": "2026-11-03T15:44:01.748323+00:00"
+}

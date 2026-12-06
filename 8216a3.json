@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-10T14:38:58.007700+00:00",
+      "status": "2026-11-10T15:20:51.968780+00:00",
+      "title": "2026-11-10T14:38:58.007700+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-10T14:38:58.007700+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Action::ResetReplica sets the model's link to Connecting in memory and emits [ResetReplica, Request(Connect)]. If the reset (or the reload after it) fails, run_effects stops at the failure, so Connect is never pushed, and resync keeps the in-memory link: the view shows Connecting forever while the engine waits in Rejected(HistoryLost); RetryNow does nothing from Connecting. Either send Connect anyway (the server rejects again, showing HistoryLost) or restore the link on failure.",
+  "created": "2026-11-10T14:38:58.007700+00:00",
+  "id": "8216a3",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "A failed ResetReplica leaves the link Connecting with no Connect sent",
+  "updated": "2026-11-10T15:20:51.968780+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T00:16:48.593998+00:00",
+      "status": "2026-11-12T00:16:48.593998+00:00",
+      "title": "2026-11-12T00:16:48.593998+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T00:16:48.593998+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Found by the timeline scroll-hold stress tests (task 252aca). Each toggle keeps the newest message in view still, but toggling OFF re-inserts tool rows between the visible messages, so an older message on screen moves up by those rows' height; ON then OFF does not return to the same view (28 px measured in a 400x600 test). A fix would anchor on the row the user was reading before ON (e.g. remember it across the toggle) rather than the newest row in view.",
+  "created": "2026-11-12T00:16:48.593998+00:00",
+  "id": "ad9838",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Conversation only toggled on and off while scrolled back drifts the view",
+  "updated": "2026-11-12T00:16:48.593998+00:00"
+}

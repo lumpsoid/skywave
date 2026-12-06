@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T14:22:42.521421+00:00",
+      "status": "2026-11-13T14:22:42.521421+00:00",
+      "title": "2026-11-13T14:22:42.521421+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T14:22:42.521421+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Create-dialog field, Remove worktree row action, worktree-removed marker are only in D52/README.",
+  "created": "2026-11-13T14:22:42.521421+00:00",
+  "id": "d406b6",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Document the worktree GUI pieces in architecture.md Flutter head section",
+  "updated": "2026-11-13T14:22:42.521421+00:00"
+}

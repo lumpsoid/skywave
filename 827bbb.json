@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T00:09:39.299940+00:00",
+      "status": "2026-11-17T00:09:39.299940+00:00",
+      "title": "2026-11-17T00:09:39.299940+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T00:09:39.299940+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Deferred by the user from data-management: summarise a long session into a fresh one so the old one can be deleted everywhere (D62) without losing its gist.",
+  "created": "2026-11-17T00:09:39.299940+00:00",
+  "id": "827bbb",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Distill a session into a new one (agent digest)",
+  "updated": "2026-11-17T00:09:39.299940+00:00"
+}

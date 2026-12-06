@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:23.484978+00:00",
+      "status": "2026-10-30T18:34:45.193566+00:00",
+      "title": "2026-10-30T18:14:23.484978+00:00"
+    },
+    "tags": {
+      " ffi": [
+        "2026-10-30T18:14:23.484978+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:23.484978+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:23.484978+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: crates/skywave-core/src/view.rs, action.rs; A01.\nScope: uniffi::Record/Enum mirrors of every type a head needs: ViewState, Link, LinkRejection, Attention, Screen and every per-screen view (PairingView, SessionListView, Completion, SessionRow, PendingSession, SessionView, Draft, TimelineItem, Entry, ToolView, BodyView, ToolApproval, ToolOutcome, ApprovalPrompt, Answer, RuleSuggestion, BlobState/BlobView, Delivery, Outgoing, SettingsView, ...) and Action/Route/Decision/BlobPolicy. One-way From<core> for view types, TryFrom<ffi> for Action (bad ids -> error). Mapping rules: ids (SessionId, CommandId, ApprovalId, BlobId, CallId, DeviceId) as String; Seq u64; Duration as millis; Instant (Reconnecting.offline_since) as unix-epoch millis computed at conversion; DateTime<Utc> as epoch millis; PathBuf as String. No logic in the mirrors (D2) \u2014 if a head would need to compute something, add it to core's ViewState instead and note it.\nAcceptance: conversions cover every variant (a test per enum building each variant); round-trip test for Action; adding a variant to a core enum fails to compile the ffi crate (exhaustive matches, no wildcard arms).\nDepends: A02.",
+  "created": "2026-10-30T18:14:23.484978+00:00",
+  "id": "bcfa47",
+  "status": "done",
+  "tags": [
+    " ffi",
+    "android",
+    "m7"
+  ],
+  "title": "A03 core-ffi: FFI mirror of ViewState, Action and Route",
+  "updated": "2026-10-30T18:34:45.193566+00:00"
+}

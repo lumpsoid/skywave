@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-04T23:20:32.926584+00:00",
+      "status": "2026-11-05T22:07:19.005415+00:00",
+      "title": "2026-11-04T23:20:32.926584+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-04T23:20:32.926584+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From c48616 review: protocol.rs labels turns by its own turn_open; if the CLI has written a self-started turn W's system/init that skywave has not read when send_message runs, W is reported as TurnStarted{message:true}, settling M1 although the CLI queues M1 behind W. A crash/shutdown during W then leaves M1 with no Errored. Needs a definitive CLI signal tying a turn to the written message (echoed user message / uuid); probe the real CLI first.",
+  "created": "2026-11-04T23:20:32.926584+00:00",
+  "id": "b26ecf",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Close the adapter race that labels a self-started turn as a message's",
+  "updated": "2026-11-05T22:07:19.005415+00:00"
+}

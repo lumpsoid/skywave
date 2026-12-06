@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T16:49:43.698069+00:00",
+      "status": "2026-11-15T16:49:43.698069+00:00",
+      "title": "2026-11-15T16:49:43.698069+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T16:49:43.698069+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The composer takes any file in the GUI (D57, branch feat/download-artifact): GuiIntent::AttachFile, Action::AttachFile/DetachFile, Pending.files, AttachmentRefusal::FileExists + Action::ResendReplacing. The TUI only compiles; extends 6066f7 (images).",
+  "created": "2026-11-15T16:49:43.698069+00:00",
+  "id": "7f06de",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: attach any file and show a queued message's files",
+  "updated": "2026-11-15T16:49:43.698069+00:00"
+}

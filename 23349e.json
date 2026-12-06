@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T13:36:36.526851+00:00",
+      "status": "2026-11-12T13:36:36.526851+00:00",
+      "title": "2026-11-12T13:36:36.526851+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T13:36:36.526851+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI shows each listed directory by its name (CandidateView.label, hub screen.rs candidate_label); the TUI still renders full paths. TUI also starts the adopt prompt's list only on the first key (one action per key). Maintenance-only head, so filed rather than done in drive dir-picker.",
+  "created": "2026-11-12T13:36:36.526851+00:00",
+  "id": "23349e",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: label workdir rows by name and polish the always-shown list",
+  "updated": "2026-11-12T13:36:36.526851+00:00"
+}

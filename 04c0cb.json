@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-09T10:31:13.315290+00:00",
+      "status": "2026-11-09T10:57:39.090807+00:00",
+      "title": "2026-11-09T10:31:13.315290+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-09T10:31:13.315290+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Claude Code's TUI shows '\u26a0 Your login expires in N days \u00b7 run /login to renew', but headless stream-json never emits it (probed on CLI 2.1.310 with haiku: init/assistant/rate_limit_event/result only, stderr empty). The TUI computes it locally (notification id 'oauth-expiry', fn s3t): first-party OAuth only; reads claudeAiOauth.refreshTokenExpiresAt from ~/.claude/.credentials.json; shows when 0 < refreshTokenExpiresAt - now <= 3 days, daysLeft = ceil(remaining / 1 day); skipped if expiresAt > refreshTokenExpiresAt + 3 days. A second 'oauth-expiry-warning' toast fires only at <= 1 day (15 s). skywaved could do the same check from the stored timestamp (a definitive signal, not a guess) and surface a warning to heads. Keep the credentials path and field names inside src/agent/claude_code/ (D3); expose an agent-agnostic 'login expires in N days' notice.",
+  "created": "2026-11-09T10:31:13.315290+00:00",
+  "id": "04c0cb",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Warn heads when the agent login is about to expire",
+  "updated": "2026-11-09T10:57:39.090807+00:00"
+}

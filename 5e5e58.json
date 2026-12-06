@@ -1,0 +1,46 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-02T14:07:37.751230+00:00",
+      "status": "2026-11-03T11:42:08.860177+00:00",
+      "title": "2026-11-02T14:07:37.751230+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-11-02T14:07:37.751230+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-02T14:07:37.751230+00:00",
+        false
+      ],
+      "proto": [
+        "2026-11-02T14:07:37.751230+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-02T14:07:37.751230+00:00",
+        false
+      ],
+      "ux": [
+        "2026-11-02T14:07:37.751230+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Why: 'continue an outside session' (c on the session list, the optional field in the GUI) needs you to know the workdir and paste the session id, and the continued session shows none of the earlier history although the agent has it. opcode lists ~/.claude/projects directly and shows the history. Over a bad link, browsing beats typing a UUID copied from another terminal.\n\nWhat:\n1. A picker: the server lists the Claude Code sessions it can see under the configured roots (workdir, first prompt or title, last activity, message count), and you continue one from it.\n2. When continued, the earlier conversation appears in the timeline above the fork point, read-only and clearly marked as imported.\n\nNotes:\n- Reading ~/.claude/projects is Claude Code specific, so it lives behind the adapter in src/agent/claude_code/ (D3). The wire speaks of 'external sessions' in agent-agnostic terms.\n- Only list sessions whose workdir is under a configured root.\n- New request type and probably new event kinds: a wire change, bump PROTOCOL_VERSION once for the batch.\n- Imported history can be large: send it as events with blobs for big tool outputs, the same way live turns go, so the blob policy applies.\n- Map the JSONL transcript format with recorded fixtures, not the live CLI; write down the CLI version.\n- Keep the fork semantics: the original session stays untouched.",
+  "created": "2026-11-02T14:07:37.751230+00:00",
+  "id": "5e5e58",
+  "status": "done",
+  "tags": [
+    "core",
+    "followup",
+    "proto",
+    "skywaved",
+    "ux"
+  ],
+  "title": "skywaved+core+heads: browse the server's existing Claude Code sessions and show their history when continued",
+  "updated": "2026-11-03T11:42:08.860177+00:00"
+}

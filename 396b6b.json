@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T14:22:40.689090+00:00",
+      "status": "2026-11-13T14:22:40.689090+00:00",
+      "title": "2026-11-13T14:22:40.689090+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T14:22:40.689090+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Hub reuses RowKind::Archived, so the GUI shows an archive icon for a removed worktree.",
+  "created": "2026-11-13T14:22:40.689090+00:00",
+  "id": "396b6b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Dedicated timeline row kind and icon for WorktreeRemoved",
+  "updated": "2026-11-13T14:22:40.689090+00:00"
+}

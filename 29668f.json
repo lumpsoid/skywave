@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T13:16:17.840559+00:00",
+      "status": "2026-11-03T13:39:34.757623+00:00",
+      "title": "2026-11-03T13:16:17.840559+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T13:16:17.840559+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 4be098 (225f38b): Claim's drop requeues an unfinished eager claim when the downloader stops, even after a switch to OnDemand. The next OnDemand switch clears it, but stopping after a switch leaves the blob queued, so it downloads eagerly on the next start although the policy says on demand. Fix: on an unfinished let-go, requeue a not-wanted claim only under the Eager policy. See crates/skywave-core/src/blobs.rs Claim::let_go.",
+  "created": "2026-11-03T13:16:17.840559+00:00",
+  "id": "29668f",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: an eager blob left half-done when the downloader stops is requeued even under OnDemand",
+  "updated": "2026-11-03T13:39:34.757623+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T10:00:00.346450+00:00",
+      "status": "2026-11-17T10:00:00.346450+00:00",
+      "title": "2026-11-17T10:00:00.346450+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T10:00:00.346450+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "On the Approvals page every subagent approval reads 'from subagent: X \u00b7 open it to see the call' (approval_panel with no gated row), but Open opens the main session, not the subagent view. Say it plainly or open the subagent view.",
+  "created": "2026-11-17T10:00:00.346450+00:00",
+  "id": "bdd3dd",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Approvals page: subagent origin wording",
+  "updated": "2026-11-17T10:00:00.346450+00:00"
+}

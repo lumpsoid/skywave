@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-09T15:21:49.620422+00:00",
+      "status": "2026-11-09T15:21:49.620422+00:00",
+      "title": "2026-11-09T15:21:49.620422+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-09T15:21:49.620422+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywaved reads any top-level assistant error authentication_failed as 'logged out' (agent login phase 1). Only the no-login case was probed (2.1.310). A bad ANTHROPIC_API_KEY or a Bedrock/Vertex auth failure may produce the same field, flipping agent_logged_out although the initialize rule says nothing for those setups. Advice is then 'log in on the server', which is still true, so low impact; probe and narrow the rule if needed.",
+  "created": "2026-11-09T15:21:49.620422+00:00",
+  "id": "167a8e",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Probe authentication_failed under API key / Bedrock / Vertex",
+  "updated": "2026-11-09T15:21:49.620422+00:00"
+}

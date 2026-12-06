@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T17:18:52.490937+00:00",
+      "status": "2026-11-13T17:18:52.490937+00:00",
+      "title": "2026-11-13T17:18:52.490937+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T17:18:52.490937+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI's fzf-like global shell history picker (D53, Ctrl-R in the shell composer) has no TUI counterpart. ViewState::shell_history and skywave_present::policy::search_history are head-agnostic; the TUI needs the list UI and keys. Mind the TUI's Ctrl-R = retry binding.",
+  "created": "2026-11-13T17:18:52.490937+00:00",
+  "id": "29e1cd",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Shell history picker in the TUI",
+  "updated": "2026-11-13T17:18:52.490937+00:00"
+}

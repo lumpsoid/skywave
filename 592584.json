@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:27.435820+00:00",
+      "status": "2026-11-08T01:01:38.667741+00:00",
+      "title": "2026-11-08T00:32:27.435820+00:00"
+    },
+    "tags": {
+      "A": [
+        "2026-11-08T00:32:27.435820+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:27.435820+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:27.435820+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "give_up stores only NotDownloaded (seam.rs:657); Failed lives in memory. On start restore then set_policy(Eager) (blobs.rs:302-345) queues every blob not Available, failed ones too. A blob that keeps failing its hash is downloaded in full twice per start; a 404 costs a request per start. Contradicts architecture.md:793 ('leaves the blob Failed until it is asked for again'). Found in the blob audit.",
+  "created": "2026-11-08T00:32:27.435820+00:00",
+  "id": "592584",
+  "status": "done",
+  "tags": [
+    "A",
+    "blobs",
+    "followup"
+  ],
+  "title": "Keep a failed blob failed across restarts",
+  "updated": "2026-11-08T01:01:38.667741+00:00"
+}

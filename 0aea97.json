@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T21:57:23.578720+00:00",
+      "status": "2026-11-16T21:57:23.578720+00:00",
+      "title": "2026-11-16T21:57:23.578720+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T21:57:23.578720+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "feat/data-management D61: finish_deletion skips contexts with moved_to set (the target session forks them, D30); no test covers that exception, nor the crash-between-forget-and-erase restart path.",
+  "created": "2026-11-16T21:57:23.578720+00:00",
+  "id": "0aea97",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Test that a moved context keeps its transcript when its source session is deleted",
+  "updated": "2026-11-16T21:57:23.578720+00:00"
+}

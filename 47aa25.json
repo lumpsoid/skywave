@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T16:57:19.212367+00:00",
+      "status": "2026-11-05T17:01:50.219460+00:00",
+      "title": "2026-11-05T16:57:19.212367+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T16:57:19.212367+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Left open by d29758. The always-allow reply is confirmed for addRules, addDirectories and setMode acceptEdits (rules_granted.ndjson). A setMode bypassPermissions grant is offered today only when the CLI suggests it and agent.allow_bypass is set (D38), and granting it was never recorded. Decide whether to offer it at all remotely; if so, record it with the rules_granted compat scenario.",
+  "created": "2026-11-05T16:57:19.212367+00:00",
+  "id": "47aa25",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Decide whether skywave should offer bypassPermissions as a remote rule grant",
+  "updated": "2026-11-05T17:01:50.219460+00:00"
+}

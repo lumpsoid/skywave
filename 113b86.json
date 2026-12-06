@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T15:03:46.828830+00:00",
+      "status": "2026-11-03T15:10:03.886670+00:00",
+      "title": "2026-11-03T15:03:46.828830+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T15:03:46.828830+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T15:03:46.828830+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T15:03:46.828830+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The driver reads stdout as text lines and treats any read error as end of output (crates/skywaved/src/agent/claude_code/mod.rs:731: Ok(None) | Err(_) => exited), so one invalid UTF-8 byte ends the agent mid-turn after the grace period. Lines also have no length limit. Unlikely, since the CLI writes JSON, but a tool echoing binary into a message could trigger it. Fix: read raw bytes per line, decode lossily, treat an undecodable line as stray output, and cap the line length.",
+  "created": "2026-11-03T15:03:46.828830+00:00",
+  "id": "113b86",
+  "status": "done",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Survive a non-UTF-8 line on the agent's stdout",
+  "updated": "2026-11-03T15:10:03.886670+00:00"
+}

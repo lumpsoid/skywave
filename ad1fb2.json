@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T13:16:56.874404+00:00",
+      "status": "2026-11-17T13:16:56.874404+00:00",
+      "title": "2026-11-17T13:16:56.874404+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T13:16:56.874404+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI list (feat/sessions-list-ux) dropped its Active/Archived counts and gained an All scope plus a plain/grouped layout. The TUI still titles the list 'Sessions (n) \u00b7 m archived' (crates/skywave-tui/src/ui.rs:362) and cannot reach ListKind::All. Before it can, its 'a' key must take archived from the row (row.archived), not from list.kind (app.rs:~2149), or archiving on All sends archived:false for every row.",
+  "created": "2026-11-17T13:16:56.874404+00:00",
+  "id": "ad1fb2",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "TUI: drop the session list counts and offer the all list",
+  "updated": "2026-11-17T13:16:56.874404+00:00"
+}

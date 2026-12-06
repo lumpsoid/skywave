@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:30.168061+00:00",
+      "status": "2026-11-08T00:59:37.439374+00:00",
+      "title": "2026-11-08T00:32:30.168061+00:00"
+    },
+    "tags": {
+      "B": [
+        "2026-11-08T00:32:30.168061+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:30.168061+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:30.168061+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "unseen_blob (tui ui/timeline.rs:1024, hub timeline.rs:685, identical copies) maps section.blob() == None to '{what} not stored', the Lost wording, but FullView::Deleted has no blob either. A collapsed call whose input another device deleted reads 'input not stored' instead of 'Deleted by laptop'. Move the one function into skywave-present (D23). Found in the blob audit.",
+  "created": "2026-11-08T00:32:30.168061+00:00",
+  "id": "10ee63",
+  "status": "done",
+  "tags": [
+    "B",
+    "blobs",
+    "followup"
+  ],
+  "title": "Word a deleted blob as deleted, not 'not stored'",
+  "updated": "2026-11-08T00:59:37.439374+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T12:00:22.018824+00:00",
+      "status": "2026-11-05T12:00:22.018824+00:00",
+      "title": "2026-11-05T12:00:22.018824+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T12:00:22.018824+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A15's default path: a periodic catch-up needs a headless engine start from a worker; deferred from android-stay-connected",
+  "created": "2026-11-05T12:00:22.018824+00:00",
+  "id": "cee7b0",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Periodic background catch-up on Android (WorkManager)",
+  "updated": "2026-11-05T12:00:22.018824+00:00"
+}

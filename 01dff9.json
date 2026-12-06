@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T21:02:30.646312+00:00",
+      "status": "2026-11-16T21:02:30.646312+00:00",
+      "title": "2026-11-16T21:02:30.646312+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T21:02:30.646312+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Label is words joined by spaces, so [git,commit,-m,'fix it'] and [git,commit,-m,fix,it] look identical in Settings (keys are by position since ad4a4ab, so no crash). Consider quoting words with spaces in the hub label.",
+  "created": "2026-11-16T21:02:30.646312+00:00",
+  "id": "01dff9",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Settings: tell apart safety rules whose words join to the same label",
+  "updated": "2026-11-16T21:02:30.646312+00:00"
+}

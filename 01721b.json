@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T17:20:42.377705+00:00",
+      "status": "2026-11-12T17:20:42.377705+00:00",
+      "title": "2026-11-12T17:20:42.377705+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T17:20:42.377705+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Covered only by widget tests (360x780 sheet test; the note-row step buttons were tested at default width). Look at the real layout on a device: the note text next to two compact IconButtons at 360dp, and the sheet.",
+  "created": "2026-11-12T17:20:42.377705+00:00",
+  "id": "01721b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Check the composer input menu and history step buttons on a phone",
+  "updated": "2026-11-12T17:20:42.377705+00:00"
+}

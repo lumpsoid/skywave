@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-16T14:40:10.282551+00:00",
+      "status": "2026-11-16T14:40:10.282551+00:00",
+      "title": "2026-11-16T14:40:10.282551+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-16T14:40:10.282551+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywaved api test failed once (\"the server holds the 4000 bytes that arrived\", at its 10 s wait) during the feat/safety-rules drive on 2026-11-16, passed on rerun with no change. Timing-sensitive; settle it on a definitive signal instead of a wait.",
+  "created": "2026-11-16T14:40:10.282551+00:00",
+  "id": "dfafa1",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Flaky: an_upload_cut_off_midway_keeps_its_partial_and_resumes",
+  "updated": "2026-11-16T14:40:10.282551+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T16:49:45.172267+00:00",
+      "status": "2026-11-15T16:49:45.172267+00:00",
+      "title": "2026-11-15T16:49:45.172267+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T16:49:45.172267+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "file_selector openFile/openFiles on Android/iOS and flutter_file_dialog save were only tested with injected fakes; the workdir_page.dart:12 doc comment still says the workdir is read-only.",
+  "created": "2026-11-15T16:49:45.172267+00:00",
+  "id": "3becc5",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: run workdir push, download save and composer File picker on a phone",
+  "updated": "2026-11-15T16:49:45.172267+00:00"
+}

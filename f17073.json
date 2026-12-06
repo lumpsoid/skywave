@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T11:38:04.212369+00:00",
+      "status": "2026-11-17T11:38:04.212369+00:00",
+      "title": "2026-11-17T11:38:04.212369+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T11:38:04.212369+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI info page shows the session id with a copy button (e4c4310); the TUI info view (crates/skywave-tui/src/ui/info.rs) doesn't show it.",
+  "created": "2026-11-17T11:38:04.212369+00:00",
+  "id": "f17073",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Show the session id on the TUI session info page",
+  "updated": "2026-11-17T11:38:04.212369+00:00"
+}

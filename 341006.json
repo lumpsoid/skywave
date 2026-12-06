@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": "2026-11-05T22:42:20.949949+00:00",
+    "fields": {
+      "body": "2026-11-05T22:39:40.510327+00:00",
+      "status": "2026-11-05T22:39:40.510327+00:00",
+      "title": "2026-11-05T22:39:40.510327+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-05T22:39:40.510327+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "ee78c4 put stop/restart in the skywaved CLI over control.sock only (D41). A heads admin action needs a protocol command, an authorization story (any paired device may restart the server?) and TUI/GUI UI. Do it only if restarting from the phone turns out to be wanted.",
+  "created": "2026-11-05T22:39:40.510327+00:00",
+  "id": "341006",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Restart the server from a head",
+  "updated": "2026-11-05T22:42:20.949949+00:00"
+}

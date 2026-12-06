@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:26.922109+00:00",
+      "status": "2026-10-31T01:10:50.505008+00:00",
+      "title": "2026-10-30T18:14:26.922109+00:00"
+    },
+    "tags": {
+      " test": [
+        "2026-10-30T18:14:26.922109+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:26.922109+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:26.922109+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md \u00a73 flows F1-F13 (as in T20), architecture.md render-state table.\nScope: run every flow on an emulator and a real device against skywaved through the link harness (skywave-testkit) or tc netem: high jitter, low bandwidth, drops, airplane mode toggles, network switch Wi-Fi<->mobile, process death mid-send, Doze. Check: UI never waits on the network, queued commands deliver exactly once and in order, approvals answered offline deliver, revocation shows Rejected with re-pair. Fix or file follow-up tasks (tag followup, android). Extend README runbook with installing the APK and pairing a phone.\nAcceptance: every flow passes or has a filed follow-up; a new user can pair a phone and answer an approval from the runbook alone.\nDepends: A09-A16.",
+  "created": "2026-10-30T18:14:26.922109+00:00",
+  "id": "38a82c",
+  "status": "done",
+  "tags": [
+    " test",
+    "android",
+    "m7"
+  ],
+  "title": "A18 Android acceptance pass over an impaired link",
+  "updated": "2026-10-31T01:10:50.505008+00:00"
+}

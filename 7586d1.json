@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T10:10:21.210064+00:00",
+      "status": "2026-11-15T10:10:21.210064+00:00",
+      "title": "2026-11-15T10:10:21.210064+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T10:10:21.210064+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "feat/ctrl-c-warn-background added cfg(not(unix)) ctrl_c/SIGTERM listener branches in crates/skywaved/src/main.rs that were never compiled; check them on a Windows target",
+  "created": "2026-11-15T10:10:21.210064+00:00",
+  "id": "7586d1",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Windows build of skywaved signal handling is unverified",
+  "updated": "2026-11-15T10:10:21.210064+00:00"
+}

@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:12.354227+00:00",
+      "status": "2026-10-29T19:48:24.637528+00:00",
+      "title": "2026-10-29T19:21:12.354227+00:00"
+    },
+    "tags": {
+      "m4": [
+        "2026-10-29T19:21:12.354227+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:12.354227+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a77 Local store, D6.\nScope: SQLite in the core data dir: replicated events, projected sessions, outbox, cursor, blobs (state, path), settings, identity files behind an Identity trait. Applying an event batch + advancing the cursor is one transaction. Core::open hydrates everything (cold start == normal start).\nAcceptance: tests: apply/replay idempotent, reopen restores state, outbox survives restart.\nDepends: T01.",
+  "created": "2026-10-29T19:21:12.354227+00:00",
+  "id": "575fd1",
+  "status": "done",
+  "tags": [
+    "m4",
+    "mvp"
+  ],
+  "title": "T11 core: local store",
+  "updated": "2026-10-29T19:48:24.637528+00:00"
+}

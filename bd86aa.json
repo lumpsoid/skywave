@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T15:41:09.553879+00:00",
+      "status": "2026-11-12T15:41:09.553879+00:00",
+      "title": "2026-11-12T15:41:09.553879+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T15:41:09.553879+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "pasteboard's Linux backend may shell out to a clipboard tool; verify on X11 and Wayland and document or bundle.",
+  "created": "2026-11-12T15:41:09.553879+00:00",
+  "id": "bd86aa",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: check image paste on Linux needs wl-clipboard/xclip at runtime",
+  "updated": "2026-11-12T15:41:09.553879+00:00"
+}

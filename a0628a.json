@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T10:56:51.339236+00:00",
+      "status": "2026-10-31T11:04:45.345714+00:00",
+      "title": "2026-10-31T10:56:51.339236+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T20:10:11.167695+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Core now has skywave_core::pairing::{parse_pair_uri, PairUri, normalize_code} (used by FFI and Android). The TUI still keeps its own PairUri parser (crates/skywave-tui/src/app.rs ~L127-170) to fill the pairing form. Replace it with the core helper and drop the TUI copy.",
+  "created": "2026-10-29T20:10:11.167695+00:00",
+  "id": "a0628a",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: use core's parse_pair_uri instead of its own PairUri",
+  "updated": "2026-10-31T11:04:45.345714+00:00"
+}

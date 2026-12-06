@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-06T23:37:42.220920+00:00",
+      "status": "2026-11-12T00:42:56.832667+00:00",
+      "title": "2026-11-06T23:37:42.220920+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-06T23:37:42.220920+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The scroll hold in gui/lib/session/timeline_view.dart keeps the view still while rows change, through a hand-rolled chain: _HoldPhysics calls into TimelineViewState during layout, which looks up a row's BuildContext in the _Slot registry and walks up its render parents (past ListView's wrapper boxes) to read SliverMultiBoxAdaptorParentData.layoutOffset. It hid a lifecycle bug (inactive elements queried during layout, fixed in 'Forget a timeline row as soon as it leaves the tree') until conversation only removed on-screen rows in bulk. Write widget tests that throw edge cases at it, scrolled back (not following) unless noted: the held row removed, alone and with its neighbours; every row removed, then rows back; rows inserted and removed above, below and around the held row in one update; a row above or the held row itself growing or shrinking (expand/collapse, a blob arriving); the held row re-inserted under the same key in the same frame; a snapshot replacing the list (another session, a subagent view and back); conversation only toggled repeatedly while scrolled back, and while a search jump or reveal is in progress; rows changing during a fling or drag; following versus not at the boundary (_endSlack); very long rows taller than the viewport. Assert no exceptions and that the row in view stays put (or the documented fallback happens). Fix what breaks; if the chain proves fragile, weigh a CustomScrollView center anchor or a position-tracking list package (scrollable_positioned_list, super_sliver_list) instead of the parentData walk.",
+  "created": "2026-11-06T23:37:42.220920+00:00",
+  "id": "252aca",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Stress-test the GUI timeline's scroll hold against edge cases",
+  "updated": "2026-11-12T00:42:56.832667+00:00"
+}

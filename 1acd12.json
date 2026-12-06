@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T17:59:42.011566+00:00",
+      "status": "2026-11-15T17:59:42.011566+00:00",
+      "title": "2026-11-15T17:59:42.011566+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T17:59:42.011566+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Audit (feat/ui-blocking-behavior): skywave-tui lays out/compares every timeline item each frame (ui/timeline.rs ~196-207, ui/session.rs ~271-278), re-splits an expanded shell output every frame (ui/shell.rs ~242-250), and conversation-only mode clones the whole timeline per snapshot (conversation.rs ~52-62). Paint is windowed. Fine today; matters on very long sessions. TUI is maintenance-only.",
+  "created": "2026-11-15T17:59:42.011566+00:00",
+  "id": "1acd12",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: per-frame whole-transcript work",
+  "updated": "2026-11-15T17:59:42.011566+00:00"
+}

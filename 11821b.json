@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:25.493068+00:00",
+      "status": "2026-10-30T22:13:53.505386+00:00",
+      "title": "2026-10-30T18:14:25.493068+00:00"
+    },
+    "tags": {
+      " ui": [
+        "2026-10-30T18:14:25.493068+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:25.493068+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:25.493068+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: view.rs ApprovalPrompt, ToolApproval, ApprovalStatus, Answer, RuleSuggestion, PendingApprovalRef; Action::ResolveApproval{id, decision, rule}, OpenNextApproval; architecture.md 'Approval answered elsewhere'.\nScope: approval panel on the gated tool item / pending_approval: show the diff, file content or full command (as the TUI does, 763a1b), approve / deny, 'always allow' rule suggestions (rule index). Answered elsewhere -> 'Approved/Denied on <device>', controls removed. Answering offline queues like any command. Next-approval action in the session toolbar and from the attention banner.\nAcceptance: approve, deny and rule-grant against the fake agent and real Claude Code; approving on the TUI updates the phone to 'resolved on <device>'.\nDepends: A11.",
+  "created": "2026-10-30T18:14:25.493068+00:00",
+  "id": "11821b",
+  "status": "done",
+  "tags": [
+    " ui",
+    "android",
+    "m7"
+  ],
+  "title": "A12 android: approvals",
+  "updated": "2026-10-30T22:13:53.505386+00:00"
+}

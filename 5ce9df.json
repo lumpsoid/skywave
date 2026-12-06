@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T21:47:52.982418+00:00",
+      "status": "2026-11-15T22:06:35.236468+00:00",
+      "title": "2026-11-15T21:47:52.982418+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T21:47:52.982418+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "9e47f82 moved PUT file work into a spawned task so the per-hash upload lock outlives a handler hyper drops once the client leaves after sending the body; no test covers that path (drive 0e589d review finding).",
+  "created": "2026-11-15T21:47:52.982418+00:00",
+  "id": "5ce9df",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Test the upload lock when hyper drops the PUT handler after the body",
+  "updated": "2026-11-15T22:06:35.236468+00:00"
+}

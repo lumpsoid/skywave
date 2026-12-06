@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T13:47:59.205678+00:00",
+      "status": "2026-11-08T12:49:47.229426+00:00",
+      "title": "2026-11-08T12:49:47.229426+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-08T12:49:47.229426+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "D48: a row with search matches falls back to raw text; do it properly when search is reworked.",
+  "created": "2026-11-08T12:49:47.229426+00:00",
+  "id": "00d584",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Map search marks through markdown instead of showing raw text",
+  "updated": "2026-11-08T13:47:59.205678+00:00"
+}

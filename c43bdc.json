@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:55:33.493597+00:00",
+      "status": "2026-10-30T17:43:32.549925+00:00",
+      "title": "2026-10-30T09:55:33.493597+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-30T09:55:33.493597+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T09:55:33.493597+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:55:33.493597+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 763a1b: `v` (reveal the gated call) always pins the scroll to the item's top, so even when the item is already at the end the status reads 'scrolled back, End follows' and new items are not followed until End. Fix: in SessionUi::reveal_gated, keep follow mode (scroll None) when the item is already fully visible at the bottom; only pin when revealing requires scrolling. Test in tests/tui.rs.",
+  "created": "2026-10-30T09:55:33.493597+00:00",
+  "id": "c43bdc",
+  "status": "done",
+  "tags": [
+    "followup",
+    "tui",
+    "ux"
+  ],
+  "title": "tui: v on the gated call should keep following when the item is already at the bottom",
+  "updated": "2026-10-30T17:43:32.549925+00:00"
+}

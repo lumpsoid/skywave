@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T22:49:11.286736+00:00",
+      "status": "2026-11-15T22:49:11.286736+00:00",
+      "title": "2026-11-15T22:49:11.286736+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T22:49:11.286736+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "After 37b41c, DiskLow found mid-body (disk fills during an upload) and TooLarge for a body without content-length still answer with body bytes unread, so hyper's close can RST and drop the answer. The device's retry then gets the pre-body DiskLow cleanly, so it self-heals at the cost of a retry; the device always sends content-length. Fix only if it shows up: bounded drain or lingering close.",
+  "created": "2026-11-15T22:49:11.286736+00:00",
+  "id": "b7f809",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Mid-body upload refusals can still be lost to a reset",
+  "updated": "2026-11-15T22:49:11.286736+00:00"
+}

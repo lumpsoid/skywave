@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T14:59:21.733808+00:00",
+      "status": "2026-11-04T13:25:47.432250+00:00",
+      "title": "2026-11-03T14:59:21.733808+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T14:59:21.733808+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T14:59:21.733808+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T14:59:21.733808+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Nothing prunes events or commands, and there is no session delete on the server (blob GC is task 8138bd). Restart recovery runs open_calls per session (supervisor.rs:396, event_log.rs:583), scanning every event with json_extract, so startup grows with history. A long-running shell command (npm run dev) logs a ShellOutput every 60s with no limit (D35 defers timeouts): about 1440 events a day to every device. Fix: an archive/compaction story, an index or summary for open calls, and measure recovery time.",
+  "created": "2026-11-03T14:59:21.733808+00:00",
+  "id": "4e6481",
+  "status": "done",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Bound server log growth and restart recovery time",
+  "updated": "2026-11-04T13:25:47.432250+00:00"
+}

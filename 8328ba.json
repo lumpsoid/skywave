@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T19:00:49.261480+00:00",
+      "status": "2026-11-12T19:00:49.261480+00:00",
+      "title": "2026-11-12T19:00:49.261480+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T19:00:49.261480+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The Commits tab (drive/ability) lists commits only. Tapping one could show its diff/files, which needs a per-commit server read (e.g. /v1/workdir/commit with sha), a core ask and pane, and blob-backed diff text like the changes diff.",
+  "created": "2026-11-12T19:00:49.261480+00:00",
+  "id": "8328ba",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Workdir commits: open a commit's diff",
+  "updated": "2026-11-12T19:00:49.261480+00:00"
+}

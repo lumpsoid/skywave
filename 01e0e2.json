@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:25.955827+00:00",
+      "status": "2026-10-30T22:55:55.741841+00:00",
+      "title": "2026-10-30T18:14:25.955827+00:00"
+    },
+    "tags": {
+      " ui": [
+        "2026-10-30T18:14:25.955827+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:25.955827+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:25.955827+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: architecture.md row 'New approval while Online (attention.alerts grows)'; view.rs Attention.alerts.\nScope: notification channel 'Approvals'; POST_NOTIFICATIONS runtime permission (API 33+) asked at a sensible moment, not on first launch. When attention.alerts increases, post one notification naming the session (title sanitised), tapping it opens the app and dispatches OpenSession; never at start, after a catch-up, or for approvals answered here (the core already encodes this in alerts \u2014 the head only compares with the last seen value, persisted across process death). Cancel the notification once the approval leaves attention.approvals. Optional: approve/deny notification actions dispatching ResolveApproval.\nAcceptance: approval raised on the server while the app is in background-but-alive produces exactly one notification; answering it on another device removes it.\nDepends: A12; background delivery depends on A15.",
+  "created": "2026-10-30T18:14:25.955827+00:00",
+  "id": "01e0e2",
+  "status": "done",
+  "tags": [
+    " ui",
+    "android",
+    "m7"
+  ],
+  "title": "A14 android: approval notifications",
+  "updated": "2026-10-30T22:55:55.741841+00:00"
+}

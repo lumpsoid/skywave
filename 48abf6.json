@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T22:06:40.319874+00:00",
+      "status": "2026-11-15T22:14:33.655715+00:00",
+      "title": "2026-11-15T22:06:40.319874+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T22:06:40.319874+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Staging::resume at offset 0 restarts the partial even when the hash is staged, so the body is written again before finish answers Stored (found by the 5ce9df test, which asserts the hook runs twice). Clients HEAD first, so this only costs bytes on a racing re-send; decide whether it's worth a short-circuit.",
+  "created": "2026-11-15T22:06:40.319874+00:00",
+  "id": "48abf6",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Answer a full PUT of an already-staged image without rewriting it",
+  "updated": "2026-11-15T22:14:33.655715+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": "2026-11-02T20:01:31.698994+00:00",
+    "fields": {
+      "body": "2026-11-02T19:02:19.947963+00:00",
+      "status": "2026-11-02T19:02:19.947963+00:00",
+      "title": "2026-11-02T19:02:19.947963+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-02T19:02:19.947963+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "With [shell] enabled skywaved sets PR_SET_CHILD_SUBREAPER (commit 6ab2eb7) and reaps only the orphans in a shell run's group. Orphans from elsewhere (an agent CLI's setsid Bash commands after the CLI dies, processes that escaped a run's group) now reparent to the daemon and stay zombies until it exits, where a host init used to reap them. A safe fix needs to tell them from tokio-owned children, e.g. a registry of spawned pids or reaping each agent group/session after its CLI is reaped.",
+  "created": "2026-11-02T19:02:19.947963+00:00",
+  "id": "c5aca3",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Reap orphans the subreaper daemon adopts from outside shell runs",
+  "updated": "2026-11-02T20:01:31.698994+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-10T12:33:04.440335+00:00",
+      "status": "2026-11-10T12:33:04.440335+00:00",
+      "title": "2026-11-10T12:33:04.440335+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-10T12:33:04.440335+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Research in docs/agents/omp.md. Blocked on approvals: omp's RPC sends approval as a plain select with no toolCallId (needs upstream ui.approve over RPC, or ACP). Permission mode has no runtime switch.",
+  "created": "2026-11-10T12:33:04.440335+00:00",
+  "id": "bf226c",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Add an omp agent adapter",
+  "updated": "2026-11-10T12:33:04.440335+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-09T15:16:22.978004+00:00",
+      "status": "2026-11-09T15:16:22.978004+00:00",
+      "title": "2026-11-09T15:16:22.978004+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-09T15:16:22.978004+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywave-claude-compat has no case for claude_authenticate/claude_oauth_callback; it needs a real browser sign-in, so only a --record case is possible. Pin manualUrl, the callback answer and the refusal texts (the fake's auth-refused words are invented).",
+  "created": "2026-11-09T15:16:22.978004+00:00",
+  "id": "302c6d",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "compat --record case for the agent login",
+  "updated": "2026-11-09T15:16:22.978004+00:00"
+}

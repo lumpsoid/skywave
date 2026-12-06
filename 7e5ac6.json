@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T18:06:56.778408+00:00",
+      "status": "2026-11-12T18:06:56.778408+00:00",
+      "title": "2026-11-12T18:06:56.778408+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T18:06:56.778408+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The file pane's SelectionArea wraps a lazy ListView.builder, so Ctrl+A/copy only takes lines that are built (on screen plus cache extent), as shell output does. A 'copy whole file' action or a non-lazy selection model would cover the rest.",
+  "created": "2026-11-12T18:06:56.778408+00:00",
+  "id": "7e5ac6",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Workdir file view: select-all only covers built lines",
+  "updated": "2026-11-12T18:06:56.778408+00:00"
+}

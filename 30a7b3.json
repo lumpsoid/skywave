@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:30.719767+00:00",
+      "status": "2026-11-08T01:21:12.434596+00:00",
+      "title": "2026-11-08T00:32:30.719767+00:00"
+    },
+    "tags": {
+      "B": [
+        "2026-11-08T00:32:30.719767+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:30.719767+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:30.719767+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "tui app.rs:1724 copy_run: when the output blob is NotDownloaded/Failed/Downloading it silently copies tail_or_preview and reports success ('copied 2 KiB' for a 40k-line log). The GUI's clip.rs:58 fetches first. Deleted output is also copied without saying so, in both heads. Found in the blob audit.",
+  "created": "2026-11-08T00:32:30.719767+00:00",
+  "id": "30a7b3",
+  "status": "done",
+  "tags": [
+    "B",
+    "blobs",
+    "followup"
+  ],
+  "title": "Download the whole output before TUI y copies a shell run",
+  "updated": "2026-11-08T01:21:12.434596+00:00"
+}

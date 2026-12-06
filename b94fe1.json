@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T14:22:41.160002+00:00",
+      "status": "2026-11-13T15:47:31.607542+00:00",
+      "title": "2026-11-13T14:22:41.160002+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T14:22:41.160002+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "RemoveWorktree stops all agents in that workdir but only the removed session gets WorkdirNotFound (D52 Deferred).",
+  "created": "2026-11-13T14:22:41.160002+00:00",
+  "id": "b94fe1",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Refuse work for other sessions sharing a removed worktree's dir",
+  "updated": "2026-11-13T15:47:31.607542+00:00"
+}

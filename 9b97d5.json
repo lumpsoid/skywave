@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-17T00:09:40.881977+00:00",
+      "status": "2026-11-17T00:09:40.881977+00:00",
+      "title": "2026-11-17T00:09:40.881977+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-17T00:09:40.881977+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "storage_view fills StorageSession{archived, deletable, deletable_everywhere} from Model helpers; only present's mapping is tested, nothing pins the model values for an archived/idle session.",
+  "created": "2026-11-17T00:09:40.881977+00:00",
+  "id": "9b97d5",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Model-level test of StorageView.sessions flags",
+  "updated": "2026-11-17T00:09:40.881977+00:00"
+}

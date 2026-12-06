@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-13T11:20:14.857012+00:00",
+      "status": "2026-11-13T16:26:18.308734+00:00",
+      "title": "2026-11-13T11:20:14.857012+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-13T11:20:14.857012+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A CreateSession naming a worktree runs git worktree add before its transaction; a crash between the add and the commit leaves the worktree and branch with no session, and a resend of the same command then gets BranchExists. Needs a startup sweep (like the blob sweep) or a durable intent record. Found in review of the drive/worktrees branch.",
+  "created": "2026-11-13T11:20:14.857012+00:00",
+  "id": "3fe2fe",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Sweep worktrees orphaned by a crash at skywaved startup",
+  "updated": "2026-11-13T16:26:18.308734+00:00"
+}

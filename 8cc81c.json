@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T16:09:29.101772+00:00",
+      "status": "2026-11-08T16:09:29.101772+00:00",
+      "title": "2026-11-08T16:09:29.101772+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-08T16:09:29.101772+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Failed once at tests/sync.rs:793 in a full cargo test --workspace run on 2026-11-08, then passed 5 of 5 reruns alone; unrelated to the title change that was being tested.",
+  "created": "2026-11-08T16:09:29.101772+00:00",
+  "id": "8cc81c",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Find the flaky test skywave-core sync an_answer_to_an_approval_cancelled_while_offline_is_shown_refused",
+  "updated": "2026-11-08T16:09:29.101772+00:00"
+}

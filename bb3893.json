@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T18:14:23.281816+00:00",
+      "status": "2026-10-30T18:22:17.069325+00:00",
+      "title": "2026-10-30T18:14:23.281816+00:00"
+    },
+    "tags": {
+      " ffi": [
+        "2026-10-30T18:14:23.281816+00:00",
+        false
+      ],
+      "android": [
+        "2026-10-30T18:14:23.281816+00:00",
+        false
+      ],
+      "m7": [
+        "2026-10-30T18:14:23.281816+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: A01; crates/skywave-core-ffi.\nScope: add uniffi (current release, proc-macro) to the workspace and skywave-core-ffi; crate-type [lib, cdylib, staticlib]; uniffi::setup_scaffolding!(); a uniffi-bindgen bin target in the crate (or a workspace xtask) so the bindgen version always matches the crate; one smoke export (e.g. core_version() -> String returning crate version + PROTOCOL_VERSION). Script/command that generates Kotlin bindings from the built library into a given dir.\nAcceptance: cargo build -p skywave-core-ffi passes on host; generated Kotlin compiles in a throwaway JVM check or in A06; skywave-core has no uniffi dependency (cargo tree check).\nDepends: A01.",
+  "created": "2026-10-30T18:14:23.281816+00:00",
+  "id": "bb3893",
+  "status": "done",
+  "tags": [
+    " ffi",
+    "android",
+    "m7"
+  ],
+  "title": "A02 core-ffi: UniFFI scaffolding and bindgen",
+  "updated": "2026-10-30T18:22:17.069325+00:00"
+}

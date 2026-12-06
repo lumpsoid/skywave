@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T17:59:36.053992+00:00",
+      "status": "2026-11-15T18:45:55.002473+00:00",
+      "title": "2026-11-15T17:59:36.053992+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T17:59:36.053992+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Audit (feat/ui-blocking-behavior): skywave-core runs rusqlite on its 2 tokio workers without spawn_blocking (engine.rs ~438, 1000-1113, 1530-1564) under the std Mutex state (client.rs:106); own_image_file does hard_link/copy + sync_all under that lock from pull (seam.rs ~972-1020). Not a Flutter-thread block (dispatch has its own thread), but it delays snapshots and dispatch on slow disks and can stall networking.",
+  "created": "2026-11-15T17:59:36.053992+00:00",
+  "id": "a886b0",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: sqlite and fsync on async workers under the state lock",
+  "updated": "2026-11-15T18:45:55.002473+00:00"
+}

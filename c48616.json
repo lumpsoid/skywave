@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-04T13:10:56.763334+00:00",
+      "status": "2026-11-04T23:20:29.434582+00:00",
+      "title": "2026-11-04T13:04:35.910658+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-04T13:04:35.910658+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-04T13:04:35.910658+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-04T13:04:35.910658+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From 365b74 and its review: the supervisor settles the oldest owed message of a session on AgentWorking. A turn the CLI starts on its own (on_init with no turn open, protocol.rs) emits the same TurnStarted as a message turn. Scenario: S idle; CLI self-starts turn W; UserMessage M1 is appended and handed (queued behind W) before the supervisor maps W's TurnStarted; W's AgentWorking drops M1 from owed; then a clean shutdown (Exited unsent dropped, map_exit=false) or a crash at any point during W leaves M1 with neither its turn nor an Errored (restart logs a bare TURN_LOST). Fix: the adapter says which turns are message turns (e.g. TurnStarted { message } or the seq it answers); settle owed rows only on those, and make recovery able to tell them apart (persist the bit, or store owed right after each settlement).",
+  "created": "2026-11-04T13:04:35.910658+00:00",
+  "id": "c48616",
+  "status": "done",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Tie each agent turn to the message it answers",
+  "updated": "2026-11-04T23:20:29.434582+00:00"
+}

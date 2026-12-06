@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T12:46:42.648725+00:00",
+      "status": "2026-10-31T13:57:37.651596+00:00",
+      "title": "2026-10-31T12:46:42.648725+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-10-31T12:46:42.648725+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Plan: /home/qq/.local/state/agent-plans/-home-qq-Projects-personal-skywave/flutter-head.md (Decision 1). Create crates/skywave-present (no rinf, no UI framework). Move verbatim: skywave-tui/src/timeline.rs (ItemKey, selectable, find, discardable, delivery, starts_turn, Section, sections, wanted_blob, match_hidden, copy targets, gated call) -> present::sections; neutral formatters from tui ui/timeline.rs:1096-1312 and fail/reject wording ui.rs:926-964 -> present::format (no key hints); chars_to_utf16/utf16_to_chars from core-ffi view.rs:28-45 -> present::utf16. TUI and core-ffi import them. Gate: cargo test --workspace and clippy green; tests/tui.rs and e2e.rs unchanged apart from imports.",
+  "created": "2026-10-31T12:46:42.648725+00:00",
+  "id": "1e578f",
+  "status": "done",
+  "tags": [
+    "gui"
+  ],
+  "title": "G1 present: new skywave-present crate with pure modules; TUI and core-ffi import it",
+  "updated": "2026-10-31T13:57:37.651596+00:00"
+}

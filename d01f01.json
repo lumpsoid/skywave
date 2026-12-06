@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T13:02:45.108564+00:00",
+      "status": "2026-11-08T13:02:45.108564+00:00",
+      "title": "2026-11-08T13:02:45.108564+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-08T13:02:45.108564+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Since fae0f7 a question (QuestionAsked) is a pending approval, so the bell/desktop notification says 'approval needed \u00b7 <title>' and the banner counts it among 'N approvals elsewhere'. Attention/PendingApprovalRef carries no kind; give it one so a question reads 'question \u00b7 <title>' / 'N waiting elsewhere'.",
+  "created": "2026-11-08T13:02:45.108564+00:00",
+  "id": "d01f01",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "heads: name a pending question in alerts and the attention banner",
+  "updated": "2026-11-08T13:02:45.108564+00:00"
+}

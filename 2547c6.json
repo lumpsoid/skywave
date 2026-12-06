@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T00:21:46.260859+00:00",
+      "status": "2026-11-12T00:21:46.260859+00:00",
+      "title": "2026-11-12T00:21:46.260859+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T00:21:46.260859+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "From the review of the scroll-hold fix (task 252aca). (1) ScrollPosition.applyContentDimensions calls physics.adjustPositionForNewDimensions only when min/max extent changed, a correction happened or the viewport changed (scroll_position.dart:643-655): a batch where one row grows by N and another in layout shrinks by N while scrolled back gets no hold, and the rows in view jump N px. Fix idea: a custom ScrollPosition (TimelineView's controller) that corrects whenever a hold is pending. (2) _held is cleared after the next frame even if the timeline was not laid out (e.g. offstage under a pushed subagent page, overlay.dart:1428 lays out only onstage entries), so rows that changed while hidden apply with no hold on return. Both low frequency, both pre-existing.",
+  "created": "2026-11-12T00:21:46.260859+00:00",
+  "id": "2547c6",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Timeline hold misses changes that leave the list extent unchanged or happen offstage",
+  "updated": "2026-11-12T00:21:46.260859+00:00"
+}

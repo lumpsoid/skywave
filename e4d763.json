@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T21:19:11.593062+00:00",
+      "status": "2026-10-31T11:26:31.316508+00:00",
+      "title": "2026-10-29T21:19:11.593062+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T21:19:11.593062+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "T19: ViewState identifies other devices only by DeviceId (ApprovalStatus::Resolved.by, Entry::UserMessage.from), so the TUI shows 'approved on device \u2026<last 8 hex of the id>' instead of the device's name (architecture.md: 'Approved on <device>'). The server knows names (pairing device_name, devices list). Carry a name per device in the view (e.g. a device directory synced from the server or names in the relevant events) and render it in heads.",
+  "created": "2026-10-29T21:19:11.593062+00:00",
+  "id": "e4d763",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "core: device names in ViewState for 'resolved on <device>'",
+  "updated": "2026-10-31T11:26:31.316508+00:00"
+}

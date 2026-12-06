@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:54:48.580637+00:00",
+      "status": "2026-10-29T20:05:14.242492+00:00",
+      "title": "2026-10-29T19:54:48.580637+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T19:54:48.580637+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "ServerIdentity::bootstrap (T04) writes each file atomically but takes no lock: if 'serve' and 'pair' both run for the very first time at the same moment, each may generate its own CA and the later rename wins, leaving one process holding a CA that is not on disk. Low likelihood; fix with an flock on <data_dir>/identity.lock around bootstrap once 'pair' (T05) also bootstraps.",
+  "created": "2026-10-29T19:54:48.580637+00:00",
+  "id": "323268",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Lock identity bootstrap against concurrent first runs",
+  "updated": "2026-10-29T20:05:14.242492+00:00"
+}

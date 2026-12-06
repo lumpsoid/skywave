@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:29.614975+00:00",
+      "status": "2026-11-08T01:59:24.955991+00:00",
+      "title": "2026-11-08T00:32:29.614975+00:00"
+    },
+    "tags": {
+      "A": [
+        "2026-11-08T00:32:29.614975+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:29.614975+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:29.614975+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "model.rs:2936: when an ApprovalRequested folds into its logged call, only ToolApproval {id,status,answer} is kept and its input (the ApprovalInput blob) is dropped. The approval panels show the call's tool_sections instead (hub screen.rs:705, tui ui/session.rs:350). sections.rs:256 admits the inputs can differ. When they do, no head can view, download, copy or search that blob; only the storage page can delete it. Same family as the hidden ToolInput blob. Found in the blob audit.",
+  "created": "2026-11-08T00:32:29.614975+00:00",
+  "id": "68c4f1",
+  "status": "done",
+  "tags": [
+    "A",
+    "blobs",
+    "followup"
+  ],
+  "title": "Show an approval's own input blob",
+  "updated": "2026-11-08T01:59:24.955991+00:00"
+}

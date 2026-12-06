@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-03T15:03:46.560852+00:00",
+      "status": "2026-11-03T15:32:56.774174+00:00",
+      "title": "2026-11-03T15:03:46.560852+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-03T15:03:46.560852+00:00",
+        false
+      ],
+      "robustness": [
+        "2026-11-03T15:03:46.560852+00:00",
+        false
+      ],
+      "skywaved": [
+        "2026-11-03T15:03:46.560852+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Protocol::interrupt sends once per turn (crates/skywaved/src/agent/claude_code/protocol.rs:591-601: nothing when interrupt_sent). If the CLI never answers, every later interrupt is a no-op and Stop, with its ~25s shutdown, is the only way out. rate_limit_event and API retry messages are dropped, so a long backoff looks the same as a hang. Fix: a second interrupt from the user after the first went unanswered escalates to killing the agent (logging it as such); optionally show the time since the agent last wrote anything, and surface rate-limit and retry waits.",
+  "created": "2026-11-03T15:03:46.560852+00:00",
+  "id": "5a0daf",
+  "status": "done",
+  "tags": [
+    "followup",
+    "robustness",
+    "skywaved"
+  ],
+  "title": "Let a repeated interrupt escalate to stopping a hung agent",
+  "updated": "2026-11-03T15:32:56.774174+00:00"
+}

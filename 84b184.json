@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-05T15:25:02.711121+00:00",
+      "status": "2026-11-05T16:28:16.011205+00:00",
+      "title": "2026-11-05T15:25:02.711121+00:00"
+    },
+    "tags": {
+      "robustness": [
+        "2026-11-05T15:25:02.711121+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "https.rs Http::request wraps the whole exchange, upload included, in one 30 s request_timeout; send_command uses it. A 100-256 KiB message (MESSAGE_MAX_BYTES) over an uplink below ~8 KB/s times out every time. The timeout also ends the connection and the healthy long-poll with it (engine.rs ~842, ~1000). The link backs off and resends the same command forever (deduped, so nothing is duplicated), and the in-order outbox holds every later command, approvals included, behind it. The user cannot discard it: Store::withdraw refuses once tries > 0. Fix: time the upload by progress, like response chunks are, instead of one deadline; don't let a command timeout tear down the pull; consider letting the user withdraw a command still unsettled after a failed try (the server dedups by id, so a late arrival is still settled from the log).",
+  "created": "2026-11-05T15:25:02.711121+00:00",
+  "id": "84b184",
+  "status": "done",
+  "tags": [
+    "robustness"
+  ],
+  "title": "A large command on a slow uplink blocks the outbox for good",
+  "updated": "2026-11-05T16:28:16.011205+00:00"
+}

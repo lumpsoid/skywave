@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-15T16:37:58.892425+00:00",
+      "status": "2026-11-15T16:37:58.892425+00:00",
+      "title": "2026-11-15T16:37:58.892425+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-15T16:37:58.892425+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Flutter 3.50 warns that the vendored rinf 8.11.0 (gui/third_party/rinf) applies KGP and future Flutter versions will fail to build. Needs an upstream rinf on built-in Kotlin, or another patch; also drop our cargokit compileSdk patch when upstream fixes it.",
+  "created": "2026-11-15T16:37:58.892425+00:00",
+  "id": "a14c4c",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "rinf: stop applying the Kotlin Gradle Plugin",
+  "updated": "2026-11-15T16:37:58.892425+00:00"
+}

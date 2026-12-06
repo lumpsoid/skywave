@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:32:35.594624+00:00",
+      "status": "2026-10-30T09:55:33.361621+00:00",
+      "title": "2026-10-30T09:32:33.504753+00:00"
+    },
+    "tags": {
+      "skywaved": [
+        "2026-10-30T09:32:33.504753+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T09:32:33.504753+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:32:33.504753+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Complexity: small\n\nProblem: `ApprovalRequested` links to its call (`call: Option<CallId>`) and `ToolView.body` already carries the diff (Edit/MultiEdit), content (Write) or subagent prompt, shown in the timeline. But `gated_call` in ui/session.rs renders only glyph, title and detail, so the user must Tab away to see what they approve. Worse, mapper.rs `call_display` cuts the title with `cut_line` (first line, `TITLE_MAX_CHARS`): a multi-line or long Bash command is approved half unseen; the rest is only in the input blob as JSON.\n\nUX: the panel shows the call's body under the title: diff lines coloured as in the timeline, at most `min(10, inner.height / 3)` rows, then `\u2026 +N lines \u00b7 v shows all`. In Timeline focus `v` (free) selects, expands and scrolls to the gated call. No body but an input blob: `full input 4.2 KiB \u00b7 v to see it`. A cut title is always followed by a body holding the whole text, so nothing is silently dropped; a body over the preview limits (8 lines / 512 B) ends in the `+N lines` note and its blob.\n\nImplementation:\n- skywaved mapper.rs `call_display` (agent-agnostic, every adapter): when `cut_line` cut the title and the display has no body, attach `Body { format: Text, text: <whole title> }` through `display_body`, which bounds the preview and blobs the overflow. Nothing in claude_code/display.rs; no protocol change.\n- tui timeline.rs `tool_sections`: output beside a body is hidden unless it is an error; with a shell body that would hide every long command's output. Hide it only when `view.kind != ToolKind::Shell` (kind, never tool name, D3).\n- tui: split the line builder out of `Layout::section` into `pub(super) fn preview_lines(section, width, max_rows)`; share `line_style`/`content_lines`. `gated_call` takes the first non-hidden entry of `tool_sections(view)` (make it `pub(crate)`). `render()` passes a row cap to `approval_lines`. `v` in `session_key` next to `a`/`x`.\n\nEdge cases: tiny terminal (one row plus the note); v1 approvals (keep the `summary` path via `sections()`); an approval answered elsewhere while reading (panel disappears, selection stays). `d` on a long shell call now fetches the command body's blob before the output's (`wanted_blob` takes the first); acceptable, note it in help. No auto-download: OnDemand means explicit intent (D6); d92232 owns preemption.\n\nTests: skywaved mapper tests `a_cut_title_gets_a_text_body`, `a_short_title_gets_none`, `a_huge_command_blobs_the_body`; tui `long_shell_output_stays_visible`; tests/tui.rs `approval_panel_shows_edit_diff`, `approval_panel_caps_rows`, `v_reveals_gated_call`; extend the e2e `write_approval` check.\n\nDepends/relates: baf695 (same panel, row cap); OSC 52 task (`Y` copies the full command from this body).\n\nRelated: 8a0464",
+  "created": "2026-10-30T09:32:33.504753+00:00",
+  "id": "763a1b",
+  "status": "done",
+  "tags": [
+    "skywaved",
+    "tui",
+    "ux"
+  ],
+  "title": "skywaved+tui: show the diff, content or full command inside the approval panel",
+  "updated": "2026-10-30T09:55:33.361621+00:00"
+}

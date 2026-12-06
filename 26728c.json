@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T23:07:20.282207+00:00",
+      "status": "2026-10-30T23:14:59.244394+00:00",
+      "title": "2026-10-30T23:07:20.282207+00:00"
+    },
+    "tags": {
+      "android": [
+        "2026-10-30T23:07:20.282207+00:00",
+        false
+      ],
+      "core": [
+        "2026-10-30T23:07:20.282207+00:00",
+        false
+      ],
+      "followup": [
+        "2026-10-30T23:07:20.282207+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "035856 landed the core side, but android ApprovalNotifier drops the cold-start alert: its first snapshot marks all pending ids accounted, so when alerts goes 0->1 at Online the cold-start approval is already accounted. Fix: add alerted_at: u64 to PendingApprovalRef (value of alerts when it alerted; 0 = judged no news), map in skywave-core-ffi view.rs, and make the notifier post every approval with alertedAt > last seen alerts, dropping its first-snapshot and Online accounting. TUI unaffected (it only rings on growth). Needed before A15.",
+  "created": "2026-10-30T23:07:20.282207+00:00",
+  "id": "26728c",
+  "status": "done",
+  "tags": [
+    "android",
+    "core",
+    "followup"
+  ],
+  "title": "core+ffi+android: tell heads which pending approvals alerted, so the notifier posts cold-start alerts",
+  "updated": "2026-10-30T23:14:59.244394+00:00"
+}

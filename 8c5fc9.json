@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T00:32:34.627732+00:00",
+      "status": "2026-11-08T01:34:46.111852+00:00",
+      "title": "2026-11-08T00:32:34.627732+00:00"
+    },
+    "tags": {
+      "C": [
+        "2026-11-08T00:32:34.627732+00:00",
+        false
+      ],
+      "blobs": [
+        "2026-11-08T00:32:34.627732+00:00",
+        false
+      ],
+      "followup": [
+        "2026-11-08T00:32:34.627732+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Event blobs are never deduplicated: reading the same file ten times stores ten blobs and Eager downloads all ten. Workdir blobs are deduplicated by (sha256, size), but event blobs are not because DeleteBlob/CropBlob act on one blob id. Decide whether to dedup (refcounted rows) or record it as an accepted cost in decisions.md. Found in the blob audit.",
+  "created": "2026-11-08T00:32:34.627732+00:00",
+  "id": "8c5fc9",
+  "status": "done",
+  "tags": [
+    "C",
+    "blobs",
+    "followup"
+  ],
+  "title": "Deduplicate event blobs by content",
+  "updated": "2026-11-08T01:34:46.111852+00:00"
+}

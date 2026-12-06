@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-14T21:33:02.431459+00:00",
+      "status": "2026-11-14T21:33:02.431459+00:00",
+      "title": "2026-11-14T21:33:02.431459+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-14T21:33:02.431459+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "worktree.rs check_clean (:319) runs `git status --porcelain` in the worktree via worktree::run without neutralise_filters (workdir/changes.rs) and without --ignore-submodules, so a repo's or a submodule's filter.<x>.clean runs on RemoveWorktree. Found by the review of the worktree list route (feat/worktree-view), which now neutralises and ignores submodules for its own status read; reuse that.",
+  "created": "2026-11-14T21:33:02.431459+00:00",
+  "id": "b1edf8",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "RemoveWorktree's clean check can run repo-configured filter drivers",
+  "updated": "2026-11-14T21:33:02.431459+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-12T13:30:20.717903+00:00",
+      "status": "2026-11-12T13:30:20.717903+00:00",
+      "title": "2026-11-12T13:30:20.717903+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-12T13:30:20.717903+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "gui/lib/session/composer.dart:191-202 decides recall vs native caret move by newline before/after the caret; no Dart test covers it (only Ctrl+P). The caret-move-ends-history bug (20970c3) was fixed and tested in the hub only.",
+  "created": "2026-11-12T13:30:20.717903+00:00",
+  "id": "95bd73",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Widget test for composer ArrowUp/ArrowDown history keys",
+  "updated": "2026-11-12T13:30:20.717903+00:00"
+}

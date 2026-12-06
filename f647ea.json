@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-08T11:49:50.921659+00:00",
+      "status": "2026-11-08T11:49:50.921659+00:00",
+      "title": "2026-11-08T11:49:50.921659+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-08T11:49:50.921659+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "task_progress carries the same usage shape {total_tokens, tool_uses, duration_ms} while a subagent runs (claude-code.md \u00a72.6). D46 shows figures only once it finished; a live figure would need a non-turn-end update rule.",
+  "created": "2026-11-08T11:49:50.921659+00:00",
+  "id": "f647ea",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Show a running subagent's figures from task_progress",
+  "updated": "2026-11-08T11:49:50.921659+00:00"
+}

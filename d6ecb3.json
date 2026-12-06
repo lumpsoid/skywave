@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-11-10T14:24:24.180489+00:00",
+      "status": "2026-11-10T14:24:24.610637+00:00",
+      "title": "2026-11-10T13:57:50.645999+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-11-10T13:57:50.645999+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Model::new sets Link::Connecting whenever an identity exists, but Engine::start_link returns early when Settings::server_address is None (e.g. after the schema-29 migration drops an unparseable stored address). The link then claims Connecting with nothing trying. Folds into the 'paired = identity+address as one record' redesign, or the model should show a definitive 'no address' state.\n\nFixed in 9f5852c: the pairing is one record (identity + addresses); an old identity without a usable address migrates to unpaired (Link::Unpaired, pairing screen).",
+  "created": "2026-11-10T13:57:50.645999+00:00",
+  "id": "d6ecb3",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "A paired device without a server address shows Connecting forever",
+  "updated": "2026-11-10T14:24:24.610637+00:00"
+}

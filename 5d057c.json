@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-31T10:56:51.530384+00:00",
+      "status": "2026-10-31T11:01:28.763185+00:00",
+      "title": "2026-10-31T10:56:51.530384+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-10-29T19:54:45.974150+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "skywaved::identity::Fingerprint (with FromStr) and skywave_core::tls::Fingerprint (with parse) are two copies of the same type: SHA-256 of DER, Display = colon-separated uppercase hex, lenient parsing. Move one type (and sha2/hex deps) into skywave-proto and use it from both crates.",
+  "created": "2026-10-29T19:54:45.974150+00:00",
+  "id": "5d057c",
+  "status": "done",
+  "tags": [
+    "followup"
+  ],
+  "title": "Unify the two Fingerprint types in skywave-proto",
+  "updated": "2026-10-31T11:01:28.763185+00:00"
+}

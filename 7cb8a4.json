@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-29T19:21:12.624464+00:00",
+      "status": "2026-10-29T21:01:01.162306+00:00",
+      "title": "2026-10-29T19:21:12.624464+00:00"
+    },
+    "tags": {
+      "m4": [
+        "2026-10-29T19:21:12.624464+00:00",
+        false
+      ],
+      "mvp": [
+        "2026-10-29T19:21:12.624464+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Spec: docs/mvp-spec.md. \u00a77 Blobs, D6, F10, F11.\nScope: BlobPolicy Eager|OnDemand (default OnDemand) in settings; metadata-synced counts as synced; resumable Range downloads verified by size; BlobState in ViewState.\nAcceptance: tests: interrupted download resumes; Eager fetches in the background without blocking event sync.\nDepends: T14.",
+  "created": "2026-10-29T19:21:12.624464+00:00",
+  "id": "7cb8a4",
+  "status": "done",
+  "tags": [
+    "m4",
+    "mvp"
+  ],
+  "title": "T15 core: blob policy and downloads",
+  "updated": "2026-10-29T21:01:01.162306+00:00"
+}

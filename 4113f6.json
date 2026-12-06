@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-10-30T09:32:32.905205+00:00",
+      "status": "2026-10-30T10:50:48.167725+00:00",
+      "title": "2026-10-30T09:32:32.905205+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-10-30T09:32:32.905205+00:00",
+        false
+      ],
+      "tui": [
+        "2026-10-30T09:32:32.905205+00:00",
+        false
+      ],
+      "ux": [
+        "2026-10-30T09:32:32.905205+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Complexity: medium\n\nProblem: nothing shows which sessions have news since this device last looked; after a long drop the user scrolls around to find what changed.\n\nUX: session list shows a bold row and `\u25cf 3` for unread items. An open session draws `\u2500\u2500 new \u2500\u2500` before the first unseen event; it stays fixed while open and goes when you leave. If the unread part is taller than the screen, opening pins scroll to the rule; otherwise the view follows the end. Read = the newest item was on screen: session open and following (`SessionUi.scroll == None`); scrolling to the end or `End` marks read. Only agent output counts: `AgentMessage`, `ApprovalRequested`, `SessionStateChanged(Errored)`. User messages from any device never count. Read state is per device and not synced (like drafts, D5).\n\nImplementation:\n- core projection.rs: `fn is_notable(&EventKind)`, `SessionSummary.notable: u64` incremented in `apply`.\n- new `MIGRATIONS` entry (appended; landing order vs. the outbox and drafts migrations): `sessions.notable` column backfilled with a `json_extract` count (as migration 2 does; the `Errored` match must follow `SessionState`'s serde form); `write_session`/`session_from_row` carry it; `CREATE TABLE read_marks (session_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, notable INTEGER NOT NULL)` backfilled to current `last_seq`/`notable` so an upgrade does not flood unread. `Store::read_marks()`, `Store::set_read_mark()`, `Snapshot.read_marks`.\n- `Action::MarkRead { session_id, through: Seq }`: open session only, clamped to `last_seq`, monotonic; notable count at `through` from `open.events`; `Effect::SaveReadMark`. `OpenSession` captures the mark in `OpenSession.unread_from`.\n- view: `SessionRow.unread: u64` (`summary.notable.saturating_sub(mark.notable)`, or `notable` with no mark); `SessionView.unread_from: Option<Seq>` (first event after the mark captured at open, set only if a notable event follows; `MarkRead` never moves it).\n- tui: ui/timeline.rs lays out the rule inside the geometry so heights stay exact; the opening pin needs that geometry, so it is applied on the first frame after open. `App::read_mark(now, force) -> Option<Action>` polled by the run loop after `set_view`/keys: when following and the newest logged seq is past the last one dispatched, at most once per 2 s (an agent streaming many small batches must not fsync per batch), and forced on leaving the session and on quit (same hook as the drafts flush). A mark lost to a crash only re-shows a few items as unread (safe direction).\n\nEdge cases: a session created elsewhere starts all unread. A session this device creates or sends to while viewing stays read. Unfocused terminal still marks read (FocusLost out of scope).\n\nDocs: add a line to docs/decisions.md (D5) that read marks, like drafts, are per device and never synced.\n\nTests: tests/store.rs `notable_count_is_projected_and_backfilled`, `read_marks_round_trip`; model.rs `mark_read_is_monotonic_and_only_for_open_session`, `own_messages_never_count_as_unread`, `divider_stays_put_while_marking_read`; tests/tui.rs `unread_badge_clears_after_reaching_the_end`, `new_divider_marks_first_unseen_event`, `opening_pins_to_divider_when_unread_is_long`.\n\nDepends/relates: fadc50 (reset must clear `read_marks`).",
+  "created": "2026-10-30T09:32:32.905205+00:00",
+  "id": "4113f6",
+  "status": "done",
+  "tags": [
+    "core",
+    "tui",
+    "ux"
+  ],
+  "title": "core+tui: unread markers per session and a \"new\" divider",
+  "updated": "2026-10-30T10:50:48.167725+00:00"
+}
