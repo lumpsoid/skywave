@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -151,10 +153,21 @@ class _SpansState extends State<_Spans> {
   @override
   Widget build(BuildContext context) {
     _drop();
-    return Text.rich(
-      TextSpan(
-        style: widget.style,
-        children: [for (final span in widget.spans) _span(context, span)],
+    final code = <TextRange>[];
+    var at = 0;
+    for (final span in widget.spans) {
+      final end = at + span.text.length;
+      if (span.code) code.add(TextRange(start: at, end: end));
+      at = end;
+    }
+    return CodeBackdrop(
+      ranges: code,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Text.rich(
+        TextSpan(
+          style: widget.style,
+          children: [for (final span in widget.spans) _span(context, span)],
+        ),
       ),
     );
   }
@@ -170,7 +183,6 @@ class _SpansState extends State<_Spans> {
       style = style.copyWith(
         fontFamily: monoFamily,
         fontFamilyFallback: monoFallback,
-        backgroundColor: scheme.surfaceContainerHighest,
       );
     }
     final link = span.link;
@@ -187,6 +199,75 @@ class _SpansState extends State<_Spans> {
       recognizer: tap,
       mouseCursor: SystemMouseCursors.click,
     );
+  }
+}
+
+/// Paints the background of inline code under its paragraph. A
+/// `TextStyle.backgroundColor` is painted with the text, over the
+/// selection highlight `RenderParagraph` paints first, so selected code
+/// would show no highlight.
+class CodeBackdrop extends SingleChildRenderObjectWidget {
+  const CodeBackdrop({
+    required this.ranges,
+    required this.color,
+    required super.child,
+    super.key,
+  });
+
+  /// The code spans, as offsets into the paragraph's text.
+  final List<TextRange> ranges;
+  final Color color;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderCodeBackdrop(ranges, color);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderCodeBackdrop)
+      ..ranges = ranges
+      ..color = color;
+  }
+}
+
+class _RenderCodeBackdrop extends RenderProxyBox {
+  _RenderCodeBackdrop(this._ranges, this._color);
+
+  List<TextRange> _ranges;
+  set ranges(List<TextRange> value) {
+    if (foundation.listEquals(_ranges, value)) return;
+    _ranges = value;
+    markNeedsPaint();
+  }
+
+  Color _color;
+  set color(Color value) {
+    if (_color == value) return;
+    _color = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    // Text in a selection area sits under a MouseRegion (and maybe
+    // Semantics); proxies keep their child's offset.
+    var node = child;
+    while (node is RenderProxyBox) {
+      node = node.child;
+    }
+    if (node is RenderParagraph && _ranges.isNotEmpty) {
+      final paint = Paint()..color = _color;
+      for (final range in _ranges) {
+        final selection = TextSelection(
+          baseOffset: range.start,
+          extentOffset: range.end,
+        );
+        for (final box in node.getBoxesForSelection(selection)) {
+          context.canvas.drawRect(box.toRect().shift(offset), paint);
+        }
+      }
+    }
+    super.paint(context, offset);
   }
 }
 

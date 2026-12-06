@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -117,7 +118,22 @@ void main() {
     // Text.rich wraps the block's span in one carrying the default style.
     final title = (heading.text as TextSpan).children!.single;
     expect(title.style?.fontWeight, FontWeight.bold);
-    expect(of('cargo').style?.backgroundColor, isNotNull);
+    // The tint is painted under the paragraph, not by the text, so a
+    // selection highlight still shows over it.
+    expect(of('cargo').style?.backgroundColor, isNull);
+    final tint = Theme.of(tester.element(find.byType(MarkdownBody)))
+        .colorScheme
+        .surfaceContainerHighest;
+    final backdrop = find.byWidgetPredicate(
+      (w) => w is CodeBackdrop && w.ranges.isNotEmpty,
+    );
+    expect(backdrop, findsOneWidget);
+    expect(
+      tester.renderObject(backdrop),
+      paints
+        ..rect(color: tint)
+        ..paragraph(),
+    );
     expect(of(' now').style?.fontWeight, FontWeight.bold);
     expect(find.text('1.'), findsOneWidget);
     expect(find.byType(Divider), findsOneWidget);
@@ -127,6 +143,57 @@ void main() {
       tester.getTopLeft(find.text('•')).dx,
       greaterThan(tester.getTopLeft(find.text('1.')).dx),
     );
+  });
+
+  testWidgets('inline code is tinted under its text, in a selection area too', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SelectionArea(
+            child: MarkdownBody(
+              blocks: [
+                paragraph([
+                  span('run '),
+                  span('bold', bold: true),
+                  span(' then '),
+                  span('cargo', code: true),
+                  span(' and '),
+                  span('fmt', code: true),
+                ]),
+              ],
+              style: const TextStyle(),
+            ),
+          ),
+        ),
+      ),
+    );
+    final backdrop = find.byType(CodeBackdrop);
+    final box = tester.renderObject(backdrop);
+    final text = tester.renderObject<RenderParagraph>(
+      find.descendant(of: backdrop, matching: find.byType(RichText)),
+    );
+    // A selection area puts a MouseRegion between the backdrop and the text.
+    expect(text.parent, isNot(same(box)));
+    List<Rect> boxes(int start, int end) => [
+      for (final b in text.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: end),
+      ))
+        b.toRect(),
+    ];
+    // "run bold then " is 14 units, so "cargo" is 14-19 and "fmt" 24-27.
+    final code = [...boxes(14, 19), ...boxes(24, 27)];
+    expect(code, hasLength(2));
+    final tint = Theme.of(tester.element(backdrop))
+        .colorScheme
+        .surfaceContainerHighest;
+    final pattern = paints;
+    for (final rect in code) {
+      pattern.rect(rect: rect, color: tint);
+    }
+    pattern.paragraph();
+    expect(box, pattern);
   });
 
   testWidgets('a code block copies its text', (tester) async {
