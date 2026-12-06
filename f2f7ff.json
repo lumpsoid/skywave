@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-06T16:36:09.734159+00:00",
+      "status": "2026-12-06T16:36:09.734159+00:00",
+      "title": "2026-12-06T16:36:09.734159+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-06T16:36:09.734159+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "2.1.337 emits it on resume/fork/transcript; today titles come only from transcript custom-title/ai-title lines",
+  "created": "2026-12-06T16:36:09.734159+00:00",
+  "id": "f2f7ff",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "claude-code: use system/session_title_changed for live titles",
+  "updated": "2026-12-06T16:36:09.734159+00:00"
+}
