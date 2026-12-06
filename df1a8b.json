@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-06T18:19:14.955747+00:00",
+      "status": "2026-12-06T18:19:14.955747+00:00",
+      "title": "2026-12-06T18:19:14.955747+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-06T18:19:14.955747+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "In Claude Code a message sent while a turn runs is answered after the agent's current call ends (at the next request of the same turn), not after the whole turn. skywaved does not use this: the adapter holds a mid-turn message and writes it only after the turn's result and the last message's command_lifecycle started (docs/agents/claude-code.md 'Mid-turn messages are queued by the adapter', ~L1580). 'Sending a second user message while a turn runs' is listed as unsupported (~L1814; still_queued in a control_response hints the CLI queues it). So over a long tool loop the user cannot steer the agent until the turn ends.\n\nProbe (real CLI in a scratch dir, trivial prompts, write down the CLI version; best as compat scenarios with --record so they become fixtures):\n1. Write a second user line (with uuid) while a turn runs a slow tool (e.g. sleep 20 with Bash). When is it taken up: after that tool's result, at the next request in the same turn? What command_lifecycle lines does it get (queued at read; started when; completed when: at the turn's end or its own point)?\n2. Is it one turn or two: one result covering both, or a result for the first and a new system/init? What does num_turns / usage.iterations show?\n3. Where does the message appear on stdout: a user line echoed? Only with --replay-user-messages? How does it sit relative to the tool_result and the next assistant line?\n4. Sent while the model streams text with no tool call: taken up at the end of that request (turn continues) or only after the result?\n5. Sent while an approval (can_use_tool) is pending, during a foreground subagent, while a background task runs, during auto-compaction.\n6. Several messages queued: taken up together in one request or one per request? Ordering by uuid?\n7. Interrupt after a mid-turn message was queued but not started: is it dropped, kept for a new turn, reported in still_queued? Same on stdin close / process exit.\n8. Does the transcript (resume, fork, transcripts.rs listing) record it in the right place?\n\nWhat we would need to support it (decide after the probe, new docs/decisions.md entry, it reverses the 'queued by the adapter' choice):\n- adapter (protocol.rs): write mid-turn messages at once; track each message's turn by its command_lifecycle started, never by position; keep the interrupt-between-write-and-started handling correct.\n- event log/proto: a user message that lands inside a running turn instead of opening one; may need a wire change (PROTOCOL_VERSION bump + PROTOCOL_STEPS migration in skywaved db.rs and skywave-core store.rs).\n- core/heads: show the message at the point it was taken up (between tool calls), and its delivery state (queued at the CLI vs taken up); outbox semantics while a turn runs.\n- fake agent (tests/support/fake-claude.sh) and fixtures for the new ordering; docs/agents/claude-code.md \u00a72.1 and \u00a73.11, docs/architecture.md.\nRelated: 'Report a queued message dropped when the agent is stopped or killed', 'core+tui: per-message delivery detail' tasks.",
+  "created": "2026-12-06T18:19:14.955747+00:00",
+  "id": "df1a8b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "claude-code: probe mid-turn messages taken up after the current tool call, and support them",
+  "updated": "2026-12-06T18:19:14.955747+00:00"
+}
