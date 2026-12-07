@@ -2027,3 +2027,47 @@ after it.
 
 **Deferred:** workdir completion in the recreate prompt. The core completes
 workdirs on the session list only.
+
+## D69. Speech to text through the server (v46)
+
+Typing a prompt on a phone is slow, and speaking it is not. A device
+records, and a speech-to-text provider turns the recording into words. The
+provider may be a paid API (OpenAI, OpenRouter, Groq) or a model on the
+server's own machine, and a paid one needs a key.
+
+**Decided:**
+- The server calls the provider, never a device. Its `[transcribe]` table
+  is the one place holding the provider's address and key, so no secret
+  is copied to every phone and changing the provider touches one file.
+  `hello` says whether the server transcribes (`transcribe`).
+- Two providers. `url` + `model` is any OpenAI-compatible
+  `audio/transcriptions` API, which covers the hosted APIs and the local
+  servers (whisper.cpp, faster-whisper, LocalAI). `command` runs a program
+  with the recording's path and takes its stdout, for anything else. The
+  key comes from `api_key_file` or `api_key_env`, read at startup; the
+  config never holds it.
+- The recording travels as an upload (`PUT /v1/attachments/{sha256}`): it
+  resumes over a bad link and is checked against its hash. `POST
+  /v1/transcribe { audio }` names it by that hash.
+- A transcription is a job keyed by the recording's hash. A request that
+  waits too long is a 503 while the job goes on, and a retry joins it or
+  gets the transcript, kept an hour. The hash, not a timer, decides what
+  a retry sees.
+- The recording is thrown away once it has a transcript. A failed one stays
+  staged for a retry, and staging's eviction removes it if none comes.
+  Nothing about a transcription is stored or logged as an event.
+
+**Why:** one place for secrets and config is the point of having a server.
+The OpenAI request shape is what the hosted APIs and the local servers all
+speak, so one client covers both kinds. Reusing staging gives resumable,
+verified uploads for free, and keying the job by hash makes a retry after
+a dropped reply cheap and exact.
+
+**Rejected:**
+- Devices calling the provider directly: the key would live on every
+  device, and a local model on the server would be out of reach.
+- Sending the audio to the agent: Claude Code takes no audio.
+- Storing recordings or transcripts in the log: they are a step in writing
+  a message, not part of the session.
+
+**Deferred:** proxies and redirects for the API client.

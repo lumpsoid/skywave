@@ -166,12 +166,12 @@ every version.
 | Endpoint | Purpose |
 |----------|---------|
 | `POST /v1/pair` | No client certificate. A one-time code, a CSR and a device name; returns the device certificate, the CA certificate and the `DeviceId`. |
-| `GET /v1/hello` | Protocol version, server id, the caller's `DeviceId`, the committed log head, the log's identity, this run of the server and, for `?since=<RunId>`, what became of that run (`LogRun`, see "A log that went backwards"), every paired device with its name, whether the server runs shell commands, whether it drives screens (`[screen] enabled`, D65), whether it allows bypass mode (`agent.allow_bypass`, D38), when the agent's login expires (`login_expires`), whether a device may log the agent in (`agent_login_offered`) and whether the agent is logged out (`agent_logged_out`, true only for a definite "not logged in"); see "The agent's login". Since v29. |
+| `GET /v1/hello` | Protocol version, server id, the caller's `DeviceId`, the committed log head, the log's identity, this run of the server and, for `?since=<RunId>`, what became of that run (`LogRun`, see "A log that went backwards"), every paired device with its name, whether the server runs shell commands, whether it drives screens (`[screen] enabled`, D65), whether it allows bypass mode (`agent.allow_bypass`, D38), when the agent's login expires (`login_expires`), whether a device may log the agent in (`agent_login_offered`) whether the agent is logged out (`agent_logged_out`, true only for a definite "not logged in"; see "The agent's login") and whether it transcribes recordings (`transcribe`, `[transcribe]` configured, D69). Since v29; `transcribe` since v46. |
 | `POST /v1/commands` | One `Command`; returns `Accepted { seq }` or `Rejected { reason }` (a closed `RejectReason`). Resending a `CommandId` returns the stored result. |
 | `GET /v1/events?after=&wait=&limit=` | Events with `seq > after` as an `EventBatch { from, events }`; blocks up to `wait` when there are none. `wait` ≤ 60 s, `limit` ≤ 5000 (default 500). A batch also stops before the event that would take it past 4 MiB of stored events (`BATCH_MAX_BYTES`), but always holds the first, so an event larger than that comes alone; a short batch is not the end of the log, and the client just pulls again from its last seq. An `after` above `i64::MAX` (the highest seq the log can hold) is a 400. Compressed when asked (D45, Sync model). |
 | `GET /v1/blobs/{id}` | Blob content; one `bytes=` range (of decoded bytes) as 206, so downloads resume. Compressed when asked (D45, Sync model). |
 | `HEAD /v1/attachments/{sha256}` | 204 if a file with that sha256 is staged, else 404; lets a device skip a re-upload across reconnects. A 404 carries `skywave-upload-offset: N` when the server holds N bytes of an interrupted upload (since v37), so the device resumes at N. Since v30. |
-| `PUT /v1/attachments/{sha256}` | Stages a file of any type (raw bytes, at most the server's `[files] upload_max`, default 64 MiB, counted over the whole file; streamed to the upload's partial, `attachments/.part-<sha256 hex>`, never held in memory) for a later `SendMessage` to name, answering an `UploadResult` with 200: `Stored { size }`, `TooLarge`, `HashMismatch`, `DiskLow` or `OffsetMismatch { have }`. An optional `skywave-upload-offset: N` header makes the body the file from byte N on: N must be the partial's length (the body appends), or 0 (the partial restarts); a PUT of a file already staged answers `Stored` at any offset with nothing written; any other N is `OffsetMismatch { have }` with nothing written. A body that ends early (a lost connection, a stall) keeps its partial for the next `PUT`. One `PUT` per sha256 writes at a time; the others wait for its lock. `DiskLow` is checked before the body and again before each write. A `content-length` that takes the file (offset included) past `upload_max` is `TooLarge` before the body is read, and the partial goes. The file is `attachments/<sha256 hex>`, with no table, kept only while it hashes to its name; staging is a cache, capped at 256 MiB (the oldest evicted on each upload) and swept of files older than 7 days at startup. Partials survive a restart, are never evicted and are swept with the same age limit. A lost upload surfaces as `UnknownAttachment`. Since v30; the offset header since v37. |
+| `PUT /v1/attachments/{sha256}` | Stages a file of any type (raw bytes, at most the server's `[files] upload_max`, default 64 MiB, counted over the whole file; streamed to the upload's partial, `attachments/.part-<sha256 hex>`, never held in memory) for a later `SendMessage`, `POST /v1/workdir/write` or `POST /v1/transcribe` to name, answering an `UploadResult` with 200: `Stored { size }`, `TooLarge`, `HashMismatch`, `DiskLow` or `OffsetMismatch { have }`. An optional `skywave-upload-offset: N` header makes the body the file from byte N on: N must be the partial's length (the body appends), or 0 (the partial restarts); a PUT of a file already staged answers `Stored` at any offset with nothing written; any other N is `OffsetMismatch { have }` with nothing written. A body that ends early (a lost connection, a stall) keeps its partial for the next `PUT`. One `PUT` per sha256 writes at a time; the others wait for its lock. `DiskLow` is checked before the body and again before each write. A `content-length` that takes the file (offset included) past `upload_max` is `TooLarge` before the body is read, and the partial goes. The file is `attachments/<sha256 hex>`, with no table, kept only while it hashes to its name; staging is a cache, capped at 256 MiB (the oldest evicted on each upload) and swept of files older than 7 days at startup. Partials survive a restart, are never evicted and are swept with the same age limit. A lost upload surfaces as `UnknownAttachment`. Since v30; the offset header since v37. |
 | `GET /v1/dirs?dir=` | Workdir completion: subdirectories of `dir` under a root (canonicalised; `..` and symlinks cannot escape), else the roots. |
 | `GET /v1/conversations` | The agent's own conversations, those had outside Skywave included (D37), as a `ConversationsResult`: those whose workdir is under a root, newest first, at most `CONVERSATIONS_MAX`, `truncated` when the cap or the scan's deadline (8 s; 503 at 10 s) cut it short. Each has the agent's id (what an adopting `CreateSession` names), workdir, title and first prompt cut to one line, last activity, message count, and the session already running it, if any. `Unavailable` when the agent keeps none Skywave can read. |
 | `GET /v1/storage` | What the server's data takes on its disk, as a `StorageReport` read when asked: the database with its WAL, event and workdir blobs, running shell output, the log file, the free space and the `min_free` floor; every session (its events' stored JSON, its events' blobs), the largest event blobs and the shell runs taking the most (`STORAGE_TOP_MAX` each), largest first. |
@@ -179,6 +179,7 @@ every version.
 | `GET /v1/usage-limits` | The usage limits of the account the agent runs as, as a `UsageLimitsResult` read from the agent when asked: `Read { at, limits }` (each limit's window, `Session` or `Weekly`, its scope such as one model, percent used, severity and reset time, a figure the agent did not report left out), `Unavailable` for an agent that reports none, or `Failed { reason }`. Nothing is stored on the server. |
 | `POST /v1/agent-login/start` | No body. Starts logging the agent in from a device (D49), as a `LoginStartResult`: `Open { flow, url }` (the user signs in at `url`, at most `LOGIN_URL_MAX_BYTES`; a longer one is `Failed`, never cut), the same flow and URL to a start while one is starting or open, `Busy` while a finish runs, `Unavailable` when `agent_login_offered` is false, or `Failed { reason }`. The agent gets 15 s; 503 at 20 s. See "The agent's login". Since v29. |
 | `POST /v1/agent-login/finish` | A `LoginFinish { flow, code }` (the code the sign-in page showed; over `LOGIN_CODE_MAX_BYTES` a 400). Answers `LoggedIn { expires }`, `NoFlow` (no such flow, or given up on) or `Failed { reason }`. The first finish of a flow is the only one the agent sees: every later one gets its outcome, whatever code it carries. 503 after 20 s of waiting for the agent, while the finish goes on; a retry collects it. Since v29. |
+| `POST /v1/transcribe` | A `TranscribeRequest { audio }` naming a staged upload (`PUT /v1/attachments/{sha256}`) that holds a recording (D69). Answers a `TranscribeResult`, always 200: `Text { text }` (trimmed, at most `MESSAGE_MAX_BYTES`; the recording is then removed from staging), `Unavailable` (no `[transcribe]`), `NotStaged`, `NotAudio` (not Ogg, WebM, MP4/M4A, WAV, FLAC or MP3, told from its first bytes), `TooLarge` (over `TRANSCRIBE_AUDIO_MAX_BYTES`, 25 MiB) or `Failed { reason }` (the recording stays staged). A request waits for its transcript up to 20 s, then is a 503 while the job goes on; a retry naming the same recording joins the job or gets the transcript kept. See "Transcription". Since v46. |
 | `GET /v1/workdir/changes?session=` | A session's git changes (D36) as a `ChangesResult`: every file changed against `HEAD` (staged and unstaged together) plus untracked ones, sorted by path and capped, each with its own diff blob (or `Binary` / `TooLarge` / `Omitted`). `NotGit` outside a work tree; `Failed { reason }` when git is missing, refuses, or runs past the deadline. |
 | `GET /v1/workdir/log?session=` | A session's commit log (the repo's `HEAD` history, not narrowed to the workdir) as a `LogResult`: `Log(CommitLog)` with at most `limits::WORKDIR_LOG_MAX` commits, newest first, and `more` past them; `branch` is `None` when detached and `commits` empty on an unborn branch. `NotGit` outside a work tree, `Failed { reason }` as for changes. Since v31. |
 | `GET /v1/worktrees` | The git worktrees of every repository a session's worktree was made from (D52, read from `SessionCreated`), as a `WorktreeList` read when asked: per repo a `RepoListing`, `Worktrees { worktrees, more }` with the main working tree first and at most `limits::WORKTREES_MAX` entries (`more` past them), each with its branch (`None` when detached), head, `main`, `missing`, `dirty` (`None` when its status was not read: missing, or outside the roots) and `merged`; `Gone` when the repo's directory is gone or is not its own top level, `Failed { reason }` when git fails for that repo alone. Always 200. Since v34. |
@@ -715,6 +716,35 @@ the daemon's appends, which would otherwise stop `serve` (below).
   since `hello` looks at it on its blocking thread. A restart forgets the
   flow. Neither the URL nor the code is logged or stored, and the flow
   logs no event.
+- **Transcription** (`POST /v1/transcribe`, D69, `transcribe.rs`): the
+  server is the one place that knows the speech-to-text provider and its
+  key; a device stages its recording like any upload and asks for the
+  text. `[transcribe]` picks a `Transcriber`: `ApiTranscriber` posts the
+  recording as multipart form data (`model`, `language` when set, `file`
+  named `recording.<ext>`) to `<url>/audio/transcriptions`, the
+  OpenAI-compatible endpoint OpenAI, OpenRouter, Groq and local
+  whisper.cpp or faster-whisper servers serve, and reads `{"text"}`; one
+  HTTP/1.1 connection per recording, https trusting the system's root
+  certificates, no proxy, no redirects, the answer read up to about twice
+  `MESSAGE_MAX_BYTES`. An error answer fails with its status and its
+  `error.message`. `CommandTranscriber` runs `command args... <path>`
+  with `SKYWAVE_AUDIO_TYPE` set to the type's extension (the staged file
+  has none) and takes stdout on exit 0, else the last line of stderr. The
+  key is read at startup (`api_key_file` or `api_key_env`; the config
+  holds only where it is), so a missing key stops the start, not the
+  first recording. `Transcriptions` keeps the jobs in memory by the
+  recording's sha256: the first request starts one on a task of its own,
+  a request while it runs waits for the same outcome, and a request past
+  the 20 s wait is a 503 while the job goes on. Before sending, the job
+  reads the staged file's size and first bytes: gone is `NotStaged`, too
+  large `TooLarge`, an unknown type `NotAudio`, and nothing is sent. The
+  provider gets 5 minutes (`TRANSCRIBE_DEADLINE`), past which its future
+  is dropped (a program is killed) and the job fails. A transcript is
+  trimmed, removed from staging with its recording, and kept an hour
+  (`TRANSCRIPT_KEEP`) for retries; a failure is forgotten and leaves the
+  recording staged, so a retry sends it again, and staging's eviction
+  removes one nobody retries. Nothing is stored in the database, and a
+  restart forgets the jobs.
 - **Event mapper** (agent-agnostic): gives each tool call a fresh `CallId`,
   cuts every text to the limits on char boundaries, and makes a blob only for
   content that was cut, so a large payload costs a bounded event plus a blob
@@ -1083,8 +1113,9 @@ no longer decodes rather than failing.
   (`ServerFacts`, `Settings::server`): whether it runs shell commands,
   whether it drives screens, whether it allows bypass mode, when its agent's login expires
   (`login_expires`), whether a device may log the agent in
-  (`agent_login_offered`) and whether the agent is logged out
-  (`agent_logged_out`). One row, replaced whole by each `hello` and
+  (`agent_login_offered`), whether the agent is logged out
+  (`agent_logged_out`) and whether it transcribes recordings
+  (`transcribe_offered`). One row, replaced whole by each `hello` and
   cleared with the replica, so a re-pair to another server (or any reset)
   drops all of it until the next `hello`. It shows offline too.
 - **Session list order**: newest first by `SessionSummary::last_message_seq`,

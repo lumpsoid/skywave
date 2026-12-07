@@ -26,6 +26,7 @@ use skywaved::safety_feedback;
 use skywaved::screen::ScreenRunner;
 use skywaved::server::{Server, ServerOptions};
 use skywaved::shell::ShellRunner;
+use skywaved::transcribe::transcriber;
 use skywaved::workdir::Git;
 use skywaved::{EventLog, Storage, Supervisor, SupervisorConfig};
 
@@ -327,6 +328,14 @@ async fn serve(
     // What the session processes say of the agent's login: the supervisor
     // learns it, `hello` reports it.
     let login_state = LoginState::new();
+    // Speech to text, its key read now: a wrong one fails the start, not
+    // the first recording.
+    let transcriber = config
+        .transcribe
+        .as_ref()
+        .map(|transcribe| transcriber(transcribe, &ProcessEnv))
+        .transpose()
+        .map_err(skywaved::Error::Transcriber)?;
     let options = ServerOptions {
         outside,
         usage_limits,
@@ -335,6 +344,7 @@ async fn serve(
         log_file: config.log_file.clone(),
         download_max: config.files.download_max,
         upload_max: config.files.upload_max,
+        transcriber,
         ..ServerOptions::default()
     };
     #[cfg(unix)]

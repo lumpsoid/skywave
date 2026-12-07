@@ -1478,6 +1478,7 @@ mod tests {
             login_expires: None,
             agent_login_offered: false,
             agent_logged_out: false,
+            transcribe: false,
         })
         .unwrap()
     }

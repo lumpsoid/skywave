@@ -1895,6 +1895,7 @@ mod tests {
                     login_expires: None,
                     agent_login_offered: false,
                     agent_logged_out: false,
+                    transcribe: false,
                 })
             })
         }
@@ -2328,6 +2329,7 @@ mod tests {
                     login_expires: None,
                     agent_login_offered: false,
                     agent_logged_out: false,
+                    transcribe: false,
                 })
             })
         }
@@ -2577,13 +2579,14 @@ mod tests {
         .unwrap();
         db.execute_batch(
             "DROP TABLE safety_rules;
+             ALTER TABLE server_facts DROP COLUMN transcribe_offered;
              ALTER TABLE server_facts DROP COLUMN screen_enabled;
              ALTER TABLE sessions DROP COLUMN safety_check;
              ALTER TABLE sessions DROP COLUMN worktree_removed;
              ALTER TABLE sessions DROP COLUMN worktree;",
         )
         .unwrap();
-        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 10)
+        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 11)
             .unwrap();
         drop(db);
         crate::identity::write_legacy_identity(
@@ -3155,6 +3158,7 @@ mod tests {
                     login_expires: None,
                     agent_login_offered: false,
                     agent_logged_out: false,
+                    transcribe: false,
                 })
             })
         }
@@ -5022,6 +5026,7 @@ mod tests {
                     login_expires: None,
                     agent_login_offered: false,
                     agent_logged_out: false,
+                    transcribe: false,
                 })
             })
         }

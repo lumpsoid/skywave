@@ -585,6 +585,12 @@ WHERE json_extract(event, '$.kind.type') = 'safety_rule_set'
 ALTER TABLE server_facts ADD COLUMN screen_enabled INTEGER NOT NULL DEFAULT 0
     CHECK (screen_enabled IN (0, 1));
 "#),
+    // `ServerFacts::transcribe_offered` (protocol v46). A replica migrated
+    // from before reads "off" until the next `hello` rewrites the row.
+    Sql(r#"
+ALTER TABLE server_facts ADD COLUMN transcribe_offered INTEGER NOT NULL DEFAULT 0
+    CHECK (transcribe_offered IN (0, 1));
+"#),
 ];
 
 /// Rewrites the stored server addresses to their canonical form
@@ -658,7 +664,7 @@ type ProtocolStep = fn(&Transaction<'_>) -> Result<(), StoreError>;
 const PROTOCOL_STEPS: [ProtocolStep; (PROTOCOL_VERSION - MIGRATED_SINCE) as usize] = [
     v23_to_v24, v24_to_v25, v25_to_v26, v26_to_v27, v27_to_v28, v28_to_v29, v29_to_v30, v30_to_v31,
     v31_to_v32, v32_to_v33, v33_to_v34, v34_to_v35, v35_to_v36, v36_to_v37, v37_to_v38, v38_to_v39,
-    v39_to_v40, v40_to_v41, v41_to_v42, v42_to_v43, v43_to_v44, v44_to_v45,
+    v39_to_v40, v40_to_v41, v41_to_v42, v42_to_v43, v43_to_v44, v44_to_v45, v45_to_v46,
 ];
 
 /// v23 to v24, as the server's step of the same name. What v24 changed of
@@ -869,6 +875,16 @@ fn v44_to_v45(tx: &Transaction<'_>) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// v45 to v46, as the server's step of the same name. v46 added
+/// `transcribe` to `hello`, kept in `server_facts.transcribe_offered`, a
+/// column the schema migration before this step added as 0: a v45 replica
+/// reads "off" until the next `hello` says otherwise. A recording waiting
+/// for its transcript is a file the head holds, not a row. Nothing stored
+/// changes.
+fn v45_to_v46(_tx: &Transaction<'_>) -> Result<(), StoreError> {
+    Ok(())
+}
+
 /// The files SQLite keeps beside [`DB_FILE`] in WAL mode.
 const WAL_FILES: [&str; 2] = ["core.db-wal", "core.db-shm"];
 
@@ -1030,6 +1046,8 @@ pub struct ServerFacts {
     pub agent_login_offered: bool,
     /// Whether the server's agent is logged out.
     pub agent_logged_out: bool,
+    /// Whether the server transcribes recordings (`[transcribe]`).
+    pub transcribe_offered: bool,
 }
 
 impl ServerFacts {
@@ -1042,6 +1060,7 @@ impl ServerFacts {
             login_expires: hello.login_expires,
             agent_login_offered: hello.agent_login_offered,
             agent_logged_out: hello.agent_logged_out,
+            transcribe_offered: hello.transcribe,
         }
     }
 
@@ -3065,7 +3084,7 @@ impl Store {
             .conn
             .query_row(
                 "SELECT shell_enabled, bypass_allowed, login_expires, agent_login_offered,
-                    agent_logged_out, screen_enabled
+                    agent_logged_out, screen_enabled, transcribe_offered
                  FROM server_facts WHERE id = 1",
                 [],
                 |row| {
@@ -3076,6 +3095,7 @@ impl Store {
                         agent_login_offered: row.get(3)?,
                         agent_logged_out: row.get(4)?,
                         screen_enabled: row.get(5)?,
+                        transcribe_offered: row.get(6)?,
                     })
                 },
             )
@@ -3160,14 +3180,15 @@ impl Store {
     pub fn set_server_facts(&self, facts: &ServerFacts) -> Result<(), StoreError> {
         self.conn.execute(
             "INSERT INTO server_facts (id, shell_enabled, bypass_allowed, login_expires,
-                 agent_login_offered, agent_logged_out, screen_enabled)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+                 agent_login_offered, agent_logged_out, screen_enabled, transcribe_offered)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (id) DO UPDATE SET shell_enabled = excluded.shell_enabled,
                  bypass_allowed = excluded.bypass_allowed,
                  login_expires = excluded.login_expires,
                  agent_login_offered = excluded.agent_login_offered,
                  agent_logged_out = excluded.agent_logged_out,
-                 screen_enabled = excluded.screen_enabled",
+                 screen_enabled = excluded.screen_enabled,
+                 transcribe_offered = excluded.transcribe_offered",
             params![
                 facts.shell_enabled,
                 facts.bypass_allowed,
@@ -3175,6 +3196,7 @@ impl Store {
                 facts.agent_login_offered,
                 facts.agent_logged_out,
                 facts.screen_enabled,
+                facts.transcribe_offered,
             ],
         )?;
         Ok(())

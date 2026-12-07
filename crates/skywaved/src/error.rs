@@ -33,6 +33,13 @@ pub enum Error {
         crate::attachments::STAGING_MAX_BYTES
     )]
     UploadMaxTooLarge { path: PathBuf, max: u64 },
+    /// `[transcribe]` is incomplete or mixes its two providers (D69).
+    #[error("config {}: `[transcribe]`: {reason}", path.display())]
+    TranscribeConfig { path: PathBuf, reason: &'static str },
+    /// The `[transcribe]` provider cannot be set up: its key is missing,
+    /// its URL is wrong, no root certificates for https.
+    #[error("[transcribe]: {0}")]
+    Transcriber(String),
     #[error("no config directory: neither XDG_CONFIG_HOME nor HOME is set")]
     NoConfigDir,
     #[error("no data directory: set `data_dir` in the config, XDG_DATA_HOME or HOME")]

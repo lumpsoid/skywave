@@ -65,6 +65,7 @@ use crate::error::{Error, IoContext, Result};
 use crate::identity::ServerIdentity;
 use crate::login::LOGIN_FLOW_MAX;
 use crate::pairing::{self, PairService, RateLimit, SystemClock};
+use crate::transcribe::{TRANSCRIBE_DEADLINE, TRANSCRIBE_WAIT, Transcriber};
 use crate::workdir::{DEFAULT_DOWNLOAD_MAX, Git};
 
 mod limits;
@@ -133,6 +134,14 @@ pub struct ServerOptions {
     /// Run in every upload before it is staged; tests hold uploads with it.
     /// `None` in the daemon.
     pub upload_hook: Option<UploadHook>,
+    /// What `POST /v1/transcribe` sends recordings to (`[transcribe]`);
+    /// `None` transcribes nothing.
+    pub transcriber: Option<Arc<dyn Transcriber>>,
+    /// How long a provider gets for one recording; tests shorten it.
+    pub transcribe_deadline: Duration,
+    /// How long a `POST /v1/transcribe` waits for its transcript before the
+    /// reply is a 503 (the job goes on); tests shorten it.
+    pub transcribe_wait: Duration,
 }
 
 /// [`ServerOptions::joined_hook`].
@@ -162,6 +171,9 @@ impl Default for ServerOptions {
             download_max: DEFAULT_DOWNLOAD_MAX,
             upload_max: DEFAULT_UPLOAD_MAX,
             upload_hook: None,
+            transcriber: None,
+            transcribe_deadline: TRANSCRIBE_DEADLINE,
+            transcribe_wait: TRANSCRIBE_WAIT,
         }
     }
 }

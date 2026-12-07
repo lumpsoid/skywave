@@ -463,6 +463,7 @@ async fn hello_names_the_caller_and_records_last_seen() {
             login_expires: None,
             agent_login_offered: false,
             agent_logged_out: false,
+            transcribe: false,
         }
     );
     let device = devices::get(f.storage.db.conn(), creds.id)
