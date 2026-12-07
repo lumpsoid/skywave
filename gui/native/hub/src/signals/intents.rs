@@ -203,6 +203,23 @@ pub enum GuiIntent {
         bytes: Vec<u8>,
         mime: String,
     },
+    /// Transcribe the recording at `path`, a file Dart recorded and hands
+    /// over: the core removes it once its transcription ends (D69). The
+    /// words go into the composer at the cursor when they come. For a
+    /// session not open the file is only removed.
+    Transcribe {
+        session_id: String,
+        path: String,
+    },
+    /// Try the session's failed transcription again.
+    RetryTranscription {
+        session_id: String,
+    },
+    /// Give up on the session's transcription: one under way stops, and the
+    /// recording goes.
+    EndTranscription {
+        session_id: String,
+    },
     /// Take the image with `sha256` (64 hex digits) off the session's agent
     /// draft.
     DetachImage {

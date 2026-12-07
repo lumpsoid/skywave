@@ -90,6 +90,7 @@ const _composer = ComposerView(
   images: [],
   files: [],
   preparing: 0,
+  microphone: false,
 );
 
 /// An agent that has not said its mode, model or effort yet.

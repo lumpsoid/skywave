@@ -14,7 +14,7 @@ use skywave_core::search::{BlobText, SessionsFound};
 use skywave_core::{
     Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,
     PairUri, PairingView, RunWhen, Screen, ScreenAction, Seq, SessionId, SessionView, SnippetId,
-    TimelineItem, ViewState, parse_pair_uri,
+    TimelineItem, TranscriptionState, ViewState, parse_pair_uri,
 };
 use skywave_present::app_screen::{self as present, Input};
 use skywave_present::crop::toggle;
@@ -43,10 +43,10 @@ use crate::prefs::{NotificationPrefs, Prefs};
 use crate::screen::{CreateUi, Ui, rename_initial, repair_notice};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerView, CopyWhat, CropLinesUpdate, GuiIntent, HistoryRowView, HistorySearchView,
-    LinkUpdate, NotifyKind, PairForm, PlatformEffect, RenamePrompt, ScreenUpdate, SearchUpdate,
-    ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow, TimelineUpdate, UsageGroupingView,
-    UsageSpanView, Utf16Range, WorkdirTextUpdate,
+    ComposerTranscription, ComposerView, CopyWhat, CropLinesUpdate, GuiIntent, HistoryRowView,
+    HistorySearchView, LinkUpdate, NotifyKind, PairForm, PlatformEffect, RenamePrompt,
+    ScreenUpdate, SearchUpdate, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow,
+    TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
 use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key};
 use crate::workdir::{WorkdirText, shown_blob, shown_text};
@@ -186,6 +186,8 @@ impl Composer {
                 images: Vec::new(),
                 files: Vec::new(),
                 preparing: 0,
+                microphone: false,
+                transcription: None,
             },
             text,
             cursor,
@@ -248,6 +250,9 @@ struct SessionHead {
     app_screen_device: Option<String>,
     /// The composer's message waiting for its result.
     sending: Option<Tag>,
+    /// The ready transcript the view shows was put into the composer, and
+    /// its end dispatched: it is not put in twice while that is on its way.
+    transcript_taken: bool,
 }
 
 impl SessionHead {
@@ -274,6 +279,7 @@ impl SessionHead {
             app_screen: false,
             app_screen_device: None,
             sending: None,
+            transcript_taken: false,
         }
     }
 
@@ -300,6 +306,29 @@ impl SessionHead {
     fn shell(&self) -> bool {
         self.mode == ComposerMode::Shell
     }
+}
+
+/// `text` with `words` put in at `cursor` (in `char`s), a space on either
+/// side where they would touch other words, and the cursor after them.
+fn insert_spoken(text: &str, cursor: usize, words: &str) -> (String, usize) {
+    let at = text
+        .char_indices()
+        .nth(cursor)
+        .map_or(text.len(), |(at, _)| at);
+    let (before, after) = text.split_at(at);
+    let lead = if before.is_empty() || before.ends_with(char::is_whitespace) {
+        ""
+    } else {
+        " "
+    };
+    let trail = if after.is_empty() || after.starts_with(char::is_whitespace) {
+        ""
+    } else {
+        " "
+    };
+    let inserted = format!("{lead}{words}{trail}");
+    let cursor = before.chars().count() + lead.chars().count() + words.chars().count();
+    (format!("{before}{inserted}{after}"), cursor)
 }
 
 /// The condition the shell draft was saved with.
@@ -615,6 +644,7 @@ impl Head {
         if let Some(view) = &self.view {
             self.global_search.follow(&view.screen, clock.now);
         }
+        let mut transcribed = None;
         let switched = open_session(&self.view)
             .zip(self.session.as_ref())
             .is_some_and(|(view, session)| view.mode != session.mode);
@@ -635,6 +665,25 @@ impl Head {
                 self.revs += 1;
                 session.load(view, self.revs);
             }
+            // A transcript goes in at the cursor, as a snippet does: the hub
+            // holds every keystroke, so none is lost to it. Only into the
+            // agent draft; in shell mode it waits.
+            match &view.transcription {
+                Some(TranscriptionState::Ready(words))
+                    if session.mode == ComposerMode::Agent && !session.transcript_taken =>
+                {
+                    let (text, cursor) =
+                        insert_spoken(&session.composer.text, session.composer.cursor, words);
+                    self.revs += 1;
+                    session.composer = Composer::new(text, cursor, self.revs);
+                    session.saver.edited(clock.now);
+                    session.end_history();
+                    session.transcript_taken = true;
+                    transcribed = Some(session.id);
+                }
+                Some(TranscriptionState::Ready(_)) => {}
+                _ => session.transcript_taken = false,
+            }
             if let Some(search) = &mut session.search {
                 search.refresh(view, old_match, BlobText::read);
             }
@@ -651,6 +700,11 @@ impl Head {
                 }
                 session.search = Some(search);
             }
+        }
+        if let Some(session_id) = transcribed {
+            // Saving the draft first keeps the words in it.
+            let action = Action::EndTranscription { session_id };
+            self.dispatch_user(action, Purpose::Plain, clock, &mut out);
         }
         self.fetch_expanded(clock, &mut out);
         self.after(clock, &mut out);
@@ -1215,6 +1269,35 @@ impl Head {
             } => {
                 tracing::debug!(%mime, bytes = bytes.len(), "image bytes to attach");
                 self.prepare_attach(&session_id, AttachSource::Bytes(bytes), out);
+            }
+            GuiIntent::Transcribe { session_id, path } => {
+                let path = PathBuf::from(path);
+                match self.open_head(&session_id).map(|s| s.id) {
+                    Some(id) => {
+                        let action = Action::Transcribe {
+                            session_id: id,
+                            recording: path,
+                        };
+                        self.dispatch_user(action, Purpose::Plain, clock, out);
+                    }
+                    None => {
+                        if let Err(error) = std::fs::remove_file(&path) {
+                            tracing::warn!(%error, "cannot remove a recording");
+                        }
+                    }
+                }
+            }
+            GuiIntent::RetryTranscription { session_id } => {
+                if let Some(id) = self.open_head(&session_id).map(|s| s.id) {
+                    let action = Action::RetryTranscription { session_id: id };
+                    self.dispatch_user(action, Purpose::Plain, clock, out);
+                }
+            }
+            GuiIntent::EndTranscription { session_id } => {
+                if let Some(id) = self.open_head(&session_id).map(|s| s.id) {
+                    let action = Action::EndTranscription { session_id: id };
+                    self.dispatch_user(action, Purpose::Plain, clock, out);
+                }
             }
             GuiIntent::DetachImage { session_id, sha256 } => {
                 let sha256: ContentHash =
@@ -1919,6 +2002,19 @@ impl Head {
                     _ => Vec::new(),
                 },
                 preparing: self.preparing_of(s.id),
+                microphone: !s.shell()
+                    && open.is_some_and(|view| view.id == s.id && view.transcribe_offered),
+                transcription: open.filter(|view| view.id == s.id).and_then(|view| {
+                    match &view.transcription {
+                        Some(TranscriptionState::Transcribing) => {
+                            Some(ComposerTranscription { failure: None })
+                        }
+                        Some(TranscriptionState::Failed(reason)) => Some(ComposerTranscription {
+                            failure: Some(reason.clone()),
+                        }),
+                        Some(TranscriptionState::Ready(_)) | None => None,
+                    }
+                }),
                 ..s.composer.shown.clone()
             }
         });

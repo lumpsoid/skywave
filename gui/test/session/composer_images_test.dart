@@ -51,6 +51,7 @@ ComposerView _draft({
   images: images,
   files: const [],
   preparing: preparing,
+  microphone: false,
 );
 
 Finder _composer() => find.byType(TextField).last;

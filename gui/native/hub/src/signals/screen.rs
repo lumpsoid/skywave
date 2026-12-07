@@ -1167,6 +1167,20 @@ pub struct ComposerView {
     /// Images and files picked or pasted and still being prepared: a message
     /// waits for them.
     pub preparing: u32,
+    /// The microphone may show (D69): agent mode, and the server transcribes
+    /// recordings. Dart adds its own platform check.
+    pub microphone: bool,
+    /// The session's recording on its way to text; `None` without one, and
+    /// once its words are in `text`.
+    pub transcription: Option<ComposerTranscription>,
+}
+
+/// A recording of the composer's session being transcribed, or failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ComposerTranscription {
+    /// Why it failed, for the person to try again (`RetryTranscription`) or
+    /// give up (`EndTranscription`); `None` while it is under way.
+    pub failure: Option<String>,
 }
 
 /// The shell history picker, as shown above the composer.

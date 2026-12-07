@@ -29,6 +29,7 @@ ComposerView _draft({
   images: const [],
   files: files,
   preparing: 0,
+  microphone: false,
 );
 
 IconButton _sendButton(WidgetTester tester) => tester.widget<IconButton>(

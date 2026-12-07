@@ -579,6 +579,8 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             images: Vec::new(),
             files: Vec::new(),
             preparing: 0,
+            microphone: false,
+            transcription: None,
         }),
         // The composer's kind only: saved prompts in agent mode, saved
         // commands in shell mode.

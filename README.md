@@ -191,7 +191,8 @@ min_free = "1GiB"       # below this free on the data dir's disk, agents
 download_max = "64MiB"  # largest repository file a device can download
 upload_max = "64MiB"    # largest file a device can upload; at most 256MiB
 
-[transcribe]            # speech to text for the microphone; off without it
+[transcribe]            # speech to text for the Android app's microphone;
+                        # off without it
 url = "https://openrouter.ai/api/v1"   # any OpenAI-compatible API, e.g.
                                        # "http://127.0.0.1:8080/v1" for a
                                        # local whisper.cpp server

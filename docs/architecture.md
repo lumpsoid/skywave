@@ -2035,6 +2035,22 @@ skywave-core                 all logic, sync, replica
   it is downloaded, a placeholder shows its size. A tap downloads it
   (`DownloadBlob`) or, once loaded, opens it (`OpenFull`, or the local file
   for a message still queued).
+- **Microphone** (D69, Android only for now, `gui/lib/session/voice.dart`).
+  `ComposerView::microphone` is set in agent mode when the session view says
+  the server transcribes; Dart shows the mic button then, on Android, while
+  no transcription of the session shows. A tap asks for the microphone
+  (`record`'s `hasPermission`; a refusal is a snack bar) and records AAC in
+  an M4A file in the temporary directory, mono at 16 kHz and 32 kbit/s. A
+  bar above the field counts the seconds and has a ✕ that throws the
+  recording away; the button, now a stop, sends the file's path as
+  `GuiIntent::Transcribe`, and the hub dispatches `Action::Transcribe` (a
+  session not open has the file removed). `ComposerView::transcription`
+  shows the core's state: a spinner with ✕ (`EndTranscription`) while it is
+  under way, or the reason with Retry (`RetryTranscription`) and ✕. The
+  hub puts a ready transcript into its composer at the cursor, as a
+  snippet goes in, with a space where it would touch a word, under a new
+  `rev`; it then saves the draft and dispatches `EndTranscription`, once
+  (`SessionHead::transcript_taken`). In shell mode the transcript waits.
 - **Workdir download and push** (D54, D56). A file row in a directory listing
   and the file pane's app bar carry Download
   (`ActionIntentDownloadWorkdirFile`).

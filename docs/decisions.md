@@ -2056,18 +2056,33 @@ server's own machine, and a paid one needs a key.
 - The recording is thrown away once it has a transcript. A failed one stays
   staged for a retry, and staging's eviction removes it if none comes.
   Nothing about a transcription is stored or logged as an event.
+- The words go into the composer, at the cursor, for the person to read
+  and edit. Nothing is sent on its own. The hub puts them in, since it
+  holds every keystroke; a draft rewritten by the core would drop the ones
+  not saved yet.
+- On the device a transcription lives in memory, one per session, and the
+  core owns the recording's file until it ends. The engine retries over a
+  bad link until the server settles it.
+- Android first. The GUI records AAC in an M4A file (mono, 16 kHz,
+  32 kbit/s), which every provider takes.
 
 **Why:** one place for secrets and config is the point of having a server.
 The OpenAI request shape is what the hosted APIs and the local servers all
 speak, so one client covers both kinds. Reusing staging gives resumable,
 verified uploads for free, and keying the job by hash makes a retry after
-a dropped reply cheap and exact.
+a dropped reply cheap and exact. A transcript is a guess at what was
+said, so the person checks it before the agent acts on it.
 
 **Rejected:**
 - Devices calling the provider directly: the key would live on every
   device, and a local model on the server would be out of reach.
-- Sending the audio to the agent: Claude Code takes no audio.
+- Sending the audio to the agent: Claude Code takes no audio, and a
+  transcript the person never saw would be sent as is.
+- The core appending the transcript to the stored draft: simpler, but the
+  refill it causes replaces keystrokes the GUI has not saved yet.
 - Storing recordings or transcripts in the log: they are a step in writing
   a message, not part of the session.
 
-**Deferred:** proxies and redirects for the API client.
+**Deferred:** a microphone in the TUI, and on desktop and iOS in the GUI.
+Keeping a recording across an app restart. Proxies and redirects for the
+API client.

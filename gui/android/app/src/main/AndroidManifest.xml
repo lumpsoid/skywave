@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- Typing the details or pasting the link pairs without a camera. -->
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- The composer's microphone (D69); the recorder asks on first use.
+         The record plugin declares it too: kept here so it is seen. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Typing works without a microphone. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <!-- open_filex declares these to open shared-storage media. The GUI
          opens only its own blob files, which need none of them. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
