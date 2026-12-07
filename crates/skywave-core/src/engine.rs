@@ -119,7 +119,7 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -357,6 +357,16 @@ pub(crate) struct Engine {
     /// The cancel of each push in flight, by its request; one whose task
     /// ended is pruned at the next push.
     pushes: HashMap<u64, oneshot::Sender<()>>,
+    /// The transcriptions under way, by request ([`Request::Transcribe`]).
+    transcriptions: HashMap<u64, Transcribing>,
+}
+
+/// A transcription the engine sends.
+struct Transcribing {
+    recording: PathBuf,
+    /// Stops its task; `None` while it has none (no transport). A task that
+    /// ended drops the receiver, which closes this.
+    cancel: Option<oneshot::Sender<()>>,
 }
 
 impl Engine {
@@ -386,6 +396,7 @@ impl Engine {
             side: None,
             run: ExpectedRun::default(),
             pushes: HashMap::new(),
+            transcriptions: HashMap::new(),
         }
     }
 
@@ -637,6 +648,32 @@ impl Engine {
                     let _ = cancel.send(());
                 }
             }
+            Request::Transcribe { req, recording } => {
+                self.transcriptions.insert(
+                    req,
+                    Transcribing {
+                        recording,
+                        cancel: None,
+                    },
+                );
+                self.send_transcription(req);
+            }
+            Request::CancelTranscription { req } => {
+                if let Some(Transcribing {
+                    cancel: Some(cancel),
+                    ..
+                }) = self.transcriptions.remove(&req)
+                {
+                    let _ = cancel.send(());
+                }
+            }
+            Request::DiscardRecording(path) => {
+                self.seam.spawn("a recording's removal", async move {
+                    let _ =
+                        tokio::task::spawn_blocking(move || crate::transcription::discard(&path))
+                            .await;
+                });
+            }
             Request::CountLines { req, path } => {
                 let seam = self.seam.clone();
                 self.seam.spawn("a line count", async move {
@@ -649,6 +686,41 @@ impl Engine {
                 });
             }
         }
+    }
+
+    /// Starts (or restarts) the task sending transcription `req`, on the
+    /// side transport; without one it waits for the next link start. Its
+    /// task answers the core and ends; a restart of one that ended does
+    /// nothing, as it is gone from the map.
+    fn send_transcription(&mut self, req: u64) {
+        self.transcriptions
+            .retain(|_, t| t.cancel.as_ref().is_none_or(|cancel| !cancel.is_closed()));
+        let Some(transport) = self.side_transport() else {
+            return;
+        };
+        let Some(transcribing) = self.transcriptions.get_mut(&req) else {
+            return;
+        };
+        if let Some(old) = transcribing.cancel.take() {
+            let _ = old.send(());
+        }
+        let (cancel, cancelled) = oneshot::channel();
+        transcribing.cancel = Some(cancel);
+        let recording = transcribing.recording.clone();
+        let seam = self.seam.clone();
+        let backoff = self.config.backoff.clone();
+        self.seam.spawn("a transcription", async move {
+            let result = crate::transcription::transcribe_recording(
+                &*transport,
+                &recording,
+                &backoff,
+                cancelled,
+            )
+            .await;
+            if let Some(result) = result {
+                seam.transcribed(req, result);
+            }
+        });
     }
 
     /// The side transport, for listings and workdir reads, if the link may
@@ -724,6 +796,12 @@ impl Engine {
             stop_downloader.abort();
             rejected.send_replace(true);
         }));
+        // Their transport names the old link's run, which no longer
+        // follows the server: each goes on with the new link's.
+        let transcribing: Vec<u64> = self.transcriptions.keys().copied().collect();
+        for req in transcribing {
+            self.send_transcription(req);
+        }
     }
 
     fn stop_link(&mut self) {
@@ -1371,7 +1449,7 @@ impl std::io::Read for CountingFile {
 /// The hash of the file at `path` and the number of bytes it hashed, by a
 /// streaming read on a blocking thread: the file is never held whole. The
 /// upload then sends exactly those bytes ([`UploadFile`]).
-async fn hash_file(path: &Path) -> std::io::Result<(ContentHash, u64)> {
+pub(crate) async fn hash_file(path: &Path) -> std::io::Result<(ContentHash, u64)> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || -> std::io::Result<(ContentHash, u64)> {
         let mut counted = CountingFile {
@@ -1393,7 +1471,7 @@ const UPLOAD_ATTEMPTS: u32 = 3;
 /// re-PUTs from `have`; a `HashMismatch` to a resumed PUT restarts from 0 once,
 /// as the server dropped its partial. Still unsettled after
 /// [`UPLOAD_ATTEMPTS`] PUTs is a retryable error: the caller starts from the HEAD.
-async fn upload_resuming(
+pub(crate) async fn upload_resuming(
     transport: &dyn Transport,
     sha256: ContentHash,
     file: UploadFile,
@@ -1841,7 +1919,8 @@ mod tests {
     use skywave_proto::{
         Attachment, BlobId as ProtoBlobId, BlobRef, Command, CommandId, CommandKind, CommandResult,
         ContentHash, EventBatch, EventKind, HelloResponse, ImageType, PROTOCOL_VERSION, ServerId,
-        SessionId, UploadResult, WriteFileRequest, WriteFileResult,
+        SessionId, TranscribeRequest, TranscribeResult, UploadResult, WriteFileRequest,
+        WriteFileResult,
     };
 
     use super::*;
@@ -3299,6 +3378,10 @@ mod tests {
         /// answer stages nothing; a scripted `OffsetMismatch` also sets the
         /// held count to its `have`, as the server would.
         answers: Mutex<VecDeque<UploadResult>>,
+        /// Scripted answers, one per transcription request. Past them a
+        /// staged recording is transcribed as "the words" and unstaged, as
+        /// the server drops it, and one not staged is `NotStaged`.
+        transcribe_answers: Mutex<VecDeque<Result<TranscribeResult, TransportError>>>,
     }
 
     impl StagingServer {
@@ -3318,6 +3401,7 @@ mod tests {
                 put_froms: Mutex::new(Vec::new()),
                 partials: Mutex::new(HashMap::new()),
                 answers: Mutex::new(VecDeque::new()),
+                transcribe_answers: Mutex::new(VecDeque::new()),
             }
         }
 
@@ -3348,6 +3432,10 @@ mod tests {
 
     fn post_call(text: &str) -> String {
         format!("post {text}")
+    }
+
+    fn transcribe_call(sha256: ContentHash) -> String {
+        format!("transcribe {}", &sha256.to_hex()[..8])
     }
 
     impl Transport for StagingServer {
@@ -3474,6 +3562,25 @@ mod tests {
                         })
                     }
                 }
+            })
+        }
+
+        fn transcribe<'a>(
+            &'a self,
+            request: &'a TranscribeRequest,
+        ) -> BoxFuture<'a, Result<TranscribeResult, TransportError>> {
+            Box::pin(async move {
+                self.record(transcribe_call(request.audio));
+                if let Some(answer) = self.transcribe_answers.lock().unwrap().pop_front() {
+                    return answer;
+                }
+                Ok(if self.staged.lock().unwrap().remove(&request.audio) {
+                    TranscribeResult::Text {
+                        text: "the words".into(),
+                    }
+                } else {
+                    TranscribeResult::NotStaged
+                })
             })
         }
 
@@ -4493,6 +4600,125 @@ mod tests {
     async fn stage_for_a_minute(ctx: &LinkCtx, server: &StagingServer) {
         let staged = tokio::time::timeout(Duration::from_secs(60), stage_drafts(ctx, server)).await;
         assert!(staged.is_err(), "the stager only ends on an error");
+    }
+
+    fn words() -> TranscribeResult {
+        TranscribeResult::Text {
+            text: "the words".into(),
+        }
+    }
+
+    async fn transcribe(
+        server: &StagingServer,
+        path: &std::path::Path,
+        cancelled: oneshot::Receiver<()>,
+    ) -> Option<Result<TranscribeResult, TransportError>> {
+        crate::transcription::transcribe_recording(server, path, &Backoff::default(), cancelled)
+            .await
+    }
+
+    /// A recording the server lacks is asked for, staged, then asked for
+    /// again.
+    #[tokio::test(start_paused = true)]
+    async fn a_recording_is_staged_when_the_server_lacks_it_then_transcribed() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = source_file(dir.path(), b"OggS audio");
+        let sha = ContentHash::of(b"OggS audio");
+        let server = StagingServer::new();
+
+        let outcome = transcribe(&server, &recording, never_cancelled()).await;
+
+        assert_eq!(outcome, Some(Ok(words())));
+        assert_eq!(
+            server.calls(),
+            [
+                transcribe_call(sha),
+                head_call(sha),
+                put_call(sha),
+                transcribe_call(sha)
+            ]
+        );
+    }
+
+    /// The server still transcribing (a 503) is asked again with nothing
+    /// sent twice; a dropped link is tried again after a backoff, and asking
+    /// first collects what the server kept without a second upload.
+    #[tokio::test(start_paused = true)]
+    async fn a_transcription_outlasts_a_busy_server_and_a_dropped_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = source_file(dir.path(), b"OggS audio");
+        let sha = ContentHash::of(b"OggS audio");
+        let server = StagingServer::new();
+        server.staged.lock().unwrap().insert(sha);
+        server.transcribe_answers.lock().unwrap().extend([
+            Err(TransportError::BadStatus(503)),
+            Err(TransportError::Timeout),
+            Err(TransportError::Unreachable("offline".into())),
+            Ok(words()),
+        ]);
+
+        let outcome = transcribe(&server, &recording, never_cancelled()).await;
+
+        assert_eq!(outcome, Some(Ok(words())));
+        assert_eq!(server.calls(), vec![transcribe_call(sha); 4]);
+    }
+
+    /// An error the link cannot fix ends it, as does the server's own
+    /// answer; a server losing the recording twice is `NotStaged`.
+    #[tokio::test(start_paused = true)]
+    async fn a_transcription_ends_at_a_refusal_or_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = source_file(dir.path(), b"OggS audio");
+        let server = StagingServer::new();
+        server
+            .transcribe_answers
+            .lock()
+            .unwrap()
+            .push_back(Err(TransportError::BadStatus(400)));
+        assert_eq!(
+            transcribe(&server, &recording, never_cancelled()).await,
+            Some(Err(TransportError::BadStatus(400)))
+        );
+
+        let server = StagingServer::new();
+        server.transcribe_answers.lock().unwrap().extend([
+            Ok(TranscribeResult::NotStaged),
+            Ok(TranscribeResult::NotStaged),
+        ]);
+        assert_eq!(
+            transcribe(&server, &recording, never_cancelled()).await,
+            Some(Ok(TranscribeResult::NotStaged))
+        );
+
+        let server = StagingServer {
+            put_answer: Some(UploadResult::TooLarge),
+            ..StagingServer::new()
+        };
+        assert_eq!(
+            transcribe(&server, &recording, never_cancelled()).await,
+            Some(Ok(TranscribeResult::TooLarge))
+        );
+    }
+
+    /// A cancel ends it with no answer, while it waits out a backoff.
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_transcription_answers_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = source_file(dir.path(), b"OggS audio");
+        let server = StagingServer::new();
+        server
+            .transcribe_answers
+            .lock()
+            .unwrap()
+            .extend(std::iter::repeat_with(|| Err(TransportError::Timeout)).take(500));
+        let (cancel, cancelled) = oneshot::channel();
+        let transcribing = transcribe(&server, &recording, cancelled);
+        let cancelling = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            cancel.send(()).unwrap();
+        };
+        let (outcome, ()) = tokio::join!(transcribing, cancelling);
+        assert_eq!(outcome, None);
     }
 
     /// A device file the server holds part of resumes its upload at those

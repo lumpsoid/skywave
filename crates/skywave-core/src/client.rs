@@ -929,6 +929,7 @@ impl State {
                     if !blobs.is_empty() {
                         requests.push(Request::BlobsPurged(blobs));
                     }
+                    requests.extend(self.model.end_transcriptions());
                     self.model.history_reset(self.store.load()?);
                     Ok(())
                 }),

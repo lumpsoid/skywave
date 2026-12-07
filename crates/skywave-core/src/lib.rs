@@ -51,6 +51,7 @@ mod snippets;
 mod storage;
 pub mod store;
 mod tls;
+pub mod transcription;
 pub mod transport;
 pub mod view;
 pub mod workdir;
@@ -91,6 +92,7 @@ pub use transport::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
     UploadFile,
 };
+pub use view::TranscriptionState;
 pub use view::{
     AgentSetting, AgentView, AgentWork, Answer, AppCapture, AppScreenView, ApprovalId,
     ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, Attention, BackgroundTask, BlobChange,

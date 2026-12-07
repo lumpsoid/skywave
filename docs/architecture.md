@@ -1573,6 +1573,30 @@ no longer decodes rather than failing.
   server keeps what was uploaded, so pushing again resumes. Once the write is
   sent the push ends as the server answers; the model marks nothing cancelled
   before the engine says so.
+- **Transcription** (D69, `transcription.rs`): a head records into a file
+  under `<data>/recordings/` (`new_recording`) and hands it over with
+  `Action::Transcribe { session_id, recording }`; the core owns the file
+  from then. Each session has at most one transcription, in memory only:
+  `SessionView::transcription` is `Transcribing`, `Ready(text)` or
+  `Failed(reason)`. A new recording replaces one that is over and is only
+  removed while one is under way, or for an unknown session. The engine
+  runs each `Request::Transcribe` on a task of its own
+  (`transcribe_recording`): `POST /v1/transcribe` first, and on `NotStaged`
+  a HEAD and a resumed PUT of the recording, then the POST again, so a
+  retry after a lost reply collects the transcript the server kept with no
+  second upload. A 503 (still transcribing) asks again after a second; any
+  other retryable error waits a backoff and starts over; an error the link
+  cannot fix, or the server's answer, ends it. A link start restarts every
+  task on the new side transport, whose `ExpectedRun` follows the server.
+  A ready transcript waits in the view until the head puts it into its
+  composer at the cursor and sends `Action::EndTranscription`, so the core
+  never rewrites a draft under unsaved keystrokes. Ending a transcription,
+  or `Action::RetryTranscription` of a failed one, is the person's call;
+  ending one stops its task (`Request::CancelTranscription`), and the
+  recording goes (`Request::DiscardRecording`). A replica reset ends them
+  all. Opening the store empties `recordings/`: no transcription outlives a
+  restart. `SessionView::transcribe_offered` is the `hello`'s `transcribe`,
+  kept in `server_facts`.
 - **Usage screen**: every `TurnUsage` in the replica as a `TurnRecord` with
   the sessions they ran in; heads total them with `skywave_present::usage`
   by local day, session, workdir or model. A turn with no cost is unpriced,

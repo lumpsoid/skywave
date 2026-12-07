@@ -491,6 +491,30 @@ pub enum Action {
         session_id: SessionId,
         path: String,
     },
+    /// Transcribe the recording at `recording`, a file the head recorded
+    /// (under [`recording_dir`](crate::transcription::recording_dir), say),
+    /// for the session's composer (D69). From here the core owns the file
+    /// and removes it when the transcription ends. The engine stages it on
+    /// the server and asks for its words, trying again over a bad link until
+    /// the server answers. A transcription that is over (failed or ready) is
+    /// replaced; while one is under way, or for an unknown session, the
+    /// recording is only removed. Its state is
+    /// [`SessionView::transcription`](crate::SessionView::transcription).
+    Transcribe {
+        session_id: SessionId,
+        recording: PathBuf,
+    },
+    /// Try the session's failed transcription again, with the same
+    /// recording. A no-op unless it failed.
+    RetryTranscription {
+        session_id: SessionId,
+    },
+    /// End the session's transcription: a ready one the head has put into
+    /// its composer, or one the person gives up on (one under way stops).
+    /// Its recording is removed. A no-op without one.
+    EndTranscription {
+        session_id: SessionId,
+    },
     /// Push a device file into the session's workdir at `path`: it is read,
     /// uploaded unless the server holds it, and written there. `replace` is the
     /// sha256 of the file now at `path` (from a `WriteFileResult::Exists`), when

@@ -879,8 +879,8 @@ fn v44_to_v45(tx: &Transaction<'_>) -> Result<(), StoreError> {
 /// `transcribe` to `hello`, kept in `server_facts.transcribe_offered`, a
 /// column the schema migration before this step added as 0: a v45 replica
 /// reads "off" until the next `hello` says otherwise. A recording waiting
-/// for its transcript is a file the head holds, not a row. Nothing stored
-/// changes.
+/// for its transcript is a file under `recordings/`, not a row. Nothing
+/// stored changes.
 fn v45_to_v46(_tx: &Transaction<'_>) -> Result<(), StoreError> {
     Ok(())
 }
@@ -1485,6 +1485,8 @@ impl Store {
     pub fn open(data_dir: &Path) -> Result<Store, StoreError> {
         let store = Store::init(connect(data_dir)?)?;
         store.collect_image_files(data_dir);
+        // No transcription is under way yet: every recording is left over.
+        crate::transcription::sweep(data_dir);
         Ok(store)
     }
 
