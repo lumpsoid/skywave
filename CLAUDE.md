@@ -39,8 +39,9 @@ cargo test --workspace
 (cd gui && flutter analyze && flutter test)   # only when gui/ changed
 ```
 
-- The full gate runs on CI. `ci.yml` has no push trigger for work branches:
-  after `agent-ci` pushes, start the run with `gh workflow run CI --ref <branch>`.
+- The full gate runs on CI through `agent-ci`. `ci.yml` has no push trigger
+  for work branches; agent-ci starts it after the push, because this clone
+  has `git config agent-kit.ci-dispatch CI` (set it again in a new clone).
 
 - Run `rinf gen` in `gui/` after changing `gui/native/hub/src/signals`. The
   Dart bindings it generates are not committed.
