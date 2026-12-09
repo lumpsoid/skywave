@@ -3860,7 +3860,11 @@ impl Model {
             id,
             title: self.title(summary).text,
             workdir: summary.workdir.clone(),
-            contexts: self.contexts(id, events, self.target_context(summary)),
+            contexts: if open.is_some() {
+                self.contexts(id, events, self.target_context(summary))
+            } else {
+                Vec::new()
+            },
             usage: summary.usage.clone(),
             turns: self
                 .turns

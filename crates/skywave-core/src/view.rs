@@ -1204,7 +1204,7 @@ pub struct SessionInfoView {
     pub title: String,
     pub workdir: Option<String>,
     /// As [`SessionView::contexts`]: each with its agent conversation.
-    /// While the session is not open, only those a queued clear adds.
+    /// Empty while the session is not open.
     pub contexts: Vec<ContextView>,
     /// What the session's turns took, as [`SessionView::usage`].
     pub usage: Option<SessionUsage>,
