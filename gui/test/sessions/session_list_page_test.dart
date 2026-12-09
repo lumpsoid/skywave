@@ -206,7 +206,7 @@ void main() {
     await pump(tester, list(rows: [sessionRow('a')]));
     await tester.tap(find.byKey(const Key('row-menu-a')));
     await tester.pumpAndSettle();
-    expect(find.text('Delete from this device'), findsNothing);
+    expect(find.text('Delete…'), findsNothing);
     await tester.tap(find.text('Archive'));
     await tester.pumpAndSettle();
 
@@ -255,7 +255,9 @@ void main() {
     ]);
   });
 
-  testWidgets('delete asks first, then deletes', (tester) async {
+  testWidgets('delete asks first, then deletes from this device', (
+    tester,
+  ) async {
     await pump(
       tester,
       list(
@@ -265,7 +267,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('row-menu-a')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete from this device'));
+    await tester.tap(find.text('Delete…'));
     await tester.pumpAndSettle();
     expect(find.textContaining('It stays on the server'), findsOneWidget);
     await tester.tap(find.text('Keep'));
@@ -274,7 +276,63 @@ void main() {
 
     await tester.tap(find.byKey(const Key('row-menu-a')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete from this device'));
+    await tester.tap(find.text('Delete…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(sent, [
+      const GuiIntentAct(
+        action: ActionIntentDeleteSessionLocally(sessionId: 'a'),
+      ),
+    ]);
+  });
+
+  testWidgets('delete everywhere is picked in the dialog', (tester) async {
+    await pump(
+      tester,
+      list(
+        kind: ListKindView.archived,
+        rows: [
+          sessionRow(
+            'a',
+            archived: true,
+            deletable: true,
+            deletableEverywhere: true,
+          ),
+        ],
+      ),
+    );
+    await tester.tap(find.byKey(const Key('row-menu-a')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('delete-everywhere')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(sent, [
+      const GuiIntentAct(
+        action: ActionIntentDeleteSessionEverywhere(sessionId: 'a'),
+      ),
+    ]);
+  });
+
+  testWidgets('delete everywhere is off while the worktree is on disk', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      list(
+        kind: ListKindView.archived,
+        rows: [sessionRow('a', archived: true, deletable: true)],
+      ),
+    );
+    await tester.tap(find.byKey(const Key('row-menu-a')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete…'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Remove its worktree first'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('delete-everywhere')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
@@ -394,7 +452,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('row-menu-a')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete from this device'));
+    await tester.tap(find.text('Delete…'));
     await tester.pumpAndSettle();
     expect(find.text(why), findsOneWidget);
     await tester.tap(find.text('OK'));
@@ -843,7 +901,7 @@ void main() {
         find.widgetWithText(SelectableText, '/srv/proj-a'),
         findsOneWidget,
       );
-      expect(find.text('Delete from this device'), findsNothing);
+      expect(find.text('Delete…'), findsNothing);
       await tapInSheet(tester, 'Rename');
       expect(find.byType(BottomSheet), findsNothing);
 
@@ -891,14 +949,14 @@ void main() {
       final delete = tester.widget<Text>(
         find.descendant(
           of: find.byType(BottomSheet),
-          matching: find.text('Delete from this device'),
+          matching: find.text('Delete…'),
         ),
       );
       expect(
         delete.style?.color,
         Theme.of(tester.element(find.byType(BottomSheet))).colorScheme.error,
       );
-      await tapInSheet(tester, 'Delete from this device');
+      await tapInSheet(tester, 'Delete…');
       expect(find.byType(BottomSheet), findsNothing);
       expect(find.textContaining('It stays on the server'), findsOneWidget);
       await tester.tap(find.text('Delete'));
@@ -953,7 +1011,7 @@ void main() {
         ),
       );
       await openSheet(tester);
-      await tapInSheet(tester, 'Delete from this device');
+      await tapInSheet(tester, 'Delete…');
       expect(find.text(why), findsOneWidget);
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();

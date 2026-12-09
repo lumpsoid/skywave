@@ -1,13 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/sessions/delete_session_dialog.dart';
 import 'package:skywave_gui/sessions/remove_worktree_dialog.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// One session on the list. A tap opens it; its menu starts a new session
 /// in its workdir, renames, archives or unarchives, removes a removable
-/// session's worktree, and deletes an archived one from this device after
-/// asking.
+/// session's worktree, and deletes an archived one, from this device or
+/// everywhere, after asking which.
 /// On a phone the state is an icon whose shape says it without colour,
 /// the title takes two lines, the workdir is its last component and the
 /// menu is a sheet.
@@ -295,7 +296,7 @@ class _RowMenu extends StatelessWidget {
       if (row.deletable || row.deleteBlockedLabel != null)
         _RowAction(
           icon: Icons.delete_forever,
-          title: 'Delete from this device',
+          title: 'Delete…',
           destructive: true,
           onTap: () => _delete(context),
         ),
@@ -386,7 +387,7 @@ class _RowMenu extends StatelessWidget {
     );
   }
 
-  /// Asks before deleting; or says why it cannot be deleted yet.
+  /// Asks where to delete it from; or says why it cannot be deleted yet.
   void _delete(BuildContext context) {
     if (row.deleteBlockedLabel case final blocked? when !row.deletable) {
       showDialog<void>(
@@ -404,32 +405,18 @@ class _RowMenu extends StatelessWidget {
       );
       return;
     }
-    showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete from this device?'),
-        content: Text(
-          'Delete ${row.title} from this device for good? '
-          'It stays on the server and other devices.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Keep'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    ).then((confirmed) {
-      if (confirmed ?? false) {
-        send.act(ActionIntentDeleteSessionLocally(sessionId: row.sessionId));
+    confirmDeleteSession(
+      context,
+      title: row.title,
+      everywhere: row.deletableEverywhere,
+    ).then((scope) {
+      final id = row.sessionId;
+      switch (scope) {
+        case DeleteScope.thisDevice:
+          send.act(ActionIntentDeleteSessionLocally(sessionId: id));
+        case DeleteScope.everywhere:
+          send.act(ActionIntentDeleteSessionEverywhere(sessionId: id));
+        case null:
       }
     });
   }
