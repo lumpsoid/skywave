@@ -2086,3 +2086,51 @@ said, so the person checks it before the agent acts on it.
 **Deferred:** a microphone in the TUI, and on desktop and iOS in the GUI.
 Keeping a recording across an app restart. Proxies and redirects for the
 API client.
+
+## D70. A context's agent conversation id reaches devices (v47)
+
+A context runs its own agent conversation, and the agent's own id for it
+(for Claude Code, the CLI's session uuid) is what finds that conversation
+outside Skywave: a person resumes it in the CLI, archives it or looks for
+its transcript. The id lived only on the server, inside the resume handle
+the adapter keeps (D3), so no device could show which conversation a
+session ran.
+
+**Decided:**
+- The server logs `AgentConversation { conversation }` in a context when
+  its agent first reports a resume handle naming a conversation, and again
+  whenever that id changes. It is neither notable nor activity: it adds no
+  timeline item and moves no `last_activity`. Core keeps the newest one as
+  `ContextView::conversation`.
+- Only the adapter reads the id out of its handle:
+  `AgentAdapter::conversation(handle)`, an associated function, so the
+  server core never learns a handle's shape.
+- The id is trimmed, and one that is then blank, longer than
+  `limits::CONVERSATION_ID_MAX_CHARS`, or holding whitespace or a control
+  character is not logged.
+- The server keeps the last id logged for each context
+  (`contexts.conversation`, schema v29), so a resumed process reporting the
+  same handle logs nothing. Erasing a session (D62) clears it along with
+  the resume handles.
+- A database from before v47 has contexts that hold a handle and no logged
+  conversation. At startup the server logs one for each, through the
+  adapter, once.
+- v47 stores nothing new: the event is a new kind, and every stored event
+  reads back unchanged (D43).
+
+**Why:** A logged event keeps the replica whole. A device has the id while
+offline, as it has every other fact of the session, and no query or round
+trip is needed to show it. `conversation` is D32's word for the agent's id
+of an adopted conversation, so the wire and the docs name the thing one
+way. The event carries the id and not the handle, because the handle is
+the adapter's own state and may hold more than the id; a device needs only
+the id.
+
+**Rejected:**
+- An on-demand query for a context's id: the replica works offline (D6),
+  and a page would wait on a round trip for what the log already holds.
+- A protocol step in `db.rs` that fills the column for old data: it would
+  have to know Claude's handle shape, which D3 keeps in the adapter. The
+  startup backfill goes through the adapter instead.
+- Sending the whole resume handle: it is the adapter's own state, and a
+  device needs only the conversation id.

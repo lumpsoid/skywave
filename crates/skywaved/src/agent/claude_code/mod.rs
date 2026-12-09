@@ -575,6 +575,12 @@ impl AgentAdapter for ClaudeCodeAdapter {
         forgotten(&transcript, fs::remove_file(&transcript));
         forgotten(&sidecars, fs::remove_dir_all(&sidecars));
     }
+
+    fn conversation(handle: &ResumeHandle) -> Option<String> {
+        protocol::parse_resume_handle(handle)
+            .ok()
+            .map(|id| id.to_string())
+    }
 }
 
 /// Logs a failed delete of `path`, unless the file was already gone.

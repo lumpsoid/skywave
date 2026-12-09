@@ -443,6 +443,9 @@ fn all_event_kinds() -> Vec<EventKind> {
             version: "2.2.0".into(),
             confirmed: "2.1.310".into(),
         },
+        EventKind::AgentConversation {
+            conversation: "4db19322-0630-45e3-be00-c8136df97cf0".into(),
+        },
         EventKind::EffortRequested {
             effort: Effort::XHigh,
             by: device(),
@@ -2332,8 +2335,8 @@ fn conversation_caps() {
 }
 
 #[test]
-fn protocol_is_v46() {
-    assert_eq!(PROTOCOL_VERSION, 46);
+fn protocol_is_v47() {
+    assert_eq!(PROTOCOL_VERSION, 47);
     assert_eq!(limits::TRANSCRIBE_AUDIO_MAX_BYTES, 25 * 1024 * 1024);
     assert_eq!(limits::CONTEXT_NAME_MAX_CHARS, 40);
     assert_eq!(limits::CONVERSATION_ID_MAX_CHARS, 128);

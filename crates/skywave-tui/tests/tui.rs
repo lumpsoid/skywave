@@ -4776,6 +4776,30 @@ fn the_session_info_page_shows_the_session_its_usage_and_its_subagents() {
 }
 
 #[test]
+fn the_session_info_page_lists_each_contexts_agent_conversation() {
+    let (mut h, id, _) = open_session();
+    // Leave the composer, where `I` would be typed.
+    h.key(KeyCode::Esc);
+    pull(
+        &mut h,
+        vec![event(
+            id,
+            1,
+            EventKind::AgentConversation {
+                conversation: "4db19322-0630-45e3-be00-c8136df97cf0".into(),
+            },
+        )],
+    );
+    assert_eq!(
+        h.key(KeyCode::Char('I')),
+        Some(Action::OpenSessionInfo { session_id: id })
+    );
+    let screen = h.screen();
+    assert_contains(&screen, "Agent conversations");
+    assert_contains(&screen, "4db19322-0630-45e3-be00-c8136df97cf0");
+}
+
+#[test]
 fn settings_explain_the_blob_policy() {
     let mut h = Harness::paired();
     h.key(KeyCode::Char('s'));

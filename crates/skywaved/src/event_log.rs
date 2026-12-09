@@ -496,6 +496,7 @@ impl EventLog {
             | EventKind::ModelRefused { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::EffortChanged { .. }
             | EventKind::EffortRefused { .. }
             | EventKind::BackgroundTasksChanged { .. }
@@ -1110,6 +1111,12 @@ pub(crate) fn append_in(
             conn.execute(
                 "UPDATE contexts SET moved_to = ?2 WHERE id = ?1",
                 params![context, to.0.to_string()],
+            )?;
+        }
+        EventKind::AgentConversation { conversation } => {
+            conn.execute(
+                "UPDATE contexts SET conversation = ?2 WHERE id = ?1",
+                params![context, conversation],
             )?;
         }
         EventKind::ContextStarted { .. } => {
@@ -2196,7 +2203,8 @@ pub(crate) fn erase_session_in(conn: &Connection, id: SessionId) -> Result<Vec<B
         params![session, erased],
     )?;
     conn.execute(
-        "UPDATE contexts SET agent_state = NULL WHERE session_id = ?1 AND moved_to IS NULL",
+        "UPDATE contexts SET agent_state = NULL, conversation = NULL
+           WHERE session_id = ?1 AND moved_to IS NULL",
         [&session],
     )?;
     conn.execute(
@@ -2236,6 +2244,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::ModelRefused { .. } => "ModelRefused",
         EventKind::ModelsOffered { .. } => "ModelsOffered",
         EventKind::AgentVersionUnconfirmed { .. } => "AgentVersionUnconfirmed",
+        EventKind::AgentConversation { .. } => "AgentConversation",
         EventKind::EffortRequested { .. } => "EffortRequested",
         EventKind::EffortChanged { .. } => "EffortChanged",
         EventKind::EffortRefused { .. } => "EffortRefused",

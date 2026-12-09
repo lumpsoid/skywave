@@ -2511,6 +2511,45 @@ fn v45_opens_a_v44_replica_with_its_outboxed_creates() {
     assert_ne!(queued_session(unlogged_id), session);
 }
 
+/// A v46 replica opens as v47: v47 added a new event kind only, so a stored
+/// event reads back unchanged.
+#[test]
+fn v47_opens_a_v46_replica_with_its_events() {
+    let (_tmp, dir) = data_dir();
+    drop(Store::open(&dir).unwrap());
+    let session = SessionId::new();
+    let event = Event {
+        session_id: session,
+        at: Utc.with_ymd_and_hms(2026, 10, 29, 9, 0, 0).unwrap(),
+        command_id: None,
+        context: ContextId::first_of(session),
+        kind: EventKind::SessionCreated {
+            workdir: "/srv/a".into(),
+            context_name: "start".into(),
+            from: None,
+            worktree: None,
+        },
+    };
+    let json = serde_json::to_string(&event).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    conn.execute(
+        "INSERT INTO events (seq, session_id, event) VALUES (1, ?1, ?2)",
+        rusqlite::params![session.0.to_string(), json],
+    )
+    .unwrap();
+    conn.execute("UPDATE protocol_stamp SET version = 46", [])
+        .unwrap();
+    drop(conn);
+
+    drop(Store::open(&dir).unwrap());
+    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let stored: String = conn
+        .query_row("SELECT event FROM events WHERE seq = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored, json);
+}
+
 fn usage_limits_read() -> UsageLimitsResult {
     UsageLimitsResult::Read {
         at: Utc.with_ymd_and_hms(2026, 11, 8, 12, 0, 0).unwrap(),

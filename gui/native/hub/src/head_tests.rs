@@ -14,9 +14,9 @@ use skywave_proto::{
 use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
-    ActionIntent, AgentState, ComposerFile, ComposerTranscription, CreatePrompt, ListKindView,
-    LoginFlowState, NotificationsView, PastedCode, RouteView, RowKind, ScreenView, ShellPromptView,
-    ToolState, WorktreeSessionView,
+    ActionIntent, AgentState, ComposerFile, ComposerTranscription, ConversationIdView,
+    CreatePrompt, ListKindView, LoginFlowState, NotificationsView, PastedCode, RouteView, RowKind,
+    ScreenView, ShellPromptView, ToolState, WorktreeSessionView,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -2951,6 +2951,7 @@ fn the_session_info_page_shows_its_sections_limits_and_subagents() {
             limits,
             subagents,
             subagents_empty_label,
+            ..
         } => {
             assert_eq!(*session_id, rig.session.0.to_string());
             let titles: Vec<_> = sections.iter().map(|s| s.title.as_str()).collect();
@@ -2961,6 +2962,46 @@ fn the_session_info_page_shows_its_sections_limits_and_subagents() {
             assert_eq!(
                 subagents_empty_label.as_deref(),
                 Some(skywave_present::session_info::NO_SUBAGENTS)
+            );
+        }
+        other => panic!("not the session info page: {other:?}"),
+    }
+}
+
+#[test]
+fn the_session_info_page_lists_each_contexts_agent_conversation() {
+    let mut rig = Rig::new();
+    rig.seam
+        .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+    rig.log_in(
+        rig.session,
+        vec![EventKind::AgentConversation {
+            conversation: "4db19322-0630-45e3-be00-c8136df97cf0".into(),
+        }],
+    );
+    rig.intent(GuiIntent::Act {
+        action: ActionIntent::OpenSessionInfo {
+            session_id: rig.session.0.to_string(),
+        },
+    });
+    rig.results();
+    rig.view();
+    match &rig.head.sent.screen.as_ref().unwrap().screen {
+        ScreenView::SessionInfo {
+            conversations,
+            no_conversation_label,
+            ..
+        } => {
+            assert_eq!(
+                *conversations,
+                vec![ConversationIdView {
+                    label: "start".into(),
+                    conversation: Some("4db19322-0630-45e3-be00-c8136df97cf0".into()),
+                }]
+            );
+            assert_eq!(
+                no_conversation_label,
+                skywave_present::session_info::NO_CONVERSATION
             );
         }
         other => panic!("not the session info page: {other:?}"),

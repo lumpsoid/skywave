@@ -275,9 +275,10 @@ impl SessionSummary {
     /// mode or model event only the agent settings, a change of background
     /// tasks or schedules only the agent's work, a context cleared or
     /// switched only the current context, a safety check switch only its
-    /// flag, and the models an agent offers or a context moved away nothing
-    /// here, imported history only an unset `first_prompt`, a deleted or
-    /// cropped blob nothing here: none is activity, so they move neither
+    /// flag, and the models an agent offers, its conversation, or a context
+    /// moved away nothing here, imported history only an unset
+    /// `first_prompt`, a deleted or cropped blob nothing here: none is
+    /// activity, so they move neither
     /// `last_seq` nor `last_activity`. Only a `UserMessage` moves
     /// `last_message_seq`, the session's place in the list.
     pub fn apply(&mut self, seq: Seq, event: &Event) {
@@ -311,6 +312,7 @@ impl SessionSummary {
             EventKind::SessionArchived { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::ContextMoved { .. }
             | EventKind::TaskStopRequested { .. }
             | EventKind::TaskStopRefused { .. }
@@ -412,6 +414,7 @@ impl SessionSummary {
             | EventKind::ModelRefused { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::EffortRequested { .. }
             | EventKind::EffortChanged { .. }
             | EventKind::EffortRefused { .. }
@@ -524,6 +527,7 @@ pub fn is_notable(kind: &EventKind) -> bool {
         | EventKind::ModelRefused { .. }
         | EventKind::ModelsOffered { .. }
         | EventKind::AgentVersionUnconfirmed { .. }
+        | EventKind::AgentConversation { .. }
         | EventKind::EffortRequested { .. }
         | EventKind::EffortChanged { .. }
         | EventKind::EffortRefused { .. }

@@ -8,8 +8,12 @@ ScreenViewSessionInfo infoScreen({
   String sessionId = 's1',
   List<SubagentRowView> subagents = const [],
   String? subagentsEmptyLabel,
+  List<ConversationIdView> conversations = const [],
+  String noConversationLabel = 'not started',
 }) => ScreenViewSessionInfo(
   sessionId: sessionId,
+  conversations: conversations,
+  noConversationLabel: noConversationLabel,
   sections: const [
     InfoSectionView(
       title: 'Session',
@@ -85,6 +89,8 @@ void main() {
       expect(find.text(text), findsOneWidget, reason: text);
     }
 
+    expect(find.text('Agent conversations'), findsNothing);
+
     await tester.tap(find.byTooltip('Refresh usage limits'));
     await tester.tap(find.byType(BackButton));
     expect(sent, [
@@ -116,6 +122,8 @@ void main() {
             ],
             limits: const LimitsView(rows: []),
             subagents: const [],
+            conversations: const [],
+            noConversationLabel: 'not started',
           ),
           send: (_) {},
         ),
@@ -181,5 +189,50 @@ void main() {
     await tester.pump();
     expect(copied, [id]);
     expect(find.text('Session id copied'), findsOneWidget);
+  });
+
+  testWidgets('the info page lists the agent conversations and copies one', (
+    tester,
+  ) async {
+    const id = '4db19322-0630-45e3-be00-c8136df97cf0';
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: InfoPage(
+          screen: infoScreen(
+            conversations: const [
+              ConversationIdView(label: 'start', conversation: id),
+              ConversationIdView(label: 'calm owl', conversation: null),
+            ],
+          ),
+          send: (_) {},
+        ),
+      ),
+    );
+    expect(find.text('Agent conversations'), findsOneWidget);
+    expect(find.text('start'), findsOneWidget);
+    expect(find.text('calm owl'), findsOneWidget);
+    expect(find.text(id), findsOneWidget);
+    expect(find.text('not started'), findsOneWidget);
+    expect(find.byTooltip('Copy conversation id'), findsOneWidget);
+    await tester.tap(find.byTooltip('Copy conversation id'));
+    await tester.pump();
+    expect(copied, [id]);
+    expect(find.text('Conversation id copied'), findsOneWidget);
   });
 }

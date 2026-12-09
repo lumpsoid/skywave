@@ -766,6 +766,49 @@ async fn restart_resumes_with_the_stored_handle() {
     ));
 }
 
+/// A handle naming the conversation already logged logs nothing more; one
+/// naming another logs it.
+#[test]
+fn a_repeated_handle_logs_its_conversation_once() {
+    let mut f = Fixture::new();
+    let context = ContextId::first_of(f.session_id);
+    let other = ContextId::new();
+    let mut mapper = EventMapper::new(
+        f.session_id,
+        context,
+        AgentSettings::default(),
+        AgentWork::default(),
+    )
+    .with_conversation(FakeAgent::conversation);
+    let report = |context| AdapterEvent::ResumeHandle(FakeAgent::resume_handle(context));
+    let first = mapper
+        .apply(&f.log, &mut f.storage, report(context))
+        .unwrap();
+    let repeat = mapper
+        .apply(&f.log, &mut f.storage, report(context))
+        .unwrap();
+    let naming_other = mapper.apply(&f.log, &mut f.storage, report(other)).unwrap();
+    assert_eq!(first.len(), 1, "the first handle logs its conversation");
+    assert!(repeat.is_empty(), "a repeated handle logs nothing");
+    assert_eq!(naming_other.len(), 1, "another conversation is logged");
+    let logged: Vec<EventKind> = f
+        .kinds()
+        .into_iter()
+        .filter(|kind| matches!(kind, EventKind::AgentConversation { .. }))
+        .collect();
+    assert_eq!(
+        logged,
+        vec![
+            EventKind::AgentConversation {
+                conversation: context.0.to_string(),
+            },
+            EventKind::AgentConversation {
+                conversation: other.0.to_string(),
+            },
+        ]
+    );
+}
+
 /// Starting a session fresh again fails, like a reused agent session id.
 async fn fresh_start_error(agent: &FakeAgent, f: &Fixture) -> AgentError {
     let mut fresh = f.spec();

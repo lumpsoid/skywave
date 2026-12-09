@@ -42,7 +42,7 @@ use crate::link::count;
 use crate::prefs::NotificationPrefs;
 use crate::signals::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
-    CandidateView, CompletionPopup, ComposerModeView, ComposerView, ContextRow,
+    CandidateView, CompletionPopup, ComposerModeView, ComposerView, ContextRow, ConversationIdView,
     ConversationRowView, ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView,
     InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView, LoginFlowState,
     ModeOption, ModelOption, NotificationsView, PairForm, PairingState, PermissionModeView,
@@ -1382,6 +1382,14 @@ fn session_info_view(view: &SessionInfoView, wall_ms: i64) -> ScreenView {
         .collect();
     ScreenView::SessionInfo {
         session_id: view.id.0.to_string(),
+        conversations: session_info::conversation_rows(view)
+            .into_iter()
+            .map(|row| ConversationIdView {
+                label: clean_line(&row.label),
+                conversation: row.conversation,
+            })
+            .collect(),
+        no_conversation_label: session_info::NO_CONVERSATION.to_owned(),
         sections: session_info::sections(view)
             .into_iter()
             .map(|section| InfoSectionView {

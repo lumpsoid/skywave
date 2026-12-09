@@ -3860,6 +3860,11 @@ impl Model {
             id,
             title: self.title(summary).text,
             workdir: summary.workdir.clone(),
+            contexts: if open.is_some() {
+                self.contexts(id, events, self.target_context(summary))
+            } else {
+                Vec::new()
+            },
             usage: summary.usage.clone(),
             turns: self
                 .turns
@@ -4882,6 +4887,7 @@ impl Model {
             moved_to: None,
             discard_move: None,
             can_move: false,
+            conversation: None,
         };
         let mut logged = HashSet::new();
         // Those its agent worked in: a conversation to fork.
@@ -4902,6 +4908,11 @@ impl Model {
             };
             if let EventKind::ContextMoved { to, .. } = &event.kind {
                 context.moved_to = Some(self.session_ref(*to));
+            }
+            // Not activity: the context's last activity stays.
+            if let EventKind::AgentConversation { conversation } = &event.kind {
+                context.conversation = Some(conversation.clone());
+                continue;
             }
             // When the server logged it: imported history, logged with the
             // session's creation, moves it no further than that.
@@ -5417,6 +5428,8 @@ impl Model {
                 }
                 // Shown in the header.
                 EventKind::ModelsOffered { .. } => None,
+                // Shown on the session info page.
+                EventKind::AgentConversation { .. } => None,
                 EventKind::AgentVersionUnconfirmed { version, confirmed } => {
                     Some(Entry::AgentVersionUnconfirmed {
                         version: version.clone(),
@@ -16548,6 +16561,33 @@ mod tests {
             ]
         );
         assert!(!f.session_view().can_clear);
+    }
+
+    #[test]
+    fn a_context_shows_its_agent_conversation_without_moving_its_activity() {
+        let mut f = Fixture::paired();
+        let sid = f.session("/srv/a");
+        f.log(sid, vec![message("fix it")]);
+        f.open(sid);
+        let first = ContextId::first_of(sid);
+        let before = context_row(&f, first);
+        assert_eq!(before.conversation, None);
+        f.log(
+            sid,
+            vec![EventKind::AgentConversation {
+                conversation: "c-1".into(),
+            }],
+        );
+        let after = context_row(&f, first);
+        assert_eq!(after.conversation.as_deref(), Some("c-1"));
+        assert_eq!(after.last_activity, before.last_activity);
+        f.log(
+            sid,
+            vec![EventKind::AgentConversation {
+                conversation: "c-2".into(),
+            }],
+        );
+        assert_eq!(context_row(&f, first).conversation.as_deref(), Some("c-2"));
     }
 
     #[test]

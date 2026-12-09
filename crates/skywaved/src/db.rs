@@ -553,6 +553,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_id, device)
     ) STRICT;
     "#,
+    // v29: the agent conversation each context last logged
+    // (`AgentConversation`, protocol v47), so a repeat is not logged again.
+    r#"
+    ALTER TABLE contexts ADD COLUMN conversation TEXT;
+    "#,
 ];
 
 /// First schema version with `protocol_stamp`.
@@ -573,7 +578,7 @@ type ProtocolStep = fn(&rusqlite::Transaction<'_>) -> Result<()>;
 const PROTOCOL_STEPS: [ProtocolStep; (PROTOCOL_VERSION - MIGRATED_SINCE) as usize] = [
     v23_to_v24, v24_to_v25, v25_to_v26, v26_to_v27, v27_to_v28, v28_to_v29, v29_to_v30, v30_to_v31,
     v31_to_v32, v32_to_v33, v33_to_v34, v34_to_v35, v35_to_v36, v36_to_v37, v37_to_v38, v38_to_v39,
-    v39_to_v40, v40_to_v41, v41_to_v42, v42_to_v43, v43_to_v44, v44_to_v45, v45_to_v46,
+    v39_to_v40, v40_to_v41, v41_to_v42, v42_to_v43, v43_to_v44, v44_to_v45, v45_to_v46, v46_to_v47,
 ];
 
 /// v23 to v24. What v24 changed of what is stored, and how each is moved:
@@ -740,6 +745,12 @@ fn v44_to_v45(_tx: &rusqlite::Transaction<'_>) -> Result<()> {
 /// recording is a staged upload, a file, and its transcript lives in memory
 /// only: nothing stored changes.
 fn v45_to_v46(_tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    Ok(())
+}
+
+/// v46 to v47: `EventKind::AgentConversation`, a new kind; events already
+/// stored are unchanged, so nothing stored changes.
+fn v46_to_v47(_tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
@@ -2557,6 +2568,73 @@ mod tests {
         ));
     }
 
+    /// A v46 database, at schema v28 (what v46 wrote), opens as v47: v47
+    /// added `AgentConversation`, a new kind, so the event reads back
+    /// unchanged. A context's handle stays, and its conversation starts
+    /// empty (the startup backfill logs it).
+    #[test]
+    fn v47_reads_what_v46_wrote() {
+        use skywave_proto::EventKind;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("skywave.db");
+        let session = "01920000-0000-7000-8000-000000000001";
+        let v46 = concat!(
+            r#"{"type":"safety_rule_set","words":["git","status"],"#,
+            r#""on":true,"by":"01920000-0000-7000-8000-000000000009"}"#
+        );
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..28] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 28).unwrap();
+            conn.execute(
+                "INSERT INTO protocol_stamp (id, version) VALUES (1, 46)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, workdir) VALUES (?1, 'w')",
+                [session],
+            )
+            .unwrap();
+            conn.execute(
+                r#"INSERT INTO contexts (id, session_id, agent_state)
+                 VALUES ('c', ?1, '{"session_id":"x"}')"#,
+                [session],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO events (seq, session_id, at, context, kind)
+                 VALUES (1, ?1, 't', 'c', ?2)",
+                [session, v46],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.protocol_version().unwrap(), PROTOCOL_VERSION);
+        let kind: String = db
+            .conn()
+            .query_row("SELECT kind FROM events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kind, v46);
+        assert!(matches!(
+            serde_json::from_str(&kind).unwrap(),
+            EventKind::SafetyRuleSet { .. }
+        ));
+        let (agent_state, conversation): (String, Option<String>) = db
+            .conn()
+            .query_row(
+                "SELECT agent_state, conversation FROM contexts WHERE id = 'c'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(agent_state, r#"{"session_id":"x"}"#);
+        assert_eq!(conversation, None);
+    }
+
     /// v28 remakes `event_blobs` with the `screen_capture` use and keeps the
     /// rows a v27 build wrote in it, then takes the screen tables.
     #[test]
@@ -2972,7 +3050,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             columns,
-            ["id", "session_id", "agent_state", "origin", "moved_to"]
+            [
+                "id",
+                "session_id",
+                "agent_state",
+                "origin",
+                "moved_to",
+                "conversation"
+            ]
         );
         let index: String = conn
             .query_row(

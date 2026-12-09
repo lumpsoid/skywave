@@ -825,6 +825,10 @@ impl AgentAdapter for FakeAgent {
     fn forget(&self, workdir: &Path, handle: &ResumeHandle) {
         lock(&self.forgotten).push((workdir.to_path_buf(), handle.clone()));
     }
+
+    fn conversation(handle: &ResumeHandle) -> Option<String> {
+        Self::handle_context(handle).map(|context| context.0.to_string())
+    }
 }
 
 /// A running fake agent session.

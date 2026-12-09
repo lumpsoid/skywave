@@ -1,7 +1,7 @@
 {
-  "protocol_version": 46,
+  "protocol_version": 47,
   "hello": {
-    "protocol_version": 46,
+    "protocol_version": 47,
     "server_id": "01920000-0000-7000-8000-000000000006",
     "device_id": "01920000-0000-7000-8000-000000000003",
     "head": 16,
@@ -900,6 +900,16 @@
           "type": "agent_version_unconfirmed",
           "version": "2.2.0",
           "confirmed": "2.1.310"
+        }
+      },
+      {
+        "session_id": "01920000-0000-7000-8000-000000000001",
+        "at": "2026-10-29T12:00:00Z",
+        "command_id": null,
+        "context": "01920000-0000-7000-8000-000000000008",
+        "kind": {
+          "type": "agent_conversation",
+          "conversation": "4db19322-0630-45e3-be00-c8136df97cf0"
         }
       },
       {

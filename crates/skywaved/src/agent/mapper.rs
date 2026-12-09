@@ -15,12 +15,13 @@ use skywave_proto::limits::{
 use skywave_proto::{
     self as proto, AgentSettings, AgentWork, ApprovalId, BackgroundTask, Body, BodyFormat, CallId,
     CommandId, ContextId, Effort, EventKind, Full, ModelChoice, PermissionMode, Schedule, Seq,
-    SessionId, SessionState, TaskId, ToolCall, ToolKind, ToolResult,
+    SessionId, SessionState, TaskId, ToolCall, ToolKind, ToolResult, check_conversation_id,
 };
 
 use super::{
     AdapterEvent, AgentCallId, AgentRequestId, AgentSchedule, AgentTask, DisplayBody,
-    ResultDisplay, ToolDisplay, TurnOutcome, store_grants, store_resume_handle,
+    ResultDisplay, ResumeHandle, ToolDisplay, TurnOutcome, logged_conversation, store_grants,
+    store_resume_handle,
 };
 use crate::error::Result;
 use crate::{EventLog, Storage};
@@ -49,7 +50,7 @@ const AGENT_EXITED: &str = "agent exited";
 /// | `TurnUsage` | `TurnUsage`, as is (only in an open turn, and not empty) |
 /// | `TurnEnded(Completed \| Interrupted)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Idle)` |
 /// | `TurnEnded(Failed)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Errored)` |
-/// | `ResumeHandle` | stored in `contexts.agent_state` for the mapper's context, no event |
+/// | `ResumeHandle` | stored in `contexts.agent_state` for the mapper's context; `AgentConversation` when the id it names is new |
 /// | `Grants` | stored in `sessions.agent_grants` for the mapper's session (whichever context), no event |
 /// | `PermissionMode` / `Model` / `Effort` | `PermissionModeChanged` / `ModelChanged` / `EffortChanged` answering nothing, only when it differs from what the log has |
 /// | `PermissionModeSet` / `ModelSet` / `EffortSet` | `PermissionModeChanged` / `ModelChanged` / `EffortChanged` answering the oldest request asked; for one asked under no command, only when it differs from what the log has |
@@ -190,6 +191,9 @@ pub struct EventMapper {
     /// Task stops the agent has not answered, oldest first, with the
     /// command asking.
     asked_stops: VecDeque<(TaskId, Option<CommandId>)>,
+    /// The adapter's [`AgentAdapter::conversation`]: the id a handle names,
+    /// logged as `AgentConversation`. None by default.
+    conversation: fn(&ResumeHandle) -> Option<String>,
 }
 
 /// An approval the mapper logged that no answer has taken yet.
@@ -260,7 +264,18 @@ impl EventMapper {
             asked_models: VecDeque::new(),
             asked_efforts: VecDeque::new(),
             asked_stops: VecDeque::new(),
+            conversation: |_| None,
         }
+    }
+
+    /// Logs the conversation each reported handle names, as `conversation`
+    /// reads it.
+    pub fn with_conversation(
+        mut self,
+        conversation: fn(&ResumeHandle) -> Option<String>,
+    ) -> EventMapper {
+        self.conversation = conversation;
+        self
     }
 
     /// The agent was asked to run in `mode`, for `command` if one asked.
@@ -514,6 +529,15 @@ impl EventMapper {
             }
             AdapterEvent::ResumeHandle(handle) => {
                 store_resume_handle(&storage.db, self.context, &handle)?;
+                let conversation = (self.conversation)(&handle)
+                    .and_then(|id| check_conversation_id(&id).map(str::to_owned));
+                if let Some(conversation) = conversation
+                    && logged_conversation(&storage.db, self.context)?.as_ref()
+                        != Some(&conversation)
+                {
+                    let kind = EventKind::AgentConversation { conversation };
+                    seqs.push(self.append(log, storage, kind)?);
+                }
             }
             AdapterEvent::Grants(grants) => {
                 store_grants(&storage.db, self.session_id, &grants)?;

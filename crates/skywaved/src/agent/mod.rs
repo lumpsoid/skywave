@@ -664,6 +664,11 @@ pub trait AgentAdapter: Send + Sync + 'static {
     /// conversation already gone is not an error, and a failure is logged,
     /// never returned, so a deletion always finishes.
     fn forget(&self, workdir: &Path, handle: &ResumeHandle);
+
+    /// The agent's own id for the conversation `handle` resumes, as people
+    /// see it outside Skywave (logged as `AgentConversation`), or `None` if
+    /// the handle names none. Only the adapter knows a handle's shape.
+    fn conversation(handle: &ResumeHandle) -> Option<String>;
 }
 
 /// The exit error of an agent stopped by
@@ -1099,6 +1104,19 @@ pub fn load_resume_handle(db: &Db, context: ContextId) -> Result<Option<ResumeHa
     match row {
         None => Err(Error::UnknownContext(context)),
         Some(json) => Ok(json.as_deref().map(serde_json::from_str).transpose()?),
+    }
+}
+
+/// The conversation last logged for `context` (`contexts.conversation`).
+pub fn logged_conversation(db: &Db, context: ContextId) -> Result<Option<String>> {
+    let row: Option<Option<String>> = db
+        .conn()
+        .prepare_cached("SELECT conversation FROM contexts WHERE id = ?1")?
+        .query_row([context.0.to_string()], |r| r.get(0))
+        .optional()?;
+    match row {
+        None => Err(Error::UnknownContext(context)),
+        Some(conversation) => Ok(conversation),
     }
 }
 

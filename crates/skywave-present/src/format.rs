@@ -2135,6 +2135,7 @@ mod tests {
             moved_to: None,
             discard_move: None,
             can_move: false,
+            conversation: None,
         };
         let contexts = vec![
             context(start, "start", Some("fix the flaky test"), false),

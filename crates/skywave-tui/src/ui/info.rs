@@ -9,7 +9,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use skywave_core::SessionInfoView;
-use skywave_present::session_info::{NO_SUBAGENTS, Section, sections, subagents};
+use skywave_present::session_info::{NO_SUBAGENTS, Section, conversations, sections, subagents};
 
 use super::limits;
 use crate::app::App;
@@ -27,6 +27,10 @@ pub(super) fn render(
     // The session first, then the account's limits, then the rest.
     if let Some(session) = sections.next() {
         lines.extend(section(&session));
+        if let Some(conversations) = conversations(view) {
+            lines.push(Line::from(""));
+            lines.extend(section(&conversations));
+        }
     }
     lines.push(Line::from(""));
     lines.push(Line::from("Usage limits").bold());
