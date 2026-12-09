@@ -2260,17 +2260,17 @@ fn conversation_kinds(f: &Fixture) -> Vec<EventKind> {
 }
 
 /// A context whose `conversation` column is empty, as a database from
-/// before v46 leaves it, has its conversation logged again at the next
+/// before v47 leaves it, has its conversation logged again at the next
 /// start, once: a second start logs nothing more.
 #[tokio::test]
-async fn a_restart_logs_the_conversation_of_a_context_from_before_v46() {
+async fn a_restart_logs_the_conversation_of_a_context_from_before_v47() {
     let mut f = Fixture::new();
     let agent = FakeAgent::new(FakeScript::new());
     let supervisor = f.start(&agent).await;
     f.send("one");
     f.wait_count("first reply", 1, is_idle).await;
     supervisor.shutdown().await.unwrap();
-    // A database from before v46: the handle is stored, its conversation is
+    // A database from before v47: the handle is stored, its conversation is
     // not. The logged event stays, so the log reads as it did.
     f.storage
         .db

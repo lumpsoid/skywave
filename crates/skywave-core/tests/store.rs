@@ -2511,10 +2511,10 @@ fn v45_opens_a_v44_replica_with_its_outboxed_creates() {
     assert_ne!(queued_session(unlogged_id), session);
 }
 
-/// A v45 replica opens as v46: v46 added a new event kind only, so a stored
+/// A v46 replica opens as v47: v47 added a new event kind only, so a stored
 /// event reads back unchanged.
 #[test]
-fn v46_opens_a_v45_replica_with_its_events() {
+fn v47_opens_a_v46_replica_with_its_events() {
     let (_tmp, dir) = data_dir();
     drop(Store::open(&dir).unwrap());
     let session = SessionId::new();
@@ -2537,7 +2537,7 @@ fn v46_opens_a_v45_replica_with_its_events() {
         rusqlite::params![session.0.to_string(), json],
     )
     .unwrap();
-    conn.execute("UPDATE protocol_stamp SET version = 45", [])
+    conn.execute("UPDATE protocol_stamp SET version = 46", [])
         .unwrap();
     drop(conn);
 

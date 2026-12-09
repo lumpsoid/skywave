@@ -724,7 +724,7 @@ pub enum EventKind {
     /// its adapter shows it to people (for Claude Code, the CLI's session
     /// id): what finds, archives or resumes that conversation outside
     /// Skywave. Logged when a context's agent first reports it, whenever it
-    /// changes, and once for a context that held one before v46. At most
+    /// changes, and once for a context that held one before v47. At most
     /// [`limits::CONVERSATION_ID_MAX_CHARS`]. Not notable, not activity.
     AgentConversation {
         conversation: String,

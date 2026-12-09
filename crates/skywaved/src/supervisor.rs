@@ -920,13 +920,13 @@ impl<A: AgentAdapter> Supervisor<A> {
             owed: HashMap::new(),
             ..progress
         };
-        // Contexts from before v46 name their conversation once.
+        // Contexts from before v47 name their conversation once.
         self.backfill_conversations()?;
         Ok(())
     }
 
     /// Logs `AgentConversation` for each context that holds a handle but has
-    /// none logged: those of a database from before v46. A handle whose
+    /// none logged: those of a database from before v47. A handle whose
     /// adapter names no conversation is left alone.
     fn backfill_conversations(&mut self) -> Result<()> {
         let rows: Vec<(ContextId, SessionId, String)> = {
