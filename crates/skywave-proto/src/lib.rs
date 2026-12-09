@@ -240,7 +240,9 @@ pub use fingerprint::{Fingerprint, InvalidFingerprint};
 ///
 /// v46: `POST /v1/transcribe` (a staged recording as text, D69) and
 /// `transcribe` on `hello`.
-pub const PROTOCOL_VERSION: u32 = 46;
+///
+/// v47: `EventKind::AgentConversation`.
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// The oldest [`PROTOCOL_VERSION`] whose stored data (the server's database,
 /// a device's replica) this build migrates (D43). Each later version has
@@ -717,6 +719,15 @@ pub enum EventKind {
     AgentVersionUnconfirmed {
         version: String,
         confirmed: String,
+    },
+    /// The agent's own id for the conversation this event's context runs, as
+    /// its adapter shows it to people (for Claude Code, the CLI's session
+    /// id): what finds, archives or resumes that conversation outside
+    /// Skywave. Logged when a context's agent first reports it, whenever it
+    /// changes, and once for a context that held one before v46. At most
+    /// [`limits::CONVERSATION_ID_MAX_CHARS`]. Not notable, not activity.
+    AgentConversation {
+        conversation: String,
     },
     /// A `SetEffort` command asked the agent to reason at `effort`.
     EffortRequested {
@@ -1252,6 +1263,7 @@ impl EventKind {
             | EventKind::ModelRefused { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::EffortChanged { .. }
             | EventKind::EffortRefused { .. }
             | EventKind::SafetyCheckApproved { .. }
@@ -1319,6 +1331,7 @@ impl EventKind {
             | EventKind::ModelRefused { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::EffortChanged { .. }
             | EventKind::EffortRefused { .. }
             | EventKind::SafetyCheckApproved { .. }
@@ -1369,6 +1382,7 @@ impl EventKind {
             | EventKind::ModelRefused { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::EffortRequested { .. }
             | EventKind::EffortChanged { .. }
             | EventKind::EffortRefused { .. }
@@ -1468,6 +1482,7 @@ impl EventKind {
             | EventKind::ModelRefused { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::EffortRequested { .. }
             | EventKind::EffortChanged { .. }
             | EventKind::EffortRefused { .. }

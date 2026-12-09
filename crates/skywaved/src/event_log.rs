@@ -496,6 +496,7 @@ impl EventLog {
             | EventKind::ModelRefused { .. }
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
+            | EventKind::AgentConversation { .. }
             | EventKind::EffortChanged { .. }
             | EventKind::EffortRefused { .. }
             | EventKind::BackgroundTasksChanged { .. }
@@ -1230,6 +1231,7 @@ pub(crate) fn append_in(
         | EventKind::SubagentUsage(_)
         | EventKind::ModelsOffered { .. }
         | EventKind::AgentVersionUnconfirmed { .. }
+        | EventKind::AgentConversation { .. }
         | EventKind::TaskStopRequested { .. }
         | EventKind::TaskStopRefused { .. }
         | EventKind::SafetyCheckSet { .. }
@@ -2236,6 +2238,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::ModelRefused { .. } => "ModelRefused",
         EventKind::ModelsOffered { .. } => "ModelsOffered",
         EventKind::AgentVersionUnconfirmed { .. } => "AgentVersionUnconfirmed",
+        EventKind::AgentConversation { .. } => "AgentConversation",
         EventKind::EffortRequested { .. } => "EffortRequested",
         EventKind::EffortChanged { .. } => "EffortChanged",
         EventKind::EffortRefused { .. } => "EffortRefused",

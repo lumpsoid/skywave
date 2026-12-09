@@ -5417,6 +5417,8 @@ impl Model {
                 }
                 // Shown in the header.
                 EventKind::ModelsOffered { .. } => None,
+                // Shown on the session info page.
+                EventKind::AgentConversation { .. } => None,
                 EventKind::AgentVersionUnconfirmed { version, confirmed } => {
                     Some(Entry::AgentVersionUnconfirmed {
                         version: version.clone(),
