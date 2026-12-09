@@ -8,6 +8,32 @@ migrates the stored data (see the README).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+This release changes the wire protocol (v47): upgrade the server and every
+device together. The server and the app migrate their stored data on start.
+
+### Added
+
+- Voice messages in the Android app: with `[transcribe]` set in the server's
+  config, a mic button in the composer records what you say, and the server
+  turns it into text at the cursor. It works through any OpenAI-compatible
+  speech-to-text API, a local whisper.cpp server, or a command. The server
+  deletes the recording once it has the text.
+- The session info page lists each context's agent conversation id (for
+  Claude Code, its session id), so you can find that conversation outside
+  Skywave. The app has a copy button for each one. Contexts from before
+  this release get their id when the server starts.
+- A tap on a session in the app's storage page opens it.
+- A session's menu in the app asks whether to delete it from this device or
+  everywhere. Everywhere is off, with the reason, while its worktree is
+  still on disk.
+
+### Fixed
+
+- Selected inline code shows the selection highlight over its background.
+- Scrolling a long message in the composer no longer tints the app bar.
+
 ## [0.4.0] - 2026-11-27
 
 This release changes the wire protocol (v45): upgrade the server and every
