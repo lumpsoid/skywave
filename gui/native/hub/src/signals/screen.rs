@@ -228,6 +228,11 @@ pub enum ScreenView {
     /// settings, its models and every subagent it ran.
     SessionInfo {
         session_id: String,
+        /// Each context's agent conversation, in the session's order; empty
+        /// while the session is not open.
+        conversations: Vec<ConversationIdView>,
+        /// Shown for a context whose conversation is `None`.
+        no_conversation_label: String,
         /// The session, its usage, its agent and its models (left out
         /// while no turn reported usage), in that order.
         sections: Vec<InfoSectionView>,
@@ -473,6 +478,14 @@ pub struct InfoSectionView {
 pub struct InfoFieldView {
     pub label: String,
     pub value: String,
+}
+
+/// One context and the agent's own id for its conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ConversationIdView {
+    /// The context's name.
+    pub label: String,
+    pub conversation: Option<String>,
 }
 
 /// A subagent on a session's info page, as its row in the timeline reads.

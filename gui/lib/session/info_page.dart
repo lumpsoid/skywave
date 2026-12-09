@@ -8,10 +8,10 @@ import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 
-/// A session's info page: the session (id, name, full workdir), the agent
-/// account's usage limits, what the session's turns took, its agent's
-/// model, effort and mode, its models, and every subagent it ran, each as
-/// its timeline row reads. Rust words it all from the replica; only the
+/// A session's info page: the session (id, name, full workdir), each
+/// context's agent conversation, the agent account's usage limits, what the
+/// session's turns took, its agent's model, effort and mode, its models, and
+/// every subagent it ran, each as its timeline row reads. Rust words it all from the replica; only the
 /// limits are asked for, and refresh asks again.
 class InfoPage extends StatelessWidget {
   const InfoPage({
@@ -55,7 +55,24 @@ class InfoPage extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 16),
           children: [
             _Section(section: session),
-            _SessionIdRow(sessionId: screen.sessionId),
+            _IdRow(
+              label: 'Id',
+              value: screen.sessionId,
+              placeholder: '',
+              copyTooltip: 'Copy session id',
+              copiedMessage: 'Session id copied',
+            ),
+            if (screen.conversations.isNotEmpty) ...[
+              const _Heading('Agent conversations'),
+              for (final row in screen.conversations)
+                _IdRow(
+                  label: row.label,
+                  value: row.conversation,
+                  placeholder: screen.noConversationLabel,
+                  copyTooltip: 'Copy conversation id',
+                  copiedMessage: 'Conversation id copied',
+                ),
+            ],
             const _Heading('Usage limits'),
             ...limitsChildren(context, screen.limits),
             for (final section in rest) _Section(section: section),
@@ -163,21 +180,33 @@ class _Section extends StatelessWidget {
   }
 }
 
-/// The session's id, a field of the Session section laid out like the rest,
-/// with a button that copies it (its logs and transcript are found by it on
-/// the server).
-class _SessionIdRow extends StatelessWidget {
-  const _SessionIdRow({required this.sessionId});
+/// A labelled id laid out like the Session section's fields, with a button
+/// that copies it: a session's id finds its logs and transcript on the
+/// server, a conversation's id finds the conversation outside Skywave. A
+/// `null` value shows `placeholder` in its place, with no button.
+class _IdRow extends StatelessWidget {
+  const _IdRow({
+    required this.label,
+    required this.value,
+    required this.placeholder,
+    required this.copyTooltip,
+    required this.copiedMessage,
+  });
 
-  final String sessionId;
+  final String label;
+  final String? value;
+  final String placeholder;
+  final String copyTooltip;
+  final String copiedMessage;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final label = theme.textTheme.bodyMedium?.copyWith(
+    final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
     final column = MediaQuery.textScalerOf(context).scale(_Section.labelWidth);
+    final id = value;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
@@ -185,23 +214,25 @@ class _SessionIdRow extends StatelessWidget {
         children: [
           SizedBox(
             width: column,
-            child: Text('Id', style: label),
+            child: Text(label, style: muted),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: SelectableText(sessionId, style: theme.textTheme.bodyMedium),
+            child: id == null
+                ? Text(placeholder, style: muted)
+                : SelectableText(id, style: theme.textTheme.bodyMedium),
           ),
-          IconButton(
-            tooltip: 'Copy session id',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.copy),
-            onPressed: () {
-              unawaited(Clipboard.setData(ClipboardData(text: sessionId)));
-              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                const SnackBar(content: Text('Session id copied')),
-              );
-            },
-          ),
+          if (id != null)
+            IconButton(
+              tooltip: copyTooltip,
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.copy),
+              onPressed: () {
+                unawaited(Clipboard.setData(ClipboardData(text: id)));
+                ScaffoldMessenger.maybeOf(context)
+                    ?.showSnackBar(SnackBar(content: Text(copiedMessage)));
+              },
+            ),
         ],
       ),
     );
