@@ -529,8 +529,8 @@ impl EventMapper {
             }
             AdapterEvent::ResumeHandle(handle) => {
                 store_resume_handle(&storage.db, self.context, &handle)?;
-                let conversation =
-                    (self.conversation)(&handle).filter(|id| check_conversation_id(id).is_some());
+                let conversation = (self.conversation)(&handle)
+                    .and_then(|id| check_conversation_id(&id).map(str::to_owned));
                 if let Some(conversation) = conversation
                     && logged_conversation(&storage.db, self.context)?.as_ref()
                         != Some(&conversation)

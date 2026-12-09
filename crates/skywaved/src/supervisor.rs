@@ -332,7 +332,7 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use skywave_proto::{
     Attachment, CommandId, ContextId, Decision, Effort, Event, EventKind, ModelChoice,
-    PermissionMode, Seq, SessionId, SessionOrigin, SessionState, TaskId,
+    PermissionMode, Seq, SessionId, SessionOrigin, SessionState, TaskId, check_conversation_id,
 };
 use skywave_safety::Verdict;
 use tokio::sync::{oneshot, watch};
@@ -920,6 +920,56 @@ impl<A: AgentAdapter> Supervisor<A> {
             owed: HashMap::new(),
             ..progress
         };
+        // Contexts from before v47 name their conversation once.
+        self.backfill_conversations()?;
+        Ok(())
+    }
+
+    /// Logs `AgentConversation` for each context that holds a handle but has
+    /// none logged: those of a database from before v47. A handle whose
+    /// adapter names no conversation is left alone.
+    fn backfill_conversations(&mut self) -> Result<()> {
+        let rows: Vec<(ContextId, SessionId, String)> = {
+            let mut stmt = self.storage.db.conn().prepare(
+                "SELECT c.id, c.session_id, c.agent_state FROM contexts c
+                 JOIN sessions s ON s.id = c.session_id
+                 WHERE c.agent_state IS NOT NULL AND c.conversation IS NULL
+                   AND s.deletion IS NULL
+                 ORDER BY c.rowid",
+            )?;
+            let mut rows = Vec::new();
+            for row in stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })? {
+                let (context, session, state) = row?;
+                rows.push((parse_id(&context)?, parse_id(&session)?, state));
+            }
+            rows
+        };
+        for (context, session, state) in rows {
+            let handle: ResumeHandle = match serde_json::from_str(&state) {
+                Ok(handle) => handle,
+                Err(error) => {
+                    tracing::warn!(
+                        context = %context.0,
+                        %error,
+                        "stored handle does not parse; not backfilled"
+                    );
+                    continue;
+                }
+            };
+            let conversation = A::conversation(&handle)
+                .and_then(|id| check_conversation_id(&id).map(str::to_owned));
+            if let Some(conversation) = conversation {
+                let kind = EventKind::AgentConversation { conversation };
+                self.log
+                    .append(&mut self.storage.db, session, context, kind)?;
+            }
+        }
         Ok(())
     }
 

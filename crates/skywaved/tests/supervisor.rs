@@ -2226,6 +2226,51 @@ async fn a_context_logs_its_agent_conversation_once() {
     supervisor.shutdown().await.unwrap();
 }
 
+/// The session's `AgentConversation` events, in log order.
+fn conversation_kinds(f: &Fixture) -> Vec<EventKind> {
+    f.kinds()
+        .into_iter()
+        .filter(|kind| matches!(kind, EventKind::AgentConversation { .. }))
+        .collect()
+}
+
+/// A context whose conversation was never logged (a database from before
+/// v47) has it logged at the next start, once.
+#[tokio::test]
+async fn a_restart_logs_the_conversation_of_a_context_from_before_v47() {
+    let mut f = Fixture::new();
+    let agent = FakeAgent::new(FakeScript::new());
+    let supervisor = f.start(&agent).await;
+    f.send("one");
+    f.wait_count("first reply", 1, is_idle).await;
+    supervisor.shutdown().await.unwrap();
+    // A database from before v47: the handle is stored, its conversation is not.
+    f.storage
+        .db
+        .conn()
+        .execute("UPDATE contexts SET conversation = NULL", [])
+        .unwrap();
+    f.storage
+        .db
+        .conn()
+        .execute(
+            "DELETE FROM events WHERE json_extract(kind, '$.type') = 'agent_conversation'",
+            [],
+        )
+        .unwrap();
+    let expected = vec![EventKind::AgentConversation {
+        conversation: ContextId::first_of(f.session_id).0.to_string(),
+    }];
+    f.reopen_log();
+    let supervisor = f.start(&agent).await;
+    assert_eq!(conversation_kinds(&f), expected);
+    supervisor.shutdown().await.unwrap();
+    f.reopen_log();
+    let supervisor = f.start(&agent).await;
+    assert_eq!(conversation_kinds(&f), expected);
+    supervisor.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_restart_finishes_a_requested_deletion() {
     let mut f = Fixture::new();
