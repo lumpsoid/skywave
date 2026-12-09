@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-09T11:50:18.971043+00:00",
-      "status": "2026-12-09T11:50:18.971043+00:00",
+      "status": "2026-12-09T12:45:09.638969+00:00",
       "title": "2026-12-09T11:50:18.971043+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "main now has AgentConversation as protocol v46 and D69 (merge f83b94dc). feat/transcribe also claims v46/D69: rebase it onto main, make its step v46_to_v47 in both db.rs and store.rs, rename its tests and wire pin, regenerate the wire snapshot, renumber its decision to D70.",
   "created": "2026-12-09T11:50:18.971043+00:00",
   "id": "bb9d94",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "transcribe: renumber to protocol v47 and D70 before landing",
-  "updated": "2026-12-09T11:50:18.971043+00:00"
+  "updated": "2026-12-09T12:45:09.638969+00:00"
 }
