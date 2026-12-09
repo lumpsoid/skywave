@@ -4778,6 +4778,8 @@ fn the_session_info_page_shows_the_session_its_usage_and_its_subagents() {
 #[test]
 fn the_session_info_page_lists_each_contexts_agent_conversation() {
     let (mut h, id, _) = open_session();
+    // Leave the composer, where `I` would be typed.
+    h.key(KeyCode::Esc);
     pull(
         &mut h,
         vec![event(
