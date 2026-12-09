@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-09T10:26:28.694905+00:00",
-      "status": "2026-12-09T10:26:28.694905+00:00",
+      "status": "2026-12-09T11:50:13.637050+00:00",
       "title": "2026-12-09T10:26:28.694905+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Skywave session ids (UUIDv7) are not the agent's own ids: each context runs its own agent conversation, whose id lives only in contexts.agent_state on the server. A user who wants to find, archive or resume a session's transcripts outside Skywave (e.g. ~/.claude/projects/<project>/<id>.jsonl) has to query skywave.db by hand. Expose the id per context on the session page (and TUI), under an agent-neutral name (D3); the adapter owns the handle's shape, so it should say which part is user-facing.",
   "created": "2026-12-09T10:26:28.694905+00:00",
   "id": "890158",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "show each context's agent conversation id on the session page",
-  "updated": "2026-12-09T10:26:28.694905+00:00"
+  "updated": "2026-12-09T11:50:13.637050+00:00"
 }
