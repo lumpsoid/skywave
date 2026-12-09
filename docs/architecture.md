@@ -1941,7 +1941,8 @@ skywave-core                 all logic, sync, replica
   sessions' ticks are Dart-local state; each bulk action (archive, remove
   from this device, delete everywhere) acts only on the ticked rows whose
   flags (`here`/`archived`, `deletable`, `deletableEverywhere`) allow it,
-  and the two deletes ask first.
+  and the two deletes ask first. A tap on a session row whose session is
+  `here` opens it (`OpenSession`); one only on the server does nothing.
 - **Agent messages are markdown** (D48). The hub parses an agent message's
   text, live or imported, into flat blocks (present's `markdown::blocks`)
   sent as `TimelineRow.markdown` beside the raw `text`; an expanded long

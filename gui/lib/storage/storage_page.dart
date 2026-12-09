@@ -14,7 +14,8 @@ typedef _Pick = (StorageRowView, StorageSessionView);
 /// largest blobs or shell runs, the biggest first). Rust asks the server
 /// when the page opens; refresh asks again, and picking a list sends
 /// `StorageShow`. A blob or shell run row has the blob's delete and crop
-/// menu. On the sessions list each row can be ticked: the bulk actions act
+/// menu. On the sessions list a tap opens a session this device has, and
+/// each row can be ticked: the bulk actions act
 /// on the ticked rows that Rust's flags allow, and the two deletes ask first.
 /// Which rows are ticked is this page's own state; what may be done to a
 /// session is Rust's.
@@ -190,6 +191,7 @@ class _StoragePageState extends State<StoragePage> {
             for (final row in screen.rows)
               ListTile(
                 leading: _select(row),
+                onTap: _open(row),
                 title: Text(
                   row.label,
                   maxLines: 1,
@@ -303,6 +305,14 @@ class _StoragePageState extends State<StoragePage> {
         }
       }),
     );
+  }
+
+  /// Opening a session row's session; only one in this replica opens.
+  VoidCallback? _open(StorageRowView row) {
+    final session = row.session;
+    if (session == null || !session.here) return null;
+    return () =>
+        widget.send.act(ActionIntentOpenSession(sessionId: session.sessionId));
   }
 
   /// The ticked rows whose session passes [allowed], in row order.

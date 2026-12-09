@@ -437,4 +437,61 @@ void main() {
     expect(find.byType(Checkbox), findsOneWidget);
     expect(find.byKey(const Key('storage-select-s2')), findsOneWidget);
   });
+
+  testWidgets('a tap opens a session row this device has', (tester) async {
+    final sent = <GuiIntent>[];
+    StorageRowView row(String label, String id, {required bool here}) =>
+        StorageRowView(
+          label: label,
+          detail: '',
+          size: '1.0 KiB',
+          session: StorageSessionView(
+            sessionId: id,
+            here: here,
+            archived: false,
+            deletable: false,
+            deletableEverywhere: false,
+          ),
+        );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StoragePage(
+          screen: ScreenViewStorage(
+            grouping: StorageGroupingView.sessions,
+            totals: const [],
+            rows: [
+              row('fix the build', 'a', here: true),
+              row('on the server only', 'b', here: false),
+              const StorageRowView(
+                label: 'tool output',
+                detail: '',
+                size: '4.0 KiB',
+                target: BlobTargetView(
+                  blobId: 'b1',
+                  canCrop: false,
+                  sessionId: 'a',
+                  holds: BlobUseView.toolOutput,
+                  title: 'fix the build · tool output',
+                ),
+              ),
+            ],
+            serverKinds: const [],
+            serverReclaiming: false,
+            deviceTotals: const [],
+            deviceKinds: const [],
+            deviceReclaiming: false,
+          ),
+          send: sent.add,
+        ),
+      ),
+    );
+    await tester.tap(find.text('on the server only'));
+    await tester.tap(find.text('tool output'));
+    await tester.tap(find.text('fix the build'));
+    await tester.pump();
+    expect(sent, [
+      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'a')),
+    ]);
+    expect(find.byType(Checkbox), findsNWidgets(2), reason: 'ticks stay');
+  });
 }
