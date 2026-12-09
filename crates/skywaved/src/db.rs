@@ -554,7 +554,7 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     "#,
     // v29: the agent conversation each context last logged
-    // (`AgentConversation`, protocol v47), so a repeat is not logged again.
+    // (`AgentConversation`, protocol v46), so a repeat is not logged again.
     r#"
     ALTER TABLE contexts ADD COLUMN conversation TEXT;
     "#,

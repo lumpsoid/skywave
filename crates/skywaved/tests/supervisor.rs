@@ -2254,16 +2254,16 @@ fn conversation_kinds(f: &Fixture) -> Vec<EventKind> {
 }
 
 /// A context whose conversation was never logged (a database from before
-/// v47) has it logged at the next start, once.
+/// v46) has it logged at the next start, once.
 #[tokio::test]
-async fn a_restart_logs_the_conversation_of_a_context_from_before_v47() {
+async fn a_restart_logs_the_conversation_of_a_context_from_before_v46() {
     let mut f = Fixture::new();
     let agent = FakeAgent::new(FakeScript::new());
     let supervisor = f.start(&agent).await;
     f.send("one");
     f.wait_count("first reply", 1, is_idle).await;
     supervisor.shutdown().await.unwrap();
-    // A database from before v47: the handle is stored, its conversation is not.
+    // A database from before v46: the handle is stored, its conversation is not.
     f.storage
         .db
         .conn()
