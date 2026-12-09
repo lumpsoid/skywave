@@ -183,6 +183,7 @@ mod tests {
             id: SessionId::new(),
             title: "fix the flaky test".into(),
             workdir: Some("/srv/app".into()),
+            contexts: Vec::new(),
             usage: None,
             turns: Vec::new(),
             agent: AgentView::default(),
@@ -256,6 +257,7 @@ mod tests {
             },
         );
         let view = SessionInfoView {
+            contexts: Vec::new(),
             usage: Some(usage),
             turns,
             ..view()
@@ -303,6 +305,7 @@ mod tests {
             trail: vec![(outer, "outer".into())],
         };
         let view = SessionInfoView {
+            contexts: Vec::new(),
             subagents: vec![header],
             ..view()
         };

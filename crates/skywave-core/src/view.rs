@@ -1203,6 +1203,9 @@ pub struct SessionInfoView {
     /// As [`SessionRow::title`].
     pub title: String,
     pub workdir: Option<String>,
+    /// As [`SessionView::contexts`]: each with its agent conversation.
+    /// While the session is not open, only those a queued clear adds.
+    pub contexts: Vec<ContextView>,
     /// What the session's turns took, as [`SessionView::usage`].
     pub usage: Option<SessionUsage>,
     /// The session's turns that reported usage, in log order: what a head
@@ -1724,6 +1727,10 @@ pub struct ContextView {
     /// (it would go out before the clear that comes with moving the
     /// current context, and the clear would interrupt the turn it starts).
     pub can_move: bool,
+    /// The agent's own id for this context's conversation, from the newest
+    /// `AgentConversation` logged in it: what finds the conversation outside
+    /// Skywave. `None` until its agent reports one.
+    pub conversation: Option<String>,
 }
 
 /// A session's agent settings as the session view shows them.
