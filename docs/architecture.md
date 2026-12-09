@@ -207,9 +207,10 @@ every version.
   archived, mode, model, effort) folds per session regardless.
 - **Agent-agnostic** (D3): tool events carry a bounded display (`ToolKind`,
   title, detail, a preview body) and clients branch on `kind`, never on the
-  agent's tool name. `CallId`s are minted by the server; the agent's own ids
-  and resume handles never leave `skywaved`. Size caps live in
-  `skywave_proto::limits`; content past them is a blob.
+  agent's tool name. `CallId`s are minted by the server; the agent's resume
+  handles never leave `skywaved`, and its own ids do only as the conversation
+  id each adapter names in a handle, logged as `AgentConversation` (D70).
+  Size caps live in `skywave_proto::limits`; content past them is a blob.
 - **Command text is capped, never cut.** A `SendMessage` over
   `MESSAGE_MAX_BYTES` (256 KiB) is `MessageTooLong`, a `RunShell` over
   `SHELL_COMMAND_MAX_BYTES` `BadShellCommand`, so a client minting fresh
@@ -622,6 +623,15 @@ the daemon's appends, which would otherwise stop `serve` (below).
   as a warning in the timeline. The Claude Code adapter also starts the CLI
   with its auto-updater off (docs/agents/claude-code.md), so the version
   changes only when the operator updates it.
+- **Agent conversation** (D70): the server logs `AgentConversation` in a
+  context when its agent first reports a resume handle naming a
+  conversation, and again when that id changes. The mapper compares with
+  `contexts.conversation`, so a resumed process re-reporting its handle logs
+  nothing. An id that `check_conversation_id` rejects is not logged. The
+  event is neither notable nor activity. A database from before v47 gets
+  one for each context that holds a handle, once, at startup
+  (`Supervisor::backfill_conversations`, from `recover`), through the
+  adapter's `conversation`. Heads show it on the session info page.
 - **Storage report** (`GET /v1/storage`, `crates/skywaved/src/storage.rs`):
   sizes, never content, for an operator deciding what to remove. The
   file sizes come from the file system (database and WAL, `shell/`, the
@@ -1834,9 +1844,15 @@ no longer decodes rather than failing.
   joins the list. Back returns to the session. `skywave_present::session_info`
   words the sections (Session, Usage, Agent, Models) and a row per
   subagent with its timeline status (`finished · 14 steps · 4.3s · ctx
-  12k`). The GUI also shows the session id under the Session section, with
-  a button that copies it. The TUI opens it with `I` on a session; the GUI
-  from the usage summary on the status line and the session's More menu.
+  12k`). After the Session section both heads list an `Agent conversations`
+  section (`skywave_present::session_info::conversations`): each context's
+  name and its agent conversation id (`ContextView::conversation`), or
+  `not started`. It is absent while the session is not open, as only an open
+  session has its contexts (`SessionInfoView::contexts`). The GUI also shows
+  the session id under the Session section, with a button that copies it, and
+  a copy button on each conversation id. The TUI opens the page with `I` on
+  a session; the GUI from the usage summary on the status line and the
+  session's More menu.
 - **Crop screen** (`Action::OpenCrop { blob, session, holds, title }`,
   `Screen::Crop(CropView)`): chooses which lines of a tool's or shell
   run's output to keep. The head opening it names the blob as `CropBlob`
