@@ -1113,6 +1113,12 @@ pub(crate) fn append_in(
                 params![context, to.0.to_string()],
             )?;
         }
+        EventKind::AgentConversation { conversation } => {
+            conn.execute(
+                "UPDATE contexts SET conversation = ?2 WHERE id = ?1",
+                params![context, conversation],
+            )?;
+        }
         EventKind::ContextStarted { .. } => {
             conn.execute(
                 "INSERT INTO contexts (id, session_id) VALUES (?1, ?2)",
@@ -1231,7 +1237,6 @@ pub(crate) fn append_in(
         | EventKind::SubagentUsage(_)
         | EventKind::ModelsOffered { .. }
         | EventKind::AgentVersionUnconfirmed { .. }
-        | EventKind::AgentConversation { .. }
         | EventKind::TaskStopRequested { .. }
         | EventKind::TaskStopRefused { .. }
         | EventKind::SafetyCheckSet { .. }
@@ -2198,7 +2203,8 @@ pub(crate) fn erase_session_in(conn: &Connection, id: SessionId) -> Result<Vec<B
         params![session, erased],
     )?;
     conn.execute(
-        "UPDATE contexts SET agent_state = NULL WHERE session_id = ?1 AND moved_to IS NULL",
+        "UPDATE contexts SET agent_state = NULL, conversation = NULL
+           WHERE session_id = ?1 AND moved_to IS NULL",
         [&session],
     )?;
     conn.execute(

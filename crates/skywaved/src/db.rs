@@ -553,6 +553,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_id, device)
     ) STRICT;
     "#,
+    // v29: the agent conversation each context last logged
+    // (`AgentConversation`, protocol v47), so a repeat is not logged again.
+    r#"
+    ALTER TABLE contexts ADD COLUMN conversation TEXT;
+    "#,
 ];
 
 /// First schema version with `protocol_stamp`.
@@ -3029,7 +3034,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             columns,
-            ["id", "session_id", "agent_state", "origin", "moved_to"]
+            [
+                "id",
+                "session_id",
+                "agent_state",
+                "origin",
+                "moved_to",
+                "conversation"
+            ]
         );
         let index: String = conn
             .query_row(

@@ -2198,6 +2198,34 @@ async fn deleting_an_idle_session_stops_its_agent_and_erases_it() {
     supervisor.shutdown().await.unwrap();
 }
 
+/// A context's agent conversation is logged with its first turn, once:
+/// a restarted agent reporting the same handle logs nothing new.
+#[tokio::test]
+async fn a_context_logs_its_agent_conversation_once() {
+    let mut f = Fixture::new();
+    let agent = FakeAgent::new(FakeScript::new());
+    let supervisor = f.start(&agent).await;
+    f.send("one");
+    f.wait_count("first reply", 1, is_idle).await;
+    supervisor.shutdown().await.unwrap();
+    f.reopen_log();
+    let supervisor = f.start(&agent).await;
+    f.send("two");
+    f.wait_count("second reply", 2, is_idle).await;
+    let conversations: Vec<EventKind> = f
+        .kinds()
+        .into_iter()
+        .filter(|kind| matches!(kind, EventKind::AgentConversation { .. }))
+        .collect();
+    assert_eq!(
+        conversations,
+        vec![EventKind::AgentConversation {
+            conversation: ContextId::first_of(f.session_id).0.to_string(),
+        }]
+    );
+    supervisor.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_restart_finishes_a_requested_deletion() {
     let mut f = Fixture::new();

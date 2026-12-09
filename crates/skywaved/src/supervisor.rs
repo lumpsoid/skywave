@@ -1870,7 +1870,8 @@ impl<A: AgentAdapter> Supervisor<A> {
             model: model.clone(),
             effort,
         };
-        let mut mapper = EventMapper::new(session_id, context, settings.clone(), work);
+        let mut mapper = EventMapper::new(session_id, context, settings.clone(), work)
+            .with_conversation(A::conversation);
         let mut asked = HashSet::new();
         if let Some(mode) = mode {
             let command = settings.mode.requested.as_ref().map(|r| r.command);

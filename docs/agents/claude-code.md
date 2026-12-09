@@ -1411,7 +1411,9 @@ waiting on stays pending.
   start is fresh with a new id. The handle holds no rules: granted session
   rules are the session's grants (§3.2), stored per Skywave session. A
   handle stored when it still carried `rules` resumes all the same; those
-  rules are ignored, not granted.
+  rules are ignored, not granted. The adapter's `conversation` reads the
+  uuid back out of the handle; the server logs it as the context's
+  `AgentConversation`, which heads show on the session info page.
 - Without `--session-id`, the CLI picks a UUID. It is first visible in
   `system/init.session_id` and is repeated on every message. **[C]**
 - `--resume <uuid>` in a **new** process restores the history (`basic.ndjson`'s
