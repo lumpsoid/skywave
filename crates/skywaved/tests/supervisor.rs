@@ -654,36 +654,42 @@ async fn full_turn_through_commands() {
     let kinds = f.wait_count("idle", 1, is_idle).await;
 
     assert!(matches!(&kinds[0], EventKind::UserMessage { text, .. } if text == "write notes"));
-    assert_eq!(kinds[1], state(SessionState::AgentWorking));
     assert_eq!(
-        kinds[2],
+        kinds[1],
+        EventKind::AgentConversation {
+            conversation: ContextId::first_of(f.session_id).0.to_string(),
+        }
+    );
+    assert_eq!(kinds[2], state(SessionState::AgentWorking));
+    assert_eq!(
+        kinds[3],
         EventKind::AgentMessage {
             parent: None,
             text: "Writing a file.".into(),
             full: None,
         }
     );
-    assert!(matches!(&kinds[3], EventKind::ApprovalRequested { tool, .. } if tool == "write"));
+    assert!(matches!(&kinds[4], EventKind::ApprovalRequested { tool, .. } if tool == "write"));
     assert!(matches!(
-        &kinds[4],
+        &kinds[5],
         EventKind::ApprovalResolved {
             decision: Decision::Approve,
             ..
         }
     ));
     assert!(
-        matches!(&kinds[5], EventKind::ToolResult(ToolResult { preview, .. }) if preview == "written")
+        matches!(&kinds[6], EventKind::ToolResult(ToolResult { preview, .. }) if preview == "written")
     );
     assert_eq!(
-        kinds[6],
+        kinds[7],
         EventKind::AgentMessage {
             parent: None,
             text: "Done.".into(),
             full: None,
         }
     );
-    assert_eq!(kinds[7], state(SessionState::Idle));
-    assert_eq!(kinds.len(), 8);
+    assert_eq!(kinds[8], state(SessionState::Idle));
+    assert_eq!(kinds.len(), 9);
     assert_eq!(
         agent.inputs(f.session_id),
         [
@@ -2253,8 +2259,9 @@ fn conversation_kinds(f: &Fixture) -> Vec<EventKind> {
         .collect()
 }
 
-/// A context whose conversation was never logged (a database from before
-/// v46) has it logged at the next start, once.
+/// A context whose `conversation` column is empty, as a database from
+/// before v46 leaves it, has its conversation logged again at the next
+/// start, once: a second start logs nothing more.
 #[tokio::test]
 async fn a_restart_logs_the_conversation_of_a_context_from_before_v46() {
     let mut f = Fixture::new();
@@ -2263,30 +2270,30 @@ async fn a_restart_logs_the_conversation_of_a_context_from_before_v46() {
     f.send("one");
     f.wait_count("first reply", 1, is_idle).await;
     supervisor.shutdown().await.unwrap();
-    // A database from before v46: the handle is stored, its conversation is not.
+    // A database from before v46: the handle is stored, its conversation is
+    // not. The logged event stays, so the log reads as it did.
     f.storage
         .db
         .conn()
         .execute("UPDATE contexts SET conversation = NULL", [])
         .unwrap();
-    f.storage
-        .db
-        .conn()
-        .execute(
-            "DELETE FROM events WHERE json_extract(kind, '$.type') = 'agent_conversation'",
-            [],
-        )
-        .unwrap();
-    let expected = vec![EventKind::AgentConversation {
+    let conversation = EventKind::AgentConversation {
         conversation: ContextId::first_of(f.session_id).0.to_string(),
-    }];
+    };
+    assert_eq!(conversation_kinds(&f), vec![conversation.clone()]);
     f.reopen_log();
     let supervisor = f.start(&agent).await;
-    assert_eq!(conversation_kinds(&f), expected);
+    assert_eq!(
+        conversation_kinds(&f),
+        [conversation.clone(), conversation.clone()]
+    );
     supervisor.shutdown().await.unwrap();
     f.reopen_log();
     let supervisor = f.start(&agent).await;
-    assert_eq!(conversation_kinds(&f), expected);
+    assert_eq!(
+        conversation_kinds(&f),
+        [conversation.clone(), conversation.clone()]
+    );
     supervisor.shutdown().await.unwrap();
 }
 
@@ -4639,6 +4646,12 @@ async fn a_message_then_a_switch_logged_before_the_supervisor_runs_stay_in_their
     assert_eq!(
         f.stamped_after(marker),
         [
+            (
+                EventKind::AgentConversation {
+                    conversation: a.0.to_string(),
+                },
+                a,
+            ),
             (state(SessionState::AgentWorking), a),
             (state(SessionState::Idle), a),
         ]
@@ -4663,6 +4676,12 @@ async fn a_message_then_a_switch_logged_before_the_supervisor_runs_stay_in_their
     assert_eq!(
         f.stamped_after(to_b),
         [
+            (
+                EventKind::AgentConversation {
+                    conversation: b.0.to_string(),
+                },
+                b,
+            ),
             (state(SessionState::AgentWorking), b),
             (reply("for b"), b),
             (state(SessionState::Idle), b),
@@ -4747,16 +4766,29 @@ async fn contexts_start_fresh_and_resume_their_own_conversation() {
     );
     assert_eq!(handle_of(&f, a), Some(FakeAgent::resume_handle(a)));
     assert_eq!(handle_of(&f, b), Some(FakeAgent::resume_handle(b)));
-    for (sent, text, context) in [(one, "one", a), (two, "two", b), (three, "three", a)] {
+    // A context logs its conversation in its first turn only; `three`
+    // resumes `a`, whose conversation is logged already.
+    for (sent, text, context, first_turn) in [
+        (one, "one", a, true),
+        (two, "two", b, true),
+        (three, "three", a, false),
+    ] {
         let after = f.stamped_after(sent);
-        assert_eq!(
-            after[..3],
-            [
-                (state(SessionState::AgentWorking), context),
-                (reply(text), context),
-                (state(SessionState::Idle), context),
-            ]
-        );
+        let mut expected = Vec::new();
+        if first_turn {
+            expected.push((
+                EventKind::AgentConversation {
+                    conversation: context.0.to_string(),
+                },
+                context,
+            ));
+        }
+        expected.extend([
+            (state(SessionState::AgentWorking), context),
+            (reply(text), context),
+            (state(SessionState::Idle), context),
+        ]);
+        assert_eq!(after[..expected.len()], expected[..]);
     }
 }
 
@@ -4870,6 +4902,12 @@ async fn a_turn_lost_with_the_daemon_after_a_clear_is_settled_in_its_own_context
     assert_eq!(
         f.stamped_after(to_b),
         [
+            (
+                EventKind::AgentConversation {
+                    conversation: b.0.to_string(),
+                },
+                b,
+            ),
             (state(SessionState::AgentWorking), b),
             (reply("in b"), b),
             (state(SessionState::Idle), b),
@@ -4979,8 +5017,14 @@ async fn a_context_started_for_a_setting_leaves_no_handle_and_starts_fresh_for_i
         ]
     );
     assert_eq!(
-        f.stamped_after(to_b)[..3],
+        f.stamped_after(to_b)[..4],
         [
+            (
+                EventKind::AgentConversation {
+                    conversation: b.0.to_string(),
+                },
+                b,
+            ),
             (state(SessionState::AgentWorking), b),
             (reply("in b"), b),
             (state(SessionState::Idle), b),
@@ -5148,16 +5192,18 @@ async fn a_context_moved_mid_turn_is_stopped_and_forked_by_its_new_session() {
             [
                 (EventKind::SessionCreated { from: Some(SessionOrigin::Context(from)), .. }, _),
                 (EventKind::UserMessage { .. }, _),
+                (EventKind::AgentConversation { conversation }, _),
                 (EventKind::SessionStateChanged(SessionState::AgentWorking), _),
                 (EventKind::AgentMessage { text, .. }, _),
                 (EventKind::SessionStateChanged(SessionState::Idle), _),
             ] if from.session == f.session_id && from.context == a && text == "first"
+                && *conversation == forked.0.to_string()
         ),
         "{kinds:#?}"
     );
     assert!(kinds.iter().all(|(_, context)| *context == forked));
     assert!(
-        source_idle < new_events[2].0,
+        source_idle < new_events[3].0,
         "A stopped before the fork ran"
     );
     // The copy is the new context's own conversation.
@@ -5691,10 +5737,13 @@ async fn shell_events_never_reach_the_agent() {
             &rest[..],
             [
                 EventKind::UserMessage { text, .. },
+                EventKind::AgentConversation { conversation },
                 EventKind::SessionStateChanged(SessionState::AgentWorking),
                 EventKind::AgentMessage { text: done, .. },
                 EventKind::SessionStateChanged(SessionState::Idle),
-            ] if text == "work" && done == "done"
+            ] if text == "work"
+                && done == "done"
+                && *conversation == ContextId::first_of(session_id).0.to_string()
         ),
         "{rest:#?}"
     );
@@ -6498,8 +6547,14 @@ async fn a_clear_while_the_agent_starts_stops_it_and_the_new_context_starts_fres
     );
     // The first context's turn ran and ended in it, after the clear.
     assert_eq!(
-        f.stamped_after(marker)[..2],
+        f.stamped_after(marker)[..3],
         [
+            (
+                EventKind::AgentConversation {
+                    conversation: f.first().0.to_string(),
+                },
+                f.first(),
+            ),
             (state(SessionState::AgentWorking), f.first()),
             (state(SessionState::Idle), f.first()),
         ]
