@@ -85,6 +85,53 @@ pub fn sections(view: &SessionInfoView) -> Vec<Section> {
     sections
 }
 
+/// The title of [`conversations`]' section.
+pub const CONVERSATIONS: &str = "Agent conversations";
+/// Said for a context whose agent has not reported its conversation.
+pub const NO_CONVERSATION: &str = "not started";
+
+/// One context of the session and the agent's own id for its
+/// conversation, what finds that conversation outside Skywave.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConversationRow {
+    /// The context's name.
+    pub label: String,
+    pub conversation: Option<String>,
+}
+
+/// Each context's row, in the session's order; empty while the session
+/// is not open.
+pub fn conversation_rows(view: &SessionInfoView) -> Vec<ConversationRow> {
+    view.contexts
+        .iter()
+        .map(|context| ConversationRow {
+            label: context.name.clone(),
+            conversation: context.conversation.clone(),
+        })
+        .collect()
+}
+
+/// The rows as a section after `Session`, each id or
+/// [`NO_CONVERSATION`]; `None` without contexts.
+pub fn conversations(view: &SessionInfoView) -> Option<Section> {
+    let rows = conversation_rows(view);
+    if rows.is_empty() {
+        return None;
+    }
+    Some(Section {
+        title: CONVERSATIONS,
+        fields: rows
+            .into_iter()
+            .map(|row| {
+                let conversation = row
+                    .conversation
+                    .unwrap_or_else(|| NO_CONVERSATION.to_owned());
+                field(&row.label, conversation)
+            })
+            .collect(),
+    })
+}
+
 /// The agent's model, effort and mode, a switch on its way as `ask → plan`.
 fn agent(agent: &AgentView) -> Vec<Field> {
     // Its own label says `effort high`, for a line with no labels.
@@ -172,8 +219,8 @@ pub const NO_SUBAGENTS: &str = "No subagents ran in this session.";
 mod tests {
     use chrono::Utc;
     use skywave_core::{
-        CallId, ContextId, Seq, SessionId, SessionUsage, SubagentStatus, SubagentUsage, TurnRecord,
-        TurnUsage, UsageLimitsStatus, UsageLimitsView,
+        CallId, ContextId, ContextView, Seq, SessionId, SessionUsage, SubagentStatus,
+        SubagentUsage, TurnRecord, TurnUsage, UsageLimitsStatus, UsageLimitsView,
     };
 
     use super::*;
@@ -319,5 +366,37 @@ mod tests {
                 live: false,
             }]
         );
+    }
+
+    #[test]
+    fn conversations_name_each_context_and_its_id() {
+        let context = |name: &str, conversation: Option<&str>| ContextView {
+            id: ContextId::new(),
+            name: name.into(),
+            first_prompt: None,
+            messages: 0,
+            last_activity: None,
+            current: false,
+            outgoing: None,
+            moved_to: None,
+            discard_move: None,
+            can_move: false,
+            conversation: conversation.map(str::to_owned),
+        };
+        let view = SessionInfoView {
+            contexts: vec![context("start", Some("4db1-a")), context("calm owl", None)],
+            ..view()
+        };
+        let section = conversations(&view).unwrap();
+        assert_eq!(section.title, "Agent conversations");
+        assert_eq!(
+            values(&section),
+            [("start", "4db1-a"), ("calm owl", "not started")]
+        );
+    }
+
+    #[test]
+    fn no_contexts_no_conversations_section() {
+        assert_eq!(conversations(&view()), None);
     }
 }
