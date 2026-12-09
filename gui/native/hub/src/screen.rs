@@ -579,6 +579,8 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             images: Vec::new(),
             files: Vec::new(),
             preparing: 0,
+            microphone: false,
+            transcription: None,
         }),
         // The composer's kind only: saved prompts in agent mode, saved
         // commands in shell mode.
@@ -2041,6 +2043,8 @@ mod tests {
             draft_rev: 0,
             shell: Default::default(),
             screen_enabled: false,
+            transcribe_offered: false,
+            transcription: None,
             app_screen: Default::default(),
             last_seq: Seq(0),
             unread_from: None,

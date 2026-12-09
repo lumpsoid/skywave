@@ -99,6 +99,7 @@ const composerAt1 = ComposerView(
   images: [],
   files: [],
   preparing: 0,
+  microphone: false,
 );
 
 ModeOption _mode(

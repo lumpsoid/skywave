@@ -2216,6 +2216,8 @@ mod tests {
             draft_rev: 0,
             shell: Default::default(),
             screen_enabled: false,
+            transcribe_offered: false,
+            transcription: None,
             app_screen: Default::default(),
             last_seq: skywave_core::Seq(1),
             unread_from: None,

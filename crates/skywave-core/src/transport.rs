@@ -14,8 +14,8 @@ use bytes::Bytes;
 use skywave_proto::{
     BlobId, ChangesResult, Command, CommandResult, ContentHash, ConversationsResult, DirsResult,
     EventBatch, EventsQuery, FileResult, HelloResponse, ListResult, LogResult, LoginFinish,
-    LoginFinishResult, LoginStartResult, RunId, StorageReport, UploadResult, UsageLimitsResult,
-    WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult,
+    LoginFinishResult, LoginStartResult, RunId, StorageReport, TranscribeRequest, TranscribeResult,
+    UploadResult, UsageLimitsResult, WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult,
 };
 
 use crate::view::{LinkFailure, LinkRejection};
@@ -151,6 +151,18 @@ pub trait Transport: Send + Sync {
         finish: &'a LoginFinish,
     ) -> BoxFuture<'a, Result<LoginFinishResult, TransportError>> {
         let _ = finish;
+        Box::pin(async { Err(TransportError::NotFound) })
+    }
+
+    /// `POST /v1/transcribe`: the words of the staged recording `request`
+    /// names (D69). The server answers 503 while it is still transcribing
+    /// past its wait; asking again collects the outcome. Defaults to
+    /// [`TransportError::NotFound`] like [`list_dirs`](Transport::list_dirs).
+    fn transcribe<'a>(
+        &'a self,
+        request: &'a TranscribeRequest,
+    ) -> BoxFuture<'a, Result<TranscribeResult, TransportError>> {
+        let _ = request;
         Box::pin(async { Err(TransportError::NotFound) })
     }
 

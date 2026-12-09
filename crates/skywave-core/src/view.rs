@@ -36,6 +36,8 @@ use crate::attachment::{AttachedFile, AttachedImage};
 use crate::store::{AttachmentRefusal, BlobPolicy, OutboxEntry, OutboxFile, OutboxStatus};
 use crate::workdir::PushOutcome;
 
+pub use crate::transcription::TranscriptionState;
+
 /// One full snapshot of everything a head shows. Pushed whole after every
 /// change; there are no diffs.
 #[derive(Debug, Clone, PartialEq)]
@@ -1461,6 +1463,16 @@ pub struct SessionView {
     /// Whether the server drives screens, as its last `hello` said; stored,
     /// so it shows offline too.
     pub screen_enabled: bool,
+    /// Whether the server transcribes recordings (D69), as its last `hello`
+    /// said; stored, so it shows offline too. Heads offer the microphone
+    /// only then.
+    pub transcribe_offered: bool,
+    /// The session's transcription of a recording
+    /// ([`Action::Transcribe`](crate::Action::Transcribe)), if it has one.
+    /// A [`Ready`](TranscriptionState::Ready) one is for the head to put
+    /// into its composer, then end
+    /// ([`Action::EndTranscription`](crate::Action::EndTranscription)).
+    pub transcription: Option<TranscriptionState>,
     /// The app screen (D65), session-wide like the shell.
     pub app_screen: AppScreenView,
     /// Seq of the session's newest event: what
@@ -2524,6 +2536,8 @@ mod tests {
             draft_rev: 0,
             shell: ShellView::default(),
             screen_enabled: false,
+            transcribe_offered: false,
+            transcription: None,
             app_screen: AppScreenView::default(),
             last_seq: Seq(6),
             unread_from: None,

@@ -30,6 +30,7 @@ pub mod server;
 pub mod shell;
 pub mod storage;
 pub mod supervisor;
+pub mod transcribe;
 pub mod workdir;
 pub mod workdir_write;
 pub mod worktree;

@@ -28,6 +28,7 @@ ComposerView shellComposer({
   images: const [],
   files: const [],
   preparing: 0,
+  microphone: false,
 );
 
 ShellRunRow shellRun(

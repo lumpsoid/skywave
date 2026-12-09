@@ -41,6 +41,7 @@ use crate::store::{
     ReadMark, SafetyRule, ServerFacts, Settings, Snapshot, StoreError,
 };
 use crate::tls;
+use crate::transcription::Transcriptions;
 use crate::transport::TransportError;
 use crate::view::{
     AgentSetting, AgentView, Answer, AppCapture, AppScreenView, ApprovalId, ApprovalPrompt,
@@ -481,6 +482,8 @@ pub(crate) struct Model {
     /// from its session while that screen is on show
     /// ([`Model::approvals_to_load`]); in memory only.
     waiting_facts: HashMap<ApprovalId, Waiting>,
+    /// Each session's transcription of a recording (D69); in memory only.
+    transcriptions: Transcriptions,
 }
 
 impl Model {
@@ -557,6 +560,7 @@ impl Model {
             workdirs: Workdirs::default(),
             count_req: 0,
             waiting_facts: HashMap::new(),
+            transcriptions: Transcriptions::default(),
         };
         // An approval pending at start that no process alerted on yet (one
         // that came in during a catch-up cut short) alerts once online.
@@ -1468,6 +1472,32 @@ impl Model {
                     _ => Vec::new(),
                 }
             }
+            Action::Transcribe {
+                session_id,
+                recording,
+            } => {
+                if self.device().is_none() || self.summary(session_id).is_none() {
+                    // The core owns the file all the same.
+                    return vec![Effect::Request(Request::DiscardRecording(recording))];
+                }
+                self.transcriptions
+                    .start(session_id, recording)
+                    .into_iter()
+                    .map(Effect::Request)
+                    .collect()
+            }
+            Action::RetryTranscription { session_id } => self
+                .transcriptions
+                .retry(session_id)
+                .map(Effect::Request)
+                .into_iter()
+                .collect(),
+            Action::EndTranscription { session_id } => self
+                .transcriptions
+                .end(session_id)
+                .into_iter()
+                .map(Effect::Request)
+                .collect(),
             Action::PushWorkdirFile {
                 session_id,
                 source,
@@ -3039,6 +3069,22 @@ impl Model {
         self.login.awaited(req)
     }
 
+    /// The answer to transcription `req`; dropped unless its session's
+    /// transcription still waits for it.
+    pub(crate) fn transcribed(
+        &mut self,
+        req: u64,
+        result: Result<skywave_proto::TranscribeResult, TransportError>,
+    ) {
+        self.transcriptions.answered(req, result);
+    }
+
+    /// Ends every transcription, before the replica is reset: what the
+    /// engine still sends is stopped, and the recordings go.
+    pub(crate) fn end_transcriptions(&mut self) -> Vec<Request> {
+        self.transcriptions.end_all()
+    }
+
     /// The answer to login start `req`; dropped unless awaited.
     pub(crate) fn login_started(
         &mut self,
@@ -4073,6 +4119,8 @@ impl Model {
             draft_rev: self.draft_rev,
             shell: self.shell_view(id, events),
             screen_enabled: self.settings.server.screen_enabled,
+            transcribe_offered: self.settings.server.transcribe_offered,
+            transcription: self.transcriptions.state(id),
             app_screen: self.app_screen_view(id, events),
             last_seq: summary.last_seq,
             unread_from: open.and_then(|open| open.unread_from),
@@ -17585,6 +17633,115 @@ mod tests {
     }
 
     /// The workdir screen: reads on request, kept per ask.
+    mod transcription {
+        use skywave_proto::TranscribeResult;
+
+        use super::*;
+        use crate::view::TranscriptionState;
+
+        fn requests(effects: Vec<Effect>) -> Vec<Request> {
+            effects
+                .into_iter()
+                .map(|effect| match effect {
+                    Effect::Request(request) => request,
+                    other => panic!("expected only requests, got {other:?}"),
+                })
+                .collect()
+        }
+
+        /// A recording goes to the engine, its words wait in the session's
+        /// view for the head, and ending it removes the recording.
+        #[test]
+        fn a_recordings_words_wait_in_its_session_until_the_head_takes_them() {
+            let mut f = Fixture::paired();
+            let id = f.session("/srv/a");
+            f.open(id);
+            assert_eq!(f.session_view().transcription, None);
+            let recording = PathBuf::from("/data/recordings/a.m4a");
+
+            let asked = requests(f.dispatch(Action::Transcribe {
+                session_id: id,
+                recording: recording.clone(),
+            }));
+            let [
+                Request::Transcribe {
+                    req,
+                    recording: sent,
+                },
+            ] = &asked[..]
+            else {
+                panic!("expected one transcription, got {asked:?}");
+            };
+            assert_eq!(sent, &recording);
+            assert_eq!(
+                f.session_view().transcription,
+                Some(TranscriptionState::Transcribing)
+            );
+
+            f.model.transcribed(
+                *req,
+                Ok(TranscribeResult::Text {
+                    text: "run the tests".into(),
+                }),
+            );
+            assert_eq!(
+                f.session_view().transcription,
+                Some(TranscriptionState::Ready("run the tests".into()))
+            );
+            assert_eq!(
+                requests(f.dispatch(Action::EndTranscription { session_id: id })),
+                [Request::DiscardRecording(recording)]
+            );
+            assert_eq!(f.session_view().transcription, None);
+        }
+
+        /// A recording for no known session, or before pairing, is only
+        /// removed: the core owns it either way.
+        #[test]
+        fn a_recording_for_no_session_is_only_removed() {
+            let mut f = Fixture::paired();
+            let recording = PathBuf::from("/data/recordings/a.m4a");
+            assert_eq!(
+                requests(f.dispatch(Action::Transcribe {
+                    session_id: SessionId::new(),
+                    recording: recording.clone(),
+                })),
+                [Request::DiscardRecording(recording)]
+            );
+        }
+
+        /// The server's word on transcription is a fact of its `hello`,
+        /// shown on every session.
+        #[test]
+        fn the_session_view_says_whether_the_server_transcribes() {
+            let mut f = Fixture::paired();
+            let id = f.session("/srv/a");
+            f.open(id);
+            assert!(!f.session_view().transcribe_offered);
+            f.model.settings.server.transcribe_offered = true;
+            assert!(f.session_view().transcribe_offered);
+        }
+
+        /// A reset of the replica ends every transcription.
+        #[test]
+        fn a_replica_reset_ends_every_transcription() {
+            let mut f = Fixture::paired();
+            let id = f.session("/srv/a");
+            let recording = PathBuf::from("/data/recordings/a.m4a");
+            f.dispatch(Action::Transcribe {
+                session_id: id,
+                recording: recording.clone(),
+            });
+            assert_eq!(
+                f.model.end_transcriptions(),
+                [
+                    Request::CancelTranscription { req: 1 },
+                    Request::DiscardRecording(recording)
+                ]
+            );
+        }
+    }
+
     mod workdir {
         use std::sync::mpsc::Receiver;
 

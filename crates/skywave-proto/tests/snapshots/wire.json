@@ -1,7 +1,7 @@
 {
-  "protocol_version": 45,
+  "protocol_version": 46,
   "hello": {
-    "protocol_version": 45,
+    "protocol_version": 46,
     "server_id": "01920000-0000-7000-8000-000000000006",
     "device_id": "01920000-0000-7000-8000-000000000003",
     "head": 16,
@@ -24,7 +24,8 @@
     "bypass": true,
     "login_expires": "2026-10-29T12:00:00Z",
     "agent_login_offered": true,
-    "agent_logged_out": true
+    "agent_logged_out": true,
+    "transcribe": true
   },
   "hello_query": {
     "since": "01920000-0000-7000-8000-0000000000a3"
@@ -3115,6 +3116,31 @@
     {
       "result": "offset_mismatch",
       "have": 65536
+    }
+  ],
+  "transcribe_request": {
+    "audio": "3ebb153fb24e4411400e94a9a92b0ec458c3a8473e51e03cd37d4a34c99dfda6"
+  },
+  "transcribe_results": [
+    {
+      "result": "text",
+      "text": "run the tests again"
+    },
+    {
+      "result": "unavailable"
+    },
+    {
+      "result": "not_staged"
+    },
+    {
+      "result": "not_audio"
+    },
+    {
+      "result": "too_large"
+    },
+    {
+      "result": "failed",
+      "reason": "401 Unauthorized"
     }
   ]
 }

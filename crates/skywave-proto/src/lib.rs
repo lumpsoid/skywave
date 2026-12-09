@@ -237,7 +237,10 @@ pub use fingerprint::{Fingerprint, InvalidFingerprint};
 /// session's starting permission mode and safety check (D67).
 ///
 /// v45: `CreateSession.session_id`, `RejectReason::SessionExists`.
-pub const PROTOCOL_VERSION: u32 = 45;
+///
+/// v46: `POST /v1/transcribe` (a staged recording as text, D69) and
+/// `transcribe` on `hello`.
+pub const PROTOCOL_VERSION: u32 = 46;
 
 /// The oldest [`PROTOCOL_VERSION`] whose stored data (the server's database,
 /// a device's replica) this build migrates (D43). Each later version has
@@ -1686,6 +1689,10 @@ pub mod limits {
     /// Longest [`LoginFinish::code`](crate::LoginFinish::code), in UTF-8
     /// bytes; the server refuses a longer one with a 400.
     pub const LOGIN_CODE_MAX_BYTES: usize = 1024;
+    /// Largest recording `POST /v1/transcribe` sends on, in bytes: the
+    /// OpenAI transcription API's limit, about 25 minutes of speech at the
+    /// bit rates a phone records.
+    pub const TRANSCRIBE_AUDIO_MAX_BYTES: u64 = 25 * 1024 * 1024;
     /// Most [`ChangedFile`](crate::ChangedFile)s in one
     /// [`ChangeSet`](crate::ChangeSet); the rest are only counted in
     /// [`ChangeSet::total`](crate::ChangeSet::total).
@@ -2953,6 +2960,10 @@ pub struct HelloResponse {
     /// logged in"; false when it is logged in or the server does not know
     /// yet. Reported even when [`Self::agent_login_offered`] is false.
     pub agent_logged_out: bool,
+    /// Whether the server transcribes recordings ([`path::TRANSCRIBE`],
+    /// `[transcribe]` configured); when not, every transcription is
+    /// [`TranscribeResult::Unavailable`].
+    pub transcribe: bool,
 }
 
 /// Query string of `GET /v1/hello`.
@@ -3261,6 +3272,42 @@ pub enum UploadResult {
     /// The `PUT`'s [`UPLOAD_OFFSET_HEADER`] is not the number of bytes the
     /// server holds of this file; nothing written. Send again from `have`.
     OffsetMismatch { have: u64 },
+}
+
+/// Body of `POST` [`path::TRANSCRIBE`] (D69).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TranscribeRequest {
+    /// The staged upload (`PUT` [`path::ATTACHMENT_ROUTE`]) holding the
+    /// recording.
+    pub audio: ContentHash,
+}
+
+/// Response to `POST` [`path::TRANSCRIBE`], always 200: every outcome is a
+/// domain answer. A request that waits too long for its transcript is a
+/// 503 while the transcription goes on; a retry naming the same recording
+/// gets its outcome.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum TranscribeResult {
+    /// The recording's words, at most [`limits::MESSAGE_MAX_BYTES`]. The
+    /// server has dropped the recording.
+    Text { text: String },
+    /// The server transcribes nothing ([`HelloResponse::transcribe`] is
+    /// false).
+    Unavailable,
+    /// No upload with that sha256 is staged, and no transcript of one is
+    /// kept: never uploaded, evicted, or transcribed long enough ago that
+    /// its transcript went too.
+    NotStaged,
+    /// The staged file is not audio the server can send on: Ogg, WebM,
+    /// MP4/M4A, WAV, FLAC or MP3.
+    NotAudio,
+    /// Over [`limits::TRANSCRIBE_AUDIO_MAX_BYTES`]; nothing sent.
+    TooLarge,
+    /// The transcription failed; `reason` is bounded text
+    /// ([`limits::REFUSAL_MAX_CHARS`]). The recording stays staged, so the
+    /// same request may be tried again.
+    Failed { reason: String },
 }
 
 /// The byte offset of an upload. On `PUT` [`path::ATTACHMENT_ROUTE`]: the
@@ -3688,6 +3735,9 @@ pub mod path {
     /// Finish a login with the code the user pasted:
     /// [`crate::LoginFinish`] answering [`crate::LoginFinishResult`].
     pub const AGENT_LOGIN_FINISH: &str = "/v1/agent-login/finish";
+    /// A staged recording as text: `POST` a [`crate::TranscribeRequest`],
+    /// answered by a [`crate::TranscribeResult`].
+    pub const TRANSCRIBE: &str = "/v1/transcribe";
     /// What changed in a session's workdir: [`crate::ChangesResult`].
     pub const WORKDIR_CHANGES: &str = "/v1/workdir/changes";
     /// The newest commits on a session's workdir `HEAD`: [`crate::LogResult`].

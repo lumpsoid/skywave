@@ -15,6 +15,7 @@ use crate::disk::DEFAULT_MIN_FREE;
 use crate::error::{Error, IoContext, Result};
 use crate::screen::{DEFAULT_ADB, ScreenConfig};
 use crate::shell::{DEFAULT_OUTPUT_MAX, DEFAULT_PROGRAM, ShellConfig};
+use crate::transcribe::{ApiConfig, ApiKey, TranscribeConfig};
 use crate::workdir::DEFAULT_DOWNLOAD_MAX;
 
 /// Default `listen` address.
@@ -47,6 +48,9 @@ pub struct Config {
     pub disk: DiskConfig,
     /// Files moving between devices and the server (`[files]`).
     pub files: FilesConfig,
+    /// Speech to text for devices' recordings (`[transcribe]`, D69); `None`
+    /// without the table, when the server transcribes nothing.
+    pub transcribe: Option<TranscribeConfig>,
 }
 
 /// How much of the data dir's disk the daemon keeps free ([`crate::disk`]).
@@ -117,6 +121,7 @@ struct RawConfig {
     disk: RawDisk,
     #[serde(default)]
     files: RawFiles,
+    transcribe: Option<RawTranscribe>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -154,6 +159,43 @@ struct RawShell {
     rc: Option<PathBuf>,
     #[serde(default, deserialize_with = "size")]
     output_max: Option<u64>,
+}
+
+/// `[transcribe]`: either `url` with its keys, or `command` with `args`
+/// ([`RawTranscribe::check`]).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTranscribe {
+    url: Option<String>,
+    model: Option<String>,
+    language: Option<String>,
+    api_key_file: Option<PathBuf>,
+    api_key_env: Option<String>,
+    command: Option<PathBuf>,
+    args: Option<Vec<String>>,
+}
+
+impl RawTranscribe {
+    /// What is wrong with the table, if anything.
+    fn check(&self) -> std::result::Result<(), &'static str> {
+        let api_keys = self.model.is_some()
+            || self.language.is_some()
+            || self.api_key_file.is_some()
+            || self.api_key_env.is_some();
+        match (&self.url, &self.command) {
+            (None, None) => Err("set `url` (an OpenAI-compatible API) or `command`"),
+            (Some(_), Some(_)) => Err("set `url` or `command`, not both"),
+            (Some(_), None) if self.model.is_none() => Err("`model` is required with `url`"),
+            (Some(_), None) if self.args.is_some() => Err("`args` goes with `command`, not `url`"),
+            (Some(_), None) if self.api_key_file.is_some() && self.api_key_env.is_some() => {
+                Err("set `api_key_file` or `api_key_env`, not both")
+            }
+            (None, Some(_)) if api_keys => {
+                Err("`model`, `language` and `api_key_*` go with `url`, not `command`")
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -291,6 +333,12 @@ impl Config {
                 max,
             });
         }
+        if let Some(Err(reason)) = raw.transcribe.as_ref().map(RawTranscribe::check) {
+            return Err(Error::TranscribeConfig {
+                path: path.to_owned(),
+                reason,
+            });
+        }
         Self::resolve(raw, path.parent(), env)
     }
 
@@ -354,6 +402,23 @@ impl Config {
                 download_max: raw.files.download_max.unwrap_or(DEFAULT_DOWNLOAD_MAX),
                 upload_max: raw.files.upload_max.unwrap_or(DEFAULT_UPLOAD_MAX),
             },
+            // Checked by `parse`: exactly one of `url` and `command`.
+            transcribe: raw.transcribe.map(|t| match (t.url, t.command) {
+                (Some(url), _) => TranscribeConfig::Api(ApiConfig {
+                    url,
+                    model: t.model.unwrap_or_default(),
+                    language: t.language,
+                    api_key: match (t.api_key_file, t.api_key_env) {
+                        (Some(file), _) => Some(ApiKey::File(abs(file))),
+                        (None, Some(name)) => Some(ApiKey::Env(name)),
+                        (None, None) => None,
+                    },
+                }),
+                (None, command) => TranscribeConfig::Command {
+                    program: program(command.unwrap_or_default()),
+                    args: t.args.unwrap_or_default(),
+                },
+            }),
         })
     }
 }
@@ -672,6 +737,63 @@ mod tests {
         assert_eq!(c.disk.min_free, 1 << 30);
         assert_eq!(c.files.download_max, 64 << 20);
         assert_eq!(c.files.upload_max, 64 << 20);
+        assert_eq!(c.transcribe, None, "transcription is opt-in");
+    }
+
+    #[test]
+    fn transcribe_takes_an_api_or_a_command() {
+        let parse =
+            |text: &str| Config::parse(text, Path::new("/etc/s.toml"), &env(&[("HOME", "/h")]));
+        let api = parse(
+            "[transcribe]\nurl = \"https://openrouter.ai/api/v1\"\n\
+             model = \"openai/whisper-large-v3\"\nlanguage = \"en\"\napi_key_file = \"stt.key\"",
+        )
+        .unwrap();
+        assert_eq!(
+            api.transcribe,
+            Some(TranscribeConfig::Api(ApiConfig {
+                url: "https://openrouter.ai/api/v1".into(),
+                model: "openai/whisper-large-v3".into(),
+                language: Some("en".into()),
+                api_key: Some(ApiKey::File("/etc/stt.key".into())),
+            }))
+        );
+        let local = parse(
+            "[transcribe]\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"whisper-1\"\n\
+             api_key_env = \"STT_KEY\"",
+        )
+        .unwrap();
+        assert!(matches!(
+            local.transcribe,
+            Some(TranscribeConfig::Api(ApiConfig { api_key: Some(ApiKey::Env(name)), language: None, .. }))
+                if name == "STT_KEY"
+        ));
+        let command = parse("[transcribe]\ncommand = \"bin/stt\"\nargs = [\"--fast\"]").unwrap();
+        assert_eq!(
+            command.transcribe,
+            Some(TranscribeConfig::Command {
+                program: "/etc/bin/stt".into(),
+                args: vec!["--fast".into()],
+            })
+        );
+        for bad in [
+            "[transcribe]",
+            "[transcribe]\nurl = \"http://x/v1\"",
+            "[transcribe]\nurl = \"http://x/v1\"\nmodel = \"m\"\ncommand = \"stt\"",
+            "[transcribe]\nurl = \"http://x/v1\"\nmodel = \"m\"\nargs = []",
+            "[transcribe]\nurl = \"http://x/v1\"\nmodel = \"m\"\napi_key_file = \"k\"\napi_key_env = \"K\"",
+            "[transcribe]\ncommand = \"stt\"\nmodel = \"m\"",
+            "[transcribe]\ncommand = \"stt\"\napi_key_env = \"K\"",
+        ] {
+            assert!(
+                matches!(parse(bad), Err(Error::TranscribeConfig { .. })),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            parse("[transcribe]\nkey = \"sk\""),
+            Err(Error::ConfigParse { .. })
+        ));
     }
 
     #[test]

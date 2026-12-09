@@ -44,8 +44,8 @@ use skywave_proto::{
     BlobId, ChangesResult, Command, CommandResult, ContentHash, ConversationsResult, DirsResult,
     EventBatch, EventsQuery, FileResult, HelloResponse, ListResult, LogResult, LoginFinish,
     LoginFinishResult, LoginStartResult, PROTOCOL_VERSION, RUN_HEADER, RunId, StorageReport,
-    UPLOAD_OFFSET_HEADER, UploadResult, UsageLimitsResult, WorkdirQuery, WorktreeList,
-    WriteFileRequest, WriteFileResult, path,
+    TranscribeRequest, TranscribeResult, UPLOAD_OFFSET_HEADER, UploadResult, UsageLimitsResult,
+    WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult, path,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
@@ -57,6 +57,7 @@ use crate::encoding::{self, ZstdBody};
 use crate::engine::{RECLAIM_TIMEOUT, WORKTREES_TIMEOUT};
 use crate::identity::Identity;
 use crate::tls;
+use crate::transcription::TRANSCRIBE_TIMEOUT;
 use crate::transport::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
     UploadFile,
@@ -1168,6 +1169,28 @@ impl HttpsTransport {
         ok_json(reply)
     }
 
+    /// `POST /v1/transcribe` with `request` as its JSON body, bounded by
+    /// [`TRANSCRIBE_TIMEOUT`]: the server waits up to 20 s for the
+    /// transcript before its 503.
+    async fn transcribe(
+        &self,
+        request: &TranscribeRequest,
+    ) -> Result<TranscribeResult, TransportError> {
+        let body = serde_json::to_vec(request)
+            .map_err(|e| TransportError::Decode(format!("encoding a transcription: {e}")))?;
+        let reply = self
+            .http
+            .request(
+                Method::POST,
+                path::TRANSCRIBE,
+                &self.run_header(),
+                body.into(),
+                TRANSCRIBE_TIMEOUT,
+            )
+            .await?;
+        ok_json(reply)
+    }
+
     /// `GET <endpoint>?session=<id>&path=<path>`, bounded by
     /// [`WORKDIR_TIMEOUT`] rather than the request timeout: the server may
     /// take its full 20 s.
@@ -1438,6 +1461,13 @@ impl Transport for HttpsTransport {
     ) -> BoxFuture<'a, Result<WriteFileResult, TransportError>> {
         Box::pin(HttpsTransport::write_workdir_file(self, request))
     }
+
+    fn transcribe<'a>(
+        &'a self,
+        request: &'a TranscribeRequest,
+    ) -> BoxFuture<'a, Result<TranscribeResult, TransportError>> {
+        Box::pin(HttpsTransport::transcribe(self, request))
+    }
 }
 
 #[cfg(test)]
@@ -1478,6 +1508,7 @@ mod tests {
             login_expires: None,
             agent_login_offered: false,
             agent_logged_out: false,
+            transcribe: false,
         })
         .unwrap()
     }

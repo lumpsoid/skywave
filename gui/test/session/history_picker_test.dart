@@ -29,6 +29,7 @@ ComposerView _draft({
   images: const [],
   files: const [],
   preparing: 0,
+  microphone: false,
   historySearch: search,
 );
 

@@ -77,6 +77,15 @@
 //! to one line of `REFUSAL_MAX_CHARS`. Neither the URL nor the code is
 //! logged or stored. Each `hello` drops a flow left open too long.
 //!
+//! **Transcription** (`POST /v1/transcribe`, D69): a staged recording as
+//! text, through [`Transcriptions`], every outcome a 200
+//! [`TranscribeResult`](skywave_proto::TranscribeResult) (`Unavailable`
+//! without `[transcribe]`). A request waits for its job at most the
+//! server's transcribe wait (`transcribe::TRANSCRIBE_WAIT` by default),
+//! then answers 503; the job goes on, and a retry naming the same
+//! recording gets its outcome. No file-system permit: the job runs on a
+//! task of its own.
+//!
 //! **Workdir** (`GET /v1/workdir/changes`, `/v1/workdir/log`,
 //! `/v1/workdir/list`, `/v1/workdir/file` and `/v1/workdir/download`, D36):
 //! reads of a session's workdir, every outcome a 200
@@ -154,8 +163,8 @@ use skywave_proto::{
     ConversationsResult, DeviceId, DeviceInfo, DirsQuery, EventKind, EventsQuery, Fingerprint,
     HelloQuery, HelloResponse, ImportOutcome, LineSpan, LoginFinish, LoginFinishResult,
     LoginStartResult, PROTOCOL_VERSION, RUN_HEADER, RejectReason, RunId, ServerId, SessionId,
-    UPLOAD_OFFSET_HEADER, UploadResult, UsageLimit, UsageLimitsResult, WorkdirQuery,
-    WriteFileRequest, WriteFileResult, check_conversation_id, limits, path,
+    TranscribeRequest, UPLOAD_OFFSET_HEADER, UploadResult, UsageLimit, UsageLimitsResult,
+    WorkdirQuery, WriteFileRequest, WriteFileResult, check_conversation_id, limits, path,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
@@ -180,6 +189,7 @@ use crate::event_log::{self, DEFAULT_BATCH_LIMIT, MAX_SEQ, head_in};
 use crate::login::LoginFlows;
 use crate::server::{JoinedHook, ServerOptions, UploadHook};
 use crate::storage::{self, StorageReader};
+use crate::transcribe::Transcriptions;
 use crate::workdir::{self, Git, Snapshot, WorkdirReader};
 use crate::workdir_write::{self, WRITE_DEADLINE, WriteOutcome};
 use crate::worktree;
@@ -285,6 +295,9 @@ pub(crate) struct Api {
     joined_hook: Option<JoinedHook>,
     /// Run in every upload before it is staged (tests).
     upload_hook: Option<UploadHook>,
+    /// The transcription jobs of `POST /v1/transcribe`.
+    transcriptions: Transcriptions,
+    transcribe_wait: Duration,
     /// The commands being prepared (adopting creates and crops), by command
     /// id: each answers with the command's reply once it has one.
     preparing: Mutex<HashMap<CommandId, watch::Receiver<Option<Reply>>>>,
@@ -329,6 +342,12 @@ impl Api {
             log: log.with_blobs(blobs.clone()),
             blobs,
             staging: Staging::new(dir.attachments_dir()),
+            transcriptions: Transcriptions::new(
+                options.transcriber,
+                Staging::new(dir.attachments_dir()),
+                options.transcribe_deadline,
+            ),
+            transcribe_wait: options.transcribe_wait,
             uploads: Mutex::new(HashMap::new()),
             upload_max: options.upload_max,
             server_id,
@@ -403,6 +422,7 @@ pub(crate) fn router(api: Arc<Api>) -> Router {
         .route(path::USAGE_LIMITS, get(usage_limits))
         .route(path::AGENT_LOGIN_START, post(agent_login_start))
         .route(path::AGENT_LOGIN_FINISH, post(agent_login_finish))
+        .route(path::TRANSCRIBE, post(transcribe))
         .route(path::WORKDIR_CHANGES, get(workdir_changes))
         .route(path::WORKDIR_LOG, get(workdir_log))
         .route(path::WORKDIR_LIST, get(workdir_list))
@@ -521,6 +541,7 @@ async fn hello(
             agent_login_offered: api.login.offered(),
             // Only a definite "not logged in": not knowing yet is not it.
             agent_logged_out: api.login_state.status() == LoginStatus::LoggedOut,
+            transcribe: api.transcriptions.offered(),
         })
         .into_response(),
         Err(status) => status.into_response(),
@@ -1178,6 +1199,23 @@ async fn agent_login_finish(
         }
     };
     Json(result).into_response()
+}
+
+/// Transcribes a staged recording, joins its transcription, or answers the
+/// transcript kept ([`Transcriptions`]). Past the wait the reply is a 503;
+/// the job goes on and a retry gets its outcome.
+async fn transcribe(
+    State(api): State<Arc<Api>>,
+    body: std::result::Result<Json<TranscribeRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(request)) = body else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let transcribing = api.transcriptions.transcribe(request.audio);
+    match tokio::time::timeout(api.transcribe_wait, transcribing).await {
+        Ok(result) => Json(result).into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 /// The storage report (module `storage`) on a blocking thread: a 200, a

@@ -190,6 +190,18 @@ min_free = "1GiB"       # below this free on the data dir's disk, agents
 [files]
 download_max = "64MiB"  # largest repository file a device can download
 upload_max = "64MiB"    # largest file a device can upload; at most 256MiB
+
+[transcribe]            # speech to text for the Android app's microphone;
+                        # off without it
+url = "https://openrouter.ai/api/v1"   # any OpenAI-compatible API, e.g.
+                                       # "http://127.0.0.1:8080/v1" for a
+                                       # local whisper.cpp server
+model = "openai/whisper-large-v3"
+api_key_file = "/home/me/.config/skywave/stt.key"  # or api_key_env = "VAR";
+                                                   # none for a local server
+# language = "en"       # what is spoken; unset lets the model tell
+# command = "/usr/local/bin/stt"  # instead of url: run with the recording's
+# args = []                       # path last, print the words to stdout
 ```
 
 ```sh
@@ -211,6 +223,11 @@ the other orphans reparented to PID 1.
 > (`cmd &` included) is killed; a process that escaped the group (`setsid`,
 > a daemonizing tool) keeps running and is not tracked. With `program` set
 > to bash, aliases from `rc` need `shopt -s expand_aliases` in it.
+
+> **Recordings go where `[transcribe]` points.** With a hosted API, what
+> you say leaves the server for that provider; with a local server or
+> `command`, it stays on the machine. The server deletes a recording once it
+> has its text, and keeps neither in the session.
 
 > **Bypass mode is the operator's call.** Without `[agent] allow_bypass`,
 > the heads don't offer bypass and the server refuses a switch to it. With

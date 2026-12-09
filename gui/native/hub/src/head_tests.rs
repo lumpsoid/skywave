@@ -14,9 +14,9 @@ use skywave_proto::{
 use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
-    ActionIntent, AgentState, ComposerFile, CreatePrompt, ListKindView, LoginFlowState,
-    NotificationsView, PastedCode, RouteView, RowKind, ScreenView, ShellPromptView, ToolState,
-    WorktreeSessionView,
+    ActionIntent, AgentState, ComposerFile, ComposerTranscription, CreatePrompt, ListKindView,
+    LoginFlowState, NotificationsView, PastedCode, RouteView, RowKind, ScreenView, ShellPromptView,
+    ToolState, WorktreeSessionView,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -5681,6 +5681,7 @@ impl Rig {
                 login_expires: None,
                 agent_login_offered: false,
                 agent_logged_out: false,
+                transcribe: false,
             })
             .unwrap();
         self.view();
@@ -9059,4 +9060,175 @@ fn a_session_hit_opens_without_a_search() {
     let update = rig.head.sent.search.clone().expect("a search update");
     assert!(!update.open, "{update:?}");
     assert!(update.query.is_empty(), "{update:?}");
+}
+
+impl Rig {
+    /// The server's `hello`, saying it transcribes recordings.
+    fn transcribing_server(&mut self) {
+        self.seam
+            .hello_received(&skywave_proto::HelloResponse {
+                protocol_version: skywave_proto::PROTOCOL_VERSION,
+                server_id: skywave_proto::ServerId::new(),
+                device_id: self.me,
+                head: Seq::ZERO,
+                log: skywave_proto::LogRun {
+                    log: skywave_proto::LogId::new(),
+                    run: skywave_proto::RunId::new(),
+                    since: None,
+                },
+                devices: Vec::new(),
+                shell: true,
+                screen: false,
+                bypass: false,
+                login_expires: None,
+                agent_login_offered: false,
+                agent_logged_out: false,
+                transcribe: true,
+            })
+            .unwrap();
+        self.view();
+    }
+
+    /// Hands the recording `bytes` over as Dart does once it stops, and
+    /// gives the request the core made of it.
+    fn record(&mut self, requests: &std::sync::mpsc::Receiver<skywave_core::Request>) -> u64 {
+        let path = self._dir.path().join("recording.m4a");
+        std::fs::write(&path, b"audio").unwrap();
+        self.intent(GuiIntent::Transcribe {
+            session_id: self.session.0.to_string(),
+            path: path.display().to_string(),
+        });
+        self.results();
+        self.view();
+        requests
+            .try_iter()
+            .find_map(|request| match request {
+                skywave_core::Request::Transcribe { req, recording } => {
+                    assert_eq!(recording, path);
+                    Some(req)
+                }
+                _ => None,
+            })
+            .expect("no transcription asked for")
+    }
+}
+
+#[test]
+fn the_microphone_shows_in_agent_mode_when_the_server_transcribes() {
+    let mut rig = Rig::new();
+    assert!(!rig.composer().microphone, "not before the server says so");
+    rig.transcribing_server();
+    assert!(rig.composer().microphone);
+    rig.intent(GuiIntent::ToggleShellMode {
+        session_id: rig.session.0.to_string(),
+    });
+    rig.results();
+    rig.view();
+    assert!(!rig.composer().microphone, "not for a shell command");
+}
+
+#[test]
+fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
+    let mut rig = Rig::new();
+    let requests = rig.seam.take_requests().unwrap();
+    rig.transcribing_server();
+    rig.intent(GuiIntent::DraftEdited {
+        session_id: rig.session.0.to_string(),
+        text: "please now".into(),
+        cursor_utf16: 6,
+    });
+    let req = rig.record(&requests);
+    assert_eq!(
+        rig.composer().transcription,
+        Some(ComposerTranscription { failure: None })
+    );
+    // Typed while it was transcribing, never saved: kept.
+    rig.intent(GuiIntent::DraftEdited {
+        session_id: rig.session.0.to_string(),
+        text: "please run now".into(),
+        cursor_utf16: 10,
+    });
+    rig.actions.clear();
+
+    rig.seam.transcribed(
+        req,
+        Ok(skywave_proto::TranscribeResult::Text {
+            text: "the tests".into(),
+        }),
+    );
+    rig.view();
+    assert_eq!(rig.text(), "please run the tests now");
+    assert_eq!(rig.head.session.as_ref().unwrap().composer.cursor, 20);
+    assert_eq!(
+        rig.composer().text,
+        "please run the tests now",
+        "the field is set"
+    );
+    assert_eq!(rig.composer().transcription, None);
+    let ends = |rig: &Rig| {
+        rig.actions
+            .iter()
+            .filter(|a| matches!(a, Action::EndTranscription { .. }))
+            .count()
+    };
+    assert_eq!(ends(&rig), 1);
+    assert!(
+        matches!(rig.actions.first(), Some(Action::SaveDraft { .. })),
+        "the draft is kept first: {:?}",
+        rig.actions
+    );
+    // Views before the end lands do not put it in again.
+    rig.view();
+    rig.results();
+    rig.view();
+    assert_eq!(rig.text(), "please run the tests now");
+    assert_eq!(ends(&rig), 1);
+}
+
+#[test]
+fn a_failed_transcription_shows_why_and_can_be_retried_or_given_up() {
+    let mut rig = Rig::new();
+    let requests = rig.seam.take_requests().unwrap();
+    rig.transcribing_server();
+    let req = rig.record(&requests);
+    rig.seam
+        .transcribed(req, Ok(skywave_proto::TranscribeResult::TooLarge));
+    rig.view();
+    assert_eq!(
+        rig.composer().transcription,
+        Some(ComposerTranscription {
+            failure: Some("the recording is too long".into())
+        })
+    );
+    rig.intent(GuiIntent::RetryTranscription {
+        session_id: rig.session.0.to_string(),
+    });
+    rig.results();
+    rig.view();
+    assert_eq!(
+        rig.composer().transcription,
+        Some(ComposerTranscription { failure: None })
+    );
+    rig.intent(GuiIntent::EndTranscription {
+        session_id: rig.session.0.to_string(),
+    });
+    rig.results();
+    rig.view();
+    assert_eq!(rig.composer().transcription, None);
+    assert!(
+        requests
+            .try_iter()
+            .any(|r| matches!(r, skywave_core::Request::DiscardRecording(_))),
+        "the recording goes"
+    );
+}
+
+#[test]
+fn spoken_words_are_spaced_from_their_neighbours() {
+    assert_eq!(insert_spoken("", 0, "hi"), ("hi".into(), 2));
+    assert_eq!(insert_spoken("say", 3, "hi"), ("say hi".into(), 6));
+    assert_eq!(insert_spoken("say ", 4, "hi"), ("say hi".into(), 6));
+    assert_eq!(insert_spoken("now", 0, "hi"), ("hi now".into(), 2));
+    assert_eq!(insert_spoken("a b", 1, "hi"), ("a hi b".into(), 4));
+    assert_eq!(insert_spoken("😀x", 1, "hi"), ("😀 hi x".into(), 4));
 }

@@ -9,6 +9,7 @@ import 'package:skywave_gui/session/history_picker.dart';
 import 'package:skywave_gui/session/image_picking.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/snippets.dart';
+import 'package:skywave_gui/session/voice.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Whether Enter sends (a hardware keyboard is the norm) or makes a new
@@ -69,6 +70,14 @@ class ComposerState extends State<Composer> {
   /// edits and deletions.
   late final _snippets = ValueNotifier(widget.snippets);
 
+  VoiceRecorder? _recorder;
+
+  /// A recording is under way.
+  bool _recording = false;
+
+  /// A start or stop of the recorder is on its way: the button waits.
+  bool _recorderBusy = false;
+
   @override
   void initState() {
     super.initState();
@@ -106,10 +115,76 @@ class ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    final recorder = _recorder;
+    if (recorder != null) {
+      // Leaving mid-recording throws it away.
+      if (_recording) {
+        recorder.cancel().whenComplete(recorder.dispose);
+      } else {
+        recorder.dispose();
+      }
+    }
     _field.dispose();
     _snippets.dispose();
     if (_ownsFocus) _focus.dispose();
     super.dispose();
+  }
+
+  /// The microphone shows: the platform records, the hub offers it (agent
+  /// mode, a server that transcribes), and no recording of this session is
+  /// on its way to text.
+  bool get _microphone =>
+      microphoneAvailable &&
+      widget.composer.microphone &&
+      (widget.composer.transcription == null || _recording);
+
+  /// Starts recording, or stops and sends the recording for its words.
+  Future<void> _toggleRecording() async {
+    if (_recorderBusy) return;
+    setState(() => _recorderBusy = true);
+    try {
+      if (!_recording) {
+        final recorder = _recorder ??= makeRecorder();
+        final started = await recorder.start();
+        if (!mounted) return;
+        if (!started) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Allow the microphone to record a message.'),
+            ),
+          );
+          return;
+        }
+        setState(() => _recording = true);
+      } else {
+        final path = await _recorder!.stop();
+        if (!mounted) return;
+        setState(() => _recording = false);
+        if (path != null) {
+          widget.send(
+            GuiIntentTranscribe(sessionId: widget.sessionId, path: path),
+          );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _recorderBusy = false);
+    }
+  }
+
+  /// Throws the recording under way away.
+  Future<void> _cancelRecording() async {
+    if (_recorderBusy || !_recording) return;
+    setState(() => _recorderBusy = true);
+    try {
+      await _recorder!.cancel();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _recording = false;
+          _recorderBusy = false;
+        });
+      }
+    }
   }
 
   /// Takes the hub's text when its revision is new; otherwise the field
@@ -412,6 +487,14 @@ class ComposerState extends State<Composer> {
                   files: composer.files,
                   send: widget.send,
                 ),
+              if (_recording)
+                RecordingBar(onCancel: _cancelRecording)
+              else if (composer.transcription case final transcription?)
+                TranscriptionBar(
+                  sessionId: widget.sessionId,
+                  transcription: transcription,
+                  send: widget.send,
+                ),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -506,6 +589,17 @@ class ComposerState extends State<Composer> {
                     ),
                   ),
                   const SizedBox(width: 6),
+                  if (_microphone)
+                    IconButton(
+                      key: const Key('microphone'),
+                      tooltip: !_recording
+                          ? 'Record a message'
+                          : 'Stop and transcribe',
+                      onPressed: _recorderBusy ? null : _toggleRecording,
+                      icon: !_recording
+                          ? const Icon(Icons.mic_none)
+                          : Icon(Icons.stop, color: theme.colorScheme.error),
+                    ),
                   // Hidden while the server runs no shell commands, unless
                   // in shell mode: switching back out always works.
                   if (composer.shellEnabled || shell)

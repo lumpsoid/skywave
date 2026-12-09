@@ -896,6 +896,27 @@ fn all_upload_results() -> Vec<UploadResult> {
     ]
 }
 
+fn all_transcribe_results() -> Vec<TranscribeResult> {
+    vec![
+        TranscribeResult::Text {
+            text: "run the tests again".into(),
+        },
+        TranscribeResult::Unavailable,
+        TranscribeResult::NotStaged,
+        TranscribeResult::NotAudio,
+        TranscribeResult::TooLarge,
+        TranscribeResult::Failed {
+            reason: "401 Unauthorized".into(),
+        },
+    ]
+}
+
+fn transcribe_request() -> TranscribeRequest {
+    TranscribeRequest {
+        audio: ContentHash::of(b"recording"),
+    }
+}
+
 fn all_write_results() -> Vec<WriteFileResult> {
     vec![
         WriteFileResult::Written {
@@ -1406,6 +1427,7 @@ fn hello() -> HelloResponse {
         login_expires: Some(at()),
         agent_login_offered: true,
         agent_logged_out: true,
+        transcribe: true,
     }
 }
 
@@ -2216,6 +2238,14 @@ fn every_upload_result_round_trips() {
 }
 
 #[test]
+fn every_transcribe_result_round_trips() {
+    round_trip(&transcribe_request());
+    for result in all_transcribe_results() {
+        round_trip(&result);
+    }
+}
+
+#[test]
 fn every_write_result_round_trips() {
     for result in all_write_results() {
         round_trip(&result);
@@ -2302,8 +2332,9 @@ fn conversation_caps() {
 }
 
 #[test]
-fn protocol_is_v45() {
-    assert_eq!(PROTOCOL_VERSION, 45);
+fn protocol_is_v46() {
+    assert_eq!(PROTOCOL_VERSION, 46);
+    assert_eq!(limits::TRANSCRIBE_AUDIO_MAX_BYTES, 25 * 1024 * 1024);
     assert_eq!(limits::CONTEXT_NAME_MAX_CHARS, 40);
     assert_eq!(limits::CONVERSATION_ID_MAX_CHARS, 128);
     assert_eq!(limits::SHELL_COMMAND_MAX_BYTES, 8192);
@@ -2615,6 +2646,8 @@ fn wire_format_snapshot() {
         login_finish: LoginFinish,
         login_finish_results: Vec<LoginFinishResult>,
         upload_results: Vec<UploadResult>,
+        transcribe_request: TranscribeRequest,
+        transcribe_results: Vec<TranscribeResult>,
     }
     let actual = serde_json::to_string_pretty(&Snapshot {
         protocol_version: PROTOCOL_VERSION,
@@ -2656,6 +2689,8 @@ fn wire_format_snapshot() {
         login_finish: login_finish(),
         login_finish_results: all_login_finish_results(),
         upload_results: all_upload_results(),
+        transcribe_request: transcribe_request(),
+        transcribe_results: all_transcribe_results(),
     })
     .unwrap();
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots/wire.json");

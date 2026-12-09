@@ -2066,6 +2066,7 @@ fn other_devices_show_by_name_once_the_server_lists_them() {
             login_expires: None,
             agent_login_offered: false,
             agent_logged_out: false,
+            transcribe: false,
         })
         .unwrap();
     h.sync();
@@ -7437,6 +7438,7 @@ fn the_agent_login_expiry_shows_in_settings_and_warns_in_the_banner_within_three
                 login_expires: expires,
                 agent_login_offered: false,
                 agent_logged_out: false,
+                transcribe: false,
             })
             .unwrap();
         h.sync();
@@ -8926,6 +8928,7 @@ fn hello_with(h: &mut Harness, me: DeviceId, shell: bool, bypass: bool) {
             login_expires: None,
             agent_login_offered: false,
             agent_logged_out: false,
+            transcribe: false,
         })
         .unwrap();
     h.sync();

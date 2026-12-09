@@ -16,7 +16,7 @@ use chrono::Utc;
 use skywave_proto::{
     ChangesResult, CommandResult, ContentHash, ConversationsResult, DirsResult, EventBatch,
     HelloResponse, LogResult, LoginFinish, LoginFinishResult, LoginStartResult, StorageReport,
-    WorktreeList,
+    TranscribeResult, WorktreeList,
 };
 
 use crate::address::ServerAddress;
@@ -172,6 +172,20 @@ pub enum Request {
         req: u64,
         path: PathBuf,
     },
+    /// Stage the recording at `recording` and ask for its words, trying
+    /// again over a bad link until the server settles it
+    /// ([`transcribe_recording`](crate::transcription::transcribe_recording)).
+    /// Answer with [`Seam::transcribed`], naming `req`.
+    Transcribe {
+        req: u64,
+        recording: PathBuf,
+    },
+    /// Stop transcription `req`: its answer is no longer wanted.
+    CancelTranscription {
+        req: u64,
+    },
+    /// Remove the recording at this path: its transcription ended.
+    DiscardRecording(PathBuf),
 }
 
 /// Engine-side handle to a [`Core`]; see the module docs.
@@ -812,6 +826,19 @@ impl Seam {
         })
     }
 
+    /// The answer to [`Request::Transcribe`] `req`. Kept in memory only; an
+    /// answer to a transcription that ended, or was tried again since, is
+    /// dropped.
+    pub fn transcribed(&self, req: u64, result: Result<TranscribeResult, TransportError>) {
+        blocking(|| {
+            self.core.shared.update::<(), Infallible>(|state, _| {
+                state.model.transcribed(req, result);
+                Ok(())
+            })
+        })
+        .unwrap_or_else(|never| match never {});
+    }
+
     /// The answer to [`Request::LoginStart`] `req`. Kept in memory only;
     /// an answer to any request but the one the login waits on is ignored.
     pub fn login_started(&self, req: u64, result: Result<LoginStartResult, TransportError>) {
@@ -917,6 +944,7 @@ impl Seam {
                     if !blobs.is_empty() {
                         requests.push(Request::BlobsPurged(blobs));
                     }
+                    requests.extend(state.model.end_transcriptions());
                     state.model.replica_reset(state.store.load()?);
                     Pairing::new(credentials, address.clone())
                 }
