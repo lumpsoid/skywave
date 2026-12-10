@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-10T19:04:17.645947+00:00",
+      "body": "2026-12-10T19:28:49.843065+00:00",
       "status": "2026-12-10T19:05:06.691625+00:00",
       "title": "2026-12-10T19:04:17.645947+00:00"
     },
@@ -18,7 +18,7 @@
     },
     "v": 2
   },
-  "body": "Today Open needs two taps: Download on the file row (or the file pane's app bar), then Open in the downloads panel once it lands (1cb155d6). Add an Open action on file rows and on the file pane that asks for the download and opens the file with the system's handler when its blob is available. Hold the wish to open in the hub/core next to the download, not in a widget, so it survives the page being rebuilt or left, and decide from the blob becoming available (a definitive signal), never a timer. An Open that is already downloaded opens at once. Cancel or failure drops the wish. Part of the HTML preview meta task.",
+  "body": "Done on feat/workdir-open-one-tap (0b382d1d). Open on file rows and the file pane downloads the file afresh and opens it with the system's handler once the answer's content is here. The hub holds the wish (workdir::OpenWish) and tells a fresh answer by WorkdirDownload::asked, a per-ask number the core now keeps, never by timing. Changed from the plan: leaving the session's workdir screen drops the wish rather than keeping it, since a browser popping up later on another screen would surprise. Off the link it opens the older copy and says so. Part of the HTML preview meta task (e731a9).",
   "created": "2026-12-10T19:04:17.645947+00:00",
   "id": "c7f2b7",
   "status": "doing",
@@ -27,5 +27,5 @@
     "gui"
   ],
   "title": "gui: open a workdir file in one tap",
-  "updated": "2026-12-10T19:05:06.691625+00:00"
+  "updated": "2026-12-10T19:28:49.843065+00:00"
 }
