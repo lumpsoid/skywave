@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-10T19:05:05.420026+00:00",
+      "status": "2026-12-10T19:05:05.420026+00:00",
+      "title": "2026-12-10T19:05:05.420026+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-10T19:05:05.420026+00:00",
+        false
+      ],
+      "meta": [
+        "2026-12-10T19:05:05.420026+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Goal: an agent writes HTML in the workdir and the user previews it from a head. Step one landed: the workdir downloads panel has Open, which copies the blob under its real name and hands it to the system's default handler (1cb155d6, docs/architecture.md 'Workdir download and push'). Only the single file opens; relative assets do not resolve.\n\nSubtasks, in order:\n  1. c7f2b7  gui: open a workdir file in one tap\n  2. 45ad46  heads: Preview on a tool call that wrote an HTML file\n  3. 6d5944  core: device-local preview server so relative files resolve\n  4. 5573fa  gui: in-app webview for HTML previews (after 3)\n  5. 1050e8  tui: open a downloaded workdir file with the system handler",
+  "created": "2026-12-10T19:05:05.420026+00:00",
+  "id": "e731a9",
+  "status": "open",
+  "tags": [
+    "gui",
+    "meta"
+  ],
+  "title": "Meta: preview HTML the agent writes",
+  "updated": "2026-12-10T19:05:05.420026+00:00"
+}
