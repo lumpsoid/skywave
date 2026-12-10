@@ -2071,13 +2071,18 @@ skywave-core                 all logic, sync, replica
   and the file pane's app bar carry Download
   (`ActionIntentDownloadWorkdirFile`).
   The downloads panel shows each download: its progress, Cancel while it is
-  under way, Download to resume a stopped one, Retry when it failed, and Save…
-  once the file is on the device. Save… is the system save sheet on
+  under way, Download to resume a stopped one, Retry when it failed, and Open
+  and Save… once the file is on the device. Save… is the system save sheet on
   Android and iOS (`flutter_file_dialog`), and `file_selector`'s
   `getSaveLocation` on desktop, which copies the file
-  (`gui/lib/workdir/saving.dart`). The directory pane's push action picks a
-  device file (`pickPushFile`), proposes `<shown dir>/<file name>` in a target
-  dialog, and sends `ActionIntentPushWorkdirFile`. The pushes panel shows each
+  (`gui/lib/workdir/saving.dart`). Open copies the blob, which has no
+  extension, to `<temp>/open/<blob>/<file name>` and hands that to the
+  system's default handler (`open_filex`), so the handler follows the
+  file's name: an agent's `.html` opens in the browser
+  (`gui/lib/workdir/opening.dart`). Only the one file goes; a page's
+  relative CSS, scripts and images do not resolve. The directory pane's push
+  action picks a device file (`pickPushFile`), proposes
+  `<shown dir>/<file name>` in a target dialog, and sends `ActionIntentPushWorkdirFile`. The pushes panel shows each
   push's one line of progress or outcome, Cancel while it pushes, Retry when it
   failed or was cancelled, and Replace…
   when the path holds another file: asked first, then pushed again with the

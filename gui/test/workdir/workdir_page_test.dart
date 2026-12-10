@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/workdir/opening.dart';
 import 'package:skywave_gui/workdir/pushing.dart';
 import 'package:skywave_gui/workdir/saving.dart';
 import 'package:skywave_gui/workdir/workdir_page.dart';
@@ -12,8 +13,10 @@ import 'package:skywave_gui/workdir/workdir_text_holder.dart';
 void main() {
   final originalSaver = saveWorkdirFile;
   final originalPicker = pickPushFile;
+  final originalOpener = openWorkdirFile;
   tearDown(() {
     saveWorkdirFile = originalSaver;
+    openWorkdirFile = originalOpener;
     pickPushFile = originalPicker;
   });
 
@@ -642,6 +645,47 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Saved out/c.zip'), findsNothing);
+  });
+
+  WorkdirScreen downloaded(String path) => screen(
+    downloads: [
+      WorkdirDownloadRow(
+        path: path,
+        label: 'downloaded',
+        failed: false,
+        canCancel: false,
+        localPath: '/data/blobs/c',
+      ),
+    ],
+  );
+
+  testWidgets('Open hands the download to the opener under its name', (
+    tester,
+  ) async {
+    final opens = <(String, String)>[];
+    openWorkdirFile = ({required String source, required String name}) async {
+      opens.add((source, name));
+    };
+    await pump(tester, downloaded('site/index.html'));
+    await tester.tap(
+      find.byKey(const ValueKey('download-open-site/index.html')),
+    );
+    await tester.pumpAndSettle();
+    expect(opens, [('/data/blobs/c', 'index.html')]);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('a failed open says why', (tester) async {
+    openWorkdirFile = ({required String source, required String name}) async {
+      throw Exception('no app for this file');
+    };
+    await pump(tester, downloaded('site/index.html'));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Could not open site/index.html', findRichText: true),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the dir pane pushes a picked file under the shown directory', (
