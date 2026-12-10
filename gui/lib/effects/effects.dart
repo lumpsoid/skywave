@@ -7,6 +7,7 @@ import 'package:rinf/rinf.dart';
 import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/notifications.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/workdir/opening.dart';
 
 /// Carries out platform effects; one method per [PlatformEffect] variant.
 abstract interface class EffectSink {
@@ -20,6 +21,7 @@ abstract interface class EffectSink {
   void dismiss(int id);
   void copy(String text);
   void openFile(String path);
+  void openFileAs(String path, String name);
   void notice(String text);
   void error(String text);
   void backgroundService({required bool run});
@@ -55,6 +57,8 @@ class EffectsListener {
       sink.copy(effect.text);
     } else if (effect is PlatformEffectOpenFile) {
       sink.openFile(effect.path);
+    } else if (effect is PlatformEffectOpenFileAs) {
+      sink.openFileAs(effect.path, effect.name);
     } else if (effect is PlatformEffectNotice) {
       sink.notice(effect.text);
     } else if (effect is PlatformEffectError) {
@@ -114,6 +118,19 @@ class AppEffectSink implements EffectSink {
     );
     if (result.type != ResultType.done) {
       _show('Cannot open the file: ${result.message}', error: true);
+    }
+  }
+
+  /// Opens a downloaded workdir file with the system's handler for [name]
+  /// (`workdir/opening.dart`).
+  @override
+  void openFileAs(String path, String name) => unawaited(_openAs(path, name));
+
+  Future<void> _openAs(String path, String name) async {
+    try {
+      await openWorkdirFile(source: path, name: name);
+    } catch (error) {
+      _show('Cannot open $name: $error', error: true);
     }
   }
 

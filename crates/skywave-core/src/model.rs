@@ -3732,6 +3732,7 @@ impl Model {
                 };
                 WorkdirDownload {
                     path,
+                    asked: self.workdirs.asked(&ask),
                     fetch,
                     result,
                     blob,
@@ -18240,6 +18241,55 @@ mod tests {
                 .expect("listed");
             assert_eq!(entry.fetch, WorkdirFetch::Failed(not_connected()));
             assert_eq!(entry.result, None);
+        }
+
+        /// A download's `asked` grows with each ask, offline ones too, and
+        /// not with an ask that finds one in flight, nor with its answer: a
+        /// head tells an answer to its own ask from an older one by it.
+        #[test]
+        fn workdir_download_asked_grows_with_every_ask() {
+            let mut f = Fixture::paired();
+            let id = f.session("/srv/a");
+            let (req, ask) = asked(f.dispatch(Action::OpenWorkdir { session_id: id }));
+            answer(&mut f, req, ask, changes(Vec::new()));
+            let dispatch = |f: &mut Fixture| {
+                f.dispatch(Action::DownloadWorkdirFile {
+                    session_id: id,
+                    path: "page.html".into(),
+                })
+            };
+            let asked_now = |f: &Fixture| {
+                view(f)
+                    .downloads
+                    .iter()
+                    .find(|d| d.path == "page.html")
+                    .map(|d| d.asked)
+            };
+            assert_eq!(asked_now(&f), None, "not asked yet");
+
+            let (req, ask) = asked(dispatch(&mut f));
+            let first = asked_now(&f).expect("listed");
+            assert!(first > 0);
+            assert!(dispatch(&mut f).is_empty(), "in flight");
+            assert_eq!(asked_now(&f), Some(first), "the ask in flight stands");
+            answer(&mut f, req, ask, file("page.html", FileBody::Blob(blob(4))));
+            assert_eq!(asked_now(&f), Some(first), "an answer is not an ask");
+
+            let (req, ask) = asked(dispatch(&mut f));
+            let second = asked_now(&f).expect("listed");
+            assert!(second > first);
+            answer(&mut f, req, ask, file("page.html", FileBody::Blob(blob(4))));
+
+            f.model.set_link(offline());
+            assert!(dispatch(&mut f).is_empty());
+            let shown = view(&f);
+            let entry = shown
+                .downloads
+                .iter()
+                .find(|d| d.path == "page.html")
+                .expect("listed");
+            assert!(entry.asked > second, "an offline ask counts");
+            assert_eq!(entry.fetch, WorkdirFetch::Failed(not_connected()));
         }
 
         /// The one push `effects` ask for, with its `req`.

@@ -7972,6 +7972,7 @@ mod workdir {
         // A download row changes the screen alone: no text again.
         let downloads = vec![WorkdirDownload {
             path: "a.log".into(),
+            asked: 1,
             fetch: WorkdirFetch::Loading,
             result: None,
             blob: None,
@@ -8135,6 +8136,206 @@ mod workdir {
         );
     }
 
+    /// The download of `page.html`, asked `asked` times, as `fetch` left
+    /// it, holding `blob` once answered.
+    fn page(asked: u64, fetch: WorkdirFetch, blob: Option<BlobView>) -> WorkdirDownload {
+        WorkdirDownload {
+            path: "site/page.html".into(),
+            asked,
+            fetch,
+            result: blob.as_ref().map(|blob| FileResult::File {
+                at: taken(),
+                path: "site/page.html".into(),
+                size: 1,
+                content: FileBody::Blob(BlobRef {
+                    id: blob.id,
+                    size: 1,
+                    sha256: skywave_proto::ContentHash::of(b""),
+                }),
+            }),
+            blob,
+        }
+    }
+
+    /// The workdir screen of the rig's session with `downloads` alone, and
+    /// the outs it sent.
+    fn with_downloads(rig: &mut Rig, downloads: Vec<WorkdirDownload>) -> Vec<Out> {
+        shown_outs(
+            rig,
+            WorkdirPane::Changes,
+            WorkdirFetch::Idle,
+            WorkdirBody::Nothing,
+            downloads,
+            Vec::new(),
+        )
+        .1
+    }
+
+    fn open_page(rig: &mut Rig) -> Vec<Out> {
+        rig.intent(GuiIntent::OpenWorkdirFile {
+            session_id: rig.session.0.to_string(),
+            path: "site/page.html".into(),
+        })
+    }
+
+    /// The `OpenFileAs` and `Notice` effects among `outs`.
+    fn opens(outs: &[Out]) -> Vec<PlatformEffect> {
+        outs.iter()
+            .filter_map(|out| match out {
+                Out::Effect(
+                    effect @ (PlatformEffect::OpenFileAs { .. } | PlatformEffect::Notice { .. }),
+                ) => Some(effect.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn path_of(blob: &BlobView) -> String {
+        let BlobState::Available { path } = &blob.state else {
+            panic!("not available: {:?}", blob.state)
+        };
+        path.display().to_string()
+    }
+
+    #[test]
+    fn open_downloads_the_file_afresh_and_opens_the_answer_once() {
+        let mut rig = Rig::new();
+        let old = available(&rig, "old");
+        let new = available(&rig, "new");
+        with_downloads(
+            &mut rig,
+            vec![page(1, WorkdirFetch::Idle, Some(old.clone()))],
+        );
+
+        // The copy on the device may be old: the file is asked for again.
+        let outs = open_page(&mut rig);
+        assert_eq!(opens(&outs), [], "{outs:?}");
+        assert_eq!(
+            rig.actions.last(),
+            Some(&Action::DownloadWorkdirFile {
+                session_id: rig.session,
+                path: "site/page.html".into(),
+            })
+        );
+
+        // A snapshot from before the ask, then the ask in flight: nothing.
+        let stale = with_downloads(&mut rig, vec![page(1, WorkdirFetch::Idle, Some(old))]);
+        assert_eq!(opens(&stale), []);
+        let asking = with_downloads(&mut rig, vec![page(2, WorkdirFetch::Loading, None)]);
+        assert_eq!(opens(&asking), []);
+
+        // The answer is here: it opens under its own name, once.
+        let here = with_downloads(
+            &mut rig,
+            vec![page(2, WorkdirFetch::Idle, Some(new.clone()))],
+        );
+        assert_eq!(
+            opens(&here),
+            [PlatformEffect::OpenFileAs {
+                path: path_of(&new),
+                name: "page.html".into(),
+            }]
+        );
+        let again = with_downloads(&mut rig, vec![page(2, WorkdirFetch::Idle, Some(new))]);
+        assert_eq!(opens(&again), []);
+    }
+
+    #[test]
+    fn open_waits_for_the_content_and_takes_an_ask_already_in_flight() {
+        let mut rig = Rig::new();
+        with_downloads(&mut rig, vec![page(3, WorkdirFetch::Loading, None)]);
+        open_page(&mut rig);
+
+        // Answered, its content still on its way.
+        let mut downloading = available(&rig, "x");
+        let done = downloading.clone();
+        downloading.state = BlobState::Downloading {
+            got: 0,
+            size: 1,
+            paused: None,
+        };
+        let outs = with_downloads(
+            &mut rig,
+            vec![page(3, WorkdirFetch::Idle, Some(downloading))],
+        );
+        assert_eq!(opens(&outs), []);
+        let outs = with_downloads(
+            &mut rig,
+            vec![page(3, WorkdirFetch::Idle, Some(done.clone()))],
+        );
+        assert_eq!(
+            opens(&outs),
+            [PlatformEffect::OpenFileAs {
+                path: path_of(&done),
+                name: "page.html".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn open_off_the_link_opens_the_old_copy_and_says_so() {
+        let mut rig = Rig::new();
+        let old = available(&rig, "old");
+        with_downloads(
+            &mut rig,
+            vec![page(1, WorkdirFetch::Idle, Some(old.clone()))],
+        );
+        open_page(&mut rig);
+        let failed = WorkdirFetch::Failed("not connected".into());
+        let outs = with_downloads(&mut rig, vec![page(2, failed, Some(old.clone()))]);
+        assert_eq!(
+            opens(&outs),
+            [
+                PlatformEffect::Notice {
+                    text: "could not read site/page.html again (not connected): \
+                           opened the copy on this device"
+                        .into(),
+                },
+                PlatformEffect::OpenFileAs {
+                    path: path_of(&old),
+                    name: "page.html".into(),
+                },
+            ]
+        );
+
+        // Without a copy, nothing opens; the row says why. Never downloaded
+        // before, the file has no row until it is asked for.
+        let mut rig = Rig::new();
+        with_downloads(&mut rig, Vec::new());
+        open_page(&mut rig);
+        assert!(rig.head.workdir_open.is_some());
+        let failed = WorkdirFetch::Failed("not connected".into());
+        let outs = with_downloads(&mut rig, vec![page(1, failed, None)]);
+        assert_eq!(opens(&outs), []);
+        assert_eq!(rig.head.workdir_open, None);
+    }
+
+    #[test]
+    fn open_is_dropped_by_a_cancel_or_leaving_the_screen() {
+        let mut rig = Rig::new();
+        let old = available(&rig, "old");
+        let new = available(&rig, "new");
+        with_downloads(
+            &mut rig,
+            vec![page(1, WorkdirFetch::Idle, Some(old.clone()))],
+        );
+        open_page(&mut rig);
+        rig.intent(GuiIntent::Act {
+            action: ActionIntent::CancelWorkdirDownload {
+                session_id: rig.session.0.to_string(),
+                path: "site/page.html".into(),
+            },
+        });
+        let cancelled = WorkdirFetch::Failed("cancelled".into());
+        let outs = with_downloads(&mut rig, vec![page(2, cancelled, Some(old.clone()))]);
+        assert_eq!(opens(&outs), [], "a cancel opens no old copy");
+
+        open_page(&mut rig);
+        rig.view();
+        let outs = with_downloads(&mut rig, vec![page(3, WorkdirFetch::Idle, Some(new))]);
+        assert_eq!(opens(&outs), [], "the screen was left");
+    }
+
     #[test]
     fn the_workdir_screen_lists_each_download_with_its_state() {
         let mut rig = Rig::new();
@@ -8148,18 +8349,21 @@ mod workdir {
         let downloads = vec![
             WorkdirDownload {
                 path: "a.log".into(),
+                asked: 1,
                 fetch: WorkdirFetch::Loading,
                 result: None,
                 blob: None,
             },
             WorkdirDownload {
                 path: "b.bin".into(),
+                asked: 2,
                 fetch: WorkdirFetch::Failed("timed out".into()),
                 result: None,
                 blob: None,
             },
             WorkdirDownload {
                 path: "c.iso".into(),
+                asked: 3,
                 fetch: WorkdirFetch::Idle,
                 result: Some(FileResult::File {
                     at: taken(),
@@ -8171,6 +8375,7 @@ mod workdir {
             },
             WorkdirDownload {
                 path: "d.mp4".into(),
+                asked: 4,
                 fetch: WorkdirFetch::Idle,
                 result: Some(FileResult::File {
                     at: taken(),
@@ -8195,6 +8400,7 @@ mod workdir {
             },
             WorkdirDownload {
                 path: "e.txt".into(),
+                asked: 5,
                 fetch: WorkdirFetch::Idle,
                 result: Some(FileResult::File {
                     at: taken(),

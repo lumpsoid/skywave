@@ -256,6 +256,14 @@ pub enum GuiIntent {
     OpenFull {
         blob_id: String,
     },
+    /// Open the workdir file at `path` of the session shown as the workdir
+    /// screen, as it is now: it is downloaded afresh, then opened with the
+    /// system's handler for its name (`PlatformEffect::OpenFileAs`). Leaving
+    /// that screen first drops the open.
+    OpenWorkdirFile {
+        session_id: String,
+        path: String,
+    },
     /// Copy a row's content: `Main` its text, output or file; `Call` the
     /// command or call itself.
     Copy {
