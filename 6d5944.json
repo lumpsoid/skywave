@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-10T19:04:34.993534+00:00",
+      "status": "2026-12-10T19:04:34.993534+00:00",
+      "title": "2026-12-10T19:04:34.993534+00:00"
+    },
+    "tags": {
+      "core": [
+        "2026-12-10T19:04:34.993534+00:00",
+        false
+      ],
+      "design": [
+        "2026-12-10T19:04:34.993534+00:00",
+        false
+      ],
+      "followup": [
+        "2026-12-10T19:04:34.993534+00:00",
+        false
+      ],
+      "security": [
+        "2026-12-10T19:04:34.993534+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Opening one HTML blob loses its relative CSS, scripts and images. Serve a session's workdir to the device's browser from 127.0.0.1 on a random port with an unguessable token in the path: each request becomes a workdir download for that relative path, answered from the blob cache when the replica holds it, so a page seen once keeps working offline. Refuse paths that climb out of the workdir or touch .git, as workdir/write does. No wire change needed. Decide and record (new D-number): JS on or off, whether the page may reach the network, server lifetime, and that the agent's HTML is untrusted. Rejected so far: server-side inlining (wire change, fragile HTML rewriting) and serving from skywaved directly (browsers cannot present the device's client certificate; bad networks). Part of the HTML preview meta task.",
+  "created": "2026-12-10T19:04:34.993534+00:00",
+  "id": "6d5944",
+  "status": "open",
+  "tags": [
+    "core",
+    "design",
+    "followup",
+    "security"
+  ],
+  "title": "core: device-local preview server so an HTML page's relative files resolve",
+  "updated": "2026-12-10T19:04:34.993534+00:00"
+}
