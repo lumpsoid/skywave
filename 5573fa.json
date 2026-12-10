@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-10T19:04:37.149807+00:00",
+      "status": "2026-12-10T19:04:37.149807+00:00",
+      "title": "2026-12-10T19:04:37.149807+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-10T19:04:37.149807+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-10T19:04:37.149807+00:00",
+        false
+      ],
+      "later": [
+        "2026-12-10T19:04:37.149807+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Show a preview inside the app instead of handing it to the system browser, pointed at the device-local preview server. webview_flutter has no Linux or Windows support; flutter_inappwebview has no Linux, so Linux keeps the system browser. Mostly helps on phones. Needs the preview server task first. Part of the HTML preview meta task.",
+  "created": "2026-12-10T19:04:37.149807+00:00",
+  "id": "5573fa",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui",
+    "later"
+  ],
+  "title": "gui: in-app webview for HTML previews",
+  "updated": "2026-12-10T19:04:37.149807+00:00"
+}
