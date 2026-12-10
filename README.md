@@ -405,7 +405,8 @@ path of `claude`. Override anything else with
 drop-in.
 [`scripts/deploy/deploy.sh`](scripts/deploy/README.md) builds, installs and
 (re)starts it on a server reached over ssh, or on this machine with
-`--local`. By hand, put the binary in place
+`--local`; `scripts/deploy/deploy-release.sh` does the same with a
+GitHub release instead of a build. By hand, put the binary in place
 with `install -m 755 target/release/skywaved ~/.local/bin/`, creating that
 directory with `mkdir -p` first if needed, and follow the unit's header.
 Before `systemctl --user stop`, which loses running work, run

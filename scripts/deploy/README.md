@@ -7,6 +7,32 @@ you, so the agent finds your `claude` login. Run the script on your own
 machine, from anywhere in the repo. With `--local` the device is the machine
 you build on.
 
+To install a published release instead of building, use
+`deploy-release.sh` (see [Deploy a release](#deploy-a-release)). It needs
+no build tools.
+
+## Deploy a release
+
+```sh
+scripts/deploy/deploy-release.sh <ssh-host>
+scripts/deploy/deploy-release.sh --local
+```
+
+It downloads `skywave-<version>-<arch>-linux.tar.gz` and `SHA256SUMS` from
+the repo's GitHub releases, checks the tarball's SHA-256, then installs
+`skywaved` and its unit exactly as `deploy.sh` does: same paths, same
+`install.sh`, same restart rules. The arch comes from `uname -m` on the
+device (`x86_64`, or `aarch64` or `arm64`); releases ship no other.
+
+- `--version <x.y.z>`: install that release (`v0.4.0` works too). Without
+  it, the latest release.
+- `--now`: as for `deploy.sh`.
+- `--tui`: also install `skywave-tui` to `~/.local/bin`.
+- `SKYWAVE_REPO=<owner>/<repo>`: download from a fork.
+
+Only `curl` and `sha256sum` are needed on this machine. The device setup in
+"Before the first deploy" still applies; the build tools do not.
+
 ## Before the first deploy
 
 On this machine, install `cargo-zigbuild` and `zig`, and add the Rust targets
