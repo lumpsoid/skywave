@@ -6,6 +6,7 @@ import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/workdir/opening.dart';
 import 'package:skywave_gui/workdir/pushing.dart';
 import 'package:skywave_gui/workdir/saving.dart';
 import 'package:skywave_gui/workdir/workdir_text_holder.dart';
@@ -281,7 +282,8 @@ class _ListPane extends StatelessWidget {
 
 /// The downloads this session started, one row each in the core's order: the
 /// path, its one line of progress or outcome, then Cancel while it is under
-/// way, Save… once the file is on this device, Retry when the download failed,
+/// way, Open (with the system's handler for its name) and Save… once the file
+/// is on this device, Retry when the download failed,
 /// or Download to resume one that was stopped.
 class _DownloadsPanel extends StatelessWidget {
   const _DownloadsPanel({
@@ -331,9 +333,19 @@ class _DownloadsPanel extends StatelessWidget {
     }
     final localPath = row.localPath;
     if (localPath != null) {
-      return TextButton(
-        onPressed: () => _save(context, localPath, row.path),
-        child: const Text('Save…'),
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            key: ValueKey('download-open-${row.path}'),
+            onPressed: () => _open(context, localPath, row.path),
+            child: const Text('Open'),
+          ),
+          TextButton(
+            onPressed: () => _save(context, localPath, row.path),
+            child: const Text('Save…'),
+          ),
+        ],
       );
     }
     if (row.failed) {
@@ -369,6 +381,21 @@ class _DownloadsPanel extends StatelessWidget {
     } catch (error) {
       if (context.mounted) {
         _say(context, 'Could not save $path: $error');
+      }
+    }
+  }
+
+  Future<void> _open(
+    BuildContext context,
+    String localPath,
+    String path,
+  ) async {
+    final name = path.split('/').last;
+    try {
+      await openWorkdirFile(source: localPath, name: name);
+    } catch (error) {
+      if (context.mounted) {
+        _say(context, 'Could not open $path: $error');
       }
     }
   }
