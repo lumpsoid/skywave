@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-10T19:04:32.010898+00:00",
+      "status": "2026-12-10T19:04:32.010898+00:00",
+      "title": "2026-12-10T19:04:32.010898+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-10T19:04:32.010898+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-10T19:04:32.010898+00:00",
+        false
+      ],
+      "present": [
+        "2026-12-10T19:04:32.010898+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "When the agent writes or edits a *.html/*.htm file in the workdir, its tool call should offer Preview, which downloads that workdir file and opens it as the workdir Open does. Whether a call is previewable (the path it wrote, relative to the workdir, and that it is HTML) is decided once in skywave-present so the GUI and TUI agree; keep the naming agent-agnostic outside src/agent/claude_code/ (D3). Optionally show it for the newest write of a path only. Part of the HTML preview meta task.",
+  "created": "2026-12-10T19:04:32.010898+00:00",
+  "id": "45ad46",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui",
+    "present"
+  ],
+  "title": "heads: Preview on a tool call that wrote an HTML file",
+  "updated": "2026-12-10T19:04:32.010898+00:00"
+}
