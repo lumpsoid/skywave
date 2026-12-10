@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-10T19:04:17.645947+00:00",
-      "status": "2026-12-10T19:04:17.645947+00:00",
+      "status": "2026-12-10T19:05:06.691625+00:00",
       "title": "2026-12-10T19:04:17.645947+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Today Open needs two taps: Download on the file row (or the file pane's app bar), then Open in the downloads panel once it lands (1cb155d6). Add an Open action on file rows and on the file pane that asks for the download and opens the file with the system's handler when its blob is available. Hold the wish to open in the hub/core next to the download, not in a widget, so it survives the page being rebuilt or left, and decide from the blob becoming available (a definitive signal), never a timer. An Open that is already downloaded opens at once. Cancel or failure drops the wish. Part of the HTML preview meta task.",
   "created": "2026-12-10T19:04:17.645947+00:00",
   "id": "c7f2b7",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "followup",
     "gui"
   ],
   "title": "gui: open a workdir file in one tap",
-  "updated": "2026-12-10T19:04:17.645947+00:00"
+  "updated": "2026-12-10T19:05:06.691625+00:00"
 }
