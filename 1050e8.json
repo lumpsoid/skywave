@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-10T19:04:58.120189+00:00",
+      "status": "2026-12-10T19:04:58.120189+00:00",
+      "title": "2026-12-10T19:04:58.120189+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-10T19:04:58.120189+00:00",
+        false
+      ],
+      "tui": [
+        "2026-12-10T19:04:58.120189+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI's downloads panel has Open (1cb155d6); the TUI has none. Copy the blob to a temp file under its workdir name and run xdg-open / open, or, when no display is around (TUI over ssh), print the path instead. Part of the HTML preview meta task.",
+  "created": "2026-12-10T19:04:58.120189+00:00",
+  "id": "1050e8",
+  "status": "open",
+  "tags": [
+    "followup",
+    "tui"
+  ],
+  "title": "tui: open a downloaded workdir file with the system handler",
+  "updated": "2026-12-10T19:04:58.120189+00:00"
+}
