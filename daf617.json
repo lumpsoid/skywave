@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-11T15:42:35.134701+00:00",
+      "status": "2026-12-11T15:42:35.134701+00:00",
+      "title": "2026-12-11T15:42:35.134701+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-11T15:42:35.134701+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "block_view.dart draws the pinned strips under IgnorePointer, so a link in a header or first-column cell only taps in the grid underneath, not once that cell is pinned (review of feat/big-messages).",
+  "created": "2026-12-11T15:42:35.134701+00:00",
+  "id": "daf617",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: links in a fullscreen table's pinned header or first column don't tap",
+  "updated": "2026-12-11T15:42:35.134701+00:00"
+}
