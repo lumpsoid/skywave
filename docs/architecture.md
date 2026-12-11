@@ -2031,8 +2031,9 @@ skywave-core                 all logic, sync, replica
   a table whose columns cannot fit at that minimum scrolls sideways, its
   scrollbar always showing. A table's Open table and a code block's Open
   code show it alone in a fullscreen dialog (`block_view.dart`), zoomed out
-  so its width fits the screen; a pinch zooms in, and a table keeps its
-  header row and first column in view while it scrolls. Copy takes a table
+  so its width fits the screen; a pinch or ctrl + wheel zooms in, the wheel
+  scrolls, and a table keeps its header row and first column in view while
+  it scrolls. Copy takes a table
   as tab-separated lines (D71). `TimelineRow.readable` marks an agent message
   worth the reader: present's `markdown::readable`, 1200 bytes or more, or a
   table, a code block or a heading. Such a message has Read under its

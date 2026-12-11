@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -33,7 +34,8 @@ Future<void> showFullscreen(
 );
 
 /// [child] at its natural [size], zoomed out at first so its width fits the
-/// screen; a pinch or scroll zooms in, up to 4x.
+/// screen; a pinch, or ctrl and the wheel, zooms in, up to 4x; the wheel
+/// scrolls.
 class FitViewer extends StatefulWidget {
   const FitViewer({
     required this.size,
@@ -57,11 +59,57 @@ class FitViewer extends StatefulWidget {
 class _FitViewerState extends State<FitViewer> {
   TransformationController? _transform;
   double? _width;
+  Size _viewport = Size.zero;
+
+  /// Whether a mouse is over the view. A mouse's wheel pans the view, so a
+  /// mouse over it turns InteractiveViewer's zoom off, unless ctrl is held.
+  bool _mouseOver = false;
+  bool _ctrl = HardwareKeyboard.instance.isControlPressed;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _transform?.dispose();
     super.dispose();
+  }
+
+  /// Tracks ctrl, which decides whether the mouse zooms. Never consumes a key.
+  bool _onKey(KeyEvent event) {
+    final ctrl = HardwareKeyboard.instance.isControlPressed;
+    if (ctrl != _ctrl) setState(() => _ctrl = ctrl);
+    return false;
+  }
+
+  /// A mouse's wheel pans the view, unless ctrl is held, which zooms. A
+  /// trackpad already pans in InteractiveViewer.
+  void _signal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent &&
+        event.kind != PointerDeviceKind.trackpad &&
+        !_ctrl) {
+      _pan(event.scrollDelta);
+    }
+  }
+
+  /// Moves the view by [delta], keeping the child within the viewport's
+  /// edges.
+  void _pan(Offset delta) {
+    final m = _transform!.value.clone();
+    final s = m.getMaxScaleOnAxis();
+    final t = m.getTranslation();
+    final minX = math.min(0.0, _viewport.width - widget.size.width * s);
+    final minY = math.min(0.0, _viewport.height - widget.size.height * s);
+    m.setTranslationRaw(
+      math.min(math.max(t.x - delta.dx, minX), 0.0),
+      math.min(math.max(t.y - delta.dy, minY), 0.0),
+      0,
+    );
+    _transform!.value = m;
   }
 
   @override
@@ -69,6 +117,7 @@ class _FitViewerState extends State<FitViewer> {
     return ClipRect(
       child: LayoutBuilder(
         builder: (context, constraints) {
+          _viewport = constraints.biggest;
           final fit = math.min(1.0, constraints.maxWidth / widget.size.width);
           if (_width != constraints.maxWidth) {
             _width = constraints.maxWidth;
@@ -85,16 +134,25 @@ class _FitViewerState extends State<FitViewer> {
           }
           return Stack(
             children: [
-              InteractiveViewer(
-                key: ValueKey(_width),
-                transformationController: _transform,
-                constrained: false,
-                minScale: fit,
-                maxScale: 4,
-                boundaryMargin: EdgeInsets.zero,
-                child: SizedBox.fromSize(
-                  size: widget.size,
-                  child: widget.child,
+              MouseRegion(
+                onEnter: (_) => setState(() => _mouseOver = true),
+                onExit: (_) => setState(() => _mouseOver = false),
+                child: Listener(
+                  onPointerSignal: _signal,
+                  child: InteractiveViewer(
+                    key: ValueKey(_width),
+                    transformationController: _transform,
+                    // Touch has no hover, so a pinch always zooms.
+                    scaleEnabled: !_mouseOver || _ctrl,
+                    constrained: false,
+                    minScale: fit,
+                    maxScale: 4,
+                    boundaryMargin: EdgeInsets.zero,
+                    child: SizedBox.fromSize(
+                      size: widget.size,
+                      child: widget.child,
+                    ),
+                  ),
                 ),
               ),
               if (widget.overlay case final overlay?)
@@ -122,41 +180,58 @@ Future<void> showCode(
   String? lang,
   required String text,
   required TextStyle style,
-}) {
-  final mono = style.copyWith(
-    fontFamily: monoFamily,
-    fontFamilyFallback: monoFallback,
-    height: 1.35,
-  );
-  final painter = TextPainter(
-    text: TextSpan(text: text, style: mono),
-    textDirection: TextDirection.ltr,
-    textScaler: MediaQuery.textScalerOf(context),
-  )..layout();
-  final size = Size(painter.width + 32, painter.height + 32);
-  painter.dispose();
-  return showFullscreen(
-    context,
-    title: Text(lang ?? 'Code'),
-    actions: [
-      IconButton(
-        tooltip: 'Copy code',
-        icon: const Icon(Icons.copy),
-        onPressed: () {
-          unawaited(Clipboard.setData(ClipboardData(text: text)));
-          ScaffoldMessenger.maybeOf(context)
-              ?.showSnackBar(const SnackBar(content: Text('Code copied')));
-        },
+}) => showFullscreen(
+  context,
+  title: Text(lang ?? 'Code'),
+  actions: [
+    IconButton(
+      tooltip: 'Copy code',
+      icon: const Icon(Icons.copy),
+      onPressed: () {
+        unawaited(Clipboard.setData(ClipboardData(text: text)));
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('Code copied')));
+      },
+    ),
+  ],
+  body: _CodeView(text: text, style: style),
+);
+
+/// A code block's text in a [FitViewer], sized by measuring it as drawn: with
+/// the dialog's inherited style merged in, as [Text] merges it.
+class _CodeView extends StatelessWidget {
+  const _CodeView({required this.text, required this.style});
+
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final mono = DefaultTextStyle.of(context).style.merge(
+      style.copyWith(
+        fontFamily: monoFamily,
+        fontFamilyFallback: monoFallback,
+        height: 1.35,
       ),
-    ],
-    body: FitViewer(
+    );
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: mono),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final size = Size(
+      painter.width.ceilToDouble() + 32,
+      painter.height.ceilToDouble() + 32,
+    );
+    painter.dispose();
+    return FitViewer(
       size: size,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Text(text, style: mono, softWrap: false),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The table's text as tab-separated lines, head first. A cell's text is
@@ -228,8 +303,10 @@ class _TableView extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final lines = [head, for (final row in rows) row.cells];
     final columns = align.length;
-    final headStyle = style.copyWith(fontWeight: FontWeight.bold);
-    TextStyle rowStyle(int r) => r == 0 ? headStyle : style;
+    // As the cells draw it: the inherited style merged in, as [Text] does.
+    final base = DefaultTextStyle.of(context).style.merge(style);
+    final headStyle = base.copyWith(fontWeight: FontWeight.bold);
+    TextStyle rowStyle(int r) => r == 0 ? headStyle : base;
     List<MarkdownSpan> spans(int r, int c) =>
         c < lines[r].length ? lines[r][c].spans : const [];
     TextPainter painter(int r, int c) => TextPainter(
@@ -253,7 +330,8 @@ class _TableView extends StatelessWidget {
       }
     }
     final colWidth = [
-      for (final w in natural) math.min(math.max(w, _minText), _maxText) + 16,
+      for (final w in natural)
+        math.min(math.max(w.ceilToDouble(), _minText), _maxText) + 16,
     ];
     final rowHeight = List.filled(lines.length, 0.0);
     for (var r = 0; r < lines.length; r++) {
