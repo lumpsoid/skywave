@@ -92,8 +92,11 @@ class MarkdownBody extends StatelessWidget {
         ? style.copyWith(color: SkyColors.of(context).muted)
         : style;
     return switch (block.kind) {
-      MarkdownKindParagraph(:final spans) => _Spans(spans: spans, style: muted),
-      MarkdownKindHeading(:final level, :final spans) => _Spans(
+      MarkdownKindParagraph(:final spans) => MarkdownSpans(
+        spans: spans,
+        style: muted,
+      ),
+      MarkdownKindHeading(:final level, :final spans) => MarkdownSpans(
         spans: spans,
         style: muted.copyWith(
           fontSize: switch (level) {
@@ -124,19 +127,40 @@ class MarkdownBody extends StatelessWidget {
   }
 }
 
-/// Spans styled and their links tappable. Stateful only to own the tap
-/// recognisers.
-class _Spans extends StatefulWidget {
-  const _Spans({required this.spans, required this.style});
+/// The style of [span] in [scheme]: bold, italic and strike as it says,
+/// mono for code, and the primary colour, underlined, for a link.
+TextStyle markdownSpanStyle(ColorScheme scheme, MarkdownSpan span) {
+  var style = TextStyle(
+    fontWeight: span.bold ? FontWeight.bold : null,
+    fontStyle: span.italic ? FontStyle.italic : null,
+    decoration: span.strike ? TextDecoration.lineThrough : null,
+  );
+  if (span.code) {
+    style = style.copyWith(
+      fontFamily: monoFamily,
+      fontFamilyFallback: monoFallback,
+    );
+  }
+  if (span.link == null) return style;
+  return style.copyWith(
+    color: scheme.primary,
+    decoration: TextDecoration.underline,
+  );
+}
+
+/// Spans styled as [markdownSpanStyle] does, their links tappable. Stateful
+/// only to own the tap recognisers.
+class MarkdownSpans extends StatefulWidget {
+  const MarkdownSpans({required this.spans, required this.style, super.key});
 
   final List<MarkdownSpan> spans;
   final TextStyle style;
 
   @override
-  State<_Spans> createState() => _SpansState();
+  State<MarkdownSpans> createState() => _MarkdownSpansState();
 }
 
-class _SpansState extends State<_Spans> {
+class _MarkdownSpansState extends State<MarkdownSpans> {
   final _taps = <TapGestureRecognizer>[];
 
   void _drop() {
@@ -175,18 +199,7 @@ class _SpansState extends State<_Spans> {
   }
 
   TextSpan _span(BuildContext context, MarkdownSpan span) {
-    final scheme = Theme.of(context).colorScheme;
-    var style = TextStyle(
-      fontWeight: span.bold ? FontWeight.bold : null,
-      fontStyle: span.italic ? FontStyle.italic : null,
-      decoration: span.strike ? TextDecoration.lineThrough : null,
-    );
-    if (span.code) {
-      style = style.copyWith(
-        fontFamily: monoFamily,
-        fontFamilyFallback: monoFallback,
-      );
-    }
+    final style = markdownSpanStyle(Theme.of(context).colorScheme, span);
     final link = span.link;
     if (link == null) return TextSpan(text: span.text, style: style);
     final tap = TapGestureRecognizer()
@@ -194,10 +207,7 @@ class _SpansState extends State<_Spans> {
     _taps.add(tap);
     return TextSpan(
       text: span.text,
-      style: style.copyWith(
-        color: scheme.primary,
-        decoration: TextDecoration.underline,
-      ),
+      style: style,
       recognizer: tap,
       mouseCursor: SystemMouseCursors.click,
     );
@@ -443,7 +453,7 @@ class _MdTableState extends State<_MdTable> {
                 MarkdownAlign.left => Alignment.centerLeft,
               },
               widthFactor: 1,
-              child: _Spans(
+              child: MarkdownSpans(
                 spans: i < cells.length ? cells[i].spans : const [],
                 style: style,
               ),
@@ -459,28 +469,54 @@ class _MdTableState extends State<_MdTable> {
         for (final r in widget.rows) row(r.cells, widget.style),
       ],
     );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // Loosened by the Align, so a short table keeps its own width
-        // inside a column that stretches its children.
-        if (columns * _minColumn <= constraints.maxWidth) {
-          return Align(alignment: Alignment.centerLeft, child: table);
-        }
-        return Scrollbar(
-          controller: _scroll,
-          thumbVisibility: true,
-          child: SingleChildScrollView(
-            controller: _scroll,
-            scrollDirection: Axis.horizontal,
-            primary: false,
-            padding: const EdgeInsets.only(bottom: 10),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: columns * _scrollColumn),
-              child: table,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: IconButton(
+            tooltip: 'Open table',
+            iconSize: 16,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.open_in_full),
+            onPressed: () => unawaited(
+              showTable(
+                context,
+                align: widget.align,
+                head: widget.head,
+                rows: widget.rows,
+                style: widget.style,
+              ),
             ),
           ),
-        );
-      },
+        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // Loosened by the Align, so a short table keeps its own width
+            // inside a column that stretches its children.
+            if (columns * _minColumn <= constraints.maxWidth) {
+              return Align(alignment: Alignment.centerLeft, child: table);
+            }
+            return Scrollbar(
+              controller: _scroll,
+              thumbVisibility: true,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                primary: false,
+                padding: const EdgeInsets.only(bottom: 10),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: columns * _scrollColumn,
+                  ),
+                  child: table,
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 }

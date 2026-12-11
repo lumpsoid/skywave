@@ -2029,9 +2029,11 @@ skywave-core                 all logic, sync, replica
   their natural width until the table is too wide, then the long ones
   wrap (down to their longest word, or 56 px if that is narrower); only
   a table whose columns cannot fit at that minimum scrolls sideways, its
-  scrollbar always showing. A code block's Open code shows it alone in a
-  fullscreen dialog (`block_view.dart`), zoomed out so its width fits the
-  screen; a pinch zooms in (D71).
+  scrollbar always showing. A table's Open table and a code block's Open
+  code show it alone in a fullscreen dialog (`block_view.dart`), zoomed out
+  so its width fits the screen; a pinch zooms in, and a table keeps its
+  header row and first column in view while it scrolls. Copy takes a table
+  as tab-separated lines (D71).
 - **Images are prepared off the hub task.** An attach intent makes the head
   emit `Out::Prepare`; `run` prepares the picked or pasted image on a
   blocking thread (`attach::prepare_image`: read, `attachment::prepare`,

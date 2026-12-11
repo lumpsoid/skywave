@@ -7,6 +7,8 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Shows [body] over the session, fullscreen, under [title] and [actions],
 /// with a close button. The dialog is on the root navigator, so back closes
@@ -156,3 +158,220 @@ Future<void> showCode(
     ),
   );
 }
+
+/// The table's text as tab-separated lines, head first. A cell's text is
+/// its spans' text with tabs and line breaks turned to spaces; a row is cut
+/// or padded with empty cells to the head's length.
+String tableTsv(List<MarkdownCell> head, List<MarkdownRow> rows) {
+  String line(List<MarkdownCell> cells) => [
+    for (var c = 0; c < head.length; c++)
+      if (c < cells.length) _tsvCell(cells[c]) else '',
+  ].join('\t');
+  return [line(head), for (final row in rows) line(row.cells)].join('\n');
+}
+
+String _tsvCell(MarkdownCell cell) => cell.spans
+    .map((span) => span.text)
+    .join()
+    .replaceAll(RegExp(r'[\t\r\n]'), ' ');
+
+/// Opens one table alone, fullscreen, fit to the screen's width, with its
+/// header row and first column pinned as it scrolls, and a copy button.
+Future<void> showTable(
+  BuildContext context, {
+  required List<MarkdownAlign> align,
+  required List<MarkdownCell> head,
+  required List<MarkdownRow> rows,
+  required TextStyle style,
+}) => showFullscreen(
+  context,
+  title: const Text('Table'),
+  actions: [
+    IconButton(
+      tooltip: 'Copy table',
+      icon: const Icon(Icons.copy),
+      onPressed: () {
+        unawaited(Clipboard.setData(ClipboardData(text: tableTsv(head, rows))));
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('Table copied')));
+      },
+    ),
+  ],
+  body: _TableView(align: align, head: head, rows: rows, style: style),
+);
+
+/// A table as a grid whose cells are measured once: each column as wide as
+/// its text, within limits, and each row as tall as its tallest cell. The
+/// header row and first column are drawn again as overlays, each moved on
+/// the one axis that scrolls it out of view, so they stay in place.
+class _TableView extends StatelessWidget {
+  const _TableView({
+    required this.align,
+    required this.head,
+    required this.rows,
+    required this.style,
+  });
+
+  final List<MarkdownAlign> align;
+  final List<MarkdownCell> head;
+  final List<MarkdownRow> rows;
+  final TextStyle style;
+
+  /// A column's text is at least [_minText] and at most [_maxText] wide,
+  /// before the cell padding (8 each side) is added.
+  static const _minText = 24.0;
+  static const _maxText = 320.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    final lines = [head, for (final row in rows) row.cells];
+    final columns = align.length;
+    final headStyle = style.copyWith(fontWeight: FontWeight.bold);
+    TextStyle rowStyle(int r) => r == 0 ? headStyle : style;
+    List<MarkdownSpan> spans(int r, int c) =>
+        c < lines[r].length ? lines[r][c].spans : const [];
+    TextPainter painter(int r, int c) => TextPainter(
+      text: TextSpan(
+        style: rowStyle(r),
+        children: [
+          for (final span in spans(r, c))
+            TextSpan(text: span.text, style: markdownSpanStyle(scheme, span)),
+        ],
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+    );
+
+    final natural = List.filled(columns, 0.0);
+    for (var r = 0; r < lines.length; r++) {
+      for (var c = 0; c < columns; c++) {
+        final text = painter(r, c)..layout();
+        natural[c] = math.max(natural[c], text.maxIntrinsicWidth);
+        text.dispose();
+      }
+    }
+    final colWidth = [
+      for (final w in natural) math.min(math.max(w, _minText), _maxText) + 16,
+    ];
+    final rowHeight = List.filled(lines.length, 0.0);
+    for (var r = 0; r < lines.length; r++) {
+      for (var c = 0; c < columns; c++) {
+        final text = painter(r, c)..layout(maxWidth: colWidth[c] - 16);
+        rowHeight[r] = math.max(rowHeight[r], text.height + 8);
+        text.dispose();
+      }
+    }
+    final gridWidth = colWidth.fold(0.0, (sum, w) => sum + w);
+    final gridHeight = rowHeight.fold(0.0, (sum, h) => sum + h);
+
+    // Row [r]'s cells, or only its first when [first]; [background], if
+    // any, is painted behind each.
+    List<Widget> cells(int r, {Color? background, bool first = false}) => [
+      for (var c = 0; c < (first ? 1 : columns); c++)
+        SizedBox(
+          width: colWidth[c],
+          height: rowHeight[r],
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: background,
+              border: Border.all(color: scheme.outlineVariant, width: 0.5),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Align(
+                alignment: switch (align[c]) {
+                  MarkdownAlign.center => Alignment.center,
+                  MarkdownAlign.right => Alignment.centerRight,
+                  MarkdownAlign.left => Alignment.centerLeft,
+                },
+                child: MarkdownSpans(spans: spans(r, c), style: rowStyle(r)),
+              ),
+            ),
+          ),
+        ),
+    ];
+
+    final grid = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var r = 0; r < lines.length; r++)
+          Row(mainAxisSize: MainAxisSize.min, children: cells(r)),
+      ],
+    );
+    return FitViewer(
+      size: Size(gridWidth, gridHeight),
+      child: grid,
+      overlay: (_, m) {
+        final s = m.getMaxScaleOnAxis();
+        final t = m.getTranslation();
+        final paper = scheme.surface;
+        return Stack(
+          children: [
+            if (t.y < 0)
+              Positioned(
+                left: 0,
+                top: 0,
+                right: 0,
+                height: rowHeight[0] * s,
+                child: _pinned(
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: cells(0, background: paper),
+                  ),
+                  Matrix4.translationValues(t.x, 0, 0) *
+                      Matrix4.diagonal3Values(s, s, 1),
+                ),
+              ),
+            if (t.x < 0)
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: colWidth[0] * s,
+                child: _pinned(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var r = 0; r < lines.length; r++)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: cells(r, background: paper, first: true),
+                        ),
+                    ],
+                  ),
+                  Matrix4.translationValues(0, t.y, 0) *
+                      Matrix4.diagonal3Values(s, s, 1),
+                ),
+              ),
+            if (t.x < 0 && t.y < 0)
+              Positioned(
+                left: 0,
+                top: 0,
+                width: colWidth[0] * s,
+                height: rowHeight[0] * s,
+                child: _pinned(
+                  cells(0, background: paper, first: true).single,
+                  Matrix4.diagonal3Values(s, s, 1),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// [child] at its natural size under [transform], clipped to the strip it
+/// is drawn in, which may be narrower or shorter than the child.
+Widget _pinned(Widget child, Matrix4 transform) => ClipRect(
+  child: OverflowBox(
+    alignment: Alignment.topLeft,
+    minWidth: 0,
+    maxWidth: double.infinity,
+    minHeight: 0,
+    maxHeight: double.infinity,
+    child: Transform(transform: transform, child: child),
+  ),
+);
