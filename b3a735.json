@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-11T14:22:57.169569+00:00",
-      "status": "2026-12-11T14:22:57.169569+00:00",
+      "status": "2026-12-11T15:42:32.857840+00:00",
       "title": "2026-12-11T14:22:57.169569+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Part of the meta 'read big agent messages and tables'. Goal: read a big agent message with all the room the screen has.\n\nNow: an agent message renders in a bubble 0.88 of a timeline capped at 920 px (row_tile.dart, timeline_view.dart timelineMaxWidth), so desktop wastes most of a wide window and a long message only scrolls with the timeline.\n\nChange: an expand action on an agent message with markdown opens a page that renders the same row.markdown with MarkdownBody, full window width (no 920 cap, no bubble padding), text selectable, copy action kept. A phone in landscape gets the extra width. For a message with headings, add an outline to jump between sections. No Rust or wire change: D48 already sends the parsed blocks. Decide which messages show the action (all agent messages, or ones over a size / with a table or code block); keep the decision in the hub/present (D23\u2013D28), not in Dart.\n\nAcceptance: the action opens the reader and back returns to the same timeline position; widget test.",
   "created": "2026-12-11T14:22:57.169569+00:00",
   "id": "b3a735",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "gui"
   ],
   "title": "gui: reader view for a long agent message",
-  "updated": "2026-12-11T14:22:57.169569+00:00"
+  "updated": "2026-12-11T15:42:32.857840+00:00"
 }
