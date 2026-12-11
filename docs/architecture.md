@@ -2025,7 +2025,22 @@ skywave-core                 all logic, sync, replica
   a row or section with search marks shows its raw text, where the marks'
   ranges point. Copy takes the raw text. Only `http`, `https` and `mailto`
   links are tappable, and open (`url_launcher`) after a dialog showing the
-  URL; images are never fetched.
+  URL; images are never fetched. A table fits its bubble: columns keep
+  their natural width until the table is too wide, then the long ones
+  wrap (down to their longest word, or 56 px if that is narrower); only
+  a table whose columns cannot fit at that minimum scrolls sideways, its
+  scrollbar always showing. A table's Open table and a code block's Open
+  code show it alone in a fullscreen dialog (`block_view.dart`), zoomed out
+  so its width fits the screen; a pinch or ctrl + wheel zooms in, the wheel
+  scrolls, and a table keeps its header row and first column in view while
+  it scrolls. Copy takes a table
+  as tab-separated lines (D71). `TimelineRow.readable` marks an agent message
+  worth the reader: present's `markdown::readable`, 1200 bytes or more, or a
+  table, a code block or a heading. Such a message has Read under its
+  bubble, which opens it at the window's full width in a fullscreen dialog
+  (`reader_page.dart`, D71): selectable, an outline of its headings, Copy
+  through the hub. The reader follows the row: a long message shows its
+  head until Read it all expands it.
 - **Images are prepared off the hub task.** An attach intent makes the head
   emit `Out::Prepare`; `run` prepares the picked or pasted image on a
   blocking thread (`attach::prepare_image`: read, `attachment::prepare`,

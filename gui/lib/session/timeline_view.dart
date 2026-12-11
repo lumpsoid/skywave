@@ -476,6 +476,7 @@ class TimelineViewState extends State<TimelineView> {
                               sessionId: widget.sessionId,
                               row: row,
                               send: widget.send,
+                              timeline: widget.timeline,
                               hit: searching
                                   ? widget.search.hitFor(row.key)
                                   : null,

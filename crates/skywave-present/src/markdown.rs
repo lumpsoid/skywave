@@ -101,6 +101,21 @@ pub fn openable(url: &str) -> bool {
         && !url.contains(char::is_whitespace)
 }
 
+/// Bytes from which a message is worth reading on its own page.
+pub const READER_MIN_BYTES: usize = 1200;
+
+/// Whether a head offers `text`, parsed as `blocks`, in a reader: a long
+/// message, or one with a table, a code block or a heading.
+pub fn readable(text: &str, blocks: &[Block]) -> bool {
+    text.len() >= READER_MIN_BYTES
+        || blocks.iter().any(|block| {
+            matches!(
+                block.kind,
+                BlockKind::Table { .. } | BlockKind::Code { .. } | BlockKind::Heading { .. }
+            )
+        })
+}
+
 #[derive(Default)]
 struct Builder {
     blocks: Vec<Block>,
@@ -661,5 +676,17 @@ mod tests {
                 block(BlockKind::Paragraph(vec![plain("b")])),
             ]
         );
+    }
+
+    #[test]
+    fn long_or_structured_messages_are_readable() {
+        let readable_text = |t: &str| readable(t, &blocks(t));
+        assert!(!readable_text("short"));
+        assert!(!readable_text("- a\n- b"));
+        assert!(!readable_text(&"x".repeat(READER_MIN_BYTES - 1)));
+        assert!(readable_text(&"x".repeat(READER_MIN_BYTES)));
+        assert!(readable_text("# Plan\n\nstep"));
+        assert!(readable_text("```\ncode\n```"));
+        assert!(readable_text("| a |\n|---|\n| 1 |"));
     }
 }
