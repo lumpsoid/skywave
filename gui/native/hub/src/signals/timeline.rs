@@ -55,6 +55,9 @@ pub struct TimelineRow {
     /// An agent message's `text` as markdown blocks; empty for every other
     /// row. Drawn in place of `text` unless a search marks matches in it.
     pub markdown: Vec<MarkdownBlock>,
+    /// An agent message worth opening in the reader (present's
+    /// `markdown::readable`); false for every other row.
+    pub readable: bool,
     /// What the row is marked with beside its author or name: `imported`
     /// on the imported kinds; `None` for every other.
     pub mark: Option<String>,

@@ -2033,7 +2033,9 @@ skywave-core                 all logic, sync, replica
   code show it alone in a fullscreen dialog (`block_view.dart`), zoomed out
   so its width fits the screen; a pinch zooms in, and a table keeps its
   header row and first column in view while it scrolls. Copy takes a table
-  as tab-separated lines (D71).
+  as tab-separated lines (D71). `TimelineRow.readable` marks an agent message
+  worth the reader: present's `markdown::readable`, 1200 bytes or more, or a
+  table, a code block or a heading.
 - **Images are prepared off the hub task.** An attach intent makes the head
   emit `Out::Prepare`; `run` prepares the picked or pasted image on a
   blocking thread (`attach::prepare_image`: read, `attachment::prepare`,
