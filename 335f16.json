@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-11T15:42:36.386809+00:00",
+      "status": "2026-12-11T15:42:36.386809+00:00",
+      "title": "2026-12-11T15:42:36.386809+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-11T15:42:36.386809+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "reader_page.dart sends ExpandItem so the hub sends a long message whole; closing the reader doesn't collapse it again, so the timeline row stays expanded. Decide whether the reader should collapse it on close, or fetch the whole without expanding the row.",
+  "created": "2026-12-11T15:42:36.386809+00:00",
+  "id": "335f16",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: the reader's 'Read it all' leaves the timeline row expanded",
+  "updated": "2026-12-11T15:42:36.386809+00:00"
+}
