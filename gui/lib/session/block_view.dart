@@ -61,6 +61,10 @@ class _FitViewerState extends State<FitViewer> {
   double? _width;
   Size _viewport = Size.zero;
 
+  /// What the viewer zooms: the child, padded to cover the viewport at the
+  /// fit zoom.
+  Size _scene = Size.zero;
+
   /// Whether a mouse is over the view. A mouse's wheel pans the view, so a
   /// mouse over it turns InteractiveViewer's zoom off, unless ctrl is held.
   bool _mouseOver = false;
@@ -102,8 +106,8 @@ class _FitViewerState extends State<FitViewer> {
     final m = _transform!.value.clone();
     final s = m.getMaxScaleOnAxis();
     final t = m.getTranslation();
-    final minX = math.min(0.0, _viewport.width - widget.size.width * s);
-    final minY = math.min(0.0, _viewport.height - widget.size.height * s);
+    final minX = math.min(0.0, _viewport.width - _scene.width * s);
+    final minY = math.min(0.0, _viewport.height - _scene.height * s);
     m.setTranslationRaw(
       math.min(math.max(t.x - delta.dx, minX), 0.0),
       math.min(math.max(t.y - delta.dy, minY), 0.0),
@@ -119,11 +123,23 @@ class _FitViewerState extends State<FitViewer> {
         builder: (context, constraints) {
           _viewport = constraints.biggest;
           final fit = math.min(1.0, constraints.maxWidth / widget.size.width);
+          // InteractiveViewer never scales the scene below what covers the
+          // viewport both ways, so a block shorter than the screen would
+          // jump to the largest zoom and never zoom back out. The scene is
+          // at least the viewport at the fit zoom, the block at its top
+          // left.
+          _scene = Size(
+            math.max(widget.size.width, _viewport.width / fit),
+            math.max(widget.size.height, _viewport.height / fit),
+          );
           if (_width != constraints.maxWidth) {
             _width = constraints.maxWidth;
             final old = _transform;
+            // z scales too, as InteractiveViewer's own zoom does: it reads
+            // the scale as the largest of the three, so z at 1 would read
+            // as 1 however far the view is zoomed out.
             _transform = TransformationController(
-              Matrix4.diagonal3Values(fit, fit, 1),
+              Matrix4.diagonal3Values(fit, fit, fit),
             );
             // The old viewer still holds its controller until it unmounts.
             if (old != null) {
@@ -149,8 +165,14 @@ class _FitViewerState extends State<FitViewer> {
                     maxScale: 4,
                     boundaryMargin: EdgeInsets.zero,
                     child: SizedBox.fromSize(
-                      size: widget.size,
-                      child: widget.child,
+                      size: _scene,
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: SizedBox.fromSize(
+                          size: widget.size,
+                          child: widget.child,
+                        ),
+                      ),
                     ),
                   ),
                 ),
