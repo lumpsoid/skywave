@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-11T14:22:53.122024+00:00",
-      "status": "2026-12-11T14:22:53.122024+00:00",
+      "status": "2026-12-11T15:42:30.648475+00:00",
       "title": "2026-12-11T14:22:53.122024+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Part of the meta 'read big agent messages and tables'. Goal: the user sees the whole table at once, without holding the scrolled-off columns in memory.\n\nNow: _MdTable (gui/lib/session/markdown_body.dart) uses IntrinsicColumnWidth with no wrapping, inside a horizontal SingleChildScrollView. One long cell widens its column and the table scrolls sideways, and nothing shows that it scrolls. The bubble is 0.88 of a timeline capped at 920 px (row_tile.dart, timeline_view.dart timelineMaxWidth).\n\nChange: fit the table to the bubble width by wrapping cells. Columns get a share of the width (short columns keep their intrinsic width, long-text columns flex and wrap) instead of growing without bound. Scroll sideways only when even the wrapped columns don't fit (too many columns for the minimum column width). Then show that the table scrolls (a faded edge or a visible scrollbar) and offer the fullscreen block view (separate subtask).\n\nAcceptance: a 3\u20135 column table with long prose cells fits a phone-width bubble with no sideways scroll; widget test at phone and desktop widths.",
   "created": "2026-12-11T14:22:53.122024+00:00",
   "id": "c17a00",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup",
     "gui"
   ],
   "title": "gui: show a markdown table whole inside the bubble",
-  "updated": "2026-12-11T14:22:53.122024+00:00"
+  "updated": "2026-12-11T15:42:30.648475+00:00"
 }
