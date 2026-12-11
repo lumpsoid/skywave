@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-11T14:23:01.180003+00:00",
+      "status": "2026-12-11T14:23:01.180003+00:00",
+      "title": "2026-12-11T14:23:01.180003+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-11T14:23:01.180003+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-11T14:23:01.180003+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Part of the meta 'read big agent messages and tables'. Goal: see a table too wide for the bubble whole at once, so the user doesn't have to remember the scrolled-off columns.\n\nChange: an expand button on a markdown table (and code block) in MarkdownBody opens only that block fullscreen. It opens zoomed out so the whole block fits the screen, and the user pinches or scrolls to zoom in (InteractiveViewer, constrained: false, initial scale = fit). At readable zoom, the header row and first column stay pinned while scrolling. Landscape gives the most width on a phone. Copy as TSV for tables, copy text for code.\n\nShares a route/scaffold with the reader view subtask; build whichever comes second on top of the first.\n\nAcceptance: a 12-column table opens fully visible on a phone-width screen; pinch zooms in; header stays visible while scrolling down; widget test.",
+  "created": "2026-12-11T14:23:01.180003+00:00",
+  "id": "c0c2d2",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui"
+  ],
+  "title": "gui: fullscreen view of one table or code block, fit to screen",
+  "updated": "2026-12-11T14:23:01.180003+00:00"
+}
