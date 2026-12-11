@@ -16,10 +16,18 @@ import 'package:url_launcher/url_launcher.dart';
 /// behind a bar. Text takes [style]; a link opens only after a dialog
 /// shows where it goes.
 class MarkdownBody extends StatelessWidget {
-  const MarkdownBody({required this.blocks, required this.style, super.key});
+  const MarkdownBody({
+    required this.blocks,
+    required this.style,
+    this.keys = const {},
+    super.key,
+  });
 
   final List<MarkdownBlock> blocks;
   final TextStyle style;
+
+  /// Keys for blocks by index, so a reader can scroll to a heading.
+  final Map<int, Key> keys;
 
   /// Width of a list marker's column, and so of one level of indent.
   static const _indent = 22.0;
@@ -32,6 +40,7 @@ class MarkdownBody extends StatelessWidget {
       children: [
         for (final (i, block) in blocks.indexed)
           Padding(
+            key: keys[i],
             padding: EdgeInsets.only(
               top: i == 0 ? 0 : _gap(blocks[i - 1], block),
             ),

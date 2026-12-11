@@ -2035,7 +2035,11 @@ skywave-core                 all logic, sync, replica
   header row and first column in view while it scrolls. Copy takes a table
   as tab-separated lines (D71). `TimelineRow.readable` marks an agent message
   worth the reader: present's `markdown::readable`, 1200 bytes or more, or a
-  table, a code block or a heading.
+  table, a code block or a heading. Such a message has Read under its
+  bubble, which opens it at the window's full width in a fullscreen dialog
+  (`reader_page.dart`, D71): selectable, an outline of its headings, Copy
+  through the hub. The reader follows the row: a long message shows its
+  head until Read it all expands it.
 - **Images are prepared off the hub task.** An attach intent makes the head
   emit `Out::Prepare`; `run` prepares the picked or pasted image on a
   blocking thread (`attach::prepare_image`: read, `attachment::prepare`,

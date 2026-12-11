@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,9 +8,11 @@ import 'package:skywave_gui/session/highlight.dart';
 import 'package:skywave_gui/session/images.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
+import 'package:skywave_gui/session/reader_page.dart';
 import 'package:skywave_gui/session/safety_feedback.dart';
 import 'package:skywave_gui/session/section_block.dart';
 import 'package:skywave_gui/session/snippets.dart';
+import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -18,13 +21,15 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// A tap selects it and expands or collapses it; a long press or right
 /// click opens its menu (copy, save as snippet, safety feedback, trust
 /// command, download, edit or discard). A message's
-/// text selects, with its own menu. A call that starts a subagent has an
+/// text selects, with its own menu. An agent message worth it has Read,
+/// which opens the reader. A call that starts a subagent has an
 /// Open that shows the subagent's own steps.
 class RowTile extends StatelessWidget {
   const RowTile({
     required this.sessionId,
     required this.row,
     required this.send,
+    required this.timeline,
     this.hit,
     this.current = false,
     this.currentLine,
@@ -36,6 +41,9 @@ class RowTile extends StatelessWidget {
   final String sessionId;
   final TimelineRow row;
   final SendIntent send;
+
+  /// The holder the row is in, for the reader.
+  final TimelineHolder timeline;
 
   /// Where the search matches in this row.
   final SearchHit? hit;
@@ -219,6 +227,7 @@ class RowTile extends StatelessWidget {
         hit: hit,
         mark: mark,
         send: send,
+        timeline: timeline,
         onTap: row.selectable || row.expandable ? _tap : null,
       ),
       RowKind.tool ||
@@ -500,6 +509,7 @@ class _Message extends StatelessWidget {
     required this.hit,
     required this.mark,
     required this.send,
+    required this.timeline,
     required this.onTap,
   });
 
@@ -507,6 +517,7 @@ class _Message extends StatelessWidget {
   final SearchHit? hit;
   final TextStyle mark;
   final SendIntent send;
+  final TimelineHolder timeline;
 
   /// The row's tap, for a tap on the text.
   final VoidCallback? onTap;
@@ -695,7 +706,8 @@ class _Message extends StatelessWidget {
               if (outgoing != null ||
                   row.deliveryLabel != null ||
                   row.discardable ||
-                  row.canResendReplacing)
+                  row.canResendReplacing ||
+                  row.readable)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Wrap(
@@ -704,6 +716,19 @@ class _Message extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 2,
                     children: [
+                      if (row.readable)
+                        _LinkButton(
+                          key: const Key('read-message'),
+                          label: 'Read',
+                          onPressed: () => unawaited(
+                            showReader(
+                              context,
+                              timeline: timeline,
+                              rowKey: row.key,
+                              send: send,
+                            ),
+                          ),
+                        ),
                       if (outgoing != null)
                         StateBadge(
                           label: outgoing.label,
