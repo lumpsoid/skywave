@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-11T14:23:07.484923+00:00",
-      "status": "2026-12-11T14:23:07.484923+00:00",
+      "status": "2026-12-11T15:42:34.003390+00:00",
       "title": "2026-12-11T14:23:07.484923+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Goal: a big agent message, and above all a wide markdown table, can be read whole at once. If a table only shows part of itself, the user has to hold the scrolled-off columns in short-term memory, and that crowds out the thinking the table is meant to support.\n\nNow: the timeline is capped at 920 px, an agent bubble is 0.88 of it, and _MdTable (gui/lib/session/markdown_body.dart) uses intrinsic column widths with no wrapping inside a sideways scroll view with no scroll hint. On a phone, a full-width page gains only ~12% over the bubble, so extra width alone does not fix phones: the table has to fit or zoom out.\n\nSubtasks, in order:\n  1. c17a00  gui: show a markdown table whole inside the bubble\n  2. c0c2d2  gui: fullscreen view of one table or code block, fit to screen\n  3. b3a735  gui: reader view for a long agent message\n\n2 and 3 share a route; build whichever comes second on top of the first. The TUI shows markdown as plain text (D48) and is out of scope here.\n\nConsidered and set aside: showing narrow tables as cards (one card per row, 'header: value' lines). It makes each row readable on a phone, but it breaks comparison across rows: only one or two rows are in view at a time.",
   "created": "2026-12-11T14:23:07.484923+00:00",
   "id": "631dfc",
-  "status": "open",
+  "status": "done",
   "tags": [
     "gui",
     "meta"
   ],
   "title": "Meta: read big agent messages and tables",
-  "updated": "2026-12-11T14:23:07.484923+00:00"
+  "updated": "2026-12-11T15:42:34.003390+00:00"
 }
