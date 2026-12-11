@@ -440,10 +440,82 @@ class _MdTableState extends State<_MdTable> {
 
   final _scroll = ScrollController();
 
+  /// What [_minimumWidth] last measured, and from what.
+  ({
+    List<MarkdownCell> head,
+    List<MarkdownRow> rows,
+    TextStyle style,
+    TextStyle base,
+    TextScaler scaler,
+    double width,
+  })?
+  _measured;
+
   @override
   void dispose() {
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// The narrowest the table can shrink to: each column's longest word, or
+  /// [_minColumn] if that is narrower, plus its cell padding. Measured with
+  /// the text the cells draw; cached until the cells, the text style or the
+  /// text scale change.
+  double _minimumWidth(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style;
+    final scaler = MediaQuery.textScalerOf(context);
+    final cached = _measured;
+    if (cached != null &&
+        identical(cached.head, widget.head) &&
+        identical(cached.rows, widget.rows) &&
+        identical(cached.style, widget.style) &&
+        cached.base == base &&
+        cached.scaler == scaler) {
+      return cached.width;
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final columns = widget.align.length;
+    final headStyle = widget.style.copyWith(fontWeight: FontWeight.bold);
+    final longest = List.filled(columns, 0.0);
+    void measure(List<MarkdownCell> cells, TextStyle cellStyle) {
+      for (var i = 0; i < columns && i < cells.length; i++) {
+        final painter = TextPainter(
+          text: TextSpan(
+            style: base.merge(cellStyle),
+            children: [
+              for (final span in cells[i].spans)
+                TextSpan(
+                  text: span.text,
+                  style: markdownSpanStyle(scheme, span),
+                ),
+            ],
+          ),
+          textDirection: TextDirection.ltr,
+          textScaler: scaler,
+        )..layout();
+        longest[i] = math.max(longest[i], painter.minIntrinsicWidth);
+        painter.dispose();
+      }
+    }
+
+    measure(widget.head, headStyle);
+    for (final row in widget.rows) {
+      measure(row.cells, widget.style);
+    }
+    var width = 0.0;
+    for (final word in longest) {
+      // Cell padding is 8 on each side.
+      width += math.min(word, _minColumn - 16) + 16;
+    }
+    _measured = (
+      head: widget.head,
+      rows: widget.rows,
+      style: widget.style,
+      base: base,
+      scaler: scaler,
+      width: width,
+    );
+    return width;
   }
 
   @override
@@ -478,6 +550,7 @@ class _MdTableState extends State<_MdTable> {
         for (final r in widget.rows) row(r.cells, widget.style),
       ],
     );
+    final minWidth = _minimumWidth(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -504,7 +577,7 @@ class _MdTableState extends State<_MdTable> {
           builder: (context, constraints) {
             // Loosened by the Align, so a short table keeps its own width
             // inside a column that stretches its children.
-            if (columns * _minColumn <= constraints.maxWidth) {
+            if (minWidth <= constraints.maxWidth + 0.5) {
               return Align(alignment: Alignment.centerLeft, child: table);
             }
             return Scrollbar(

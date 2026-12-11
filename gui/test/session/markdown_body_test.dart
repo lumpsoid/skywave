@@ -323,11 +323,14 @@ void main() {
   ) => tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: width,
-            child: MarkdownBody(blocks: blocks, style: const TextStyle()),
+        // Scrolls down, so a tall table does not overflow the test screen.
+        body: SingleChildScrollView(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: MarkdownBody(blocks: blocks, style: const TextStyle()),
+            ),
           ),
         ),
       ),
@@ -349,6 +352,32 @@ void main() {
       // The prose wraps onto many lines.
       expect(tester.getSize(find.byType(Table)).height, greaterThan(200));
     }
+  });
+
+  testWidgets('a table of many short columns fits without scrolling', (
+    tester,
+  ) async {
+    await pumpAt(tester, 300, [
+      block(
+        MarkdownKindTable(
+          align: List.filled(7, MarkdownAlign.left),
+          head: [
+            for (final name in 'abcdefg'.split(''))
+              MarkdownCell(spans: [span(name)]),
+          ],
+          rows: [
+            for (var r = 0; r < 3; r++)
+              MarkdownRow(
+                cells: [
+                  for (var c = 0; c < 7; c++) MarkdownCell(spans: [span('x')]),
+                ],
+              ),
+          ],
+        ),
+      ),
+    ]);
+    expect(inBody(Scrollable), findsNothing);
+    expect(tester.getSize(find.byType(Table)).width, lessThanOrEqualTo(300));
   });
 
   testWidgets('a short table keeps its own width on a wide bubble', (
