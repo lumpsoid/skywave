@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:skywave_gui/session/block_view.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -353,6 +354,15 @@ class _CodeBlock extends StatelessWidget {
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: colors.muted,
                   ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Open code',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                icon: const Icon(Icons.open_in_full),
+                onPressed: () => unawaited(
+                  showCode(context, lang: lang, text: text, style: style),
                 ),
               ),
               IconButton(
