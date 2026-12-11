@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,8 +37,8 @@ MarkdownKindTable wide(int columns, int rows) => MarkdownKindTable(
   ],
 );
 
-/// Pumps [wide] 12 by 40 in a phone-sized view and opens its table.
-Future<void> openWideTable(WidgetTester tester) async {
+/// Pumps [wide] 12 by [rows] in a phone-sized view and opens its table.
+Future<void> openWideTable(WidgetTester tester, {int rows = 40}) async {
   tester.view
     ..physicalSize = const Size(360, 780)
     ..devicePixelRatio = 1;
@@ -46,7 +48,7 @@ Future<void> openWideTable(WidgetTester tester) async {
       home: Scaffold(
         body: SingleChildScrollView(
           child: MarkdownBody(
-            blocks: [MarkdownBlock(kind: wide(12, 40), depth: 0, quote: 0)],
+            blocks: [MarkdownBlock(kind: wide(12, rows), depth: 0, quote: 0)],
             style: const TextStyle(),
           ),
         ),
@@ -270,6 +272,39 @@ void main() {
     await tester.pump();
 
     expect(controller.value.getMaxScaleOnAxis(), lessThan(s0));
+  });
+
+  testWidgets('a table shorter than the screen zooms in a step and back out', (
+    tester,
+  ) async {
+    await openWideTable(tester, rows: 3);
+    final viewer = find.byType(InteractiveViewer);
+    final controller = tester
+        .widget<InteractiveViewer>(viewer)
+        .transformationController!;
+    final fit = controller.value.getMaxScaleOnAxis();
+    expect(fit, lessThan(1));
+    // Every axis, z too: InteractiveViewer reads the scale as the largest.
+    expect(controller.value.entry(2, 2), closeTo(fit, 1e-9));
+
+    final wheel = TestPointer(9, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(wheel.hover(tester.getCenter(viewer)));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    // One notch in is one step, not a jump to cover the screen's height.
+    await tester.sendEventToBinding(wheel.scroll(const Offset(0, -100)));
+    await tester.pump();
+    final zoomed = controller.value.getMaxScaleOnAxis();
+    expect(zoomed, closeTo(fit * math.exp(0.5), 1e-6));
+
+    // And a notch out zooms back.
+    await tester.sendEventToBinding(wheel.scroll(const Offset(0, 100)));
+    await tester.pump();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(fit, 1e-6));
+
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
   });
 
   testWidgets('Copy table puts it on the clipboard as tab-separated lines', (
