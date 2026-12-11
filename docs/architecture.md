@@ -2025,7 +2025,11 @@ skywave-core                 all logic, sync, replica
   a row or section with search marks shows its raw text, where the marks'
   ranges point. Copy takes the raw text. Only `http`, `https` and `mailto`
   links are tappable, and open (`url_launcher`) after a dialog showing the
-  URL; images are never fetched.
+  URL; images are never fetched. A table fits its bubble: columns keep
+  their natural width until the table is too wide, then the long ones
+  wrap (down to their longest word, or 56 px if that is narrower); only
+  a table whose columns cannot fit at that minimum scrolls sideways, its
+  scrollbar always showing.
 - **Images are prepared off the hub task.** An attach intent makes the head
   emit `Out::Prepare`; `run` prepares the picked or pasted image on a
   blocking thread (`attach::prepare_image`: read, `attachment::prepare`,
