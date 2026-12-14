@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:15:11.273926+00:00",
+      "status": "2026-12-14T23:15:11.273926+00:00",
+      "title": "2026-12-14T23:15:11.273926+00:00"
+    },
+    "tags": {
+      "newsess": [
+        "2026-12-14T23:15:11.273926+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `f1c16c` \u00b7 Commits:\n\n## Why\nOn a phone, the new-session prompt's candidate box shows a blank band above its\nfirst row. `ListView.builder` in `gui/lib/sessions/create_dialog.dart:156` has\nno `padding:`. A ListView without one pads itself by `MediaQuery.padding`, and\ninside a dialog on a phone that is the status-bar inset.\n\n## Goal\nThe first candidate sits at the top of the box on every platform.\n\n## Decided\n- Lands on its own, before the redesign - it's a one-line fix and the current\n  dialog stays in use until 04.\n\n## Acceptance criteria\n- [ ] `padding: EdgeInsets.zero` on the candidate ListView.\n- [ ] A widget test in `gui/test/sessions/create_dialog_test.dart` pumps the\n      dialog with a non-zero `MediaQuery.padding.top` and finds the first\n      candidate's top at the box's top.\n- [ ] Checked on the Android build: no band above the first row.\n\n## Non-goals\nThe layout itself (04, 05).\n\n## Log",
+  "created": "2026-12-14T23:15:11.273926+00:00",
+  "id": "4420fe",
+  "status": "open",
+  "tags": [
+    "newsess"
+  ],
+  "title": "newsess-01-list-inset",
+  "updated": "2026-12-14T23:15:11.273926+00:00"
+}
