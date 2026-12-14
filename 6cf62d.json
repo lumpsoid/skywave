@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:21:46.890834+00:00",
+      "status": "2026-12-14T23:21:46.890834+00:00",
+      "title": "2026-12-14T23:21:46.890834+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-14T23:21:46.890834+00:00",
+        false
+      ],
+      "session-page": [
+        "2026-12-14T23:21:46.890834+00:00",
+        false
+      ],
+      "ux": [
+        "2026-12-14T23:21:46.890834+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nThe agent's state, the most important fact on the page, is a 10 px icon on the status line. Interrupt sits top right in the header, the hardest place for a thumb. Background work is invisible until you open a menu.\n\n## Goal\nA **Now strip** directly above the composer that says, in words, what the agent is doing:\n- working: a \"Working\" lead, the current step (`Bash cargo test -p skywave-core link`), when the turn started, a background-work count (taps to the session panel's Background work), and **Stop** (interrupt) with today's busy and refused states\n- idle: one quiet line (`Done in 2m 41s \u00b7 41k context`) plus the background count when there is any\n- in a subagent's view: the subagent's step and **Stop subagent** (moves from the header)\n\nThe status line goes away (02 has taken its chips), and so does the header Interrupt button. Ctrl+X still interrupts.\n\n## Decided\n- **Static** (meta cross-task decision): a solid coloured left edge and words say \"working\". No progress animation, no pulsing dot, no ticking elapsed timer: a start time instead.\n- Rust words the strip (a new view on `SessionScreen`, built where the other labels are), Dart only lays it out. Agent-agnostic names (D3).\n\n## Open (decide first)\n- Where does \"the current step\" come from: the newest running row of the timeline, or something the adapter already exposes? It must come from a definitive signal, not a guess.\n- What does the idle line show, taken from today's `usage` fields?\n\n## Acceptance criteria\n- [ ] Hub tests: the strip's view for idle, working, interrupting, interrupt refused, subagent.\n- [ ] The strip shows above the composer in chat and shell views; header Interrupt and the status line are gone.\n- [ ] No animation in the strip (a widget test checks for no ticker-driven widget there).\n- [ ] Ctrl+X behaves as before; `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nApprovals and questions in the strip (04), the offline state (05).\n\n## Log",
+  "created": "2026-12-14T23:21:46.890834+00:00",
+  "id": "6cf62d",
+  "status": "open",
+  "tags": [
+    "gui",
+    "session-page",
+    "ux"
+  ],
+  "title": "session-page-03-now-strip",
+  "updated": "2026-12-14T23:21:46.890834+00:00"
+}
