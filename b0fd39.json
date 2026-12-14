@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:15:14.727947+00:00",
+      "status": "2026-12-14T23:15:14.727947+00:00",
+      "title": "2026-12-14T23:15:14.727947+00:00"
+    },
+    "tags": {
+      "newsess": [
+        "2026-12-14T23:15:14.727947+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `f1c16c` \u00b7 Commits:\n\n## Why\nOn a phone, `create_dialog.dart` is an `AlertDialog` with 40 px margins: a\nfield about 240 px wide, a 240 px box, and five controls of equal weight, with\nthe keyboard covering the bottom. Getting to a sibling folder means tap, scroll\nthe field, delete, complete, Enter. Prototype A replaces it (see the meta's\nReferences).\n\n## Goal\nBelow the wide breakpoint, the prompt is a full-screen page:\n- **Start page:** recent folders, each with a one-tap Start; \"Browse the\n  server\u2026\"; recent conversations.\n- **Browser:** breadcrumbs that scroll to the end, a filter that also takes a\n  path, and the listing.\n- **Sticky footer:** \"Start in <folder>\", plus two chips (conversation,\n  worktree) that open bottom sheets.\n\n## Decided\n- A toggle never moves the layout (cross-task rule in the meta). The worktree\n  sheet always lays out the branch field, disabled while the switch is off,\n  and its subtitle follows the switch.\n- Extra options open as a sheet, never by growing the page in place.\n- The footer stays above the soft keyboard (`viewInsets`), so Start is\n  always reachable.\n\n## Acceptance criteria\n- [ ] Widget tests: the start page lists recents with Start; a crumb tap and\n      Backspace on an empty filter send the 02 intents; the footer button\n      names the folder; toggling the worktree switch leaves the sheet's\n      height unchanged (measure before and after).\n- [ ] Recreate opens prefilled on the browser at the refused workdir.\n- [ ] Hardware keys still work: Tab, \u2191\u2193, Enter, Esc.\n- [ ] Checked on the Android build, keyboard up and down: from the recent\n      `skywave` to its sibling `skywave-site` and Start takes at most three\n      taps.\n- [ ] `flutter analyze` and `flutter test` green.\n\n## Non-goals\nThe wide layout (05). The hub's state (02, 03).\n\n## Log",
+  "created": "2026-12-14T23:15:14.727947+00:00",
+  "id": "b0fd39",
+  "status": "open",
+  "tags": [
+    "newsess"
+  ],
+  "title": "newsess-04-gui-phone",
+  "updated": "2026-12-14T23:15:14.727947+00:00"
+}
