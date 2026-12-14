@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:21:49.268312+00:00",
+      "status": "2026-12-14T23:21:49.268312+00:00",
+      "title": "2026-12-14T23:21:49.268312+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-14T23:21:49.268312+00:00",
+        false
+      ],
+      "session-page": [
+        "2026-12-14T23:21:49.268312+00:00",
+        false
+      ],
+      "ux": [
+        "2026-12-14T23:21:49.268312+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nWorking offline is Skywave's reason to exist, but on the session page it is only a changed subtitle and a progress line in the header. How many of your messages are waiting, and a way to retry now, are not on the page.\n\n## Goal\nWhile the link is down, the **Now strip** says so: `Offline \u00b7 2 messages queued`, `They send once the link is back \u00b7 retrying in 4 s`, and **Retry now** (`Action::RetryNow`, which the hub already dispatches on resume). An ask (04) still wins over this: approving offline queues the answer.\n\n## Decided\n- The header subtitle (`LinkTitle`) stays as it is: it is shared with the other pages.\n- Static, like the rest of the strip: the retry countdown is a value the hub sends, not a client-side ticker.\n\n## Open (decide first)\n- Where the queued count comes from: does the outbox expose a per-session count, or only a global one? Per session is what the strip needs.\n- Does `can_retry_now` (`gui/native/hub/src/link.rs`) already gate the button correctly?\n\n## Acceptance criteria\n- [ ] Hub test: the strip's offline view with 0, 1 and 2 queued messages, and with an approval pending.\n- [ ] Retry now dispatches RetryNow; it is off when the hub says it cannot retry.\n- [ ] `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nChanging the link's retry policy.\n\n## Log",
+  "created": "2026-12-14T23:21:49.268312+00:00",
+  "id": "4b7851",
+  "status": "open",
+  "tags": [
+    "gui",
+    "session-page",
+    "ux"
+  ],
+  "title": "session-page-05-offline-in-strip",
+  "updated": "2026-12-14T23:21:49.268312+00:00"
+}
