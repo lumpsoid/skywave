@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:21:44.522547+00:00",
+      "status": "2026-12-14T23:21:44.522547+00:00",
+      "title": "2026-12-14T23:21:44.522547+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-14T23:21:44.522547+00:00",
+        false
+      ],
+      "session-page": [
+        "2026-12-14T23:21:44.522547+00:00",
+        false
+      ],
+      "ux": [
+        "2026-12-14T23:21:44.522547+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nSession-level actions are spread over the header (Workdir), the More menu / More sheet (9 mixed items), the status line's usage text and the info page. Session info has two entry points; background work is a menu row you only see by opening More.\n\n## Goal\nOne **session panel**, everything about the session in one place. It opens from a tap on the title: a bottom sheet on a phone, a side panel on a wide window (toggled by a header button). Sections, in order:\n- name with Rename, workdir with Open\n- Background work: tasks (Stop, Open for a subagent) and loops (what `background_sheet.dart` lists now, inline)\n- Usage: a short summary + \"All details\" to the existing info page\n- Context: current context, New context, Switch context\u2026, the viewing hint's \"Show all\"\n- Session: New session here, Archive / Unarchive\n- Stop agent (danger, with the existing stop confirmation)\n\nThe More menu, the More sheet and the header Workdir icon go away. The status line's usage text no longer opens info (02 and 03 remove the status line).\n\n## Decided\n- Same content and order on both form factors; only the container differs - one thing to learn.\n- App screen does not go here: it becomes a tab in 06. Until 06 lands, keep it as a row under Session.\n- Search and Conversation only are view controls: until 06 lands they stay where they are.\n\n## Open (decide first)\n- Breakpoint at which the side panel shows, and whether it is open by default there (prototype: open by default on desktop).\n- Is the panel's open/closed state per device or per session?\n\n## Acceptance criteria\n- [ ] Tapping the title opens the panel (sheet on a phone, side panel on a wide window); the header button toggles the side panel.\n- [ ] Every item the More menu had, but App screen, is in the panel and works; the More menu/sheet code is gone.\n- [ ] Background work lists tasks and loops live, with Stop asking first as now; Open opens a subagent.\n- [ ] Widget tests cover the panel's sections and the removed entry points.\n- [ ] `flutter analyze && flutter test` green.\n\n## Non-goals\nAgent settings (02), the Now strip (03), the view tabs (06).\n\n## Log",
+  "created": "2026-12-14T23:21:44.522547+00:00",
+  "id": "84574b",
+  "status": "open",
+  "tags": [
+    "gui",
+    "session-page",
+    "ux"
+  ],
+  "title": "session-page-01-session-panel",
+  "updated": "2026-12-14T23:21:44.522547+00:00"
+}
