@@ -15,6 +15,11 @@ import 'package:url_launcher/url_launcher.dart';
 /// column: a list item's content indented under its marker, a quote's
 /// behind a bar. Text takes [style]; a link opens only after a dialog
 /// shows where it goes.
+///
+/// Selected text copies as markdown: blocks a line apart (list items) or a
+/// blank line apart, a block selected from its start behind its marker
+/// (`- `, `1. `, `- [ ] `), heading hashes or quote, and a code block
+/// fenced. Inline styles copy as plain text.
 class MarkdownBody extends StatelessWidget {
   const MarkdownBody({
     required this.blocks,
@@ -34,25 +39,60 @@ class MarkdownBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final (i, block) in blocks.indexed)
-          Padding(
-            key: keys[i],
-            padding: EdgeInsets.only(
-              top: i == 0 ? 0 : _gap(blocks[i - 1], block),
+    return _JoinedSelection(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (i, block) in blocks.indexed)
+            Padding(
+              key: keys[i],
+              padding: EdgeInsets.only(
+                top: i == 0 ? 0 : _gap(blocks[i - 1], block),
+              ),
+              child: _BlockSelection(
+                lead: i == 0 ? '' : _lead(blocks[i - 1], block),
+                prefix: _prefix(block),
+                suffix: block.kind is MarkdownKindCode ? '\n```' : '',
+                child: _framed(context, block, _content(context, block)),
+              ),
             ),
-            child: _framed(context, block, _content(context, block)),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
   /// Items of one list sit closer than paragraphs do.
   static double _gap(MarkdownBlock above, MarkdownBlock block) =>
-      block.marker != null && above.depth > 0 ? 3 : 8;
+      _inList(above, block) ? 3 : 8;
+
+  static bool _inList(MarkdownBlock above, MarkdownBlock block) =>
+      block.marker != null && above.depth > 0;
+
+  /// What a copy puts between [above] and [block]: a line break in a list,
+  /// else a blank line.
+  static String _lead(MarkdownBlock above, MarkdownBlock block) =>
+      _inList(above, block) ? '\n' : '\n\n';
+
+  /// The markdown a copy puts before [block]'s text: its quote, its indent
+  /// (four spaces a level, which nests under any marker), its list marker
+  /// as typed, its heading hashes or its code fence.
+  static String _prefix(MarkdownBlock block) {
+    final marker = switch (block.marker) {
+      null => '',
+      '•' => '- ',
+      '☐' => '- [ ] ',
+      '☑' => '- [x] ',
+      final numbered => '$numbered ',
+    };
+    final nesting = block.depth - (block.marker == null ? 0 : 1);
+    final kind = switch (block.kind) {
+      MarkdownKindHeading(:final level) => '${'#' * level} ',
+      MarkdownKindCode(:final lang) => '```${lang ?? ''}\n',
+      _ => '',
+    };
+    return '${'> ' * block.quote}${'    ' * nesting}$marker$kind';
+  }
 
   /// [child] behind its quote bar and under its list marker.
   Widget _framed(BuildContext context, MarkdownBlock block, Widget child) {
@@ -63,9 +103,12 @@ class MarkdownBody extends StatelessWidget {
       framed = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: _indent,
-            child: Text(marker, style: style.copyWith(color: colors.muted)),
+          // A copy writes the marker as markdown ([_prefix]), not as drawn.
+          SelectionContainer.disabled(
+            child: SizedBox(
+              width: _indent,
+              child: Text(marker, style: style.copyWith(color: colors.muted)),
+            ),
           ),
           Expanded(child: framed),
         ],
@@ -134,6 +177,129 @@ class MarkdownBody extends StatelessWidget {
       _ => const SizedBox.shrink(),
     };
   }
+}
+
+/// A block's copied text and what goes between it and the block before.
+class _BlockContent extends SelectedContent {
+  const _BlockContent({required super.plainText, required this.lead});
+
+  final String lead;
+}
+
+/// The selection over a whole [MarkdownBody]: its blocks' copies joined,
+/// each after its [_BlockContent.lead] but the first. A selection area
+/// joins its children's text with nothing, which runs the blocks together.
+class _JoinedSelection extends StatefulWidget {
+  const _JoinedSelection({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_JoinedSelection> createState() => _JoinedSelectionState();
+}
+
+class _JoinedSelectionState extends State<_JoinedSelection> {
+  final _delegate = _JoinedSelectionDelegate();
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SelectionContainer(delegate: _delegate, child: widget.child);
+}
+
+class _JoinedSelectionDelegate
+    extends MultiSelectableSelectionContainerDelegate {
+  @override
+  SelectedContent? getSelectedContent() {
+    final copied = StringBuffer();
+    var first = true;
+    for (final selectable in selectables) {
+      final content = selectable.getSelectedContent();
+      if (content == null) {
+        continue;
+      }
+      if (!first && content is _BlockContent) {
+        copied.write(content.lead);
+      }
+      copied.write(content.plainText);
+      first = false;
+    }
+    return first ? null : SelectedContent(plainText: copied.toString());
+  }
+
+  @override
+  void ensureChildUpdated(Selectable selectable) {}
+}
+
+/// One block as one selectable: copied with [prefix] when the selection
+/// takes it from its start and [suffix] when to its end, so a few words
+/// copy as just those words.
+class _BlockSelection extends StatefulWidget {
+  const _BlockSelection({
+    required this.lead,
+    required this.prefix,
+    required this.suffix,
+    required this.child,
+  });
+
+  final String lead;
+  final String prefix;
+  final String suffix;
+  final Widget child;
+
+  @override
+  State<_BlockSelection> createState() => _BlockSelectionState();
+}
+
+class _BlockSelectionState extends State<_BlockSelection> {
+  final _delegate = _BlockSelectionDelegate();
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _delegate
+      ..lead = widget.lead
+      ..prefix = widget.prefix
+      ..suffix = widget.suffix;
+    return SelectionContainer(delegate: _delegate, child: widget.child);
+  }
+}
+
+class _BlockSelectionDelegate
+    extends MultiSelectableSelectionContainerDelegate {
+  String lead = '';
+  String prefix = '';
+  String suffix = '';
+
+  @override
+  SelectedContent? getSelectedContent() {
+    final range = getSelection();
+    final copied = super.getSelectedContent()?.plainText;
+    if (range == null || copied == null) {
+      return null;
+    }
+    final from = math.min(range.startOffset, range.endOffset);
+    final to = math.max(range.startOffset, range.endOffset);
+    return _BlockContent(
+      plainText:
+          '${from == 0 ? prefix : ''}$copied'
+          '${to >= contentLength ? suffix : ''}',
+      lead: lead,
+    );
+  }
+
+  @override
+  void ensureChildUpdated(Selectable selectable) {}
 }
 
 /// The style of [span] in [scheme]: bold, italic and strike as it says,
@@ -367,11 +533,14 @@ class _CodeBlock extends StatelessWidget {
         children: [
           Row(
             children: [
+              // A copy names the language in the fence instead.
               Expanded(
-                child: Text(
-                  lang ?? '',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.muted,
+                child: SelectionContainer.disabled(
+                  child: Text(
+                    lang ?? '',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.muted,
+                    ),
                   ),
                 ),
               ),

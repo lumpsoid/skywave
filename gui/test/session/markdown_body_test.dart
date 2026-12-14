@@ -235,6 +235,118 @@ void main() {
     expect(copied, ['fn a() {}\nfn b() {}']);
   });
 
+  // [blocks] in a selection area, and the clipboard writes.
+  Future<List<String>> pumpSelectable(
+    WidgetTester tester,
+    List<MarkdownBlock> blocks,
+  ) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SelectionArea(
+            child: MarkdownBody(blocks: blocks, style: const TextStyle()),
+          ),
+        ),
+      ),
+    );
+    return copied;
+  }
+
+  Future<void> copyShortcut(WidgetTester tester, {bool all = false}) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    if (all) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a selection copies as markdown, line breaks and markers kept', (
+    tester,
+  ) async {
+    final copied = await pumpSelectable(tester, [
+      block(MarkdownKindHeading(level: 2, spans: [span('Plan')])),
+      paragraph([span('run '), span('cargo', code: true)]),
+      paragraph([span('one')], depth: 1, marker: '•'),
+      paragraph([span('nested')], depth: 2, marker: '2.'),
+      paragraph([span('done')], depth: 1, marker: '☑'),
+      paragraph([span('todo')], depth: 1, marker: '☐'),
+      MarkdownBlock(
+        kind: MarkdownKindParagraph(spans: [span('quoted')]),
+        depth: 0,
+        quote: 1,
+      ),
+      block(const MarkdownKindCode(lang: 'sh', text: 'ls\npwd')),
+      paragraph([span('end')]),
+    ]);
+    await tester.tap(find.text('Plan'));
+    await tester.pump();
+    await copyShortcut(tester, all: true);
+    expect(copied, [
+      '## Plan\n'
+          '\n'
+          'run cargo\n'
+          '\n'
+          '- one\n'
+          '    2. nested\n'
+          '- [x] done\n'
+          '- [ ] todo\n'
+          '\n'
+          '> quoted\n'
+          '\n'
+          '```sh\n'
+          'ls\n'
+          'pwd\n'
+          '```\n'
+          '\n'
+          'end',
+    ]);
+  });
+
+  testWidgets('a few words of a list item copy as just those words', (
+    tester,
+  ) async {
+    final copied = await pumpSelectable(tester, [
+      paragraph([span('first item here')], depth: 1, marker: '•'),
+      paragraph([span('second')], depth: 1, marker: '•'),
+    ]);
+    final item = find.text('first item here');
+    // A few characters in: a drag from the first one takes the marker too.
+    final from = tester.getTopLeft(item) + const Offset(20, 4);
+    final gesture = await tester.startGesture(
+      from,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await gesture.moveTo(from + const Offset(30, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await copyShortcut(tester);
+    expect(copied, hasLength(1));
+    expect(copied.single, isNotEmpty);
+    expect(copied.single, isNot(contains('-')));
+    expect(copied.single, isNot(contains('\n')));
+    expect('first item here'.contains(copied.single), isTrue);
+  });
+
   testWidgets('a link asks before it opens, showing where it goes', (
     tester,
   ) async {
