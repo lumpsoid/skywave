@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:21:51.730034+00:00",
+      "status": "2026-12-14T23:21:51.730034+00:00",
+      "title": "2026-12-14T23:21:51.730034+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-14T23:21:51.730034+00:00",
+        false
+      ],
+      "session-page": [
+        "2026-12-14T23:21:51.730034+00:00",
+        false
+      ],
+      "ux": [
+        "2026-12-14T23:21:51.730034+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nConversation only is all-or-nothing: either every tool call shows, or none does. Most of the time you want the messages, plus a hint of what the agent did between them.\n\n## Goal\n**Finished steps fold per turn** into one row: `read link.rs, searched ProtocolMismatch \u00b7 2 steps`. A tap unfolds them. Running steps and the step an approval waits on always show. This replaces the Conversation only toggle in the GUI.\n\n## Decided\n- Rust builds the summary row and its wording (the row model is Rust's), not Dart.\n- Last in the track: it changes the timeline's row model, and the rest of the track does not depend on it.\n\n## Open (decide first)\n- Where the summary row is built: `skywave-present` (shared with the TUI) or the hub only. The TUI has its own conversation-only toggle (`skywave-tui/src/app.rs`): does it fold too, or keep its toggle?\n- Is the fold state per turn kept on the device, so it survives a restart?\n- Does search reveal a match inside a folded group (it must unfold it)?\n\n## Acceptance criteria\n- [ ] Tests: folding of a turn with done, running and waiting steps; unfold; a search match in a folded group.\n- [ ] The Conversation only toggle and `conversation_only` are gone from the GUI (and the TUI, if decided).\n- [ ] The full gate green, on CI through agent-ci.\n\n## Non-goals\nChanging how a single tool row looks.\n\n## Log",
+  "created": "2026-12-14T23:21:51.730034+00:00",
+  "id": "c79851",
+  "status": "open",
+  "tags": [
+    "gui",
+    "session-page",
+    "ux"
+  ],
+  "title": "session-page-07-step-folding",
+  "updated": "2026-12-14T23:21:51.730034+00:00"
+}
