@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:15:12.412740+00:00",
+      "status": "2026-12-14T23:15:12.412740+00:00",
+      "title": "2026-12-14T23:15:12.412740+00:00"
+    },
+    "tags": {
+      "newsess": [
+        "2026-12-14T23:15:12.412740+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `f1c16c` \u00b7 Commits:\n\n## Why\nThe new layout browses folders instead of editing one path string. Today,\n`CreatePrompt` (`gui/native/hub/src/signals/screen.rs`) gives Dart a raw input,\ncandidate labels and `selected`. A tap can only go into a folder\n(`WorkdirPicker::pick` -> `path/`). Nothing goes up, cuts back to an ancestor,\nor starts the session in a row's folder. A recent shows as its full path,\ncut off at the end, so its name is hidden. Rust owns this state; Dart only lays\nit out and sends intents.\n\n## Goal\nThe hub tells Dart what to show for a browsing prompt (folder, breadcrumbs,\nrows with name and parent, recents), and takes the intents the layout needs.\nThe existing completion stays the engine: a \"folder\" is an input ending in `/`.\n\n## Decided\n- Use the existing completion (`skywave-core/src/completion.rs`,\n  `WorkdirPicker`) unchanged where possible. Going up or cutting back to a\n  crumb is just new input, so no new core action is needed.\n- Breadcrumbs end at the server root that holds the folder. `/v1/dirs` lists\n  only under the roots (architecture.md, HTTP table), so a crumb above a root\n  would lead nowhere. With no folder chosen, the start page lists the roots\n  (\"Browse the server\u2026\").\n- Rows carry `name` and `parent` as separate fields. Dart shows the parent\n  cut off at its start, so its tail stays visible.\n\n## Open (decide first)\n- How to show a root in the crumbs: its full path as one crumb, or its last\n  component? The server's home is not known to the device, so there's no `~`.\n- The \"start here\" intent: a new `CreateIn { path }`, or `CompletionPick`\n  followed by `CompletionAccept`? The second works because intents arrive in\n  order, but it would create the session in whatever the input is at that\n  moment. Lean `CreateIn`: one intent, one outcome.\n- Should a recent row's Start keep the conversation and worktree already\n  chosen, or always mean \"new conversation, no worktree\"? The options live in\n  the browser footer, which the start page doesn't show.\n\n## Acceptance criteria\n- [ ] The `CreatePrompt` view has: the current folder (or none, for the start\n      page); crumbs `{label, path}` from the root; rows `{name, parent, path,\n      recent}`; and the recent folders for the start page.\n- [ ] New intents, each with a hub test: go up, go to crumb, start in a path.\n      Up at a root goes back to the start page.\n- [ ] The recreate path (`CreateUi::recreate`) still opens prefilled and sends\n      `RecreateSession`.\n- [ ] Keyboard parity holds: Tab, \u2191\u2193, Enter and Esc do what\n      `create_dialog.dart:11` documents, and Backspace on an empty filter goes up.\n- [ ] `rinf gen` run. `cargo test -p hub` green.\n- [ ] No wire change. If one turns out to be needed, bump `PROTOCOL_VERSION`\n      and add a migration step (D43).\n\n## Non-goals\nConversations in the prompt (03). The Dart layouts (04, 05). The TUI's prompt.\n\n## Log",
+  "created": "2026-12-14T23:15:12.412740+00:00",
+  "id": "5dff96",
+  "status": "open",
+  "tags": [
+    "newsess"
+  ],
+  "title": "newsess-02-hub-browse",
+  "updated": "2026-12-14T23:15:12.412740+00:00"
+}
