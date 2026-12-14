@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-14T23:21:49.268312+00:00",
+      "body": "2026-12-14T23:27:44.375209+00:00",
       "status": "2026-12-14T23:21:49.268312+00:00",
       "title": "2026-12-14T23:21:49.268312+00:00"
     },
@@ -22,7 +22,7 @@
     },
     "v": 2
   },
-  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nWorking offline is Skywave's reason to exist, but on the session page it is only a changed subtitle and a progress line in the header. How many of your messages are waiting, and a way to retry now, are not on the page.\n\n## Goal\nWhile the link is down, the **Now strip** says so: `Offline \u00b7 2 messages queued`, `They send once the link is back \u00b7 retrying in 4 s`, and **Retry now** (`Action::RetryNow`, which the hub already dispatches on resume). An ask (04) still wins over this: approving offline queues the answer.\n\n## Decided\n- The header subtitle (`LinkTitle`) stays as it is: it is shared with the other pages.\n- Static, like the rest of the strip: the retry countdown is a value the hub sends, not a client-side ticker.\n\n## Open (decide first)\n- Where the queued count comes from: does the outbox expose a per-session count, or only a global one? Per session is what the strip needs.\n- Does `can_retry_now` (`gui/native/hub/src/link.rs`) already gate the button correctly?\n\n## Acceptance criteria\n- [ ] Hub test: the strip's offline view with 0, 1 and 2 queued messages, and with an approval pending.\n- [ ] Retry now dispatches RetryNow; it is off when the hub says it cannot retry.\n- [ ] `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nChanging the link's retry policy.\n\n## Log",
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nWorking offline is Skywave's reason to exist: a user can queue work for hours. Today the session page shows offline as a header subtitle that counts down every second (`Offline \u00b7 retry in 07s \u00b7 server unreachable \u00b7 2 queued`, `gui/native/hub/src/link.rs`), which is motion and a hub wake-up per second for as long as the device is offline. There is no way to retry from the page.\n\n## Goal\nWhile the link is down, everything about it is **static**:\n- the **Now strip** shows the offline icon, the number of queued messages (`2 queued`), and a **Retry** icon button (tooltip \"Retry the link now\") that dispatches `Action::RetryNow`\n- the header subtitle says `Offline` (plus the reason, `server unreachable`) and nothing that ticks\n- the link bar (`LinkProgress`) stays as today: it shows only while connecting or catching up, never for the whole offline period\n\nAn ask (04) still wins over this: approving offline queues the answer.\n\n## Decided\n- No retry countdown anywhere while offline (meta cross-task decision). Retry gives the user the control the countdown only described.\n- The countdown is dropped from `LinkTitle` itself, so the other pages lose it too: the same reasoning applies to them. That also removes the per-second countdown scheduling in `link.rs` (`next change` timing), if nothing else uses it.\n\n## Open (decide first)\n- Where the queued count comes from: the subtitle's `2 queued` today is global. Does the outbox expose a per-session count? The strip needs this session's.\n- Does `can_retry_now` (`gui/native/hub/src/link.rs`) already gate the button correctly?\n- With the countdown gone, does the TUI's link line keep it? (The TUI is a terminal; ask before changing it.)\n\n## Acceptance criteria\n- [ ] Hub tests: the strip's offline view with 0, 1 and 2 queued messages, and with an approval pending; the link title while offline has no countdown, and the hub schedules no per-second updates for it.\n- [ ] Retry dispatches RetryNow; it is off when the hub says it cannot retry.\n- [ ] `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nChanging the link's retry policy or backoff.\n\n## Log",
   "created": "2026-12-14T23:21:49.268312+00:00",
   "id": "4b7851",
   "status": "open",
@@ -32,5 +32,5 @@
     "ux"
   ],
   "title": "session-page-05-offline-in-strip",
-  "updated": "2026-12-14T23:21:49.268312+00:00"
+  "updated": "2026-12-14T23:27:44.375209+00:00"
 }
