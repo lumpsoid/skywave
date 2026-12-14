@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:15:13.545856+00:00",
+      "status": "2026-12-14T23:15:13.545856+00:00",
+      "title": "2026-12-14T23:15:13.545856+00:00"
+    },
+    "tags": {
+      "newsess": [
+        "2026-12-14T23:15:13.545856+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `f1c16c` \u00b7 Commits:\n\n## Why\nToday, conversations to continue sit behind \"Pick a conversation\u2026\"\n(`ConversationPicker` sheet, `GuiIntent::ConversationsOpen`), which lists\nevery conversation on the server. The new layout shows recent conversations\non the start page. The browser's conversation option lists only the\nconversations from the folder you're in, since a conversation already\ncarries its workdir (`ConversationItem::workdir`, skywave-core `view.rs`).\n\n## Goal\nWhile the prompt is open, the hub has the server's conversation listing and\ngives Dart two views of it: the newest few for the start page, and the ones\nin the current folder for the options.\n\n## Decided\n- Ask for the listing when the prompt opens, not only when the sheet opens.\n  It stays in memory only, as `ConversationPicker` already is.\n- Match a conversation to a folder by exact workdir equality. A\n  conversation's workdir is the folder the session would run in.\n\n## Open (decide first)\n- On the phone start page, does a tap on a conversation start the session\n  right away (the prototype does), or select it the way the wide layout does?\n- The row for a conversation that already runs in a session: keep today's\n  \"Open it instead\" (`session_id`)?\n- Offline, or when the agent can't list conversations: the start page hides\n  the section, or shows the reason (`empty_label`, `unavailable`)?\n\n## Acceptance criteria\n- [ ] Opening the prompt requests the listing once. A hub test checks this.\n- [ ] `CreatePrompt` exposes the recent conversations (capped) and the\n      current folder's conversations, each a `ConversationRowView`.\n- [ ] Choosing one sets the prompt's conversation (and, on the start page,\n      its folder). Creating then sends `CreateSession` with that id.\n- [ ] Pasting an id still works.\n- [ ] The decisions.md entry about the \"Pick a conversation\u2026\" sheet (near\n      line 535) is updated if the sheet goes away.\n\n## Non-goals\nLayout (04, 05). Changing what the server lists.\n\n## Log",
+  "created": "2026-12-14T23:15:13.545856+00:00",
+  "id": "20e0a5",
+  "status": "open",
+  "tags": [
+    "newsess"
+  ],
+  "title": "newsess-03-hub-conversations",
+  "updated": "2026-12-14T23:15:13.545856+00:00"
+}
