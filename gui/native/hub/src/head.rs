@@ -49,7 +49,7 @@ use crate::signals::{
     TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
 use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key};
-use crate::workdir::{WorkdirText, shown_blob, shown_text};
+use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
 use crate::{app_screen, intents, link, screen, search, shell, timeline};
 
 /// How often running clocks on screen (a tool's elapsed time, how long a
@@ -431,6 +431,9 @@ pub struct Head {
     storage: StorageGrouping,
     /// The text of the workdir diff or file shown.
     workdir_text: WorkdirText,
+    /// The workdir file waiting to open once downloaded afresh
+    /// (`GuiIntent::OpenWorkdirFile`); one at a time, the newest tap's.
+    workdir_open: Option<OpenWish>,
     /// The crop page's line window (`CropLines`).
     crop_lines: CropLines,
     /// The search page's query and hits (`GuiIntent::GlobalSearchTyped`).
@@ -641,6 +644,7 @@ impl Head {
             create.picker.settle(&create.input, Some(completion));
         }
         self.follow_session();
+        self.step_workdir_open(&mut out);
         if let Some(view) = &self.view {
             self.global_search.follow(&view.screen, clock.now);
         }
@@ -875,6 +879,15 @@ impl Head {
             }
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
+                // A cancelled download opens nothing, not even an old copy.
+                if let Action::CancelWorkdirDownload { session_id, path } = &action
+                    && self
+                        .workdir_open
+                        .as_ref()
+                        .is_some_and(|w| w.session() == *session_id && w.path() == path)
+                {
+                    self.workdir_open = None;
+                }
                 if let (Action::SetCropKeep(keep), Some(Screen::Crop(view))) =
                     (&action, self.view.as_ref().map(|v| &v.screen))
                 {
@@ -1402,6 +1415,25 @@ impl Head {
                     },
                 }));
             }
+            GuiIntent::OpenWorkdirFile { session_id, path } => {
+                let session = intents::id("session", &session_id)?;
+                let Some(Screen::Workdir(view)) = self.view.as_ref().map(|v| &v.screen) else {
+                    return Ok(());
+                };
+                if view.session != session {
+                    return Ok(());
+                }
+                self.workdir_open = Some(OpenWish::new(session, path.clone(), view));
+                self.dispatch_user(
+                    Action::DownloadWorkdirFile {
+                        session_id: session,
+                        path,
+                    },
+                    Purpose::Plain,
+                    clock,
+                    out,
+                );
+            }
             GuiIntent::Copy { key, what } => {
                 let key = parse_key(&key)?;
                 let content = open_session(&self.view).and_then(|view| {
@@ -1791,6 +1823,34 @@ impl Head {
             Copied::Failed(text) => return Err(text),
         }
         Ok(())
+    }
+
+    /// Opens the workdir file waiting to open once the snapshot shows it
+    /// downloaded afresh, or gives it up ([`OpenWish::step`]).
+    fn step_workdir_open(&mut self, out: &mut Vec<Out>) {
+        let Some(wish) = &self.workdir_open else {
+            return;
+        };
+        let view = match self.view.as_ref().map(|v| &v.screen) {
+            Some(Screen::Workdir(view)) => Some(view),
+            _ => None,
+        };
+        match wish.step(view) {
+            OpenStep::Wait => return,
+            OpenStep::Drop => {}
+            OpenStep::Open { path, name, stale } => {
+                if let Some(reason) = stale {
+                    out.push(Out::Effect(PlatformEffect::Notice {
+                        text: format!(
+                            "could not read {} again ({reason}): opened the copy on this device",
+                            wish.path()
+                        ),
+                    }));
+                }
+                out.push(Out::Effect(PlatformEffect::OpenFileAs { path, name }));
+            }
+        }
+        self.workdir_open = None;
     }
 
     /// Dispatches a user's `action`: the open session's draft is saved

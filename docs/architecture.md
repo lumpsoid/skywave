@@ -1563,8 +1563,11 @@ no longer decodes rather than failing.
   keeps its content as a workdir blob, which the model wants at once, off
   screen (`Model::want_blob`). An action while that download is in flight
   asks nothing. `WorkdirView.downloads` lists the session's downloads that are
-  stored, in flight or failed, each with its `fetch`, `result` and `blob`.
-  `Action::CancelWorkdirDownload` drops a download still asking the server (it shows as failed, `cancelled`; its late answer is stale) or stops its blob as `StopBlobDownload` does, keeping what it got.
+  stored, in flight or failed, each with its `fetch`, `result` and `blob`,
+  and `asked`: a number that grows with every ask of it, an offline one
+  that fails at once included (it takes the next request id). A head that
+  saw `n` knows a state under a higher number follows a later ask, however
+  late its snapshots arrive. `Action::CancelWorkdirDownload` drops a download still asking the server (it shows as failed, `cancelled`; its late answer is stale) or stops its blob as `StopBlobDownload` does, keeping what it got.
   `Action::PushWorkdirFile { session_id, source, path, replace }` makes a
   `Request::PushWorkdirFile`, which the engine's `push_workdir_file` carries
   out: it hashes the device file where it is (not copied into the data dir)
@@ -2022,7 +2025,22 @@ skywave-core                 all logic, sync, replica
   a row or section with search marks shows its raw text, where the marks'
   ranges point. Copy takes the raw text. Only `http`, `https` and `mailto`
   links are tappable, and open (`url_launcher`) after a dialog showing the
-  URL; images are never fetched.
+  URL; images are never fetched. A table fits its bubble: columns keep
+  their natural width until the table is too wide, then the long ones
+  wrap (down to their longest word, or 56 px if that is narrower); only
+  a table whose columns cannot fit at that minimum scrolls sideways, its
+  scrollbar always showing. A table's Open table and a code block's Open
+  code show it alone in a fullscreen dialog (`block_view.dart`), zoomed out
+  so its width fits the screen; a pinch or ctrl + wheel zooms in, the wheel
+  scrolls, and a table keeps its header row and first column in view while
+  it scrolls. Copy takes a table
+  as tab-separated lines (D71). `TimelineRow.readable` marks an agent message
+  worth the reader: present's `markdown::readable`, 1200 bytes or more, or a
+  table, a code block or a heading. Such a message has Read under its
+  bubble, which opens it at the window's full width in a fullscreen dialog
+  (`reader_page.dart`, D71): selectable, an outline of its headings, Copy
+  through the hub. The reader follows the row: a long message shows its
+  head until Read it all expands it.
 - **Images are prepared off the hub task.** An attach intent makes the head
   emit `Out::Prepare`; `run` prepares the picked or pasted image on a
   blocking thread (`attach::prepare_image`: read, `attachment::prepare`,
@@ -2069,7 +2087,16 @@ skywave-core                 all logic, sync, replica
   (`SessionHead::transcript_taken`). In shell mode the transcript waits.
 - **Workdir download and push** (D54, D56). A file row in a directory listing
   and the file pane's app bar carry Download
-  (`ActionIntentDownloadWorkdirFile`).
+  (`ActionIntentDownloadWorkdirFile`) and Open (`GuiIntent::OpenWorkdirFile`).
+  Open downloads the file afresh, as the copy on the device may be old, and
+  the hub keeps one wish to open (`workdir::OpenWish`, the newest tap's). It
+  notes the download's `asked` at the tap and acts only on a snapshot with a
+  higher one (or, when an ask was already in flight, once it lands). Then,
+  with the content on the device, it sends `PlatformEffect::OpenFileAs`,
+  which opens as the panel's Open does. When the ask failed but an older
+  copy is on the device, it opens that copy and says so. Cancelling that
+  download, a failure with no copy, or leaving the session's workdir
+  screen drops the wish.
   The downloads panel shows each download: its progress, Cancel while it is
   under way, Download to resume a stopped one, Retry when it failed, and Open
   and Save… once the file is on the device. Save… is the system save sheet on

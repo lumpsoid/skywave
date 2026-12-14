@@ -37,6 +37,25 @@ MarkdownBlock paragraph(
   marker: marker,
 );
 
+/// A table of [columns] columns: head cells `h1`.., and [rows] rows whose
+/// cells are [cell], or `v<row>.<column>` when [cell] is empty.
+MarkdownKindTable table(int columns, {int rows = 3, String cell = ''}) =>
+    MarkdownKindTable(
+      align: List.filled(columns, MarkdownAlign.left),
+      head: [
+        for (var c = 1; c <= columns; c++) MarkdownCell(spans: [span('h$c')]),
+      ],
+      rows: [
+        for (var r = 1; r <= rows; r++)
+          MarkdownRow(
+            cells: [
+              for (var c = 1; c <= columns; c++)
+                MarkdownCell(spans: [span(cell.isEmpty ? 'v$r.$c' : cell)]),
+            ],
+          ),
+      ],
+    );
+
 /// Every span of every rich text on screen, with its style.
 List<TextSpan> spans(WidgetTester tester) {
   final out = <TextSpan>[];
@@ -293,6 +312,105 @@ void main() {
             .style
             ?.backgroundColor,
         isNotNull,
+      );
+    },
+  );
+
+  Future<void> pumpAt(
+    WidgetTester tester,
+    double width,
+    List<MarkdownBlock> blocks,
+  ) => tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        // Scrolls down, so a tall table does not overflow the test screen.
+        body: SingleChildScrollView(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: MarkdownBody(blocks: blocks, style: const TextStyle()),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  final prose = List.filled(30, 'word').join(' ');
+  Finder inBody(Type type) => find.descendant(
+    of: find.byType(MarkdownBody),
+    matching: find.byType(type),
+  );
+
+  testWidgets('a table of long prose fits a phone-width bubble, wrapping', (
+    tester,
+  ) async {
+    for (final columns in [3, 5]) {
+      await pumpAt(tester, 300, [block(table(columns, cell: prose))]);
+      expect(inBody(Scrollable), findsNothing);
+      expect(tester.getSize(find.byType(Table)).width, lessThanOrEqualTo(300));
+      // The prose wraps onto many lines.
+      expect(tester.getSize(find.byType(Table)).height, greaterThan(200));
+    }
+  });
+
+  testWidgets('a table of many short columns fits without scrolling', (
+    tester,
+  ) async {
+    await pumpAt(tester, 300, [
+      block(
+        MarkdownKindTable(
+          align: List.filled(7, MarkdownAlign.left),
+          head: [
+            for (final name in 'abcdefg'.split(''))
+              MarkdownCell(spans: [span(name)]),
+          ],
+          rows: [
+            for (var r = 0; r < 3; r++)
+              MarkdownRow(
+                cells: [
+                  for (var c = 0; c < 7; c++) MarkdownCell(spans: [span('x')]),
+                ],
+              ),
+          ],
+        ),
+      ),
+    ]);
+    expect(inBody(Scrollable), findsNothing);
+    expect(tester.getSize(find.byType(Table)).width, lessThanOrEqualTo(300));
+  });
+
+  testWidgets('a short table keeps its own width on a wide bubble', (
+    tester,
+  ) async {
+    await pumpAt(tester, 800, [block(table(2))]);
+    expect(tester.getSize(find.byType(Table)).width, lessThan(300));
+    expect(inBody(Scrollable), findsNothing);
+  });
+
+  testWidgets('long prose fills a desktop-width bubble and no more', (
+    tester,
+  ) async {
+    await pumpAt(tester, 780, [block(table(4, cell: prose))]);
+    expect(tester.getSize(find.byType(Table)).width, closeTo(780, 1));
+    expect(inBody(Scrollable), findsNothing);
+  });
+
+  testWidgets(
+    'a table with too many columns scrolls sideways and shows it does',
+    (tester) async {
+      await pumpAt(tester, 300, [block(table(12, cell: prose))]);
+      expect(inBody(Scrollbar), findsOneWidget);
+      expect(
+        tester.widget<Scrollbar>(inBody(Scrollbar)).thumbVisibility,
+        isTrue,
+      );
+      expect(
+        tester
+            .state<ScrollableState>(inBody(Scrollable))
+            .position
+            .maxScrollExtent,
+        greaterThan(0),
       );
     },
   );

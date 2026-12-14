@@ -703,6 +703,10 @@ pub struct WorkdirView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkdirDownload {
     pub path: String,
+    /// Grows with every ask of this download, sent or failed offline; 0 when
+    /// not asked since the core started. A head that saw `n` knows that
+    /// `fetch`, `result` and `blob` under a higher one follow a later ask.
+    pub asked: u64,
     /// The read of the download ask: loading, failed, or idle.
     pub fetch: WorkdirFetch,
     /// The server's answer, once stored (`FileBody::TooLarge` = over the cap).

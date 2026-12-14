@@ -16,7 +16,8 @@ import 'package:skywave_gui/workdir/workdir_text_holder.dart';
 /// file's content (Files). Rust reads each pane on request and keeps the
 /// answer, so what was read shows offline; this lays out what it worded.
 /// The diff or file shown is capped by the hub; "Open" opens the whole
-/// downloaded file.
+/// downloaded file. A file's open action downloads it afresh and opens it
+/// with the system's handler for its name.
 class WorkdirPage extends StatelessWidget {
   const WorkdirPage({
     required this.screen,
@@ -77,6 +78,18 @@ class WorkdirPage extends StatelessWidget {
         ),
         actions: [
           ApprovalsButton(send: send),
+          if (screen.pane == WorkdirPaneKind.file)
+            IconButton(
+              key: const ValueKey('workdir-open-file'),
+              tooltip: 'Open with the system',
+              icon: const Icon(Icons.open_in_new),
+              onPressed: () => send(
+                GuiIntentOpenWorkdirFile(
+                  sessionId: screen.sessionId,
+                  path: screen.path,
+                ),
+              ),
+            ),
           if (screen.pane == WorkdirPaneKind.file)
             IconButton(
               tooltip: 'Download file',
@@ -243,6 +256,18 @@ class _ListPane extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (entry.detail != null) Text(entry.detail!, style: muted),
+                if (entry.opens == WorkdirPaneKind.file)
+                  IconButton(
+                    key: ValueKey('workdir-open-${entry.path}'),
+                    tooltip: 'Open',
+                    icon: const Icon(Icons.open_in_new),
+                    onPressed: () => send(
+                      GuiIntentOpenWorkdirFile(
+                        sessionId: screen.sessionId,
+                        path: entry.path,
+                      ),
+                    ),
+                  ),
                 if (entry.opens == WorkdirPaneKind.file)
                   IconButton(
                     key: ValueKey('workdir-download-${entry.path}'),

@@ -2134,3 +2134,15 @@ the id.
   startup backfill goes through the adapter instead.
 - Sending the whole resume handle: it is the adapter's own state, and a
   device needs only the conversation id.
+
+## D71. Big blocks and messages open fullscreen in Dart, over the session
+
+A table, a code block or an agent message worth reading opens in a
+fullscreen dialog over the session (`showDialog`, root navigator), not as
+a screen the hub chooses. The view shows blocks Dart already holds, so it
+adds no state to Rust, and the timeline stays mounted under it: back
+returns to the same place. It opens zoomed out to fit the screen's width.
+
+**Why:** the view is geometry, which D23 leaves to the head; a screen in
+the hub would make Rust track a transient view and rebuild the timeline
+on return.

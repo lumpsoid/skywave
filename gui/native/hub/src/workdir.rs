@@ -11,8 +11,8 @@ use chrono::{DateTime, Utc};
 use skywave_core::workdir::PushOutcome;
 use skywave_core::{
     BlobId, BlobState, BlobView, ChangedFile, ChangesResult, EntryKind, FileBody, FileChange,
-    FileResult, LinkTarget, ListResult, PushState, WorkdirBody, WorkdirDownload, WorkdirFetch,
-    WorkdirPane, WorkdirPush, WorkdirView, read_head,
+    FileResult, LinkTarget, ListResult, PushState, SessionId, WorkdirBody, WorkdirDownload,
+    WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView, read_head,
 };
 use skywave_present::format::bytes;
 use skywave_present::workdir::{
@@ -506,5 +506,112 @@ fn join(dir: &str, name: &str) -> String {
         name.to_owned()
     } else {
         format!("{dir}/{name}")
+    }
+}
+
+/// A workdir file the user asked to open (`GuiIntent::OpenWorkdirFile`):
+/// it is downloaded afresh, and opened once the answer to that ask is on
+/// the device. Only an answer to an ask made at or after the tap counts,
+/// told by [`WorkdirDownload::asked`], never by timing: a snapshot taken
+/// before the tap may still be on its way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenWish {
+    session: SessionId,
+    path: String,
+    /// The download's `asked` when the user tapped.
+    seen: u64,
+    /// An ask was in flight when the user tapped: its answer is newer than
+    /// what was shown, so it counts though `asked` stays.
+    in_flight: bool,
+}
+
+/// What a snapshot means for an [`OpenWish`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenStep {
+    /// The answer, or its content, is not on the device yet.
+    Wait,
+    /// Open the file at `path` as `name`; `stale` holds why the file could
+    /// not be read again when `path` is the copy downloaded before.
+    Open {
+        path: String,
+        name: String,
+        stale: Option<String>,
+    },
+    /// Nothing will open: the screen was left, or the download cannot give
+    /// a file (its row says why).
+    Drop,
+}
+
+impl OpenWish {
+    /// The wish to open `path` of `session`, with `view` the workdir screen
+    /// on show when the user tapped.
+    pub fn new(session: SessionId, path: String, view: &WorkdirView) -> OpenWish {
+        let download = view.downloads.iter().find(|d| d.path == path);
+        OpenWish {
+            session,
+            seen: download.map_or(0, |d| d.asked),
+            in_flight: download.is_some_and(|d| d.fetch == WorkdirFetch::Loading),
+            path,
+        }
+    }
+
+    pub fn session(&self) -> SessionId {
+        self.session
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// What `view`, the workdir screen now on show (`None` off it), means
+    /// for the wish.
+    pub fn step(&self, view: Option<&WorkdirView>) -> OpenStep {
+        let Some(download) = view
+            .filter(|v| v.session == self.session)
+            .and_then(|v| v.downloads.iter().find(|d| d.path == self.path))
+        else {
+            // The screen was left, or the session's downloads went with it.
+            return if view.is_some_and(|v| v.session == self.session) {
+                OpenStep::Wait
+            } else {
+                OpenStep::Drop
+            };
+        };
+        let answered = download.asked > self.seen
+            || (self.in_flight && download.fetch != WorkdirFetch::Loading);
+        if !answered {
+            return OpenStep::Wait;
+        }
+        let open = |path: &Path, stale: Option<&String>| OpenStep::Open {
+            path: path.display().to_string(),
+            name: self
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&self.path)
+                .to_owned(),
+            stale: stale.cloned(),
+        };
+        match (&download.fetch, download.blob.as_ref().map(|b| &b.state)) {
+            (WorkdirFetch::Loading, _) => OpenStep::Wait,
+            (WorkdirFetch::Idle, Some(BlobState::Available { path })) => open(path, None),
+            // Off the link, the copy downloaded before beats nothing; the
+            // user is told it may be old.
+            (WorkdirFetch::Failed(reason), Some(BlobState::Available { path })) => {
+                open(path, Some(reason))
+            }
+            (
+                WorkdirFetch::Idle,
+                Some(
+                    BlobState::NotDownloaded { .. }
+                    | BlobState::Requested { .. }
+                    | BlobState::Downloading { .. },
+                ),
+            ) => OpenStep::Wait,
+            // Too large, not a file, or the read or its content failed: the
+            // download's row says why.
+            (WorkdirFetch::Idle, Some(BlobState::Failed { .. }) | None)
+            | (WorkdirFetch::Failed(_), _) => OpenStep::Drop,
+        }
     }
 }

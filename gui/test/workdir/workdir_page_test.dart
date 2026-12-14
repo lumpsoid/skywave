@@ -503,7 +503,7 @@ void main() {
     expect(copied.single.length, lessThan('fn main() {}'.length));
   });
 
-  testWidgets('a file entry offers Download, a directory does not', (
+  testWidgets('a file entry offers Open and Download, a directory does not', (
     tester,
   ) async {
     final sent = await pump(
@@ -527,7 +527,9 @@ void main() {
       ),
     );
     expect(find.byKey(const ValueKey('workdir-download-src/a')), findsNothing);
+    expect(find.byKey(const ValueKey('workdir-open-src/a')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('workdir-download-src/b.rs')));
+    await tester.tap(find.byKey(const ValueKey('workdir-open-src/b.rs')));
     expect(sent, [
       const GuiIntentAct(
         action: ActionIntentDownloadWorkdirFile(
@@ -535,18 +537,23 @@ void main() {
           path: 'src/b.rs',
         ),
       ),
+      const GuiIntentOpenWorkdirFile(sessionId: 's-1', path: 'src/b.rs'),
     ]);
   });
 
-  testWidgets('the file pane downloads the file it shows', (tester) async {
+  testWidgets('the file pane downloads and opens the file it shows', (
+    tester,
+  ) async {
     await pump(tester, screen());
     expect(find.byTooltip('Download file'), findsNothing);
+    expect(find.byKey(const ValueKey('workdir-open-file')), findsNothing);
 
     final sent = await pump(
       tester,
       screen(pane: WorkdirPaneKind.file, path: 'bin/app', header: 'bin/app'),
     );
     await tester.tap(find.byTooltip('Download file'));
+    await tester.tap(find.byKey(const ValueKey('workdir-open-file')));
     expect(sent, [
       const GuiIntentAct(
         action: ActionIntentDownloadWorkdirFile(
@@ -554,6 +561,7 @@ void main() {
           path: 'bin/app',
         ),
       ),
+      const GuiIntentOpenWorkdirFile(sessionId: 's-1', path: 'bin/app'),
     ]);
   });
 

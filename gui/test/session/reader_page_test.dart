@@ -1,0 +1,254 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/session/reader_page.dart';
+import 'package:skywave_gui/session/timeline_holder.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart';
+
+import 'rows.dart';
+
+TimelineHolder holding(List<TimelineRow> rows) =>
+    TimelineHolder()
+      ..apply(TimelineUpdateSnapshot(sessionId: 's1', items: rows));
+
+MarkdownBlock paragraphBlock(String text) => MarkdownBlock(
+  kind: MarkdownKindParagraph(
+    spans: [
+      MarkdownSpan(
+        text: text,
+        bold: false,
+        italic: false,
+        code: false,
+        strike: false,
+      ),
+    ],
+  ),
+  depth: 0,
+  quote: 0,
+);
+
+MarkdownBlock headingBlock(int level, String text) => MarkdownBlock(
+  kind: MarkdownKindHeading(
+    level: level,
+    spans: [
+      MarkdownSpan(
+        text: text,
+        bold: false,
+        italic: false,
+        code: false,
+        strike: false,
+      ),
+    ],
+  ),
+  depth: 0,
+  quote: 0,
+);
+
+Finder timelineScrollable() => find
+    .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
+    .first;
+
+double timelineOffset(WidgetTester tester) =>
+    tester.state<ScrollableState>(timelineScrollable()).position.pixels;
+
+/// Opens the reader on the row keyed `s:1` of [timeline] from a button.
+Future<void> pumpOpenReader(
+  WidgetTester tester, {
+  required TimelineHolder timeline,
+  required List<GuiIntent> sent,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showReader(
+              context,
+              timeline: timeline,
+              rowKey: 's:1',
+              send: sent.add,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+    'Read opens the reader; closing it keeps the timeline where it was',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(800, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final timeline = holding([
+        for (var n = 1; n <= 40; n++)
+          if (n == 20)
+            anyRow(
+              's:20',
+              RowKind.agentMessage,
+              '# Plan',
+              author: 'agent',
+              readable: true,
+              markdown: [headingBlock(1, 'Plan'), paragraphBlock('the body')],
+            )
+          else
+            anyRow('s:$n', RowKind.agentMessage, 'row $n', author: 'agent'),
+      ]);
+      final sent = <GuiIntent>[];
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: timeline,
+        sent: sent,
+      );
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('read-message')),
+        100,
+        scrollable: timelineScrollable(),
+      );
+      await tester.pumpAndSettle();
+      final before = timelineOffset(tester);
+      expect(before, greaterThan(0));
+
+      await tester.tap(find.byKey(const Key('read-message')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderView), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ReaderView),
+          matching: find.text('the body', findRichText: true),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ReaderView),
+          matching: find.byType(CloseButton),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderView), findsNothing);
+      expect(timelineOffset(tester), before);
+      expect(find.byKey(const Key('read-message')), findsOneWidget);
+    },
+  );
+
+  testWidgets('the outline jumps to a heading; copy goes through the hub', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(800, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final timeline = holding([
+      anyRow(
+        's:1',
+        RowKind.agentMessage,
+        'long',
+        author: 'agent',
+        readable: true,
+        markdown: [
+          headingBlock(1, 'Alpha'),
+          for (var i = 1; i <= 60; i++) paragraphBlock('line $i'),
+          headingBlock(1, 'Omega'),
+          paragraphBlock('the end'),
+        ],
+      ),
+    ]);
+    final sent = <GuiIntent>[];
+    await pumpOpenReader(tester, timeline: timeline, sent: sent);
+
+    await tester.tap(find.byTooltip('Outline'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Omega').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.text('Omega', findRichText: true).first).top,
+      inInclusiveRange(0, 900),
+    );
+
+    await tester.tap(find.byTooltip('Copy message'));
+    await tester.pumpAndSettle();
+    expect(sent.last, const GuiIntentCopy(key: 's:1', what: CopyWhat.main));
+  });
+
+  testWidgets('a long message shows its start until the hub sends it whole', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(800, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final timeline = holding([
+      anyRow(
+        's:1',
+        RowKind.agentMessage,
+        'the start',
+        author: 'agent',
+        readable: true,
+        expandable: true,
+        markdown: [paragraphBlock('the start')],
+      ),
+    ]);
+    final sent = <GuiIntent>[];
+    await pumpOpenReader(tester, timeline: timeline, sent: sent);
+
+    expect(find.text('the start', findRichText: true), findsOneWidget);
+    expect(find.byKey(const Key('reader-read-all')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('reader-read-all')));
+    await tester.pumpAndSettle();
+    expect(sent.last, const GuiIntentExpandItem(key: 's:1'));
+
+    timeline.apply(
+      TimelineUpdateUpserted(
+        key: 's:1',
+        index: 0,
+        item: anyRow(
+          's:1',
+          RowKind.agentMessage,
+          'the whole',
+          author: 'agent',
+          readable: true,
+          expandable: true,
+          expanded: true,
+          sections: [
+            SectionView(
+              format: SectionFormat.text,
+              numbered: false,
+              firstLine: 1,
+              input: false,
+              lines: const [],
+              markdown: [paragraphBlock('the whole')],
+              cutShort: false,
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final reader = find.byType(ReaderView);
+    expect(
+      find.descendant(
+        of: reader,
+        matching: find.text('the whole', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: reader,
+        matching: find.text('the start', findRichText: true),
+      ),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('reader-read-all')), findsNothing);
+  });
+}

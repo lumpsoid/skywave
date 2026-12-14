@@ -178,9 +178,14 @@ pub enum PushOutcome {
 pub(crate) struct Workdirs {
     /// As stored ([`Store::put_workdir`](crate::Store::put_workdir)).
     pub(crate) stored: HashMap<WorkdirAsk, WorkdirAnswer>,
-    /// Id of the latest [`Request::Workdir`]; never reused, not even across
-    /// a replica reset, so an answer to an old one can never pass for new.
+    /// Id of the latest ask, the one a [`Request::Workdir`] carries; never
+    /// reused, not even across a replica reset, so an answer to an old one
+    /// can never pass for new. An ask that fails offline takes one too.
     req: u64,
+    /// The id of each ask's latest asking, sent or failed offline, in memory
+    /// only: a head that saw `n` knows an answer or failure under a higher
+    /// one came after.
+    asked: HashMap<WorkdirAsk, u64>,
     /// The request each ask waits on; an answer to any other is stale.
     pending: HashMap<WorkdirAsk, u64>,
     /// Why the last ask failed, until it is asked again or answered.
@@ -209,12 +214,13 @@ impl Workdirs {
     /// Asks the server for `ask`, or, offline, fails it at once: nothing is
     /// queued for later.
     pub(crate) fn ask(&mut self, ask: WorkdirAsk, online: bool) -> Option<Request> {
+        self.req += 1;
+        self.asked.insert(ask.clone(), self.req);
         if !online {
             self.pending.remove(&ask);
             self.failed.insert(ask, not_connected().to_string());
             return None;
         }
-        self.req += 1;
         self.failed.remove(&ask);
         self.pending.insert(ask.clone(), self.req);
         Some(Request::Workdir { req: self.req, ask })
@@ -263,6 +269,7 @@ impl Workdirs {
     /// The session left the replica: everything read of it goes.
     pub(crate) fn forget(&mut self, session: SessionId) {
         self.stored.retain(|ask, _| ask.session() != session);
+        self.asked.retain(|ask, _| ask.session() != session);
         self.pending.retain(|ask, _| ask.session() != session);
         self.failed.retain(|ask, _| ask.session() != session);
         self.pushes.retain(|(id, _), _| *id != session);
@@ -274,6 +281,12 @@ impl Workdirs {
         self.pending.clear();
         self.failed.clear();
         self.pushes.clear();
+    }
+
+    /// The id of `ask`'s latest asking; 0 when it was not asked since the
+    /// model started.
+    pub(crate) fn asked(&self, ask: &WorkdirAsk) -> u64 {
+        self.asked.get(ask).copied().unwrap_or(0)
     }
 
     pub(crate) fn fetch(&self, ask: &WorkdirAsk) -> WorkdirFetch {

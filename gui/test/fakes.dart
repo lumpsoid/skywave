@@ -25,6 +25,9 @@ class FakeEffectSink implements EffectSink {
   void openFile(String path) => done.add('open: $path');
 
   @override
+  void openFileAs(String path, String name) => done.add('open as $name: $path');
+
+  @override
   void notice(String text) => done.add('notice: $text');
 
   @override
@@ -47,6 +50,7 @@ TimelineRow row(String key, String text) => TimelineRow(
   own: false,
   text: text,
   markdown: const [],
+  readable: false,
   turnStart: false,
   unreadRule: false,
   selectable: true,
@@ -68,6 +72,7 @@ TimelineRow message(String key, String text, {required bool pending}) =>
       own: true,
       text: text,
       markdown: const [],
+      readable: false,
       turnStart: true,
       unreadRule: false,
       selectable: true,

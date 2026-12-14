@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:skywave_gui/session/block_view.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -14,10 +16,18 @@ import 'package:url_launcher/url_launcher.dart';
 /// behind a bar. Text takes [style]; a link opens only after a dialog
 /// shows where it goes.
 class MarkdownBody extends StatelessWidget {
-  const MarkdownBody({required this.blocks, required this.style, super.key});
+  const MarkdownBody({
+    required this.blocks,
+    required this.style,
+    this.keys = const {},
+    super.key,
+  });
 
   final List<MarkdownBlock> blocks;
   final TextStyle style;
+
+  /// Keys for blocks by index, so a reader can scroll to a heading.
+  final Map<int, Key> keys;
 
   /// Width of a list marker's column, and so of one level of indent.
   static const _indent = 22.0;
@@ -30,6 +40,7 @@ class MarkdownBody extends StatelessWidget {
       children: [
         for (final (i, block) in blocks.indexed)
           Padding(
+            key: keys[i],
             padding: EdgeInsets.only(
               top: i == 0 ? 0 : _gap(blocks[i - 1], block),
             ),
@@ -90,8 +101,11 @@ class MarkdownBody extends StatelessWidget {
         ? style.copyWith(color: SkyColors.of(context).muted)
         : style;
     return switch (block.kind) {
-      MarkdownKindParagraph(:final spans) => _Spans(spans: spans, style: muted),
-      MarkdownKindHeading(:final level, :final spans) => _Spans(
+      MarkdownKindParagraph(:final spans) => MarkdownSpans(
+        spans: spans,
+        style: muted,
+      ),
+      MarkdownKindHeading(:final level, :final spans) => MarkdownSpans(
         spans: spans,
         style: muted.copyWith(
           fontSize: switch (level) {
@@ -122,19 +136,40 @@ class MarkdownBody extends StatelessWidget {
   }
 }
 
-/// Spans styled and their links tappable. Stateful only to own the tap
-/// recognisers.
-class _Spans extends StatefulWidget {
-  const _Spans({required this.spans, required this.style});
+/// The style of [span] in [scheme]: bold, italic and strike as it says,
+/// mono for code, and the primary colour, underlined, for a link.
+TextStyle markdownSpanStyle(ColorScheme scheme, MarkdownSpan span) {
+  var style = TextStyle(
+    fontWeight: span.bold ? FontWeight.bold : null,
+    fontStyle: span.italic ? FontStyle.italic : null,
+    decoration: span.strike ? TextDecoration.lineThrough : null,
+  );
+  if (span.code) {
+    style = style.copyWith(
+      fontFamily: monoFamily,
+      fontFamilyFallback: monoFallback,
+    );
+  }
+  if (span.link == null) return style;
+  return style.copyWith(
+    color: scheme.primary,
+    decoration: TextDecoration.underline,
+  );
+}
+
+/// Spans styled as [markdownSpanStyle] does, their links tappable. Stateful
+/// only to own the tap recognisers.
+class MarkdownSpans extends StatefulWidget {
+  const MarkdownSpans({required this.spans, required this.style, super.key});
 
   final List<MarkdownSpan> spans;
   final TextStyle style;
 
   @override
-  State<_Spans> createState() => _SpansState();
+  State<MarkdownSpans> createState() => _MarkdownSpansState();
 }
 
-class _SpansState extends State<_Spans> {
+class _MarkdownSpansState extends State<MarkdownSpans> {
   final _taps = <TapGestureRecognizer>[];
 
   void _drop() {
@@ -173,18 +208,7 @@ class _SpansState extends State<_Spans> {
   }
 
   TextSpan _span(BuildContext context, MarkdownSpan span) {
-    final scheme = Theme.of(context).colorScheme;
-    var style = TextStyle(
-      fontWeight: span.bold ? FontWeight.bold : null,
-      fontStyle: span.italic ? FontStyle.italic : null,
-      decoration: span.strike ? TextDecoration.lineThrough : null,
-    );
-    if (span.code) {
-      style = style.copyWith(
-        fontFamily: monoFamily,
-        fontFamilyFallback: monoFallback,
-      );
-    }
+    final style = markdownSpanStyle(Theme.of(context).colorScheme, span);
     final link = span.link;
     if (link == null) return TextSpan(text: span.text, style: style);
     final tap = TapGestureRecognizer()
@@ -192,10 +216,7 @@ class _SpansState extends State<_Spans> {
     _taps.add(tap);
     return TextSpan(
       text: span.text,
-      style: style.copyWith(
-        color: scheme.primary,
-        decoration: TextDecoration.underline,
-      ),
+      style: style,
       recognizer: tap,
       mouseCursor: SystemMouseCursors.click,
     );
@@ -355,6 +376,15 @@ class _CodeBlock extends StatelessWidget {
                 ),
               ),
               IconButton(
+                tooltip: 'Open code',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                icon: const Icon(Icons.open_in_full),
+                onPressed: () => unawaited(
+                  showCode(context, lang: lang, text: text, style: style),
+                ),
+              ),
+              IconButton(
                 tooltip: 'Copy code',
                 visualDensity: VisualDensity.compact,
                 iconSize: 16,
@@ -380,8 +410,10 @@ class _CodeBlock extends StatelessWidget {
   }
 }
 
-/// A table, scrolling sideways when wider than the bubble.
-class _MdTable extends StatelessWidget {
+/// A table fitted to the width it has: long columns wrap; it scrolls
+/// sideways, with its scrollbar showing, only when its columns cannot fit
+/// at their minimum width.
+class _MdTable extends StatefulWidget {
   const _MdTable({
     required this.align,
     required this.head,
@@ -395,22 +427,114 @@ class _MdTable extends StatelessWidget {
   final TextStyle style;
 
   @override
+  State<_MdTable> createState() => _MdTableState();
+}
+
+class _MdTableState extends State<_MdTable> {
+  /// The narrowest a column goes, cell padding included, before the table
+  /// scrolls sideways instead.
+  static const _minColumn = 56.0;
+
+  /// The widest a column may be in a table that scrolls sideways.
+  static const _scrollColumn = 160.0;
+
+  final _scroll = ScrollController();
+
+  /// What [_minimumWidth] last measured, and from what.
+  ({
+    List<MarkdownCell> head,
+    List<MarkdownRow> rows,
+    TextStyle style,
+    TextStyle base,
+    TextScaler scaler,
+    double width,
+  })?
+  _measured;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// The narrowest the table can shrink to: each column's longest word, or
+  /// [_minColumn] if that is narrower, plus its cell padding. Measured with
+  /// the text the cells draw; cached until the cells, the text style or the
+  /// text scale change.
+  double _minimumWidth(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style;
+    final scaler = MediaQuery.textScalerOf(context);
+    final cached = _measured;
+    if (cached != null &&
+        identical(cached.head, widget.head) &&
+        identical(cached.rows, widget.rows) &&
+        identical(cached.style, widget.style) &&
+        cached.base == base &&
+        cached.scaler == scaler) {
+      return cached.width;
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final columns = widget.align.length;
+    final headStyle = widget.style.copyWith(fontWeight: FontWeight.bold);
+    final longest = List.filled(columns, 0.0);
+    void measure(List<MarkdownCell> cells, TextStyle cellStyle) {
+      for (var i = 0; i < columns && i < cells.length; i++) {
+        final painter = TextPainter(
+          text: TextSpan(
+            style: base.merge(cellStyle),
+            children: [
+              for (final span in cells[i].spans)
+                TextSpan(
+                  text: span.text,
+                  style: markdownSpanStyle(scheme, span),
+                ),
+            ],
+          ),
+          textDirection: TextDirection.ltr,
+          textScaler: scaler,
+        )..layout();
+        longest[i] = math.max(longest[i], painter.minIntrinsicWidth);
+        painter.dispose();
+      }
+    }
+
+    measure(widget.head, headStyle);
+    for (final row in widget.rows) {
+      measure(row.cells, widget.style);
+    }
+    var width = 0.0;
+    for (final word in longest) {
+      // Cell padding is 8 on each side.
+      width += math.min(word, _minColumn - 16) + 16;
+    }
+    _measured = (
+      head: widget.head,
+      rows: widget.rows,
+      style: widget.style,
+      base: base,
+      scaler: scaler,
+      width: width,
+    );
+    return width;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final border = Theme.of(context).colorScheme.outlineVariant;
-    final columns = align.length;
+    final columns = widget.align.length;
     TableRow row(List<MarkdownCell> cells, TextStyle style) => TableRow(
       children: [
         for (var i = 0; i < columns; i++)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Align(
-              alignment: switch (align[i]) {
+              alignment: switch (widget.align[i]) {
                 MarkdownAlign.center => Alignment.center,
                 MarkdownAlign.right => Alignment.centerRight,
                 MarkdownAlign.left => Alignment.centerLeft,
               },
               widthFactor: 1,
-              child: _Spans(
+              child: MarkdownSpans(
                 spans: i < cells.length ? cells[i].spans : const [],
                 style: style,
               ),
@@ -418,17 +542,94 @@ class _MdTable extends StatelessWidget {
           ),
       ],
     );
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      primary: false,
-      child: Table(
-        defaultColumnWidth: const IntrinsicColumnWidth(),
-        border: TableBorder.all(color: border),
-        children: [
-          row(head, style.copyWith(fontWeight: FontWeight.bold)),
-          for (final r in rows) row(r.cells, style),
-        ],
-      ),
+    final table = Table(
+      defaultColumnWidth: const _FitColumnWidth(),
+      border: TableBorder.all(color: border),
+      children: [
+        row(widget.head, widget.style.copyWith(fontWeight: FontWeight.bold)),
+        for (final r in widget.rows) row(r.cells, widget.style),
+      ],
     );
+    final minWidth = _minimumWidth(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: IconButton(
+            tooltip: 'Open table',
+            iconSize: 16,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.open_in_full),
+            onPressed: () => unawaited(
+              showTable(
+                context,
+                align: widget.align,
+                head: widget.head,
+                rows: widget.rows,
+                style: widget.style,
+              ),
+            ),
+          ),
+        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // Loosened by the Align, so a short table keeps its own width
+            // inside a column that stretches its children.
+            if (minWidth <= constraints.maxWidth + 0.5) {
+              return Align(alignment: Alignment.centerLeft, child: table);
+            }
+            return Scrollbar(
+              controller: _scroll,
+              thumbVisibility: true,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                primary: false,
+                padding: const EdgeInsets.only(bottom: 10),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: columns * _scrollColumn,
+                  ),
+                  child: table,
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// A column as wide as its widest cell until the table is too wide; then it
+/// may shrink down to its longest word, or to 56 px
+/// (`_MdTableState._minColumn`) if that is narrower, and its text wraps.
+class _FitColumnWidth extends TableColumnWidth {
+  const _FitColumnWidth();
+
+  @override
+  double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) {
+    var result = 0.0;
+    for (final cell in cells) {
+      result = math.max(
+        result,
+        math.min(
+          cell.getMinIntrinsicWidth(double.infinity),
+          _MdTableState._minColumn,
+        ),
+      );
+    }
+    return result;
+  }
+
+  @override
+  double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) {
+    var result = 0.0;
+    for (final cell in cells) {
+      result = math.max(result, cell.getMaxIntrinsicWidth(double.infinity));
+    }
+    return result;
   }
 }

@@ -216,6 +216,7 @@ fn creating_row(pending: &PendingSession) -> TimelineRow {
         own: false,
         text,
         markdown: Vec::new(),
+        readable: false,
         mark: None,
         time_label: None,
         at_ms: None,
@@ -265,6 +266,7 @@ fn row(
         own: false,
         text: String::new(),
         markdown: Vec::new(),
+        readable: false,
         mark: None,
         time_label: None,
         at_ms: None,
@@ -363,7 +365,9 @@ fn row(
         }
         Entry::AgentMessage { text, .. } => {
             set(&mut row, RowKind::AgentMessage, clean_text(text));
-            row.markdown = markdown(text);
+            let blocks = md::blocks(text);
+            row.readable = md::readable(text, &blocks);
+            row.markdown = markdown_blocks(blocks);
             row.author = Some("agent".to_owned());
         }
         Entry::AgentErrored { message } => {
@@ -424,7 +428,9 @@ fn row(
                 }
                 ImportedEntry::AgentMessage { text, .. } => {
                     set(&mut row, RowKind::ImportedAgentMessage, clean_text(text));
-                    row.markdown = markdown(text);
+                    let blocks = md::blocks(text);
+                    row.readable = md::readable(text, &blocks);
+                    row.markdown = markdown_blocks(blocks);
                     row.author = Some("agent".to_owned());
                 }
                 ImportedEntry::Tool(view) => {
@@ -1053,8 +1059,13 @@ fn view_of(
 
 /// An agent message's `text` as the GUI's markdown blocks.
 fn markdown(text: &str) -> Vec<MarkdownBlock> {
+    markdown_blocks(md::blocks(text))
+}
+
+/// `blocks`, parsed from a message, as the GUI's markdown blocks.
+fn markdown_blocks(blocks: Vec<md::Block>) -> Vec<MarkdownBlock> {
     let spans = |spans: Vec<md::Span>| spans.into_iter().map(span).collect();
-    md::blocks(text)
+    blocks
         .into_iter()
         .map(|block| MarkdownBlock {
             kind: match block.kind {
@@ -1770,6 +1781,21 @@ mod tests {
         // The raw text stays, for a copy and for a search's marks.
         assert_eq!(rows[0].text, "**Done**: see `a.rs`");
         assert_eq!(rows[1].markdown, []);
+    }
+
+    #[test]
+    fn a_structured_agent_message_is_readable_and_others_are_not() {
+        let id = CommandId::new();
+        let rows = rows_of(vec![
+            agent(1, 0, "plain"),
+            agent(2, 0, "# Plan\n\nstep"),
+            logged_message(3, id, "# not an agent's"),
+        ])
+        .rows;
+        assert_eq!(
+            rows.iter().map(|r| r.readable).collect::<Vec<_>>(),
+            [false, true, false]
+        );
     }
 
     #[test]

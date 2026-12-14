@@ -29,6 +29,10 @@ pub enum PlatformEffect {
     CopyToClipboard { text: String },
     /// Open the file at `path` with the system's viewer.
     OpenFile { path: String },
+    /// Open the file at `path` as a file named `name` would open: with the
+    /// system's handler for that name (an `.html` in the browser). `path`
+    /// is a blob, which has no extension.
+    OpenFileAs { path: String, name: String },
     /// A passing note, e.g. `copied 4.0 KiB`, `downloading 1.2 MiB · copy
     /// again when it is here`.
     Notice { text: String },
