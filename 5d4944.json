@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:21:50.580024+00:00",
+      "status": "2026-12-14T23:21:50.580024+00:00",
+      "title": "2026-12-14T23:21:50.580024+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-14T23:21:50.580024+00:00",
+        false
+      ],
+      "session-page": [
+        "2026-12-14T23:21:50.580024+00:00",
+        false
+      ],
+      "ux": [
+        "2026-12-14T23:21:50.580024+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nThe page has three views, chat, shell and app screen, switched from three places: a composer toggle, the More menu, and nothing visible. Search and Conversation only are header icons on desktop and buttons in the More sheet on a phone.\n\n## Goal\nA tab row under the header: **Chat \u00b7 Shell \u00b7 Screen** (Screen only while `screen_enabled`), with Search (Ctrl+F) at its right end in the chat view, and the Conversation only toggle beside it until 07 replaces it. The composer loses its shell toggle; the shell bar (cwd, condition chip, stop) stays in the composer in the Shell tab. The Now strip stays visible in every tab. A subagent's view has no tabs.\n\nAfter this task the phone header is back, title, approvals bell; on desktop add the panel toggle (01).\n\n## Decided\n- Shell is a peer view, not a composer mode, so the toggle moves out of the composer.\n- The agent's strip stays in Shell: you can see it work while you run your own commands.\n\n## Open (decide first)\n- The tab is still backed by `ComposerModeView.shell` plus the app-screen holder, or the hub gets one `view` field. One source of truth is preferable; check what the TUI uses.\n\n## Acceptance criteria\n- [ ] Tabs switch views; Ctrl+X still stops the shell in the Shell tab and interrupts in Chat.\n- [ ] The phone header has 3 tap targets; Search and Conversation only are in the tab row only.\n- [ ] `flutter analyze && flutter test` green.\n\n## Non-goals\nStep folding (07).\n\n## Log",
+  "created": "2026-12-14T23:21:50.580024+00:00",
+  "id": "5d4944",
+  "status": "open",
+  "tags": [
+    "gui",
+    "session-page",
+    "ux"
+  ],
+  "title": "session-page-06-view-tabs",
+  "updated": "2026-12-14T23:21:50.580024+00:00"
+}
