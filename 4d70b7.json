@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:15:16.021104+00:00",
+      "status": "2026-12-14T23:15:16.021104+00:00",
+      "title": "2026-12-14T23:15:16.021104+00:00"
+    },
+    "tags": {
+      "newsess": [
+        "2026-12-14T23:15:16.021104+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `f1c16c` \u00b7 Commits:\n\n## Why\nOn a desktop, the phone layout in a centred box hides sections behind a scroll\nand a second step, though the window has room for all of them (the user's\nreview of prototype A, 2026-12-15).\n\n## Goal\nAt or above the wide breakpoint, one dialog (about 920 \u00d7 620) shows everything\nat once, with no scrolling:\n- **Left column:** recent folders and conversations. A click selects one.\n- **Right column:** the browser, always open: breadcrumbs, filter, listing.\n- **Footer:** the options inline (a conversation dropdown with an id field,\n  and a worktree switch with the branch field), then Cancel and\n  \"Start in <folder>\".\n\n## Decided\n- The breakpoint is Material's \"expanded\" width, 840 px, read with a\n  `LayoutBuilder`. The two layouts send the same intents. Only the layout\n  depends on width.\n- With no folder chosen, the browser opens on the newest recent. Clicking a\n  conversation selects its folder and that conversation. Double-clicking a\n  recent starts the session in it.\n- Same rule as 04: the id and branch fields are always there, disabled until\n  their option is chosen.\n\n## Acceptance criteria\n- [ ] A widget test at 1280 \u00d7 800: both columns and the footer are on screen,\n      and no Scrollable is scrolled to reach Start.\n- [ ] A widget test at 400 \u00d7 800 renders the 04 layout. Resizing across the\n      breakpoint keeps the prompt's state (it lives in Rust).\n- [ ] Keyboard-only flow works: type a path, Tab, Enter.\n- [ ] Checked on the Linux desktop build.\n\n## Non-goals\nThe phone layout (04).\n\n## Log",
+  "created": "2026-12-14T23:15:16.021104+00:00",
+  "id": "4d70b7",
+  "status": "open",
+  "tags": [
+    "newsess"
+  ],
+  "title": "newsess-05-gui-wide",
+  "updated": "2026-12-14T23:15:16.021104+00:00"
+}
