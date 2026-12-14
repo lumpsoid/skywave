@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T14:42:54.890848+00:00",
+      "status": "2026-12-14T14:42:54.890848+00:00",
+      "title": "2026-12-14T14:42:54.890848+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-14T14:42:54.890848+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "MarkdownBody now copies a selection as markdown (blocks on their own lines, list markers as '- '), but a table's cells still join with nothing: Flutter's Table has no separators between selectables. Join cells with tabs and rows with newlines (as tableTsv does for Copy table), or as a markdown table.",
+  "created": "2026-12-14T14:42:54.890848+00:00",
+  "id": "6a6d00",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "Copy a selected markdown table as rows, not run-together cells",
+  "updated": "2026-12-14T14:42:54.890848+00:00"
+}
