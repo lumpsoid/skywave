@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:21:48.047738+00:00",
+      "status": "2026-12-14T23:21:48.047738+00:00",
+      "title": "2026-12-14T23:21:48.047738+00:00"
+    },
+    "tags": {
+      "gui": [
+        "2026-12-14T23:21:48.047738+00:00",
+        false
+      ],
+      "session-page": [
+        "2026-12-14T23:21:48.047738+00:00",
+        false
+      ],
+      "ux": [
+        "2026-12-14T23:21:48.047738+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nApproval and question panels stack above the composer, each up to an equal share of the height, so a blocked agent can leave a third of the page for the timeline. Approve, Deny and Always allow are the same size side by side, so \"Always allow\" is easy to hit by mistake.\n\n## Goal\nWhen the agent waits on you, the **Now strip becomes the ask**:\n- approval: what it wants to run, the call's preview, big **Deny** / **Approve**, and \"Always allow \u2026\" one level down as a link\n- question: the question and its options, Other\u2026, Decline\n- \"Show in chat\" reveals the gated call in the timeline, expanded and highlighted (today's `onShowCall`)\n\nThe composer stays below, with the placeholder \"Or type a reply\u2026\". Ctrl+Shift+A / Ctrl+Shift+D work as now, and the buttons show them on desktop.\n\n## Decided\n- Not answered inline in the timeline: on a phone you would scroll to find it.\n- One ask at a time: `approval` and `question` are already mutually exclusive (`SessionScreen.question` doc).\n- The strip keeps the same height rules as the panels now (it scrolls inside, the buttons stay put).\n\n## Open (decide first)\n- What a message typed while an approval waits does today, and whether the \"Or type a reply\" placeholder is honest about it. Check before changing the wording.\n\n## Acceptance criteria\n- [ ] `_TimelineAndPanels` is gone; approval and question render in the strip.\n- [ ] Show in chat reveals and highlights the gated call.\n- [ ] Keyboard shortcuts unchanged (existing tests pass, moved to the strip).\n- [ ] `flutter analyze && flutter test` green.\n\n## Non-goals\nThe approvals page for other sessions (the header bell) is unchanged.\n\n## Log",
+  "created": "2026-12-14T23:21:48.047738+00:00",
+  "id": "f837d7",
+  "status": "open",
+  "tags": [
+    "gui",
+    "session-page",
+    "ux"
+  ],
+  "title": "session-page-04-asks-in-strip",
+  "updated": "2026-12-14T23:21:48.047738+00:00"
+}
