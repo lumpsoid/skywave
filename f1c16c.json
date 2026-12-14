@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-14T23:15:10.121780+00:00",
+      "status": "2026-12-14T23:15:10.121780+00:00",
+      "title": "2026-12-14T23:15:10.121780+00:00"
+    },
+    "tags": {
+      "meta": [
+        "2026-12-14T23:15:10.121780+00:00",
+        false
+      ],
+      "newsess": [
+        "2026-12-14T23:15:10.121780+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "**Context:** The new-session prompt (`gui/lib/sessions/create_dialog.dart`)\ndoesn't work well on a phone. It's a dense dialog with five equal controls,\nand recent folders show their path cut off at the end. A tap can only go\ninto a folder, so reaching a sibling means editing the path by hand. A\nstatus-bar-sized gap sits above the first row. We prototyped three\nredesigns in HTML. The user chose **A, the folder browser**, with its own\nwide layout for desktop.\n\nIndex only. Each task holds its own detail (`git task show <id>`).\nOnly decisions that cross tasks are kept here.\n\n## References\n- HTML prototype (tab \"A \u00b7 Browser\", toggle \"Desktop width\") -\n  `.scratch/new-session-prototypes.html` in the main checkout on the build\n  machine. Git-ignored and machine-local: copy it out if it has to travel.\n- Current prompt - `gui/lib/sessions/create_dialog.dart`,\n  `gui/lib/sessions/conversation_picker.dart`\n- Hub state and view - `CreateUi` and `create_prompt()` in\n  `gui/native/hub/src/screen.rs`; the intents in `gui/native/hub/src/head.rs`\n- Completion engine - `crates/skywave-core/src/completion.rs`,\n  `crates/skywave-present/src/policy/workdir_picker.rs`\n\n## Cross-task decisions\n- Option A: a start page (recent folders with a one-tap Start, recent\n  conversations, browse) plus a folder browser with breadcrumbs and a footer\n  \"Start in <folder>\". Chosen over B (two steps; needs a server-wide search)\n  and C (a patched dialog). (user, 2026-12-15)\n- On a wide window, show every section at once: recents and conversations on\n  the left, the browser on the right, the options inline. No scrolling, no\n  sheets. (user, 2026-12-15)\n- A toggle never moves the layout. Switches and radios enable controls that\n  are already laid out, and never insert them. Extra options open as a sheet.\n  (user, 2026-12-14)\n- Rust owns the prompt's state, and Dart lays it out and sends intents.\n  Current folder = an input ending in `/`, driven by the existing completion.\n  No wire change expected.\n- Breadcrumbs stop at the server root (`/v1/dirs` lists only under the\n  roots).\n\n## Tasks\n1. `ID01` `newsess-01-list-inset`: (open)\n   Open it for: the cause of the gap above the first row\n2. `ID02` `newsess-02-hub-browse`: (open)\n   Open it for: the view fields, new intents, crumb and root questions\n3. `ID03` `newsess-03-hub-conversations`: (open)\n   Open it for: the listing when the prompt opens, the per-folder filter\n4. `ID04` `newsess-04-gui-phone`: (open)\n   Open it for: the phone layout's acceptance checks\n5. `ID05` `newsess-05-gui-wide`: (open)\n   Open it for: the wide layout and its breakpoint\n\n01 is independent. 02 and 03 come before 04 and 05. 04 and 05 can run in\nparallel once 02 and 03 are done.\n\n## Not planned yet\n- The TUI's new-session prompt: same problems? Not looked at.\n- Server-wide folder search (prototype B's step 1), if browsing proves slow.\n\n## Follow-ups",
+  "created": "2026-12-14T23:15:10.121780+00:00",
+  "id": "f1c16c",
+  "status": "open",
+  "tags": [
+    "meta",
+    "newsess"
+  ],
+  "title": "newsess: meta",
+  "updated": "2026-12-14T23:15:10.121780+00:00"
+}
