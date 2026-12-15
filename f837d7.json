@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-14T23:21:48.047738+00:00",
+      "body": "2026-12-15T10:50:47.359769+00:00",
       "status": "2026-12-14T23:21:48.047738+00:00",
       "title": "2026-12-14T23:21:48.047738+00:00"
     },
@@ -11,8 +11,16 @@
         "2026-12-14T23:21:48.047738+00:00",
         false
       ],
+      "ready": [
+        "2026-12-15T10:50:47.359769+00:00",
+        false
+      ],
       "session-page": [
         "2026-12-14T23:21:48.047738+00:00",
+        false
+      ],
+      "unattended": [
+        "2026-12-15T10:50:47.359769+00:00",
         false
       ],
       "ux": [
@@ -22,15 +30,17 @@
     },
     "v": 2
   },
-  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nApproval and question panels stack above the composer, each up to an equal share of the height, so a blocked agent can leave a third of the page for the timeline. Approve, Deny and Always allow are the same size side by side, so \"Always allow\" is easy to hit by mistake.\n\n## Goal\nWhen the agent waits on you, the **Now strip becomes the ask**:\n- approval: what it wants to run, the call's preview, big **Deny** / **Approve**, and \"Always allow \u2026\" one level down as a link\n- question: the question and its options, Other\u2026, Decline\n- \"Show in chat\" reveals the gated call in the timeline, expanded and highlighted (today's `onShowCall`)\n\nThe composer stays below, with the placeholder \"Or type a reply\u2026\". Ctrl+Shift+A / Ctrl+Shift+D work as now, and the buttons show them on desktop.\n\n## Decided\n- Not answered inline in the timeline: on a phone you would scroll to find it.\n- One ask at a time: `approval` and `question` are already mutually exclusive (`SessionScreen.question` doc).\n- The strip keeps the same height rules as the panels now (it scrolls inside, the buttons stay put).\n\n## Open (decide first)\n- What a message typed while an approval waits does today, and whether the \"Or type a reply\" placeholder is honest about it. Check before changing the wording.\n\n## Acceptance criteria\n- [ ] `_TimelineAndPanels` is gone; approval and question render in the strip.\n- [ ] Show in chat reveals and highlights the gated call.\n- [ ] Keyboard shortcuts unchanged (existing tests pass, moved to the strip).\n- [ ] `flutter analyze && flutter test` green.\n\n## Non-goals\nThe approvals page for other sessions (the header bell) is unchanged.\n\n## Log",
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nApproval and question panels stack above the composer, each up to an equal share of the height, so a blocked agent can leave a third of the page for the timeline. Approve, Deny and Always allow are the same size side by side, so \"Always allow\" is easy to hit by mistake.\n\n## Goal\nWhen the agent waits on you, the **Now strip becomes the ask**:\n- approval: what it wants to run, the call's preview, big **Deny** / **Approve**, and \"Always allow \u2026\" one level down as a link\n- question: the question and its options, Other\u2026, Decline\n- \"Show in chat\" reveals the gated call in the timeline, expanded and highlighted (today's `onShowCall`)\n\nThe composer stays below, with the placeholder \"Or type a reply\u2026\". Ctrl+Shift+A / Ctrl+Shift+D work as now, and the buttons show them on desktop.\n\n## Decided\n- Not answered inline in the timeline: on a phone you would scroll to find it.\n- One ask at a time: `approval` and `question` are already mutually exclusive (`SessionScreen.question` doc).\n- The strip keeps the same height rules as the panels now (it scrolls inside, the buttons stay put).\n\n## Open (decide first)\n- What a message typed while an approval waits does today, and whether the \"Or type a reply\" placeholder is honest about it. Check before changing the wording.\n\n## Acceptance criteria\n- [ ] `_TimelineAndPanels` is gone; approval and question render in the strip.\n- [ ] Show in chat reveals and highlights the gated call.\n- [ ] Keyboard shortcuts unchanged (existing tests pass, moved to the strip).\n- [ ] `flutter analyze && flutter test` green.\n\n## Non-goals\nThe approvals page for other sessions (the header bell) is unchanged.\n\n## Log\n\n## Pre-flight\nAcceptance criteria above stay; the pre-flight's additions follow under `acceptance:`.\n\ntriage: unattended: the goal is concrete (move the approval and question panels into the Now strip that task 03 adds, demote \"Always allow\", remove `_TimelineAndPanels`), done is checkable by tests and analyze, and the one open fork is settled by reading.\n\nacceptance:\n  `grep -rn _TimelineAndPanels gui/lib` -> no output; approval and question render inside the Now strip\n  a widget test in gui/test/session/session_page_test.dart: tapping \"Show in chat\" in the strip reveals the gated call, expands it and marks it highlighted\n  the existing shortcut tests (session_page_test.dart:1257 \"Ctrl+Shift+D declines the question\u2026\", :1342 \"Ctrl+Shift+A approves and Ctrl+Shift+D denies\u2026\") pass, with the tooltips 'Approve (Ctrl+Shift+A)' / 'Deny (Ctrl+Shift+D)' / 'Decline (Ctrl+Shift+D)' now found in the strip\n  \"Always allow\u2026\" is a link-level control below the same-size Deny / Approve buttons, not a third equal button\n  gui/lib/approvals/approvals_page.dart still uses the approval panel as it does today (brief non-goal), and its tests in gui/test/approvals pass\n  `cd gui && flutter analyze && flutter test` -> green; if gui/native/hub changed: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p hub` green, after `rinf gen`\n\nmeasure: none\n\n\nNotes for the run (settled by reading):\n- Open fork \"what a typed message does while an approval waits\": the adapter queues any message sent during a turn and writes it only after the turn's `result` (docs/agents/claude-code.md:1582-1587; docs/architecture.md:547-556). A turn blocked on an approval can't reach `result` until someone answers it, so the message waits. It doesn't answer or deny the ask: `Decision` is only `Approve | Deny` with no text (crates/skywave-proto/src/lib.rs:2338-2341). So the prototype's \"Or type a reply\u2026\" (.scratch/session-page-v2.html:300) misleads. The run picks an honest placeholder and logs it (cheap). Deny-with-feedback would need a wire change: out of scope.\n- \"highlighted\": today's `_showCall` (session_page.dart:337) and `TimelineView.reveal` (timeline_view.dart:306) scroll and expand but don't highlight. The highlight is new: static, no flash, no timer, and needs a definite signal to clear it. Run decides that signal and logs it (cheap).\n- `ApprovalPanelView` is shared with gui/lib/approvals/approvals_page.dart:94; keep that page working (reuse or add a strip variant).\n- New strip text (e.g. the \"Always allow \u2026\" link label) goes in `ApprovalPanel` / `QuestionPanel` in gui/native/hub/src/signals/screen.rs, then `rinf gen`.\n- Files: gui/lib/session/session_page.dart (759-806, 967-995), approval_panel.dart, question_panel.dart, composer.dart:571 (hintText), plus the Now strip widget from 03 (6cf62d).\n\n## Answers\nnone: pre-flight found no question for the user",
   "created": "2026-12-14T23:21:48.047738+00:00",
   "id": "f837d7",
   "status": "open",
   "tags": [
     "gui",
+    "ready",
     "session-page",
+    "unattended",
     "ux"
   ],
   "title": "session-page-04-asks-in-strip",
-  "updated": "2026-12-14T23:21:48.047738+00:00"
+  "updated": "2026-12-15T10:50:47.359769+00:00"
 }
