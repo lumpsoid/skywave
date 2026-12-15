@@ -1165,6 +1165,10 @@ pub struct ApprovalPanel {
     /// `always allow · <rule> (<scope>)`, `always allow · choose one of 3
     /// rules`; `None` when none is offered or it was answered.
     pub always_label: Option<String>,
+    /// The Now strip's link that approves always: `Always allow <rule>
+    /// (<scope>)`, or `Always allow…` when there are rules to pick from;
+    /// `None` when `always_label` is.
+    pub always_link: Option<String>,
     /// Several rules: pick one before approving always.
     pub always_picks: bool,
     /// This device's answer: `you approved · queued 14:02:11`.
