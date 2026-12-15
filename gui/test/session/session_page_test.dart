@@ -4549,14 +4549,19 @@ void main() {
     });
 
     testWidgets('nothing in it moves', (tester) async {
-      for (final screen in [
+      final screens = [
         screenWith(state: AgentState.working, step: step),
         screenWith(state: AgentState.working, interruptBusy: true),
         screenWith(state: AgentState.working, interruptRefusal: 'no'),
         screenWith(canInterrupt: false, usageLabel: '2m 41s'),
-      ]) {
+      ];
+      for (final (i, screen) in screens.indexed) {
+        // Each state as it shows when it arrives: a fresh tree, so no
+        // Material state change (a button's colour as it turns on)
+        // carries over from the state before.
         await tester.pumpWidget(
           MaterialApp(
+            key: ValueKey(i),
             home: Scaffold(
               body: NowStripView(
                 now: screen.now,
@@ -4567,7 +4572,7 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(tester.hasRunningAnimations, isFalse);
+        expect(tester.hasRunningAnimations, isFalse, reason: 'state $i');
         expect(
           find.descendant(
             of: strip,
