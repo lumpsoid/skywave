@@ -11,6 +11,7 @@ import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/context_picker.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/now_strip.dart';
 import 'package:skywave_gui/sessions/create_dialog.dart';
 import 'package:skywave_gui/sessions/rename_dialog.dart';
 import 'package:skywave_gui/session/search_bar.dart';
@@ -18,16 +19,16 @@ import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_view.dart';
-import 'package:skywave_gui/session/status_line.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// The open session: its header and status line, a bar under them while
-/// the agent works, the search bar while a search is open, the timeline,
-/// the approval it waits on, and the composer; the rename prompt over it
-/// while open. In shell mode the shell runs take the timeline's place, and
-/// with the app screen open its view does. A tap on the title opens the
+/// The open session: its header, a bar under it while the link connects,
+/// the search bar while a search is open, the timeline, the approval it
+/// waits on, the Now strip ([NowStripView]: the agent's state, its step
+/// and Stop), and the composer; the rename prompt over it while open. In
+/// shell mode the shell runs take the timeline's place, and with the app
+/// screen open its view does. A tap on the title opens the
 /// session panel ([SessionPanel]): a sheet, or beside the page on a window
 /// wide enough, where a header button shows and hides it.
 ///
@@ -229,6 +230,19 @@ class _SessionPageState extends State<SessionPage> {
     widget.send.act(
       ActionIntentStopTask(sessionId: _screen.sessionId, taskId: task),
     );
+  }
+
+  /// The Now strip's Stop: interrupts the turn, or stops the task of the
+  /// subagent shown.
+  void _stopNow(NowStop stop) {
+    switch (stop.target) {
+      case StopTargetInterrupt():
+        _interrupt();
+      case StopTargetTask(:final taskId):
+        if (_screen.subagent case final subagent?) {
+          _stopSubagent(subagent, taskId);
+        }
+    }
   }
 
   /// Interrupts the agent's turn, if it has one and no interrupt from
@@ -445,16 +459,6 @@ class _SessionPageState extends State<SessionPage> {
                   ),
                 ),
               ),
-              if (screen.subagent case final subagent?)
-                if (subagent.taskId case final task?)
-                  IconButton(
-                    tooltip: 'Stop this subagent',
-                    onPressed: () => _stopSubagent(subagent, task),
-                    icon: Icon(
-                      Icons.stop_circle_outlined,
-                      color: theme.colorScheme.error,
-                    ),
-                  ),
               if (!compact) ...[
                 // The button itself says the mode is on: filled, in
                 // the accent colour, as a pressed toggle.
@@ -480,7 +484,6 @@ class _SessionPageState extends State<SessionPage> {
                 ),
               ],
               ApprovalsButton(send: widget.send),
-              _InterruptButton(screen: screen, onPressed: _interrupt),
               if (side)
                 IconButton(
                   tooltip: 'Session panel',
@@ -494,10 +497,6 @@ class _SessionPageState extends State<SessionPage> {
           ),
         ),
         flexibleSpace: const LinkProgress(),
-        bottom: PreferredSize(
-          preferredSize: Size.fromHeight(StatusLine.heightOf(context)),
-          child: _Column(child: StatusLine(screen: screen)),
-        ),
       ),
       body: Column(
         children: [
@@ -622,6 +621,13 @@ class _SessionPageState extends State<SessionPage> {
               ],
             ),
           ),
+          _Column(
+            child: NowStripView(
+              now: screen.now,
+              onStop: _stopNow,
+              onBackground: _openPanel,
+            ),
+          ),
           ColoredBox(
             color: theme.colorScheme.surfaceContainer,
             child: _Column(
@@ -685,45 +691,6 @@ class _SessionPageState extends State<SessionPage> {
   }
 }
 
-/// Interrupts the agent's turn: off while there is none, the hand under
-/// an hourglass while the interrupt is on its way (still, not a spinner:
-/// offline it can wait for as long as the link is down), the error colour
-/// with the reason as its tooltip when it failed and the agent still works.
-class _InterruptButton extends StatelessWidget {
-  const _InterruptButton({required this.screen, required this.onPressed});
-
-  final SessionScreen screen;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    if (screen.interruptBusy) {
-      final warning = SkyColors.of(context).warning;
-      return IconButton(
-        tooltip: 'Interrupting…',
-        onPressed: null,
-        icon: Badge(
-          backgroundColor: Colors.transparent,
-          padding: EdgeInsets.zero,
-          offset: const Offset(6, -6),
-          label: Icon(Icons.hourglass_top, size: 14, color: warning),
-          child: const Icon(Icons.pan_tool_outlined),
-        ),
-      );
-    }
-    final refusal = screen.interruptRefusal;
-    return IconButton(
-      tooltip: refusal == null
-          ? 'Interrupt (Ctrl+X)'
-          : 'Interrupt failed: $refusal',
-      onPressed: screen.canInterrupt ? onPressed : null,
-      icon: refusal == null
-          ? const Icon(Icons.pan_tool_outlined)
-          : Icon(Icons.pan_tool, color: Theme.of(context).colorScheme.error),
-    );
-  }
-}
-
 /// The timeline over the panels the agent is blocked on. Each panel is as
 /// tall as it needs, up to an equal share with the timeline: with the
 /// keyboard up it shrinks and scrolls instead of overflowing. The timeline
@@ -778,7 +745,7 @@ class _Column extends StatelessWidget {
 /// then the workdir, or the link's status line while the link is on its
 /// way back; in a subagent's view, the subagent's title with how it
 /// stands, then where it is (`work › outer`). The agent's state is on the
-/// status line.
+/// Now strip.
 class _Title extends StatelessWidget {
   const _Title({
     required this.screen,

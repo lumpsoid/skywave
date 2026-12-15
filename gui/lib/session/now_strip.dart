@@ -1,0 +1,215 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/session/composer.dart';
+import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart';
+
+/// The Now strip, one row above the composer: what the agent does right
+/// now. The state is its icon alone (its words are the tooltip), then the
+/// step itself (the tool muted, its argument in mono, up to two lines),
+/// the background count, and Stop: a round button the size of Send.
+/// At rest it sinks into the page and shows what the last turn took.
+///
+/// Static on purpose: no label for the state, no coloured edge, nothing
+/// that moves or counts. Offline, a state can last hours.
+class NowStripView extends StatelessWidget {
+  const NowStripView({
+    required this.now,
+    required this.onStop,
+    required this.onBackground,
+    super.key,
+  });
+
+  final NowStrip now;
+
+  /// Stop's tap: the page knows how to interrupt or stop a task.
+  final ValueChanged<NowStop> onStop;
+
+  /// The background count's tap: the session panel lists the work.
+  final VoidCallback onBackground;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = SkyColors.of(context);
+    final stop = now.stop;
+    // Working (something to stop): a raised row; at rest it sinks.
+    final raised = stop != null;
+    final base = raised
+        ? theme.textTheme.bodyMedium!
+        : theme.textTheme.labelMedium!.copyWith(color: colors.muted);
+
+    final step = now.step;
+    final Widget? middle = step != null
+        ? Text.rich(
+            TextSpan(
+              children: [
+                if (step.tool case final tool?) ...[
+                  TextSpan(
+                    text: tool,
+                    style: TextStyle(color: colors.muted),
+                  ),
+                  const TextSpan(text: ' '),
+                  TextSpan(text: step.text, style: monoText),
+                ] else
+                  TextSpan(text: step.text),
+              ],
+            ),
+            key: const Key('now-step'),
+            style: base,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          )
+        : now.usageLabel != null
+        ? Text(
+            now.usageLabel!,
+            key: const Key('now-usage'),
+            style: base,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          )
+        : null;
+
+    final row = Row(
+      children: [
+        Tooltip(
+          message: now.stateLabel,
+          child: AgentStateIcon(
+            state: now.state,
+            size: 22,
+            key: const Key('session-state'),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: middle ?? const SizedBox.shrink()),
+        if (now.background case final background?) ...[
+          const SizedBox(width: 8),
+          _BackgroundCount(background: background, onTap: onBackground),
+        ],
+        if (stop != null) ...[
+          const SizedBox(width: 8),
+          _StopButton(stop: stop, onPressed: () => onStop(stop)),
+        ],
+      ],
+    );
+
+    return Padding(
+      key: const Key('now-strip'),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      child: raised
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: theme.colorScheme.outlineVariant),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                  child: row,
+                ),
+              ),
+            )
+          : ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 30),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: row,
+              ),
+            ),
+    );
+  }
+}
+
+/// The background count: the tasks icon and their number, as a pill.
+class _BackgroundCount extends StatelessWidget {
+  const _BackgroundCount({required this.background, required this.onTap});
+
+  final NowBackground background;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: background.label,
+      child: Material(
+        key: const Key('now-background'),
+        color: theme.colorScheme.surfaceContainerHighest,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 30),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.pending_actions, size: 14),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${background.count}',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Stop, round and the size of Send, in the error tint. While this
+/// device's stop is on its way it is off, an hourglass on it (still, not
+/// a spinner: offline it can wait as long as the link is down); once
+/// refused it carries an error mark and its tooltip says why.
+class _StopButton extends StatelessWidget {
+  const _StopButton({required this.stop, required this.onPressed});
+
+  final NowStop stop;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = SkyColors.of(context);
+    // The key's hint only where a hardware keyboard is the norm.
+    final tooltip = switch (stop.keyHint) {
+      final hint? when enterSends => '${stop.label} ($hint)',
+      _ => stop.label,
+    };
+    const icon = Icon(Icons.stop_rounded);
+    return IconButton.filled(
+      key: const Key('now-stop'),
+      tooltip: tooltip,
+      style: IconButton.styleFrom(
+        backgroundColor: scheme.errorContainer,
+        foregroundColor: scheme.error,
+        disabledBackgroundColor: scheme.errorContainer.withValues(alpha: 0.5),
+        disabledForegroundColor: scheme.error.withValues(alpha: 0.6),
+      ),
+      onPressed: stop.busy ? null : onPressed,
+      icon: stop.busy
+          ? Badge(
+              backgroundColor: Colors.transparent,
+              padding: EdgeInsets.zero,
+              offset: const Offset(6, -6),
+              label: Icon(Icons.hourglass_top, size: 14, color: colors.warning),
+              child: icon,
+            )
+          : stop.refused
+          ? Badge(
+              backgroundColor: Colors.transparent,
+              padding: EdgeInsets.zero,
+              offset: const Offset(6, -6),
+              label: Icon(Icons.error, size: 14, color: scheme.error),
+              child: icon,
+            )
+          : icon,
+    );
+  }
+}

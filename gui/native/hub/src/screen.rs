@@ -25,6 +25,7 @@ use skywave_present::format::{
 };
 use skywave_present::limits;
 use skywave_present::login;
+use skywave_present::now::{current_step, resting_usage};
 use skywave_present::policy::{WorkdirPicker, dismissable, question_unanswered, unanswered};
 use skywave_present::question::reply_text;
 use skywave_present::sections::{
@@ -45,13 +46,13 @@ use crate::signals::{
     CandidateView, CompletionPopup, ComposerModeView, ComposerView, ContextRow, ConversationIdView,
     ConversationRowView, ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView,
     InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView, LoginFlowState,
-    ModeOption, ModelOption, NotificationsView, PairForm, PairingState, PermissionModeView,
-    QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RepairNotice, RuleOption,
-    SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SessionRowView,
-    SessionScreen, SnippetView, StopHeadings, StorageGroupingView, StorageKindView, StorageRowView,
-    StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
-    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, WorktreeRemoveView,
-    WorktreeRepoView, WorktreeSessionView, WorktreeView,
+    ModeOption, ModelOption, NotificationsView, NowBackground, NowStep, NowStop, NowStrip,
+    PairForm, PairingState, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView,
+    RenamePrompt, RepairNotice, RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow,
+    ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SnippetView, StopHeadings, StopTarget,
+    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
+    SubagentHeaderView, SubagentRowView, TaskRow, ToolKindView, UsageGroupingView, UsageRowView,
+    UsageSpanView, WorktreeRemoveView, WorktreeRepoView, WorktreeSessionView, WorktreeView,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -426,34 +427,14 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
         title: clean_line(&session.title),
         workdir: session.workdir.as_deref().map(clean_line),
         workdir_name: session.workdir.as_deref().map(|w| clean_line(dir_name(w))),
-        state: match &session.creating {
-            Some(pending) if matches!(pending.outgoing, Outgoing::Failed(_)) => AgentState::Errored,
-            Some(_) => AgentState::Creating,
-            None => agent_state(&session.state),
-        },
+        state: session_agent_state(session),
         badge_label: badge(&session.state).to_owned(),
         rename: session.rename.as_ref().map(outgoing_view),
         rename_label: rename_label(session.rename.as_ref()),
         archived_label: session
             .archived
             .then(|| "archived · a message brings it back".to_owned()),
-        agent_label: match (&session.creating, &session.state) {
-            (Some(pending), _) => match pending.outgoing {
-                Outgoing::Failed(reason) => format!("session not created: {}", fail_reason(reason)),
-                _ => "creating the session".to_owned(),
-            },
-            (None, SessionState::Idle) => "agent idle".to_owned(),
-            (None, SessionState::AgentWorking) => "agent working".to_owned(),
-            (None, SessionState::BackgroundWork) => "background work running".to_owned(),
-            (None, SessionState::AwaitingApproval(_)) if session.pending_question.is_some() => {
-                "agent waiting for an answer".to_owned()
-            }
-            (None, SessionState::AwaitingApproval(_)) => "agent waiting for an approval".to_owned(),
-            (None, SessionState::Errored(info)) => {
-                format!("agent error: {}", clean_line(&info.message))
-            }
-            (None, SessionState::Stopped) => "agent stopped · a message restarts it".to_owned(),
-        },
+        now: now_strip(session),
         can_interrupt: matches!(
             session.state,
             SessionState::AgentWorking | SessionState::AwaitingApproval(_)
@@ -602,6 +583,155 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
         screen_enabled: session.screen_enabled,
     }
     .with_recipient(session)
+}
+
+/// The state of `session`'s agent, a session still being created included.
+fn session_agent_state(session: &SessionView) -> AgentState {
+    match &session.creating {
+        Some(pending) if matches!(pending.outgoing, Outgoing::Failed(_)) => AgentState::Errored,
+        Some(_) => AgentState::Creating,
+        None => agent_state(&session.state),
+    }
+}
+
+/// `session`'s agent state in words: `agent idle`, `agent error: <message>`.
+fn agent_label(session: &SessionView) -> String {
+    match (&session.creating, &session.state) {
+        (Some(pending), _) => match pending.outgoing {
+            Outgoing::Failed(reason) => format!("session not created: {}", fail_reason(reason)),
+            _ => "creating the session".to_owned(),
+        },
+        (None, SessionState::Idle) => "agent idle".to_owned(),
+        (None, SessionState::AgentWorking) => "agent working".to_owned(),
+        (None, SessionState::BackgroundWork) => "background work running".to_owned(),
+        (None, SessionState::AwaitingApproval(_)) if session.pending_question.is_some() => {
+            "agent waiting for an answer".to_owned()
+        }
+        (None, SessionState::AwaitingApproval(_)) => "agent waiting for an approval".to_owned(),
+        (None, SessionState::Errored(info)) => {
+            format!("agent error: {}", clean_line(&info.message))
+        }
+        (None, SessionState::Stopped) => "agent stopped · a message restarts it".to_owned(),
+    }
+}
+
+/// The Now strip of `session`: in the main view the agent's state, its
+/// step while it has a turn, what the last turn took while it rests, and
+/// Stop interrupting the turn; in a subagent's view the subagent's state
+/// and step, and Stop stopping its task (a foreground subagent has none:
+/// Stop interrupts the turn it runs in).
+fn now_strip(session: &SessionView) -> NowStrip {
+    let interrupt = || {
+        let busy = matches!(
+            session.interrupt,
+            Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_))
+        );
+        let turn = matches!(
+            session.state,
+            SessionState::AgentWorking | SessionState::AwaitingApproval(_)
+        );
+        (turn || busy).then(|| {
+            stop_button(
+                StopTarget::Interrupt,
+                "Stop",
+                session.interrupt.as_ref(),
+                Some("Ctrl+X"),
+            )
+        })
+    };
+    let background = (!session.work.tasks.is_empty()).then(|| NowBackground {
+        count: session.work.tasks.len() as u32,
+        label: work_summary(&session.work).unwrap_or_default(),
+    });
+    let step = || {
+        current_step(&session.timeline).map(|step| NowStep {
+            tool: step.tool,
+            text: step.text,
+        })
+    };
+    match &session.subagent {
+        Some(header) => {
+            let status = &header.status;
+            let stop = match (&status.task, status.live) {
+                (Some(task), true) => {
+                    let outgoing = session
+                        .task_stops
+                        .iter()
+                        .find(|(id, _)| id == task)
+                        .map(|(_, outgoing)| outgoing);
+                    Some(stop_button(
+                        StopTarget::Task {
+                            task_id: task.0.clone(),
+                        },
+                        "Stop subagent",
+                        outgoing,
+                        None,
+                    ))
+                }
+                (None, true) => interrupt(),
+                (_, false) => None,
+            };
+            NowStrip {
+                state: if status.live {
+                    AgentState::Working
+                } else {
+                    AgentState::Idle
+                },
+                state_label: clean_line(&subagent_status(status)),
+                step: status.live.then(step).flatten(),
+                usage_label: None,
+                background,
+                stop,
+            }
+        }
+        None => {
+            let working = session.creating.is_none()
+                && matches!(
+                    session.state,
+                    SessionState::AgentWorking | SessionState::AwaitingApproval(_)
+                );
+            NowStrip {
+                state: session_agent_state(session),
+                state_label: agent_label(session),
+                step: working.then(step).flatten(),
+                usage_label: (!working)
+                    .then(|| session.usage.as_ref().and_then(resting_usage))
+                    .flatten(),
+                background,
+                stop: interrupt(),
+            }
+        }
+    }
+}
+
+/// A Stop for `target`, labelled `label` until this device's stop
+/// (`outgoing`) is on its way or failed; `key` while it is ready.
+fn stop_button(
+    target: StopTarget,
+    label: &str,
+    outgoing: Option<&Outgoing>,
+    key: Option<&str>,
+) -> NowStop {
+    let (label, busy, refused) = match outgoing {
+        Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_)) => {
+            ("Stopping…".to_owned(), true, false)
+        }
+        Some(Outgoing::Failed(reason)) => (
+            format!("Stop failed: {}", fail_reason(*reason)),
+            false,
+            true,
+        ),
+        None => (label.to_owned(), false, false),
+    };
+    NowStop {
+        target,
+        key_hint: (!busy && !refused)
+            .then(|| key.map(str::to_owned))
+            .flatten(),
+        label,
+        busy,
+        refused,
+    }
 }
 
 /// The header of a subagent's view in the session titled `session`.
@@ -2328,13 +2458,15 @@ mod tests {
         let screen = screen_of(session.clone());
         assert_eq!(screen.state, AgentState::Working);
         assert_eq!(screen.badge_label, "working");
-        assert_eq!(screen.agent_label, "background work running");
+        assert_eq!(screen.now.state_label, "background work running");
         assert!(!screen.can_interrupt);
+        assert_eq!(screen.now.stop, None);
 
         session.state = SessionState::AgentWorking;
         let screen = screen_of(session);
-        assert_eq!(screen.agent_label, "agent working");
+        assert_eq!(screen.now.state_label, "agent working");
         assert!(screen.can_interrupt);
+        assert!(screen.now.stop.is_some());
     }
 
     #[test]

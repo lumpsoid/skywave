@@ -24,6 +24,8 @@
 //!   gone, and where a login from this device stands.
 //! - [`markdown`]: an agent message as flat blocks of styled spans, and
 //!   which of its links a head may open.
+//! - [`now`]: what the agent does right now: the step it is on, and what
+//!   its last turn took while it rests.
 //! - [`output`]: where a shell run's whole output is, the download it
 //!   needs, and how a head reads a downloaded one.
 //! - [`session_info`]: a session's info page: what it is, what its turns
@@ -55,6 +57,7 @@ pub mod limits;
 pub mod link;
 pub mod login;
 pub mod markdown;
+pub mod now;
 pub mod output;
 pub mod policy;
 pub mod question;

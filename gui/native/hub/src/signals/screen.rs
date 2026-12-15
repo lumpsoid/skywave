@@ -732,9 +732,9 @@ pub struct SessionScreen {
     pub rename_label: Option<String>,
     /// `archived · a message brings it back`, while archived.
     pub archived_label: Option<String>,
-    /// `agent idle`, `agent working`, `agent error: <message>`.
-    pub agent_label: String,
-    /// The agent has a turn to interrupt.
+    /// The strip above the composer: what the agent does right now.
+    pub now: NowStrip,
+    /// The agent has a turn to interrupt: Ctrl+X does.
     pub can_interrupt: bool,
     /// This device's interrupt is on its way.
     pub interrupt_busy: bool,
@@ -805,6 +805,75 @@ pub struct SessionScreen {
     pub conversation_only: bool,
     /// The server drives screens: the App screen entry shows.
     pub screen_enabled: bool,
+}
+
+/// The Now strip above the composer, one row: the state icon, the step,
+/// the background count and Stop. Static: nothing in it moves or counts,
+/// and the state has no label but its icon's tooltip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct NowStrip {
+    /// For the state icon: the session's agent, or in a subagent's view
+    /// the subagent (working while it runs, idle once finished).
+    pub state: AgentState,
+    /// The state in words, for the icon's tooltip: `agent idle`, `agent
+    /// error: <message>`, `running · 3 steps · ls`.
+    pub state_label: String,
+    /// What the agent (or the subagent shown) is on while it works: its
+    /// newest tool call or message this turn; `None` at rest and before
+    /// the turn's first step.
+    pub step: Option<NowStep>,
+    /// At rest in the main view, what the last turn took:
+    /// `2m 41s · 41k ctx · $0.82`; `None` otherwise.
+    pub usage_label: Option<String>,
+    /// The agent's background tasks, while it has any; a tap opens the
+    /// session panel, where they are listed.
+    pub background: Option<NowBackground>,
+    /// Stop, while there is something to stop.
+    pub stop: Option<NowStop>,
+}
+
+/// A step the Now strip shows: `Bash` `cargo test -p skywave-core`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct NowStep {
+    /// The agent's own tool name, shown muted; `None` for a message.
+    pub tool: Option<String>,
+    /// The call's argument (shown in mono after a tool), or the message's
+    /// first line.
+    pub text: String,
+}
+
+/// The Now strip's background count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct NowBackground {
+    pub count: u32,
+    /// Its tooltip: `2 background tasks · 1 loop`.
+    pub label: String,
+}
+
+/// The Now strip's Stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct NowStop {
+    pub target: StopTarget,
+    /// Its tooltip: `Stop`, `Stop subagent`, `Stopping…`, `Stop failed:
+    /// <why>`.
+    pub label: String,
+    /// The key that does the same, for a head with a keyboard to add:
+    /// `Ctrl+X` for an interrupt; `None` otherwise.
+    pub key_hint: Option<String>,
+    /// This device's stop is on its way: off until it lands.
+    pub busy: bool,
+    /// This device's stop failed and the work goes on; `label` says why.
+    pub refused: bool,
+}
+
+/// What the Now strip's Stop stops.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum StopTarget {
+    /// The agent's turn: `Interrupt`.
+    Interrupt,
+    /// The background task running the subagent shown: `StopTask`, after
+    /// the confirmation `StopHeadings::stop_task` heads.
+    Task { task_id: String },
 }
 
 /// The questions the stop confirmations ask, one per action.
@@ -908,7 +977,7 @@ pub struct SnippetView {
 }
 
 /// The session agent's permission mode, model and reasoning effort: the
-/// status line's three chips and their pickers.
+/// composer's pill and the agent settings sheet's pickers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct AgentSettingsView {
     /// `ask`, `ask → plan` while a switch waits for the agent, `mode

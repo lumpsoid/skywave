@@ -7,10 +7,10 @@ import 'package:skywave_gui/session/approval_panel.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/now_strip.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/search_holder.dart';
-import 'package:skywave_gui/session/status_line.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -2404,7 +2404,7 @@ void main() {
     expect(sent, [const GuiIntentSearchStep(older: true)]);
   });
 
-  testWidgets('interrupt only while there is a turn and none on its way', (
+  testWidgets('Stop only while there is a turn and none on its way', (
     tester,
   ) async {
     final sent = <GuiIntent>[];
@@ -2427,23 +2427,28 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     }
 
+    final stop = find.byKey(const Key('now-stop'));
     await show(screenWith(canInterrupt: false));
     await tester.tap(find.text('a'));
-    await tester.tap(byTooltip('Interrupt (Ctrl+X)'));
+    expect(stop, findsNothing, reason: 'nothing to stop');
     await ctrlX();
     expect(sent.whereType<GuiIntentAct>(), isEmpty, reason: 'agent idle');
 
     await show(screenWith(interruptBusy: true));
     // Still, not a spinner: offline it can wait as long as the link is down.
-    expect(find.byIcon(Icons.hourglass_top), findsOneWidget);
+    expect(
+      find.descendant(of: stop, matching: find.byIcon(Icons.hourglass_top)),
+      findsOneWidget,
+    );
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    await tester.tap(byTooltip('Interrupting…'));
+    expect(byTooltip('Stopping…'), findsOneWidget);
+    await tester.tap(stop);
     await ctrlX();
     expect(sent.whereType<GuiIntentAct>(), isEmpty, reason: 'on its way');
 
     await show(screenWith(interruptRefusal: 'the server could not take it'));
     expect(
-      byTooltip('Interrupt failed: the server could not take it'),
+      byTooltip('Stop failed: the server could not take it'),
       findsOneWidget,
     );
     expect(find.textContaining('interrupt'), findsNothing);
@@ -2453,6 +2458,11 @@ void main() {
       const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
       reason: 'a failed interrupt can be tried again',
     );
+    sent.clear();
+    await tester.tap(stop);
+    expect(sent, [
+      const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
+    ], reason: 'and so can its Stop');
   });
 
   testWidgets('a refusal that arrives is said once in a snack bar', (
@@ -2493,9 +2503,9 @@ void main() {
     // The same refusal again, as on any rebuild: said once.
     await show(screenWith(interruptRefusal: 'the server could not take it'));
     expect(find.byType(SnackBar), findsNothing);
-    // It stays on the button.
+    // It stays on Stop.
     expect(
-      byTooltip('Interrupt failed: the server could not take it'),
+      byTooltip('Stop failed: the server could not take it'),
       findsOneWidget,
     );
 
@@ -3008,15 +3018,19 @@ void main() {
   });
 
   testWidgets('the panel sums up the usage and All details opens the session '
-      'info; the status line\'s usage opens nothing', (tester) async {
+      'info; the Now strip\'s usage opens nothing', (tester) async {
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(usage: [r'$0.04', r'session $1.27']),
+      screen: screenWith(
+        usage: [r'$0.04', r'session $1.27'],
+        canInterrupt: false,
+        usageLabel: r'2m 41s · 41k ctx · $1.27',
+      ),
       timeline: holding([]),
       sent: sent,
     );
-    await tester.tap(find.byKey(const Key('status-usage')));
+    await tester.tap(find.byKey(const Key('now-usage')));
     await tester.pumpAndSettle();
     expect(sent.whereType<GuiIntentAct>(), isEmpty);
     await openPanel(tester);
@@ -3071,8 +3085,7 @@ void main() {
       sent: sent,
     );
     expect(find.text('archived · a message brings it back'), findsOneWidget);
-    expect(find.textContaining(r'$0.04'), findsOneWidget);
-    await tester.tap(byTooltip('Interrupt (Ctrl+X)'));
+    await tester.tap(find.byKey(const Key('now-stop')));
     expect(
       sent.last,
       const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
@@ -3263,14 +3276,22 @@ void main() {
       );
     }
 
-    testWidgets('the header keeps the title, the workdir name and '
-        'interrupt', (tester) async {
+    testWidgets('the header keeps the title and the workdir name; Stop is '
+        'the strip\'s, without a key hint', (tester) async {
       await phone(tester, screenWith(), <GuiIntent>[]);
       expect(find.text('work'), findsOneWidget);
       expect(find.text('skywave'), findsOneWidget);
       expect(find.text('/home/me/skywave'), findsNothing);
-      expect(byTooltip('Interrupt (Ctrl+X)'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('now-strip')),
+          matching: byTooltip('Stop'),
+        ),
+        findsOneWidget,
+      );
       for (final tooltip in [
+        'Stop (Ctrl+X)',
+        'Interrupt (Ctrl+X)',
         'More',
         'Workdir',
         'Session panel',
@@ -3639,12 +3660,10 @@ void main() {
       final workdir = tester.getRect(
         find.textContaining('skywave', findRichText: true),
       );
-      final state = tester.getRect(find.byKey(const Key('session-state')));
       final first = tester.getRect(find.text('first row'));
       expect(title.top, greaterThanOrEqualTo(bar.top));
       expect(workdir.top, greaterThanOrEqualTo(title.bottom));
-      expect(state.top, greaterThanOrEqualTo(workdir.bottom));
-      expect(state.bottom, lessThanOrEqualTo(bar.bottom));
+      expect(workdir.bottom, lessThanOrEqualTo(bar.bottom));
       expect(first.top, greaterThanOrEqualTo(bar.bottom));
     });
 
@@ -3770,23 +3789,20 @@ void main() {
       },
     );
 
-    testWidgets('a stop on its way shows after the state icon', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: SessionPage(
-            screen: screenWith(state: AgentState.working)
-                .copyWith(stopLabel: () => 'stop queued'),
-            timeline: holding([]),
-            send: (_) {},
-          ),
-        ),
+    testWidgets('a stop of the agent on its way shows on Stop agent only', (
+      tester,
+    ) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(state: AgentState.working)
+            .copyWith(stopLabel: () => 'stop queued'),
+        timeline: holding([]),
+        sent: [],
       );
-      await tester.pump();
+      expect(find.text('stop queued'), findsNothing);
+      await openPanel(tester);
+      expect(find.widgetWithText(ListTile, 'Stop agent'), findsOneWidget);
       expect(find.text('stop queued'), findsOneWidget);
-      expect(find.text(' · stop queued'), findsNothing);
-      final icon = tester.getRect(find.byKey(const Key('session-state')));
-      final stop = tester.getRect(find.text('stop queued'));
-      expect(stop.left, greaterThan(icon.right));
     });
 
     testWidgets('on a wide window the header keeps to the timeline column', (
@@ -3807,17 +3823,13 @@ void main() {
       const right = left + timelineMaxWidth;
       final back = tester.getRect(find.byType(BackButton));
       final last = tester.getRect(byTooltip('Session panel'));
-      final status = tester.getRect(find.byType(StatusLine));
+      final strip = tester.getRect(find.byType(NowStripView));
       final composer = tester.getRect(find.byType(Composer));
       expect(back.left, greaterThanOrEqualTo(left));
       expect(last.right, lessThanOrEqualTo(right));
-      expect(status.left, left);
-      expect(status.right, right);
+      expect(strip.left, left);
+      expect(strip.right, right);
       expect(composer.left, left);
-      expect(
-        tester.getRect(find.byKey(const Key('status-usage'))).right,
-        lessThan(right),
-      );
     });
 
     testWidgets('the pill takes taps over 48 dp', (tester) async {
@@ -3830,30 +3842,6 @@ void main() {
       final size = tester.getSize(find.byKey(const Key('agent-settings')));
       expect(size.width, greaterThanOrEqualTo(48));
       expect(size.height, greaterThanOrEqualTo(48));
-    });
-
-    testWidgets('the status line has no settings left', (tester) async {
-      await pumpSession(
-        tester,
-        screen: screenWith().copyWith(
-          rules: ['Bash(git status)'],
-          rulesLabel: () => '1 rule',
-        ),
-        timeline: holding([]),
-        sent: [],
-      );
-      final line = find.byType(StatusLine);
-      for (final text in ['ask', 'Sonnet', 'effort medium', '1 rule']) {
-        expect(
-          find.descendant(of: line, matching: find.text(text)),
-          findsNothing,
-          reason: text,
-        );
-      }
-      expect(
-        find.descendant(of: line, matching: find.byType(InkWell)),
-        findsNothing,
-      );
     });
   });
 
@@ -3973,7 +3961,7 @@ void main() {
       await tester.pump();
       for (final (tooltip, menu) in [
         ('Search (Ctrl+F)', false),
-        ('Interrupt (Ctrl+X)', false),
+        ('Stop', false),
       ]) {
         expect(
           tester.getSemantics(byTooltip(tooltip)),
@@ -4390,8 +4378,23 @@ void main() {
       );
       expect(find.text('to the main agent'), findsOneWidget);
 
+      // Stop is the strip's, not the header's.
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.stop_circle_outlined),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('now-strip')),
+          matching: byTooltip('Stop subagent'),
+        ),
+        findsOneWidget,
+      );
       sent.clear();
-      await tester.tap(byTooltip('Stop this subagent'));
+      await tester.tap(find.byKey(const Key('now-stop')));
       await tester.pumpAndSettle();
       expect(find.text('Stop this subagent?'), findsOneWidget);
       expect(sent, isEmpty);
@@ -4404,15 +4407,274 @@ void main() {
       ]);
     });
 
-    testWidgets('a subagent with no task to stop has no Stop', (tester) async {
+    testWidgets('a subagent with no task to stop is stopped with the turn', (
+      tester,
+    ) async {
+      final sent = <GuiIntent>[];
       await pumpSession(
         tester,
         screen: screenWith(subagent: subagentHeader('call-1')),
         timeline: holding([]),
-        sent: [],
+        sent: sent,
       );
       expect(find.text('Explore sync'), findsOneWidget);
-      expect(byTooltip('Stop this subagent'), findsNothing);
+      expect(byTooltip('Stop subagent'), findsNothing);
+      sent.clear();
+      await tester.tap(find.byKey(const Key('now-stop')));
+      await tester.pumpAndSettle();
+      expect(sent, [
+        const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
+      ]);
+    });
+  });
+
+  group('the Now strip', () {
+    final strip = find.byKey(const Key('now-strip'));
+    const step = NowStep(tool: 'Bash', text: 'cargo test -p skywave-core link');
+
+    testWidgets('sits between the timeline and the composer, in the chat '
+        'and the shell views', (tester) async {
+      for (final composer in [
+        composerAt1,
+        composerAt1.copyWith(mode: ComposerModeView.shell, shellEnabled: true),
+      ]) {
+        await pumpSession(
+          tester,
+          screen: screenWith(
+            state: AgentState.working,
+            step: step,
+            composer: composer,
+          ),
+          timeline: holding([row('s:1', 'first row')]),
+          sent: [],
+        );
+        final shown = tester.getRect(strip);
+        expect(
+          shown.bottom,
+          lessThanOrEqualTo(tester.getRect(find.byType(Composer)).top),
+          reason: '${composer.mode}',
+        );
+        expect(
+          shown.top,
+          greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom),
+        );
+        expect(
+          find.descendant(
+            of: strip,
+            matching: find.byKey(const Key('now-stop')),
+          ),
+          findsOneWidget,
+        );
+      }
+    });
+
+    testWidgets('the header has no Interrupt and there is no status line', (
+      tester,
+    ) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(state: AgentState.working, usage: [r'$0.04']),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(byTooltip(RegExp('Interrupt')), findsNothing);
+      expect(find.byIcon(Icons.pan_tool_outlined), findsNothing);
+      expect(find.byIcon(Icons.pan_tool), findsNothing);
+      // The usage summary was the status line's; it is the panel's now.
+      expect(find.textContaining(r'$0.04'), findsNothing);
+      // One state icon on the page: the strip's.
+      expect(find.byType(AgentStateIcon), findsOneWidget);
+      expect(
+        find.descendant(of: strip, matching: find.byType(AgentStateIcon)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.stop_rounded),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('shows the state icon and the step: the tool muted, its '
+        'argument in mono, no state label', (tester) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(state: AgentState.working, step: step),
+        timeline: holding([]),
+        sent: [],
+      );
+      final text = tester.widget<Text>(find.byKey(const Key('now-step')));
+      expect(text.maxLines, 2);
+      final spans = (text.textSpan! as TextSpan).children!.cast<TextSpan>();
+      expect(spans.first.text, 'Bash');
+      expect(spans.first.style?.color, isNotNull);
+      expect(spans.last.text, 'cargo test -p skywave-core link');
+      expect(spans.last.style?.fontFamily, monoFamily);
+      for (final label in ['Working', 'working', 'agent working']) {
+        expect(
+          find.descendant(
+            of: strip,
+            matching: find.textContaining(label, findRichText: true),
+          ),
+          findsNothing,
+          reason: label,
+        );
+      }
+      expect(byTooltip('agent working'), findsOneWidget);
+    });
+
+    testWidgets('at rest shows what the last turn took, and no Stop', (
+      tester,
+    ) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(
+          canInterrupt: false,
+          usageLabel: r'2m 41s · 41k ctx · $0.82',
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(
+        find.descendant(
+          of: strip,
+          matching: find.text(r'2m 41s · 41k ctx · $0.82'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('now-stop')), findsNothing);
+      expect(find.byKey(const Key('now-step')), findsNothing);
+    });
+
+    testWidgets('nothing in it moves', (tester) async {
+      for (final screen in [
+        screenWith(state: AgentState.working, step: step),
+        screenWith(state: AgentState.working, interruptBusy: true),
+        screenWith(state: AgentState.working, interruptRefusal: 'no'),
+        screenWith(canInterrupt: false, usageLabel: '2m 41s'),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NowStripView(
+                now: screen.now,
+                onStop: (_) {},
+                onBackground: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.hasRunningAnimations, isFalse);
+        expect(
+          find.descendant(
+            of: strip,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is ProgressIndicator ||
+                  widget is AnimatedSwitcher ||
+                  widget is AnimatedOpacity ||
+                  widget is AnimatedSize ||
+                  widget is AnimatedContainer ||
+                  widget is AnimatedRotation,
+            ),
+          ),
+          findsNothing,
+        );
+      }
+    });
+
+    testWidgets('Stop carries Ctrl+X where a keyboard is the norm', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        await pumpSession(
+          tester,
+          screen: screenWith(state: AgentState.working),
+          timeline: holding([]),
+          sent: [],
+        );
+        expect(byTooltip('Stop (Ctrl+X)'), findsOneWidget);
+        await pumpSession(
+          tester,
+          screen: screenWith(subagent: subagentHeader('call-1', taskId: 't1')),
+          timeline: holding([]),
+          sent: [],
+        );
+        // Ctrl+X interrupts the turn; it does not stop this task.
+        expect(byTooltip('Stop subagent'), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('the background count opens the session panel', (tester) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(
+          canInterrupt: false,
+          workLabel: '1 background task',
+          tasks: const [
+            TaskRow(
+              taskId: 't0',
+              depth: 0,
+              kindLabel: 'shell',
+              title: 'npm run dev',
+            ),
+          ],
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      final count = find.byKey(const Key('now-background'));
+      expect(
+        find.descendant(of: count, matching: find.text('1')),
+        findsOneWidget,
+      );
+      expect(byTooltip('1 background task'), findsOneWidget);
+      await tester.tap(count);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('npm run dev'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Ctrl+X with text selected cuts, without interrupting', (
+      tester,
+    ) async {
+      final sent = <GuiIntent>[];
+      await pumpSession(
+        tester,
+        screen: screenWith(state: AgentState.working),
+        timeline: holding([]),
+        sent: sent,
+      );
+      final field = find.descendant(
+        of: find.byType(Composer),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, 'hello');
+      tester.widget<TextField>(field).controller!.selection =
+          const TextSelection(baseOffset: 0, extentOffset: 5);
+      await tester.pump();
+      sent.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(
+        sent.whereType<GuiIntentAct>().where(
+          (act) => act.action is ActionIntentInterrupt,
+        ),
+        isEmpty,
+      );
     });
   });
 }

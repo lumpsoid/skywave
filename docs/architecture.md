@@ -1996,6 +1996,18 @@ skywave-core                 all logic, sync, replica
   bottom sheet below 1260 dp (the timeline's 920 plus the panel's 340),
   beside the page from there, where a header button shows and hides it
   (open when the page opens; held in memory, not stored).
+- **Now strip** (`SessionScreen::now`, `gui/lib/session/now_strip.dart`):
+  one row between the timeline (or the shell runs) and the composer, in
+  place of a status line and a header Interrupt. The agent's state icon
+  (its words are the tooltip), then while it has a turn the step it is
+  on: its newest tool call or message since the turn began
+  (`skywave_present::now::current_step`, by log position), the tool name
+  muted and its argument in mono; at rest what the last turn took
+  (`2m 41s · 41k ctx · $0.82`). Then the background count (a tap opens
+  the session panel) and Stop, a round button the size of Send: it
+  interrupts the turn (Ctrl+X does the same), or in a background
+  subagent's view stops its task after a confirmation. Static: no state
+  label, no progress bar, nothing that moves or counts.
 - **Agent settings**: how the agent treats the next message, in a pill
   under the composer's field (`AgentSettingsView::pill_label`, `ask ·
   Sonnet · high`; `pill_short`, model and effort, on a phone), with a
