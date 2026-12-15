@@ -738,7 +738,8 @@ pub struct SessionScreen {
     pub can_interrupt: bool,
     /// This device's interrupt is on its way.
     pub interrupt_busy: bool,
-    /// Why this device's interrupt failed, while the agent still works.
+    /// `Stop failed: <why>` (as Stop's tooltip words it), while this
+    /// device's interrupt failed and the agent still works.
     pub interrupt_refusal: Option<String>,
     /// `stop queued`, `stop failed: <why>`, while on its way.
     pub stop_label: Option<String>,

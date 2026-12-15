@@ -5788,9 +5788,10 @@ fn the_now_strips_stop_says_why_an_interrupt_was_refused() {
         "Stop failed: the server does not know this session"
     );
     assert_eq!(stop.key_hint, None);
+    // The snack bar says it in the same words.
     assert_eq!(
         rig.open_session().interrupt_refusal.as_deref(),
-        Some("the server does not know this session")
+        Some(stop.label.as_str())
     );
 }
 

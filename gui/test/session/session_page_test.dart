@@ -2495,10 +2495,7 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
 
     await show(screenWith(interruptRefusal: 'the server could not take it'));
-    expect(
-      snack('Interrupt failed: the server could not take it'),
-      findsOneWidget,
-    );
+    expect(snack('Stop failed: the server could not take it'), findsOneWidget);
     await dismiss();
     // The same refusal again, as on any rebuild: said once.
     await show(screenWith(interruptRefusal: 'the server could not take it'));

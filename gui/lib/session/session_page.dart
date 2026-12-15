@@ -151,10 +151,7 @@ class _SessionPageState extends State<SessionPage> {
   /// What the agent or server refused, in words, for each thing this page
   /// asks of it: an interrupt, a mode, a model, the safety check.
   static List<String?> _refusalsOf(SessionScreen screen) => [
-    if (screen.interruptRefusal case final refusal?)
-      'Interrupt failed: $refusal'
-    else
-      null,
+    screen.interruptRefusal,
     screen.agent.modeRefusal,
     screen.agent.modelRefusal,
     screen.safetyCheck.refusal,

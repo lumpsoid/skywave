@@ -444,7 +444,7 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_))
         ),
         interrupt_refusal: match session.interrupt {
-            Some(Outgoing::Failed(reason)) => Some(fail_reason(reason).to_owned()),
+            Some(Outgoing::Failed(reason)) => Some(stop_failed(reason)),
             _ => None,
         },
         stop_label: session
@@ -704,6 +704,11 @@ fn now_strip(session: &SessionView) -> NowStrip {
     }
 }
 
+/// A refused stop, in words: Stop's tooltip and the page's snack bar.
+fn stop_failed(reason: skywave_core::FailReason) -> String {
+    format!("Stop failed: {}", fail_reason(reason))
+}
+
 /// A Stop for `target`, labelled `label` until this device's stop
 /// (`outgoing`) is on its way or failed; `key` while it is ready.
 fn stop_button(
@@ -716,11 +721,7 @@ fn stop_button(
         Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_)) => {
             ("Stopping…".to_owned(), true, false)
         }
-        Some(Outgoing::Failed(reason)) => (
-            format!("Stop failed: {}", fail_reason(*reason)),
-            false,
-            true,
-        ),
+        Some(Outgoing::Failed(reason)) => (stop_failed(*reason), false, true),
         None => (label.to_owned(), false, false),
     };
     NowStop {

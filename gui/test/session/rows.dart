@@ -229,7 +229,10 @@ SessionScreen screenWith({
   ),
   canInterrupt: canInterrupt,
   interruptBusy: interruptBusy,
-  interruptRefusal: interruptRefusal,
+  // The hub words it as the strip's Stop does.
+  interruptRefusal: interruptRefusal == null
+      ? null
+      : 'Stop failed: $interruptRefusal',
   canClear: canClear,
   screenEnabled: screenEnabled,
   workLabel: workLabel,
