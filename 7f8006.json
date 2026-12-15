@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-15T11:54:08.176118+00:00",
+      "status": "2026-12-15T11:54:08.176118+00:00",
+      "title": "2026-12-15T11:54:08.176118+00:00"
+    },
+    "tags": {},
+    "v": 2
+  },
+  "body": "from task c79851: the GUI now folds runs of finished tool calls via skywave_present::steps::runs. The TUI could use the same grouping and retire its 't' conversation-only toggle, so both heads behave alike.",
+  "created": "2026-12-15T11:54:08.176118+00:00",
+  "id": "7f8006",
+  "status": "open",
+  "tags": [],
+  "title": "tui: fold finished steps like the gui",
+  "updated": "2026-12-15T11:54:08.176118+00:00"
+}
