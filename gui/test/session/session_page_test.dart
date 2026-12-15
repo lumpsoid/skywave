@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/approval_panel.dart';
+import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/session_page.dart';
+import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/session/status_line.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
@@ -22,6 +24,22 @@ void tall(WidgetTester tester) {
     ..physicalSize = const Size(1200, 3000)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+}
+
+/// Opens the session panel with a tap on the title: a sheet, on a window
+/// too narrow for it beside the page.
+Future<void> openPanel(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('session-title')));
+  await tester.pumpAndSettle();
+}
+
+/// Taps [text] in the session panel, scrolled into view first.
+Future<void> tapInPanel(WidgetTester tester, String text) async {
+  final target = find.text(text);
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
 }
 
 TimelineHolder holding(List<TimelineRow> rows) =>
@@ -2502,24 +2520,22 @@ void main() {
     tester,
   ) async {
     final sent = <GuiIntent>[];
-    Future<void> openMore(AgentState state) async {
+    Future<void> open(AgentState state) async {
       await pumpSession(
         tester,
         screen: screenWith(state: state),
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
     }
 
-    await openMore(AgentState.stopped);
+    await open(AgentState.stopped);
     expect(
       find.text('Already stopped · a message restarts it'),
       findsOneWidget,
     );
-    await tester.tap(find.text('Stop agent'));
-    await tester.pumpAndSettle();
+    await tapInPanel(tester, 'Stop agent');
     expect(sent.whereType<GuiIntentAct>(), isEmpty);
     await tester.tapAt(Offset.zero);
     await tester.pumpAndSettle();
@@ -2527,10 +2543,9 @@ void main() {
     // An idle agent is kept warm a while; an errored one may still run.
     for (final state in [AgentState.idle, AgentState.errored]) {
       sent.clear();
-      await openMore(state);
+      await open(state);
       expect(find.textContaining('Already stopped'), findsNothing);
-      await tester.tap(find.text('Stop agent'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Stop agent');
       expect(sent.whereType<GuiIntentAct>(), [
         const GuiIntentAct(action: ActionIntentStopSession(sessionId: 's1')),
       ], reason: '$state');
@@ -2541,29 +2556,25 @@ void main() {
     tester,
   ) async {
     final sent = <GuiIntent>[];
-    Future<void> openMore({required bool screenEnabled}) async {
+    Future<void> open({required bool screenEnabled}) async {
       await pumpSession(
         tester,
         screen: screenWith(screenEnabled: screenEnabled),
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
     }
 
-    await openMore(screenEnabled: false);
+    await open(screenEnabled: false);
     expect(find.text('App screen'), findsNothing);
     await tester.tapAt(Offset.zero);
     await tester.pumpAndSettle();
 
-    await openMore(screenEnabled: true);
+    await open(screenEnabled: true);
     expect(find.text('App screen'), findsOneWidget);
-    // The More sheet scrolls and the item is its last entry.
-    await tester.ensureVisible(find.text('App screen'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('App screen'));
-    await tester.pumpAndSettle();
+    await tapInPanel(tester, 'App screen');
+    expect(find.byType(BottomSheet), findsNothing, reason: 'it closed');
     expect(sent.whereType<GuiIntentAppScreenToggle>(), [
       const GuiIntentAppScreenToggle(sessionId: 's1'),
     ]);
@@ -2585,7 +2596,7 @@ void main() {
       ),
     ];
 
-    Future<void> openMore(
+    Future<void> openOn(
       WidgetTester tester,
       SessionScreen screen,
       List<GuiIntent> sent,
@@ -2596,24 +2607,21 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
     }
 
     testWidgets('New context is disabled in an empty context, sends once '
         'there is something to clear', (tester) async {
       final sent = <GuiIntent>[];
-      await openMore(tester, screenWith(), sent);
+      await openOn(tester, screenWith(), sent);
       expect(find.text('This context is empty'), findsOneWidget);
-      await tester.tap(find.text('New context'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'New context');
       expect(sent.whereType<GuiIntentAct>(), isEmpty);
       await tester.tapAt(Offset.zero);
       await tester.pumpAndSettle();
 
-      await openMore(tester, screenWith(canClear: true), sent);
-      await tester.tap(find.text('New context'));
-      await tester.pumpAndSettle();
+      await openOn(tester, screenWith(canClear: true), sent);
+      await tapInPanel(tester, 'New context');
       expect(sent.whereType<GuiIntentAct>(), [
         const GuiIntentAct(action: ActionIntentClearContext(sessionId: 's1')),
       ]);
@@ -2622,9 +2630,8 @@ void main() {
     testWidgets('the picker lists contexts; switching sends the intent, '
         'the current one offers no switch', (tester) async {
       final sent = <GuiIntent>[];
-      await openMore(tester, screenWith(contexts: two, contextId: 'c2'), sent);
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await openOn(tester, screenWith(contexts: two, contextId: 'c2'), sent);
+      await tapInPanel(tester, 'Switch context…');
       expect(find.text('start · fix the test'), findsOneWidget);
       expect(find.text('velvet walrus'), findsOneWidget);
       expect(find.text('Switch'), findsOneWidget, reason: 'not on current');
@@ -2658,13 +2665,12 @@ void main() {
       tester,
     ) async {
       final sent = <GuiIntent>[];
-      await openMore(
+      await openOn(
         tester,
         screenWith(contexts: movable, contextId: 'c2'),
         sent,
       );
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Switch context…');
       final buttons = find.widgetWithText(TextButton, 'Move to new session');
       expect(buttons, findsNWidgets(2));
       expect(tester.widget<TextButton>(buttons.last).onPressed, isNull);
@@ -2696,7 +2702,7 @@ void main() {
     testWidgets('a moved row names where it went and Open opens that '
         'session; Switch is not offered', (tester) async {
       final sent = <GuiIntent>[];
-      await openMore(
+      await openOn(
         tester,
         screenWith(
           contexts: const [
@@ -2719,8 +2725,7 @@ void main() {
         ),
         sent,
       );
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Switch context…');
       expect(find.text('moved → “forked”'), findsOneWidget);
       expect(find.text('Switch'), findsNothing);
       expect(find.text('Move to new session'), findsOneWidget, reason: 'c2');
@@ -2734,7 +2739,7 @@ void main() {
     testWidgets('Discard move sends Discard with the command, only on a row '
         'that has one', (tester) async {
       final sent = <GuiIntent>[];
-      await openMore(
+      await openOn(
         tester,
         screenWith(
           contexts: const [
@@ -2749,8 +2754,7 @@ void main() {
         ),
         sent,
       );
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Switch context…');
       expect(find.text('Discard move'), findsOneWidget);
       await tester.tap(find.text('Discard move'));
       await tester.pumpAndSettle();
@@ -2762,9 +2766,8 @@ void main() {
     testWidgets('a row without a queued move offers no Discard move', (
       tester,
     ) async {
-      await openMore(tester, screenWith(contexts: two, contextId: 'c2'), []);
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await openOn(tester, screenWith(contexts: two, contextId: 'c2'), []);
+      await tapInPanel(tester, 'Switch context…');
       expect(find.text('Discard move'), findsNothing);
     });
 
@@ -2772,9 +2775,8 @@ void main() {
         'all', (tester) async {
       final sent = <GuiIntent>[];
       final screen = screenWith(contexts: two, contextId: 'c2');
-      await openMore(tester, screen, sent);
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await openOn(tester, screen, sent);
+      await tapInPanel(tester, 'Switch context…');
       await tester.tap(find.text('View').first);
       await tester.pumpAndSettle();
       expect(sent.whereType<GuiIntentAct>(), [
@@ -2784,10 +2786,8 @@ void main() {
       ]);
 
       sent.clear();
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
+      await tapInPanel(tester, 'Switch context…');
       await tester.tap(find.text('View').last);
       await tester.pumpAndSettle();
       expect(sent.whereType<GuiIntentAct>(), [
@@ -2795,9 +2795,10 @@ void main() {
       ]);
     });
 
-    testWidgets('viewing shows the hub\'s hint with a way back', (
+    testWidgets('viewing shows the hub\'s hint; the panel has the way back', (
       tester,
     ) async {
+      const hint = 'Viewing start — messages go to velvet walrus';
       final sent = <GuiIntent>[];
       await pumpSession(
         tester,
@@ -2805,7 +2806,10 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      expect(find.text('Show all'), findsNothing, reason: 'no banner');
+      await openPanel(tester);
+      expect(find.text('Show all'), findsNothing, reason: 'not viewing');
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
 
       await pumpSession(
         tester,
@@ -2813,16 +2817,24 @@ void main() {
           contexts: two,
           contextId: 'c2',
           viewingId: 'c1',
-          viewingHint: 'Viewing start — messages go to velvet walrus',
+          viewingHint: hint,
         ),
         timeline: holding([]),
         sent: sent,
       );
+      expect(find.text(hint), findsOneWidget, reason: 'the banner');
+      expect(find.text('Show all'), findsNothing, reason: 'in the panel');
+      await openPanel(tester);
+      // The current context, then the hint again with its way back.
       expect(
-        find.text('Viewing start — messages go to velvet walrus'),
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('velvet walrus'),
+        ),
         findsOneWidget,
       );
-      await tester.tap(find.text('Show all'));
+      expect(find.text(hint), findsNWidgets(2));
+      await tapInPanel(tester, 'Show all');
       expect(sent.whereType<GuiIntentAct>(), [
         const GuiIntentAct(action: ActionIntentViewContext(sessionId: 's1')),
       ]);
@@ -2963,9 +2975,8 @@ void main() {
     );
   });
 
-  testWidgets('the usage summary and the More menu open the session info', (
-    tester,
-  ) async {
+  testWidgets('the panel sums up the usage and All details opens the session '
+      'info; the status line\'s usage opens nothing', (tester) async {
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
@@ -2973,22 +2984,22 @@ void main() {
       timeline: holding([]),
       sent: sent,
     );
-    final info = GuiIntentAct(
-      action: ActionIntentOpenSessionInfo(
-        sessionId: screenWith(usage: []).sessionId,
-      ),
-    );
     await tester.tap(find.byKey(const Key('status-usage')));
-    expect(sent.last, info);
-    sent.clear();
-    await tester.tap(byTooltip('More'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Session info'));
-    await tester.pumpAndSettle();
-    expect(sent, [info]);
+    expect(sent.whereType<GuiIntentAct>(), isEmpty);
+    await openPanel(tester);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('panel-usage'))).data,
+      r'$0.04 · session $1.27',
+    );
+    await tapInPanel(tester, 'All details');
+    expect(sent.whereType<GuiIntentAct>(), [
+      const GuiIntentAct(action: ActionIntentOpenSessionInfo(sessionId: 's1')),
+    ]);
+    expect(find.byType(BottomSheet), findsNothing, reason: 'it closed');
   });
 
-  testWidgets('the More menu archives an active session and unarchives an '
+  testWidgets('the panel archives an active session and unarchives an '
       'archived one', (tester) async {
     final sent = <GuiIntent>[];
     for (final (label, title, archived) in [
@@ -3001,10 +3012,8 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(title));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
+      await tapInPanel(tester, title);
       expect(
         sent.last,
         GuiIntentAct(
@@ -3036,14 +3045,16 @@ void main() {
       sent.last,
       const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
     );
-    await tester.tap(byTooltip('Workdir'));
+    await openPanel(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Open'));
+    await tester.pumpAndSettle();
     expect(
       sent.last,
       const GuiIntentAct(action: ActionIntentOpenWorkdir(sessionId: 's1')),
     );
-    await tester.tap(byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Rename'));
+    expect(find.byType(BottomSheet), findsNothing, reason: 'it closed');
+    await openPanel(tester);
+    await tester.tap(byTooltip('Rename'));
     await tester.pumpAndSettle();
     expect(sent.last, const GuiIntentRenameOpen(sessionId: 's1'));
 
@@ -3059,6 +3070,147 @@ void main() {
     await tester.enterText(find.byType(TextField).last, 'better');
     await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
     expect(sent.last, const GuiIntentRenameSubmit(name: 'better'));
+  });
+
+  testWidgets('the header has no More menu and no Workdir: the title opens '
+      'the session panel', (tester) async {
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      timeline: holding([]),
+      sent: [],
+    );
+    expect(byTooltip('More'), findsNothing);
+    expect(byTooltip('Workdir'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(PopupMenuButton<VoidCallback>),
+      ),
+      findsNothing,
+    );
+    // Too narrow to hold the panel beside the page: no button for it.
+    expect(byTooltip('Session panel'), findsNothing);
+    expect(find.byKey(const Key('session-panel-side')), findsNothing);
+    await openPanel(tester);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(SessionPanel), findsOneWidget);
+  });
+
+  testWidgets('the panel\'s sections come in order, the same as a sheet and '
+      'beside the page', (tester) async {
+    final screen = screenWith(
+      usage: [r'$0.04'],
+      workLabel: '1 background task',
+      tasks: const [
+        TaskRow(taskId: 't1', depth: 0, kindLabel: 'shell', title: 'npm test'),
+      ],
+      screenEnabled: true,
+    );
+    const order = [
+      'work',
+      '/home/me/skywave',
+      'Background work · 1 background task',
+      'npm test',
+      'Usage',
+      r'$0.04',
+      'All details',
+      'Context',
+      'start',
+      'New context',
+      'Switch context…',
+      'Session',
+      'New session here',
+      'Archive',
+      'App screen',
+      'Stop agent',
+    ];
+    void inOrder(Finder within) {
+      final tops = [
+        for (final text in order)
+          tester
+              .getTopLeft(
+                find.descendant(of: within, matching: find.text(text)),
+              )
+              .dy,
+      ];
+      for (var i = 1; i < tops.length; i++) {
+        expect(tops[i], greaterThan(tops[i - 1]), reason: order[i]);
+      }
+    }
+
+    await pumpSession(tester, screen: screen, timeline: holding([]), sent: []);
+    await openPanel(tester);
+    inOrder(find.byType(SessionPanel));
+
+    tester.view
+      ..physicalSize = const Size(1600, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpSession(tester, screen: screen, timeline: holding([]), sent: []);
+    inOrder(find.byKey(const Key('session-panel-side')));
+  });
+
+  group('on a wide window', () {
+    Future<void> wide(WidgetTester tester, List<GuiIntent> sent) async {
+      tester.view
+        ..physicalSize = const Size(1600, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: sent,
+      );
+    }
+
+    final side = find.byKey(const Key('session-panel-side'));
+
+    testWidgets('the panel shows beside the page; the header button hides '
+        'and shows it, the title shows it', (tester) async {
+      await wide(tester, []);
+      expect(side, findsOneWidget, reason: 'open at first');
+      expect(tester.getSize(side).width, sessionPanelWidth);
+      expect(tester.getRect(side).right, 1600);
+      IconButton toggle() => tester.widget<IconButton>(
+        find.ancestor(
+          of: byTooltip('Session panel'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(toggle().isSelected, isTrue);
+
+      await tester.tap(byTooltip('Session panel'));
+      await tester.pumpAndSettle();
+      expect(side, findsNothing);
+      expect(toggle().isSelected, isFalse);
+
+      await openPanel(tester);
+      expect(side, findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing, reason: 'no sheet');
+
+      await tester.tap(byTooltip('Session panel'));
+      await tester.pumpAndSettle();
+      await tester.tap(byTooltip('Session panel'));
+      await tester.pumpAndSettle();
+      expect(side, findsOneWidget);
+    });
+
+    testWidgets('the side panel stays open after an action', (tester) async {
+      final sent = <GuiIntent>[];
+      await wide(tester, sent);
+      await tester.tap(
+        find.descendant(of: side, matching: find.text('All details')),
+      );
+      await tester.pumpAndSettle();
+      expect(sent.whereType<GuiIntentAct>(), [
+        const GuiIntentAct(
+          action: ActionIntentOpenSessionInfo(sessionId: 's1'),
+        ),
+      ]);
+      expect(side, findsOneWidget);
+    });
   });
 
   group('on a phone', () {
@@ -3079,16 +3231,17 @@ void main() {
       );
     }
 
-    testWidgets('the header keeps the title, the workdir name, interrupt '
-        'and More', (tester) async {
+    testWidgets('the header keeps the title, the workdir name and '
+        'interrupt', (tester) async {
       await phone(tester, screenWith(), <GuiIntent>[]);
       expect(find.text('work'), findsOneWidget);
       expect(find.text('skywave'), findsOneWidget);
       expect(find.text('/home/me/skywave'), findsNothing);
       expect(byTooltip('Interrupt (Ctrl+X)'), findsOneWidget);
-      expect(byTooltip('More'), findsOneWidget);
       for (final tooltip in [
+        'More',
         'Workdir',
+        'Session panel',
         'Search (Ctrl+F)',
         'Conversation only: hide tool calls',
       ]) {
@@ -3096,25 +3249,27 @@ void main() {
       }
     });
 
-    testWidgets('More opens a sheet with the name, the path and every '
-        'action; a tap closes it', (tester) async {
+    testWidgets('the title opens the panel as a sheet with the name, the '
+        'path, every action and the view controls; a tap closes it', (
+      tester,
+    ) async {
       final sent = <GuiIntent>[];
       await phone(tester, screenWith(), sent);
-      Future<void> more() async {
-        await tester.tap(byTooltip('More'));
-        await tester.pumpAndSettle();
-      }
 
-      await more();
+      await openPanel(tester);
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.widgetWithText(SelectableText, 'work'), findsOneWidget);
       expect(find.text('/home/me/skywave'), findsOneWidget);
       for (final title in [
-        'New session here',
-        'New context',
-        'Contexts…',
         'Background work',
+        'All details',
+        'New context',
+        'Switch context…',
+        'New session here',
         'Archive',
+        'Search',
+        'Conversation only',
+        'Safety check',
         'Stop agent',
       ]) {
         expect(find.text(title), findsOneWidget, reason: title);
@@ -3122,26 +3277,25 @@ void main() {
 
       for (final (label, intent) in [
         (
-          'Workdir',
-          const GuiIntentAct(action: ActionIntentOpenWorkdir(sessionId: 's1')),
-        ),
-        ('Rename', const GuiIntentRenameOpen(sessionId: 's1')),
-        ('Conversation only', const GuiIntentToggleConversationOnly()),
-        (
           'Search',
           const GuiIntentAct(action: ActionIntentOpenSearch(sessionId: 's1')),
         ),
+        ('Conversation only', const GuiIntentToggleConversationOnly()),
+        (
+          'New session here',
+          const GuiIntentAct(
+            action: ActionIntentCreateSessionLike(sessionId: 's1'),
+          ),
+        ),
       ]) {
-        await tester.tap(byTooltip(label));
-        await tester.pumpAndSettle();
+        await tapInPanel(tester, label);
         expect(sent.last, intent, reason: label);
         expect(find.byType(BottomSheet), findsNothing, reason: label);
-        await more();
+        await openPanel(tester);
       }
 
       // The safety check opens its dialog from the sheet rather than sending.
-      await tester.tap(byTooltip('Safety check'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Safety check');
       expect(find.byType(BottomSheet), findsNothing);
       expect(
         find.descendant(
@@ -3152,10 +3306,9 @@ void main() {
       );
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
-      await more();
+      await openPanel(tester);
 
-      await tester.tap(find.text('Stop agent'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Stop agent');
       expect(
         sent.last,
         const GuiIntentAct(action: ActionIntentStopSession(sessionId: 's1')),
@@ -3165,12 +3318,11 @@ void main() {
 
     testWidgets('the sheet shows conversation only as on', (tester) async {
       await phone(tester, screenWith(conversationOnly: true), <GuiIntent>[]);
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
-      final toggle = tester.widget<IconButton>(
-        find.widgetWithIcon(IconButton, Icons.forum),
+      await openPanel(tester);
+      final toggle = tester.widget<SwitchListTile>(
+        find.widgetWithText(SwitchListTile, 'Conversation only'),
       );
-      expect(toggle.isSelected, isTrue);
+      expect(toggle.value, isTrue);
     });
   });
 
@@ -3599,18 +3751,22 @@ void main() {
         timeline: holding([]),
         sent: [],
       );
-      const left = (1600 - timelineMaxWidth) / 2;
+      // The session panel beside the page takes its share of the window.
+      const left = (1600 - sessionPanelWidth - timelineMaxWidth) / 2;
       const right = left + timelineMaxWidth;
       final back = tester.getRect(find.byType(BackButton));
-      final more = tester.getRect(byTooltip('More'));
+      final last = tester.getRect(byTooltip('Session panel'));
       final status = tester.getRect(find.byType(StatusLine));
       final composer = tester.getRect(find.byType(Composer));
       expect(back.left, greaterThanOrEqualTo(left));
-      expect(more.right, lessThanOrEqualTo(right));
+      expect(last.right, lessThanOrEqualTo(right));
       expect(status.left, left);
       expect(status.right, right);
       expect(composer.left, left);
-      expect(tester.getRect(find.text(r'$0.04')).right, lessThan(right));
+      expect(
+        tester.getRect(find.byKey(const Key('status-usage'))).right,
+        lessThan(right),
+      );
     });
 
     testWidgets('the chips take taps over 48 dp', (tester) async {
@@ -3684,7 +3840,6 @@ void main() {
       for (final (tooltip, menu) in [
         ('Search (Ctrl+F)', false),
         ('Interrupt (Ctrl+X)', false),
-        ('More', true),
       ]) {
         expect(
           tester.getSemantics(byTooltip(tooltip)),
@@ -3741,7 +3896,7 @@ void main() {
       savedLabel: 'saved in this folder',
     );
 
-    Future<List<GuiIntent>> openMore(
+    Future<List<GuiIntent>> openOn(
       WidgetTester tester,
       SessionScreen screen,
     ) async {
@@ -3752,15 +3907,14 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
       return sent;
     }
 
     testWidgets('Stop agent and New context ask first while there is work', (
       tester,
     ) async {
-      final sent = await openMore(
+      final sent = await openOn(
         tester,
         screenWith(
           canClear: true,
@@ -3769,8 +3923,7 @@ void main() {
           tasks: [task],
         ),
       );
-      await tester.tap(find.text('Stop agent'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Stop agent');
       expect(find.text('Stop the agent?'), findsOneWidget);
       expect(find.text(warning), findsOneWidget);
       expect(sent.whereType<GuiIntentAct>(), isEmpty);
@@ -3778,10 +3931,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(sent.whereType<GuiIntentAct>(), isEmpty);
 
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Stop agent'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
+      await tapInPanel(tester, 'Stop agent');
       await tester.tap(find.widgetWithText(FilledButton, 'Stop agent'));
       await tester.pumpAndSettle();
       expect(sent.whereType<GuiIntentAct>(), [
@@ -3789,10 +3940,8 @@ void main() {
       ]);
 
       sent.clear();
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('New context'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
+      await tapInPanel(tester, 'New context');
       expect(find.text('Start a new context?'), findsOneWidget);
       expect(sent.whereType<GuiIntentAct>(), isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, 'New context'));
@@ -3803,10 +3952,9 @@ void main() {
     });
 
     testWidgets('without work they send at once', (tester) async {
-      final sent = await openMore(tester, screenWith(canClear: true));
-      expect(find.text('nothing running'), findsOneWidget);
-      await tester.tap(find.text('Stop agent'));
-      await tester.pumpAndSettle();
+      final sent = await openOn(tester, screenWith(canClear: true));
+      expect(find.text('Nothing is running in the background.'), findsOne);
+      await tapInPanel(tester, 'Stop agent');
       expect(find.byType(AlertDialog), findsNothing);
       expect(sent.whereType<GuiIntentAct>(), [
         const GuiIntentAct(action: ActionIntentStopSession(sessionId: 's1')),
@@ -3815,7 +3963,7 @@ void main() {
 
     testWidgets('the sheet lists tasks and loops and stops a task after a '
         'confirm; a loop has no stop', (tester) async {
-      final sent = await openMore(
+      final sent = await openOn(
         tester,
         screenWith(
           workLabel: '2 background tasks · 1 loop',
@@ -3824,9 +3972,10 @@ void main() {
           schedules: [loop],
         ),
       );
-      expect(find.text('2 background tasks · 1 loop'), findsOneWidget);
-      await tester.tap(find.text('Background work'));
-      await tester.pumpAndSettle();
+      expect(
+        find.text('Background work · 2 background tasks · 1 loop'),
+        findsOneWidget,
+      );
       expect(find.text('npm run dev'), findsOneWidget);
       expect(find.text('shell'), findsOneWidget);
       expect(find.text('subagent · stop queued'), findsOneWidget);
@@ -3857,12 +4006,28 @@ void main() {
           action: ActionIntentStopTask(sessionId: 's1', taskId: 't1'),
         ),
       ]);
+
+      // The open sheet follows the screen: the stop's progress shows.
+      await pumpSession(
+        tester,
+        screen: screenWith(
+          workLabel: '2 background tasks · 1 loop',
+          stopWarning: warning,
+          tasks: [
+            task.copyWith(stopLabel: () => 'queued'),
+            child,
+          ],
+          schedules: [loop],
+        ),
+        timeline: holding([]),
+        sent: sent,
+      );
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.text('shell · stop queued'), findsOneWidget);
     });
 
     testWidgets('an empty sheet says nothing runs', (tester) async {
-      await openMore(tester, screenWith());
-      await tester.tap(find.text('Background work'));
-      await tester.pumpAndSettle();
+      await openOn(tester, screenWith());
       expect(
         find.text('Nothing is running in the background.'),
         findsOneWidget,
@@ -3886,7 +4051,7 @@ void main() {
           canMove: true,
         ),
       ];
-      final sent = await openMore(
+      final sent = await openOn(
         tester,
         screenWith(
           contexts: contexts,
@@ -3895,8 +4060,7 @@ void main() {
           tasks: [task],
         ),
       );
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await tapInPanel(tester, 'Switch context…');
 
       await tester.tap(find.text('Switch'));
       await tester.pumpAndSettle();
@@ -3911,10 +4075,8 @@ void main() {
       ]);
 
       sent.clear();
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Contexts…'));
-      await tester.pumpAndSettle();
+      await openPanel(tester);
+      await tapInPanel(tester, 'Switch context…');
       await tester.tap(
         find.widgetWithText(TextButton, 'Move to new session').last,
       );
@@ -4042,14 +4204,16 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Background work'));
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextButton, 'Stop'), findsNWidgets(2));
-      expect(find.widgetWithText(TextButton, 'Open'), findsOneWidget);
+      await openPanel(tester);
+      // The workdir's Open is the panel's too: look among the work only.
+      Finder work(String label) => find.descendant(
+        of: find.byType(BackgroundWork),
+        matching: find.widgetWithText(TextButton, label),
+      );
+      expect(work('Stop'), findsNWidgets(2));
+      expect(work('Open'), findsOneWidget);
       sent.clear();
-      await tester.tap(find.widgetWithText(TextButton, 'Open'));
+      await tester.tap(work('Open'));
       await tester.pumpAndSettle();
       expect(sent, [
         const GuiIntentAct(

@@ -7,7 +7,7 @@ import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
 import 'package:skywave_gui/session/approval_panel.dart';
 import 'package:skywave_gui/session/question_panel.dart';
-import 'package:skywave_gui/session/background_sheet.dart';
+import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/context_picker.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -15,6 +15,7 @@ import 'package:skywave_gui/sessions/create_dialog.dart';
 import 'package:skywave_gui/sessions/rename_dialog.dart';
 import 'package:skywave_gui/session/search_bar.dart';
 import 'package:skywave_gui/session/search_holder.dart';
+import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_view.dart';
 import 'package:skywave_gui/session/status_line.dart';
@@ -26,7 +27,9 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// the agent works, the search bar while a search is open, the timeline,
 /// the approval it waits on, and the composer; the rename prompt over it
 /// while open. In shell mode the shell runs take the timeline's place, and
-/// with the app screen open its view does.
+/// with the app screen open its view does. A tap on the title opens the
+/// session panel ([SessionPanel]): a sheet, or beside the page on a window
+/// wide enough, where a header button shows and hides it.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
 /// selected: then it cuts; in shell mode it stops the shell), Ctrl+F
@@ -91,9 +94,13 @@ class _SessionPageState extends State<SessionPage> {
     return update?.open == true && update?.sessionId == _screen.sessionId;
   }
 
-  /// The screen for the background work sheet, which stays open across
+  /// The screen for the session panel's sheet, which stays open across
   /// updates.
   late final _work = ValueNotifier<SessionScreen>(widget.screen);
+
+  /// Whether the session panel shows beside the page, on a window it fits
+  /// beside. Held here only: each session page opens with it shown.
+  bool _panelOpen = true;
 
   @override
   void initState() {
@@ -231,102 +238,44 @@ class _SessionPageState extends State<SessionPage> {
     widget.send.act(ActionIntentInterrupt(sessionId: _screen.sessionId));
   }
 
-  /// The More sheet of a narrow window: the session's name and workdir
-  /// in full, the header's view actions, then [menu]. Each tap closes it
-  /// first.
-  void _showActions(
-    SessionScreen screen,
-    List<_MenuItem> menu, {
-    required VoidCallback? openWorkdir,
-    required VoidCallback rename,
-    required VoidCallback toggleConversationOnly,
-  }) {
+  /// The session panel over [screen]; [onLeave] closes its sheet. On a
+  /// phone it also holds the view controls the header has no room for.
+  Widget _panel(SessionScreen screen, {VoidCallback? onLeave}) {
+    return SessionPanel(
+      screen: screen,
+      send: widget.send,
+      stopping: _stopping,
+      // The page's context: a sheet's is gone once it closes.
+      onPickContext: () => pickContext(context, screen, widget.send),
+      onPickSafetyCheck: () => pickSafetyCheck(context, screen, widget.send),
+      viewControls: isCompact(context),
+      onLeave: onLeave,
+    );
+  }
+
+  /// Opens the session panel: beside the page where it fits, else as a
+  /// sheet that follows the screen while open.
+  void _openPanel() {
+    if (fitsSidePanel(context)) {
+      setState(() => _panelOpen = true);
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (sheet) {
-        final theme = Theme.of(sheet);
-        VoidCallback? closing(VoidCallback? action) => action == null
-            ? null
-            : () {
-                Navigator.of(sheet).pop();
-                action();
-              };
-        return SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SelectableText(
-                        screen.title,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      if (screen.workdir case final workdir?)
-                        SelectableText(
-                          workdir,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: SkyColors.of(sheet).muted,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _QuickAction(
-                        icon: Icons.search,
-                        label: 'Search',
-                        onPressed: closing(_openSearch),
-                      ),
-                      _QuickAction(
-                        icon: Icons.folder_open,
-                        label: 'Workdir',
-                        onPressed: closing(openWorkdir),
-                      ),
-                      _QuickAction(
-                        icon: Icons.drive_file_rename_outline,
-                        label: 'Rename',
-                        onPressed: closing(rename),
-                      ),
-                      _QuickAction(
-                        icon: screen.conversationOnly
-                            ? Icons.forum
-                            : Icons.forum_outlined,
-                        label: 'Conversation only',
-                        selected: screen.conversationOnly,
-                        onPressed: closing(toggleConversationOnly),
-                      ),
-                      _QuickAction(
-                        icon: screen.safetyCheck.on
-                            ? Icons.health_and_safety
-                            : Icons.health_and_safety_outlined,
-                        label: 'Safety check',
-                        selected: screen.safetyCheck.on,
-                        onPressed: closing(
-                          () => pickSafetyCheck(context, screen, widget.send),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 24),
-                for (final item in menu) item.tile(onTap: closing(item.onTap)),
-              ],
-            ),
+      builder: (sheet) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheet).height * 0.85,
           ),
-        );
-      },
+          child: ValueListenableBuilder<SessionScreen>(
+            valueListenable: _work,
+            builder: (_, screen, _) =>
+                _panel(screen, onLeave: () => Navigator.of(sheet).pop()),
+          ),
+        ),
+      ),
     );
   }
 
@@ -439,387 +388,275 @@ class _SessionPageState extends State<SessionPage> {
     final screen = _screen;
     final theme = Theme.of(context);
     final renamePrompt = screen.renamePrompt;
-    // Only a stopped agent surely has no process: an idle one stays warm a
-    // while, an errored one may have failed a turn and still run.
-    final stopped = screen.state == AgentState.stopped;
-    final isArchived = screen.archivedLabel != null;
     final compact = isCompact(context);
-    final VoidCallback? openWorkdir = screen.workdir == null
-        ? null
-        : () => widget.send.act(
-            ActionIntentOpenWorkdir(sessionId: screen.sessionId),
-          );
-    void rename() =>
-        widget.send(GuiIntentRenameOpen(sessionId: screen.sessionId));
+    final side = fitsSidePanel(context);
     void toggleConversationOnly() =>
         widget.send(const GuiIntentToggleConversationOnly());
-    // The More menu on a wide window, the sheet's list on a narrow one.
-    final menu = [
-      _MenuItem(
-        icon: Icons.add,
-        title: 'New session here',
-        subtitle: 'In the same workdir',
-        enabled: screen.workdir != null,
-        onTap: () => widget.send.act(
-          ActionIntentCreateSessionLike(sessionId: screen.sessionId),
+
+    final page = Scaffold(
+      appBar: AppBar(
+        // The header's content keeps to the timeline's column.
+        automaticallyImplyLeading: false,
+        titleSpacing: 0,
+        toolbarHeight: _Title.heightOf(context),
+        title: _Column(
+          child: Row(
+            children: [
+              const SizedBox(width: 4),
+              BackButton(
+                onPressed: () => widget.send.act(const ActionIntentBack()),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: InkWell(
+                  key: const Key('session-title'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: _openPanel,
+                  child: _Title(
+                    screen: screen,
+                    compact: compact,
+                    send: widget.send,
+                  ),
+                ),
+              ),
+              if (screen.subagent case final subagent?)
+                if (subagent.taskId case final task?)
+                  IconButton(
+                    tooltip: 'Stop this subagent',
+                    onPressed: () => _stopSubagent(subagent, task),
+                    icon: Icon(
+                      Icons.stop_circle_outlined,
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+              if (!compact) ...[
+                // The button itself says the mode is on: filled, in
+                // the accent colour, as a pressed toggle.
+                IconButton(
+                  tooltip: screen.conversationOnly
+                      ? 'Conversation only is on: show tool calls'
+                      : 'Conversation only: hide tool calls',
+                  isSelected: screen.conversationOnly,
+                  style: screen.conversationOnly
+                      ? IconButton.styleFrom(
+                          backgroundColor: theme.colorScheme.primary,
+                          foregroundColor: theme.colorScheme.onPrimary,
+                        )
+                      : null,
+                  onPressed: toggleConversationOnly,
+                  icon: const Icon(Icons.forum_outlined),
+                  selectedIcon: const Icon(Icons.forum),
+                ),
+                // A subagent's view spends its room on its own
+                // controls; the switch is reached on the session's page.
+                if (screen.subagent == null)
+                  IconButton(
+                    tooltip: screen.safetyCheck.on
+                        ? 'Safety check is on'
+                        : 'Safety check',
+                    isSelected: screen.safetyCheck.on,
+                    style: screen.safetyCheck.on
+                        ? IconButton.styleFrom(
+                            backgroundColor: theme.colorScheme.primary,
+                            foregroundColor: theme.colorScheme.onPrimary,
+                          )
+                        : null,
+                    onPressed: () =>
+                        pickSafetyCheck(context, screen, widget.send),
+                    icon: const Icon(Icons.health_and_safety_outlined),
+                    selectedIcon: const Icon(Icons.health_and_safety),
+                  ),
+                IconButton(
+                  tooltip: 'Search (Ctrl+F)',
+                  onPressed: _openSearch,
+                  icon: const Icon(Icons.search),
+                ),
+              ],
+              ApprovalsButton(send: widget.send),
+              _InterruptButton(screen: screen, onPressed: _interrupt),
+              if (side)
+                IconButton(
+                  tooltip: 'Session panel',
+                  isSelected: _panelOpen,
+                  onPressed: () => setState(() => _panelOpen = !_panelOpen),
+                  icon: const Icon(Icons.view_sidebar_outlined),
+                  selectedIcon: const Icon(Icons.view_sidebar),
+                ),
+              const SizedBox(width: 4),
+            ],
+          ),
         ),
-      ),
-      _MenuItem(
-        icon: Icons.alt_route,
-        title: 'New context',
-        subtitle:
-            screen.clearLabel ??
-            (screen.canClear
-                ? "Clear the agent's context"
-                : 'This context is empty'),
-        enabled: screen.canClear,
-        onTap: () => _stopping(
-          (h) => h.newContext,
-          'New context',
-          () => widget.send.act(
-            ActionIntentClearContext(sessionId: screen.sessionId),
+        flexibleSpace: const LinkProgress(),
+        bottom: PreferredSize(
+          preferredSize: Size.fromHeight(StatusLine.heightOf(context)),
+          child: _Column(
+            child: StatusLine(screen: screen, send: widget.send),
           ),
         ),
       ),
-      _MenuItem(
-        icon: Icons.account_tree_outlined,
-        title: 'Contexts…',
-        subtitle: switch (screen.switchLabel) {
-          final label? => 'switch $label',
-          null => null,
-        },
-        onTap: () => pickContext(context, screen, widget.send),
-      ),
-      _MenuItem(
-        icon: Icons.info_outline,
-        title: 'Session info',
-        subtitle: 'Usage, limits, agent and subagents',
-        onTap: () => widget.send.act(
-          ActionIntentOpenSessionInfo(sessionId: screen.sessionId),
-        ),
-      ),
-      _MenuItem(
-        icon: Icons.pending_actions,
-        title: 'Background work',
-        subtitle: screen.workLabel ?? 'nothing running',
-        onTap: () => showBackgroundWork(context, _work, widget.send),
-      ),
-      _MenuItem(
-        icon: isArchived ? Icons.unarchive : Icons.archive,
-        title: isArchived ? 'Unarchive' : 'Archive',
-        subtitle: isArchived
-            ? 'Back to the active list'
-            : 'Move to the archived list',
-        onTap: () => widget.send.act(
-          ActionIntentSetSessionArchived(
-            sessionId: screen.sessionId,
-            archived: !isArchived,
+      body: Column(
+        children: [
+          if (screen.archivedLabel case final archived?)
+            Material(
+              color: theme.colorScheme.secondaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.inventory_2_outlined,
+                      size: 16,
+                      color: theme.colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        archived,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (screen.viewingHint case final hint?)
+            Material(
+              color: theme.colorScheme.tertiaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 2,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.visibility_outlined,
+                      size: 16,
+                      color: theme.colorScheme.onTertiaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        hint,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onTertiaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ListenableBuilder(
+            listenable: _search,
+            builder: (context, _) {
+              final search = _search.search;
+              if (search == null || !search.open) {
+                return const SizedBox.shrink();
+              }
+              return SessionSearchBar(
+                search: search,
+                send: widget.send,
+                focusNode: _searchFocus,
+                onEdit: _openSearch,
+              );
+            },
           ),
-        ),
-      ),
-      _MenuItem(
-        icon: Icons.power_settings_new,
-        color: stopped ? null : theme.colorScheme.error,
-        title: 'Stop agent',
-        subtitle: stopped
-            ? 'Already stopped · a message restarts it'
-            : screen.stopLabel,
-        enabled: !stopped,
-        onTap: () => _stopping(
-          (h) => h.stopAgent,
-          'Stop agent',
-          () => widget.send.act(
-            ActionIntentStopSession(sessionId: screen.sessionId),
+          Expanded(
+            child: _TimelineAndPanels(
+              // Rebuilt as the app screen opens and closes.
+              timeline: ListenableBuilder(
+                listenable: _appScreenHolder,
+                builder: (context, _) => _appScreenOpen
+                    ? AppScreenView(
+                        sessionId: screen.sessionId,
+                        holder: _appScreenHolder,
+                        send: widget.send,
+                      )
+                    : _shell
+                    ? ShellView(
+                        sessionId: screen.sessionId,
+                        shell: _shellRuns,
+                        send: widget.send,
+                      )
+                    : TimelineView(
+                        key: _timelineView,
+                        sessionId: screen.sessionId,
+                        timeline: widget.timeline,
+                        search: _search,
+                        send: widget.send,
+                      ),
+              ),
+              panels: [
+                if (screen.question case final question?)
+                  QuestionPanelView(
+                    question: question,
+                    send: widget.send,
+                    onShowCall: question.callKey == null
+                        ? null
+                        : () => _showCall(question.callKey!),
+                    // Ctrl+Shift+D goes to the approval when it can
+                    // be answered; otherwise it declines the question.
+                    shortcuts: screen.approval?.canAnswer != true,
+                  ),
+                if (screen.approval case final approval?)
+                  ApprovalPanelView(
+                    approval: approval,
+                    sessionId: screen.sessionId,
+                    send: widget.send,
+                    onShowCall: approval.gatedKey == null
+                        ? null
+                        : () => _showCall(approval.gatedKey!),
+                    shortcuts: true,
+                  ),
+              ],
+            ),
           ),
-        ),
-      ),
-      // Only where the server drives screens (`[screen] enabled`).
-      if (screen.screenEnabled)
-        _MenuItem(
-          icon: Icons.phone_android,
-          title: 'App screen',
-          onTap: () => widget.send(
-            GuiIntentAppScreenToggle(sessionId: screen.sessionId),
+          ColoredBox(
+            color: theme.colorScheme.surfaceContainer,
+            child: _Column(
+              child: Composer(
+                sessionId: screen.sessionId,
+                composer: screen.composer,
+                send: widget.send,
+                snippets: screen.snippets,
+                focusNode: _composerFocus,
+              ),
+            ),
           ),
-        ),
-    ];
+        ],
+      ),
+      backgroundColor: theme.colorScheme.surface,
+    );
 
     return Stack(
       children: [
         Focus(
           onKeyEvent: _onKey,
-          child: Scaffold(
-            appBar: AppBar(
-              // The header's content keeps to the timeline's column.
-              automaticallyImplyLeading: false,
-              titleSpacing: 0,
-              toolbarHeight: _Title.heightOf(context),
-              title: _Column(
-                child: Row(
-                  children: [
-                    const SizedBox(width: 4),
-                    BackButton(
-                      onPressed: () =>
-                          widget.send.act(const ActionIntentBack()),
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: _Title(
-                        screen: screen,
-                        compact: compact,
-                        send: widget.send,
-                      ),
-                    ),
-                    if (screen.subagent case final subagent?)
-                      if (subagent.taskId case final task?)
-                        IconButton(
-                          tooltip: 'Stop this subagent',
-                          onPressed: () => _stopSubagent(subagent, task),
-                          icon: Icon(
-                            Icons.stop_circle_outlined,
-                            color: theme.colorScheme.error,
-                          ),
-                        ),
-                    if (!compact) ...[
-                      IconButton(
-                        tooltip: 'Workdir',
-                        onPressed: openWorkdir,
-                        icon: const Icon(Icons.folder_open),
-                      ),
-                      // The button itself says the mode is on: filled, in
-                      // the accent colour, as a pressed toggle.
-                      IconButton(
-                        tooltip: screen.conversationOnly
-                            ? 'Conversation only is on: show tool calls'
-                            : 'Conversation only: hide tool calls',
-                        isSelected: screen.conversationOnly,
-                        style: screen.conversationOnly
-                            ? IconButton.styleFrom(
-                                backgroundColor: theme.colorScheme.primary,
-                                foregroundColor: theme.colorScheme.onPrimary,
-                              )
-                            : null,
-                        onPressed: toggleConversationOnly,
-                        icon: const Icon(Icons.forum_outlined),
-                        selectedIcon: const Icon(Icons.forum),
-                      ),
-                      // A subagent's view spends its room on its own
-                      // controls; the switch is reached on the session's page.
-                      if (screen.subagent == null)
-                        IconButton(
-                          tooltip: screen.safetyCheck.on
-                              ? 'Safety check is on'
-                              : 'Safety check',
-                          isSelected: screen.safetyCheck.on,
-                          style: screen.safetyCheck.on
-                              ? IconButton.styleFrom(
-                                  backgroundColor: theme.colorScheme.primary,
-                                  foregroundColor: theme.colorScheme.onPrimary,
-                                )
-                              : null,
-                          onPressed: () =>
-                              pickSafetyCheck(context, screen, widget.send),
-                          icon: const Icon(Icons.health_and_safety_outlined),
-                          selectedIcon: const Icon(Icons.health_and_safety),
-                        ),
-                      IconButton(
-                        tooltip: 'Search (Ctrl+F)',
-                        onPressed: _openSearch,
-                        icon: const Icon(Icons.search),
-                      ),
-                    ],
-                    ApprovalsButton(send: widget.send),
-                    _InterruptButton(screen: screen, onPressed: _interrupt),
-                    if (compact)
-                      IconButton(
-                        tooltip: 'More',
-                        onPressed: () => _showActions(
-                          screen,
-                          menu,
-                          openWorkdir: openWorkdir,
-                          rename: rename,
-                          toggleConversationOnly: toggleConversationOnly,
-                        ),
-                        icon: const Icon(Icons.more_vert),
-                      )
-                    else
-                      PopupMenuButton<VoidCallback>(
-                        tooltip: 'More',
-                        onSelected: (action) => action(),
-                        itemBuilder: (context) => [
-                          for (final item in [
-                            _MenuItem(
-                              icon: Icons.drive_file_rename_outline,
-                              title: 'Rename',
-                              onTap: rename,
-                            ),
-                            ...menu,
-                          ])
-                            PopupMenuItem(
-                              enabled: item.enabled,
-                              value: item.onTap,
-                              child: item.tile(),
-                            ),
-                        ],
-                      ),
-                    const SizedBox(width: 4),
-                  ],
-                ),
-              ),
-              flexibleSpace: const LinkProgress(),
-              bottom: PreferredSize(
-                preferredSize: Size.fromHeight(StatusLine.heightOf(context)),
-                child: _Column(
-                  child: StatusLine(screen: screen, send: widget.send),
-                ),
-              ),
-            ),
-            body: Column(
-              children: [
-                if (screen.archivedLabel case final archived?)
-                  Material(
-                    color: theme.colorScheme.secondaryContainer,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.inventory_2_outlined,
-                            size: 16,
-                            color: theme.colorScheme.onSecondaryContainer,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              archived,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: theme.colorScheme.onSecondaryContainer,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+          child: Row(
+            children: [
+              Expanded(child: page),
+              if (side && _panelOpen)
+                Container(
+                  key: const Key('session-panel-side'),
+                  width: sessionPanelWidth,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerLow,
+                    border: Border(
+                      left: BorderSide(color: theme.colorScheme.outlineVariant),
                     ),
                   ),
-                if (screen.viewingHint case final hint?)
-                  Material(
-                    color: theme.colorScheme.tertiaryContainer,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 2,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.visibility_outlined,
-                            size: 16,
-                            color: theme.colorScheme.onTertiaryContainer,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              hint,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: theme.colorScheme.onTertiaryContainer,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => widget.send.act(
-                              ActionIntentViewContext(
-                                sessionId: screen.sessionId,
-                              ),
-                            ),
-                            child: const Text('Show all'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ListenableBuilder(
-                  listenable: _search,
-                  builder: (context, _) {
-                    final search = _search.search;
-                    if (search == null || !search.open) {
-                      return const SizedBox.shrink();
-                    }
-                    return SessionSearchBar(
-                      search: search,
-                      send: widget.send,
-                      focusNode: _searchFocus,
-                      onEdit: _openSearch,
-                    );
-                  },
-                ),
-                Expanded(
-                  child: _TimelineAndPanels(
-                    // Rebuilt as the app screen opens and closes.
-                    timeline: ListenableBuilder(
-                      listenable: _appScreenHolder,
-                      builder: (context, _) => _appScreenOpen
-                          ? AppScreenView(
-                              sessionId: screen.sessionId,
-                              holder: _appScreenHolder,
-                              send: widget.send,
-                            )
-                          : _shell
-                          ? ShellView(
-                              sessionId: screen.sessionId,
-                              shell: _shellRuns,
-                              send: widget.send,
-                            )
-                          : TimelineView(
-                              key: _timelineView,
-                              sessionId: screen.sessionId,
-                              timeline: widget.timeline,
-                              search: _search,
-                              send: widget.send,
-                            ),
-                    ),
-                    panels: [
-                      if (screen.question case final question?)
-                        QuestionPanelView(
-                          question: question,
-                          send: widget.send,
-                          onShowCall: question.callKey == null
-                              ? null
-                              : () => _showCall(question.callKey!),
-                          // Ctrl+Shift+D goes to the approval when it can
-                          // be answered; otherwise it declines the question.
-                          shortcuts: screen.approval?.canAnswer != true,
-                        ),
-                      if (screen.approval case final approval?)
-                        ApprovalPanelView(
-                          approval: approval,
-                          sessionId: screen.sessionId,
-                          send: widget.send,
-                          onShowCall: approval.gatedKey == null
-                              ? null
-                              : () => _showCall(approval.gatedKey!),
-                          shortcuts: true,
-                        ),
-                    ],
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: SafeArea(left: false, child: _panel(screen)),
                   ),
                 ),
-                ColoredBox(
-                  color: theme.colorScheme.surfaceContainer,
-                  child: _Column(
-                    child: Composer(
-                      sessionId: screen.sessionId,
-                      composer: screen.composer,
-                      send: widget.send,
-                      snippets: screen.snippets,
-                      focusNode: _composerFocus,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            backgroundColor: theme.colorScheme.surface,
+            ],
           ),
         ),
         if (renamePrompt != null)
@@ -874,93 +711,6 @@ class _InterruptButton extends StatelessWidget {
       icon: refusal == null
           ? const Icon(Icons.pan_tool_outlined)
           : Icon(Icons.pan_tool, color: Theme.of(context).colorScheme.error),
-    );
-  }
-}
-
-/// A session action: an item of the More menu, or a row of the More
-/// sheet.
-class _MenuItem {
-  const _MenuItem({
-    required this.icon,
-    required this.title,
-    required this.onTap,
-    this.subtitle,
-    this.color,
-    this.enabled = true,
-  });
-
-  final IconData icon;
-
-  /// The icon's colour: the error one for a destructive action.
-  final Color? color;
-  final String title;
-  final String? subtitle;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  /// Its row; a menu item takes the tap itself, so passes no [onTap].
-  Widget tile({VoidCallback? onTap}) => ListTile(
-    enabled: enabled,
-    leading: Icon(icon, color: color),
-    title: Text(title),
-    subtitle: switch (subtitle) {
-      final subtitle? => Text(subtitle),
-      null => null,
-    },
-    onTap: onTap,
-  );
-}
-
-/// A labelled round button in the More sheet's top row: filled in the
-/// accent colour while [selected], as the header's toggle is.
-class _QuickAction extends StatelessWidget {
-  const _QuickAction({
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-    this.selected = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onPressed;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Expanded(
-      child: Column(
-        children: [
-          IconButton(
-            tooltip: label,
-            isSelected: selected,
-            onPressed: onPressed,
-            style: IconButton.styleFrom(
-              backgroundColor: selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.secondaryContainer,
-              foregroundColor: selected
-                  ? theme.colorScheme.onPrimary
-                  : theme.colorScheme.onSecondaryContainer,
-              disabledBackgroundColor: theme.colorScheme.onSurface.withValues(
-                alpha: 0.12,
-              ),
-            ),
-            icon: Icon(icon),
-          ),
-          const SizedBox(height: 4),
-          ExcludeSemantics(
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              style: theme.textTheme.labelMedium,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -1030,7 +780,7 @@ class _Title extends StatelessWidget {
   final SessionScreen screen;
 
   /// Under the title the workdir's last component, not its path: the
-  /// More sheet shows the path whole.
+  /// session panel shows the path whole.
   final bool compact;
 
   /// For the link's status line.
