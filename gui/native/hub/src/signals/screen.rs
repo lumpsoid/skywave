@@ -801,9 +801,6 @@ pub struct SessionScreen {
     pub rename_prompt: Option<RenamePrompt>,
     /// The create prompt, while recreating this refused session.
     pub create: Option<CreatePrompt>,
-    /// Only the conversation shows: the timeline's rows leave out tool
-    /// calls, but one an approval waits on (`ToggleConversationOnly`).
-    pub conversation_only: bool,
     /// What the page's body shows (`ShowView` switches it); always `Chat`
     /// in a subagent's view.
     pub view: SessionViewKind,

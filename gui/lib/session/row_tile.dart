@@ -57,6 +57,14 @@ class RowTile extends StatelessWidget {
 
   void _tap() {
     if (!row.expandable) return;
+    if (row.kind == RowKind.steps) {
+      send(
+        row.expanded
+            ? GuiIntentFoldSteps(key: row.key)
+            : GuiIntentUnfoldSteps(key: row.key),
+      );
+      return;
+    }
     send(
       row.expanded
           ? GuiIntentCollapseItem(key: row.key)
@@ -132,6 +140,8 @@ class RowTile extends StatelessWidget {
   }
 
   List<(String, IconData, GuiIntent)> _menuItems() {
+    // A steps row only folds and unfolds, on a tap.
+    if (row.kind == RowKind.steps) return const [];
     // A switch has no message to edit: it can only be dismissed.
     final notice =
         row.kind == RowKind.contextDivider || row.kind == RowKind.agentSetting;
@@ -321,6 +331,7 @@ class RowTile extends StatelessWidget {
         mark: mark,
         trailing: true,
       ),
+      RowKind.steps => _Steps(row: row),
     };
 
     final lineHits = <int, Map<int, List<Utf16Range>>>{};
@@ -1106,6 +1117,42 @@ class _Creating extends StatelessWidget {
 
 /// A line that is not a message: interrupted, stopped, renamed, archived,
 /// a mode or model switch or its refusal, a turn's usage.
+/// A run's finished steps: folded, what they did on one line and how many;
+/// unfolded, `Hide N steps` above them.
+class _Steps extends StatelessWidget {
+  const _Steps({required this.row});
+
+  final TimelineRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = SkyColors.of(context).muted;
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: muted);
+    return Row(
+      children: [
+        Icon(
+          row.expanded ? Icons.expand_more : Icons.chevron_right,
+          size: 16,
+          color: muted,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            row.text,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (row.stepsLabel case final count?) ...[
+          const SizedBox(width: 8),
+          Text(count, style: style),
+        ],
+      ],
+    );
+  }
+}
+
 class _Notice extends StatelessWidget {
   const _Notice({
     required this.row,

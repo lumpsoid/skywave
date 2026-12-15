@@ -20,11 +20,12 @@ use skywave_present::app_screen::{self as present, Input};
 use skywave_present::crop::toggle;
 use skywave_present::format;
 use skywave_present::policy::{
-    AlertWatcher, ConversationOnly, DraftSaver, ExpandFetch, IdleWatcher, PromptHistory,
-    ReadMarker, Recall, ShellAlertWatcher, TimelineSearch, looks_like_pair_uri, message_refusal,
-    search_history, shell_stop,
+    AlertWatcher, DraftSaver, ExpandFetch, IdleWatcher, Jump, PromptHistory, ReadMarker, Recall,
+    ShellAlertWatcher, TimelineSearch, looks_like_pair_uri, message_refusal, search_history,
+    shell_stop,
 };
 use skywave_present::sections::{ItemKey, call_content, find, main_content, sections, wanted_blob};
+use skywave_present::steps;
 use skywave_present::storage::Grouping as StorageGrouping;
 use skywave_present::usage::{Grouping, Span};
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
@@ -48,7 +49,7 @@ use crate::signals::{
     ScreenUpdate, SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView,
     TimelineRow, TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
-use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key};
+use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key, parse_steps_key};
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
 use crate::{app_screen, intents, link, screen, search, shell, timeline};
 
@@ -234,6 +235,9 @@ struct SessionHead {
     expanded: HashSet<Seq>,
     /// What the expanded items download.
     fetch: ExpandFetch,
+    /// The runs of steps whose finished steps show, by their first step;
+    /// every other run's fold into one row. In memory, as `expanded` is.
+    unfolded: HashSet<Seq>,
     search: Option<TimelineSearch>,
     heads: BlobHeads,
     /// The safety rule candidates of each shell call, parsed once.
@@ -270,6 +274,7 @@ impl SessionHead {
             subagent: view.subagent.as_ref().map(|s| s.call),
             expanded: HashSet::new(),
             fetch: ExpandFetch::new(),
+            unfolded: HashSet::new(),
             search: None,
             heads: BlobHeads::default(),
             candidates: RuleCandidates::default(),
@@ -444,9 +449,6 @@ pub struct Head {
     /// Images and files being prepared for each session's draft, not yet
     /// answered by [`Head::on_prepared`].
     preparing: HashMap<SessionId, u32>,
-    /// Only the conversation shows, in every session until switched off:
-    /// each snapshot of the open session is narrowed as it arrives.
-    conversation_only: ConversationOnly,
     sent: Sent,
     /// Who holds the link: whether the core runs.
     awake: Awake,
@@ -526,11 +528,8 @@ impl Head {
     }
 
     /// A snapshot from the core.
-    pub fn on_view(&mut self, mut view: ViewState, clock: Clock) -> Vec<Out> {
+    pub fn on_view(&mut self, view: ViewState, clock: Clock) -> Vec<Out> {
         let mut out = Vec::new();
-        if let Screen::Session(session) = &mut view.screen {
-            self.conversation_only.narrow(session);
-        }
         match &mut self.alerts {
             // The first snapshot's approvals need no alert.
             None => self.alerts = Some(AlertWatcher::new(&view.attention)),
@@ -697,9 +696,8 @@ impl Head {
                 search.edit(view, |text| *text = reveal.query, BlobText::read);
                 if let Some(index) = find(view, ItemKey::Logged(reveal.seq))
                     && let Some(jump) = search.jump(view, None, index)
-                    && let Some(seq) = jump.expand
                 {
-                    session.expanded.insert(seq);
+                    show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
                 }
                 session.search = Some(search);
             }
@@ -1286,16 +1284,16 @@ impl Head {
                     self.dispatch_user(action, Purpose::Plain, clock, out);
                 }
             }
-            GuiIntent::ToggleConversationOnly => {
-                let open = match self.view.as_mut().map(|v| &mut v.screen) {
-                    Some(Screen::Session(view)) => Some(&mut **view),
-                    _ => None,
-                };
-                self.conversation_only.toggle(open);
-                if let (Some(view), Some(session)) = (open_session(&self.view), &mut self.session)
-                    && let Some(search) = &mut session.search
-                {
-                    search.refresh(view, None, BlobText::read);
+            GuiIntent::UnfoldSteps { key } => {
+                let seq = parse_steps_key(&key)?;
+                if let Some(session) = &mut self.session {
+                    session.unfolded.insert(seq);
+                }
+            }
+            GuiIntent::FoldSteps { key } => {
+                let seq = parse_steps_key(&key)?;
+                if let Some(session) = &mut self.session {
+                    session.unfolded.remove(&seq);
                 }
             }
             GuiIntent::FollowingChanged { following } => {
@@ -1412,10 +1410,8 @@ impl Head {
                     .and_then(|key| find(view, key))
                     .unwrap_or(view.timeline.len().saturating_sub(1));
                 search.wrapped = false;
-                if let Some(jump) = search.jump(view, older, from)
-                    && let Some(seq) = jump.expand
-                {
-                    session.expanded.insert(seq);
+                if let Some(jump) = search.jump(view, older, from) {
+                    show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
                 }
             }
             GuiIntent::SearchClose => {
@@ -2046,7 +2042,6 @@ impl Head {
             stay_connected: self.stay_connected.shown(),
             plain_list: self.plain_list,
             notifications: self.notify,
-            conversation_only: self.conversation_only.on(),
             app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
             search: &self.global_search,
         };
@@ -2096,6 +2091,7 @@ impl Head {
                 timeline::rows(
                     view,
                     &session.expanded,
+                    &session.unfolded,
                     &mut session.heads,
                     &mut session.candidates,
                     &self.data_dir,
@@ -2589,6 +2585,25 @@ fn prompt(item: &TimelineItem) -> Option<&str> {
             ..
         } => Some(text),
         TimelineItem::Logged { .. } | TimelineItem::Change { .. } => None,
+    }
+}
+
+/// Shows the match a search jumped to: its item expanded when the match
+/// shows only expanded, and the run it folds into unfolded.
+fn show_match(
+    view: &SessionView,
+    jump: &Jump,
+    expanded: &mut HashSet<Seq>,
+    unfolded: &mut HashSet<Seq>,
+) {
+    if let Some(seq) = jump.expand {
+        expanded.insert(seq);
+    }
+    if let Some(run) = steps::runs(&view.timeline)
+        .into_iter()
+        .find(|run| run.folds(jump.index))
+    {
+        unfolded.insert(run.key);
     }
 }
 

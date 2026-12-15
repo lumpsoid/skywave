@@ -87,8 +87,6 @@ pub struct Ui<'a> {
     pub plain_list: bool,
     /// The notification switches, the head's own preference.
     pub notifications: NotificationPrefs,
-    /// Only the conversation shows: tool calls are hidden.
-    pub conversation_only: bool,
     /// The open session's app screen is open (`ShowView`).
     pub app_screen: bool,
     /// The search page's query and hits.
@@ -582,7 +580,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             .create
             .filter(|create| create.recreate == Some(session.id))
             .map(|create| create_prompt(create, None, &view.link)),
-        conversation_only: ui.conversation_only,
         view: shown_view(session, ui.app_screen),
         tabs: view_tabs(session),
     }
@@ -2231,7 +2228,6 @@ mod tests {
             stay_connected: None,
             plain_list: false,
             notifications: NotificationPrefs::ON,
-            conversation_only: false,
             app_screen: false,
             search: &search,
         };

@@ -24,7 +24,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The open session: its header (back, title, approvals), a bar under it
 /// while the link connects, the view tabs ([_ViewTabs]: Chat, Shell,
-/// Screen, with Search and Conversation only in Chat; none in a
+/// Screen, with Search in Chat; none in a
 /// subagent's view), the search bar while a search is open, the view (the
 /// timeline, the shell runs or the app screen), the Now strip
 /// ([NowStripView]: the agent's state, its step and Stop, or the approval
@@ -542,8 +542,6 @@ class _SessionPageState extends State<SessionPage> {
                       screen: screen,
                       onShow: _showView,
                       onSearch: _openSearch,
-                      onConversationOnly: () =>
-                          widget.send(const GuiIntentToggleConversationOnly()),
                     ),
                   if (screen.archivedLabel case final archived?)
                     Material(
@@ -749,20 +747,18 @@ class _Column extends StatelessWidget {
 const viewTabsHeight = 40.0;
 
 /// The tabs under the header: the views as Rust lists them (Chat, Shell,
-/// Screen), then in the chat view Conversation only and Search at the
-/// right end. A lone Chat tab is left out: there is nothing to switch to.
+/// Screen), then in the chat view Search at the right end. A lone Chat
+/// tab is left out: there is nothing to switch to.
 class _ViewTabs extends StatelessWidget {
   const _ViewTabs({
     required this.screen,
     required this.onShow,
     required this.onSearch,
-    required this.onConversationOnly,
   });
 
   final SessionScreen screen;
   final ValueChanged<SessionViewKind> onShow;
   final VoidCallback onSearch;
-  final VoidCallback onConversationOnly;
 
   static IconData _icon(SessionViewKind kind) => switch (kind) {
     SessionViewKind.chat => Icons.chat_bubble_outline,
@@ -773,7 +769,6 @@ class _ViewTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final only = screen.conversationOnly;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
@@ -809,30 +804,12 @@ class _ViewTabs extends StatelessWidget {
                     onSelectionChanged: (selected) => onShow(selected.first),
                   ),
                 const Spacer(),
-                if (screen.view == SessionViewKind.chat) ...[
-                  // The button itself says the mode is on: filled, in the
-                  // accent colour, as a pressed toggle.
-                  IconButton(
-                    tooltip: only
-                        ? 'Conversation only is on: show tool calls'
-                        : 'Conversation only: hide tool calls',
-                    isSelected: only,
-                    style: only
-                        ? IconButton.styleFrom(
-                            backgroundColor: theme.colorScheme.primary,
-                            foregroundColor: theme.colorScheme.onPrimary,
-                          )
-                        : null,
-                    onPressed: onConversationOnly,
-                    icon: const Icon(Icons.forum_outlined),
-                    selectedIcon: const Icon(Icons.forum),
-                  ),
+                if (screen.view == SessionViewKind.chat)
                   IconButton(
                     tooltip: 'Search (Ctrl+F)',
                     onPressed: onSearch,
                     icon: const Icon(Icons.search),
                   ),
-                ],
               ],
             ),
           ),

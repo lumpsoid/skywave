@@ -107,6 +107,8 @@ pub struct TimelineRow {
     /// workdir with other content: `ResendReplacing` sends it again, replacing
     /// that file.
     pub can_resend_replacing: bool,
+    /// A folded `Steps` row's count: `2 steps`; `None` for every other row.
+    pub steps_label: Option<String>,
 }
 
 /// A non-image file on a queued message's row.
@@ -181,6 +183,13 @@ pub enum RowKind {
     /// result whose call was not imported (`tool.name` `result`). Never
     /// running and never gated.
     ImportedTool,
+    /// The finished steps of a run of tool calls between two messages.
+    /// Folded (`expanded` false), `text` is what they did (`read link.rs,
+    /// searched ProtocolMismatch`) and `steps_label` how many, and the steps
+    /// have no rows; `UnfoldSteps` shows them. Unfolded, `text` is `Hide 2
+    /// steps` and the steps follow as their own rows; `FoldSteps` folds them.
+    /// Running steps, and one an approval waits on, always have their rows.
+    Steps,
 }
 
 /// A command's delivery state with its words.

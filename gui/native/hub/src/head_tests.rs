@@ -169,9 +169,11 @@ fn imported_history_has_its_own_row_kinds_at_the_agents_time() {
     });
     rig.results();
     rig.view();
+    rig.unfold_all();
     let rows: Vec<_> = rig
         .rows()
         .iter()
+        .filter(|row| row.kind != RowKind::Steps)
         .map(|row| {
             (
                 row.kind,
@@ -238,7 +240,12 @@ fn imported_history_has_its_own_row_kinds_at_the_agents_time() {
         ]
     );
     // Imported rows show the agent's time, the session's own the log's.
-    let times: Vec<_> = rig.rows().iter().map(|r| r.time_label.clone()).collect();
+    let times: Vec<_> = rig
+        .rows()
+        .iter()
+        .filter(|row| row.kind != RowKind::Steps)
+        .map(|r| r.time_label.clone())
+        .collect();
     assert_eq!(times[0].as_deref(), Some("12:01"));
     assert_eq!(times[1].as_deref(), Some("09:15"));
     assert_eq!(times[2], None, "same minute as the row above");
@@ -4016,6 +4023,7 @@ fn expanding_an_edit_downloads_its_output() {
     let mut rig = Rig::new();
     let (kinds, output) = an_edit();
     rig.log(kinds);
+    rig.unfold_all();
     let key = rig.rows().last().unwrap().key.clone();
     rig.intent(GuiIntent::ExpandItem { key });
     assert!(
@@ -4042,6 +4050,7 @@ fn expanding_downloads_every_blob_the_item_needs_at_once() {
         sha256: skywave_proto::ContentHash::of(b""),
     }));
     rig.log(kinds);
+    rig.unfold_all();
     rig.actions.clear();
     let key = rig.rows().last().unwrap().key.clone();
     // The intent alone, with no view after it: the tap yields both.
@@ -4064,6 +4073,7 @@ fn an_edit_expanded_before_its_result_downloads_the_output_when_it_comes() {
     let result = kinds.pop().unwrap();
     // E.g. the approval panel shows the call it gates, expanded.
     rig.log(kinds);
+    rig.unfold_all();
     let key = rig.rows().last().unwrap().key.clone();
     rig.intent(GuiIntent::ExpandItem { key });
     rig.results();
@@ -4213,6 +4223,7 @@ fn an_inline_edit_output_expands_whole_without_a_download() {
         *output = Some(Full::Inline(note.into()));
     }
     rig.log(kinds);
+    rig.unfold_all();
     let key = rig.rows().last().unwrap().key.clone();
     rig.intent(GuiIntent::ExpandItem { key });
     let row = rig.rows().last().unwrap();
@@ -4244,6 +4255,7 @@ fn an_inline_output_expanded_is_cut_short_like_a_blob() {
         *output = Some(Full::Inline(whole));
     }
     rig.log(kinds);
+    rig.unfold_all();
     let key = rig.rows().last().unwrap().key.clone();
     rig.intent(GuiIntent::ExpandItem { key });
     let section = &rig.rows().last().unwrap().sections[1];
@@ -4260,6 +4272,7 @@ fn an_expanded_section_says_its_blob_state_once() {
     let mut rig = Rig::new();
     let (kinds, output) = an_edit();
     rig.log(kinds);
+    rig.unfold_all();
     let key = rig.rows().last().unwrap().key.clone();
     rig.intent(GuiIntent::ExpandItem { key: key.clone() });
     let row = rig.rows().last().unwrap();
@@ -5309,55 +5322,167 @@ fn the_conversation_field_does_nothing_while_the_prompt_is_closed() {
     assert_eq!(queued_creations(&rig), [("/srv/app".to_owned(), None)]);
 }
 
-#[test]
-fn conversation_only_leaves_tool_calls_out_of_the_rows_until_switched_off() {
-    let mut rig = Rig::new();
-    let read = skywave_proto::CallId::new();
+/// Logs an agent message, then two finished steps (a read of `a.txt` and a
+/// search for `pattern`), a running `make` and a `git push` an approval
+/// waits on.
+fn a_turn_of_steps(rig: &mut Rig, pattern: &str) {
+    use skywave_proto::{ApprovalId, CallId, ToolKind};
+    let (read, grep, make, push) = (CallId::new(), CallId::new(), CallId::new(), CallId::new());
     rig.log(vec![
         EventKind::AgentMessage {
             parent: None,
             text: "looking".into(),
             full: None,
         },
-        a_call(
-            None,
-            read,
-            "Read",
-            skywave_proto::ToolKind::FileRead,
-            "a.txt",
-        ),
+        a_call(None, read, "Read", ToolKind::FileRead, "src/a.txt"),
+        a_result(read),
+        a_call(None, grep, "Grep", ToolKind::Search, pattern),
+        a_result(grep),
+        a_call(None, make, "Bash", ToolKind::Shell, "make"),
+        a_call(None, push, "Bash", ToolKind::Shell, "git push"),
+        EventKind::ApprovalRequested {
+            id: ApprovalId::new(),
+            call: Some(push),
+            tool: "Bash".into(),
+            summary: "git push".into(),
+            input: None,
+            suggestions: Vec::new(),
+            shell: Some("git push".into()),
+        },
     ]);
-    let kinds = |rig: &Rig| rig.rows().iter().map(|row| row.kind).collect::<Vec<_>>();
-    assert_eq!(
-        kinds(&rig),
-        [RowKind::Created, RowKind::AgentMessage, RowKind::Tool]
-    );
-    assert!(!rig.open_session().conversation_only);
+}
 
-    rig.intent(GuiIntent::ToggleConversationOnly);
-    assert_eq!(kinds(&rig), [RowKind::Created, RowKind::AgentMessage]);
-    assert!(rig.open_session().conversation_only);
-    // A call logged while it is on stays out.
-    rig.log(vec![a_call(
-        None,
-        skywave_proto::CallId::new(),
-        "Bash",
-        skywave_proto::ToolKind::Shell,
-        "make",
-    )]);
-    assert_eq!(kinds(&rig), [RowKind::Created, RowKind::AgentMessage]);
+/// Each row's kind and text, a tool row's by its title.
+fn kinds_and_texts(rig: &Rig) -> Vec<(RowKind, String)> {
+    rig.rows()
+        .iter()
+        .map(|row| {
+            let text = match &row.tool {
+                Some(tool) => tool.title.clone(),
+                None => row.text.clone(),
+            };
+            (row.kind, text)
+        })
+        .collect()
+}
 
-    rig.intent(GuiIntent::ToggleConversationOnly);
+#[test]
+fn finished_steps_fold_into_one_row_and_running_or_waiting_ones_stay() {
+    let mut rig = Rig::new();
+    a_turn_of_steps(&mut rig, "ProtocolMismatch");
+    let steps = rig
+        .rows()
+        .iter()
+        .find(|row| row.kind == RowKind::Steps)
+        .expect("a steps row")
+        .clone();
+    assert!(!steps.expanded && steps.expandable && !steps.selectable);
+    assert_eq!(steps.steps_label.as_deref(), Some("2 steps"));
     assert_eq!(
-        kinds(&rig),
+        kinds_and_texts(&rig)[1..],
         [
-            RowKind::Created,
-            RowKind::AgentMessage,
-            RowKind::Tool,
-            RowKind::Tool
+            (RowKind::AgentMessage, "looking".to_owned()),
+            (
+                RowKind::Steps,
+                "read a.txt, searched ProtocolMismatch".to_owned()
+            ),
+            (RowKind::Tool, "make".to_owned()),
+            (RowKind::Tool, "git push".to_owned()),
         ]
     );
-    assert!(!rig.open_session().conversation_only);
+}
+
+#[test]
+fn a_steps_row_unfolds_and_folds_again() {
+    let mut rig = Rig::new();
+    a_turn_of_steps(&mut rig, "ProtocolMismatch");
+    let folded = kinds_and_texts(&rig);
+    let key = rig
+        .rows()
+        .iter()
+        .find(|row| row.kind == RowKind::Steps)
+        .expect("a steps row")
+        .key
+        .clone();
+
+    rig.intent(GuiIntent::UnfoldSteps { key: key.clone() });
+    assert_eq!(
+        kinds_and_texts(&rig)[1..],
+        [
+            (RowKind::AgentMessage, "looking".to_owned()),
+            (RowKind::Steps, "Hide 2 steps".to_owned()),
+            (RowKind::Tool, "src/a.txt".to_owned()),
+            (RowKind::Tool, "ProtocolMismatch".to_owned()),
+            (RowKind::Tool, "make".to_owned()),
+            (RowKind::Tool, "git push".to_owned()),
+        ]
+    );
+    let steps = &rig.rows()[2];
+    assert!(steps.expanded && steps.steps_label.is_none(), "{steps:?}");
+
+    // A step finishing while unfolded keeps the run unfolded.
+    rig.log(vec![EventKind::AgentMessage {
+        parent: None,
+        text: "done".into(),
+        full: None,
+    }]);
+    assert_eq!(rig.rows()[2].key, key);
+    assert!(rig.rows()[2].expanded);
+
+    rig.intent(GuiIntent::FoldSteps { key });
+    let mut again = folded;
+    again.push((RowKind::AgentMessage, "done".to_owned()));
+    assert_eq!(kinds_and_texts(&rig), again);
+}
+
+#[test]
+fn a_search_match_in_a_folded_step_unfolds_its_run() {
+    let mut rig = Rig::new();
+    a_turn_of_steps(&mut rig, "zebrafinch");
+    assert!(
+        !kinds_and_texts(&rig)
+            .iter()
+            .any(|(_, text)| text == "zebrafinch"),
+        "the search step is folded"
+    );
+    open_search(&mut rig, None);
+    rig.intent(GuiIntent::GlobalSearchTyped {
+        query: "zebrafinch".into(),
+    });
+    let found = the_search(rig.wait(SEARCH_AFTER));
+    searched(&mut rig, vec![found]);
+    let (_, hits) = search_page(&rig);
+    let key = hits
+        .iter()
+        .find(|row| row.key.contains(':'))
+        .expect("the search step is a hit")
+        .key
+        .clone();
+    rig.intent(GuiIntent::GlobalSearchOpen { key });
+    rig.results();
+    rig.view();
+
+    let update = rig.head.sent.search.clone().expect("a search update");
+    let current = update.current_key.expect("a current match");
+    let row = rig
+        .rows()
+        .iter()
+        .find(|row| row.key == current)
+        .expect("the match has a row");
+    assert_eq!(
+        row.tool.as_ref().map(|t| t.title.as_str()),
+        Some("zebrafinch")
+    );
+    assert!(
+        rig.rows()
+            .iter()
+            .any(|row| row.kind == RowKind::Steps && row.expanded),
+        "its run is unfolded"
+    );
+    assert!(
+        update.hits.iter().any(|hit| hit.key == current),
+        "its match is marked"
+    );
 }
 
 /// A call `call` of `kind` titled `title`, made by the subagent `parent`
@@ -5413,8 +5538,22 @@ impl Rig {
         self.view()
     }
 
-    /// The facts of the row of the tool named `name`.
-    fn tool_row(&self, name: &str) -> crate::signals::ToolFacts {
+    /// Unfolds every folded run of steps, so each step has its row.
+    fn unfold_all(&mut self) {
+        let keys: Vec<String> = self
+            .rows()
+            .iter()
+            .filter(|row| row.kind == RowKind::Steps && !row.expanded)
+            .map(|row| row.key.clone())
+            .collect();
+        for key in keys {
+            self.intent(GuiIntent::UnfoldSteps { key });
+        }
+    }
+
+    /// The facts of the row of the tool named `name`, its run unfolded.
+    fn tool_row(&mut self, name: &str) -> crate::signals::ToolFacts {
+        self.unfold_all();
         self.rows()
             .iter()
             .find_map(|row| row.tool.clone().filter(|tool| tool.name == name))
@@ -9385,6 +9524,7 @@ mod blob_actions {
         let mut rig = Rig::new();
         let (kinds, output) = an_edit();
         rig.log(kinds);
+        rig.unfold_all();
         let row = rig
             .rows()
             .iter()
