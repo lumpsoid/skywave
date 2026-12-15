@@ -15,6 +15,10 @@
         "2026-12-15T10:50:46.210868+00:00",
         false
       ],
+      "review": [
+        "2026-12-15T21:38:26.270360+00:00",
+        false
+      ],
       "session-page": [
         "2026-12-14T23:21:46.890834+00:00",
         false
@@ -37,10 +41,11 @@
   "tags": [
     "gui",
     "ready",
+    "review",
     "session-page",
     "unattended",
     "ux"
   ],
   "title": "session-page-03-now-strip",
-  "updated": "2026-12-15T21:38:22.893770+00:00"
+  "updated": "2026-12-15T21:38:26.270360+00:00"
 }
