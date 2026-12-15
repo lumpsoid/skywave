@@ -149,7 +149,19 @@ ScreenUpdate sessionScreen({SubagentHeaderView? subagent}) => ScreenUpdate(
       title: 'work',
       state: AgentState.idle,
       badgeLabel: 'idle',
-      agentLabel: 'agent idle',
+      now: NowStrip(
+        state: AgentState.idle,
+        stateLabel: 'agent idle',
+        stop: switch (subagent?.taskId) {
+          final task? => NowStop(
+            target: StopTargetTask(taskId: task),
+            label: 'Stop subagent',
+            busy: false,
+            refused: false,
+          ),
+          null => null,
+        },
+      ),
       canInterrupt: false,
       interruptBusy: false,
       canClear: false,

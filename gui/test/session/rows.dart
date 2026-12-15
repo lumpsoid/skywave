@@ -207,6 +207,8 @@ SessionScreen screenWith({
   List<ScheduleRow> schedules = const [],
   SubagentHeaderView? subagent,
   bool conversationOnly = false,
+  NowStep? step,
+  String? usageLabel,
 }) => SessionScreen(
   sessionId: 's1',
   title: 'work',
@@ -214,10 +216,23 @@ SessionScreen screenWith({
   workdirName: 'skywave',
   state: state,
   badgeLabel: _badges[state]!,
-  agentLabel: 'agent ${_badges[state]}',
+  now: nowWith(
+    state: state,
+    canInterrupt: canInterrupt,
+    interruptBusy: interruptBusy,
+    interruptRefusal: interruptRefusal,
+    subagent: subagent,
+    tasks: tasks,
+    workLabel: workLabel,
+    step: step,
+    usageLabel: usageLabel,
+  ),
   canInterrupt: canInterrupt,
   interruptBusy: interruptBusy,
-  interruptRefusal: interruptRefusal,
+  // The hub words it as the strip's Stop does.
+  interruptRefusal: interruptRefusal == null
+      ? null
+      : 'Stop failed: $interruptRefusal',
   canClear: canClear,
   screenEnabled: screenEnabled,
   workLabel: workLabel,
@@ -284,4 +299,54 @@ Future<void> pumpSession(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// The Now strip the hub builds for a screen like [screenWith]'s: Stop
+/// while there is a turn to interrupt (or, in a background subagent's
+/// view, its task to stop), the background count while there are tasks.
+NowStrip nowWith({
+  AgentState state = AgentState.idle,
+  bool canInterrupt = true,
+  bool interruptBusy = false,
+  String? interruptRefusal,
+  SubagentHeaderView? subagent,
+  List<TaskRow> tasks = const [],
+  String? workLabel,
+  NowStep? step,
+  String? usageLabel,
+}) {
+  final task = subagent?.taskId;
+  final NowStop? stop;
+  if (task != null) {
+    stop = NowStop(
+      target: StopTargetTask(taskId: task),
+      label: 'Stop subagent',
+      busy: false,
+      refused: false,
+    );
+  } else if (canInterrupt || interruptBusy) {
+    stop = NowStop(
+      target: const StopTargetInterrupt(),
+      label: interruptBusy
+          ? 'Stopping…'
+          : interruptRefusal == null
+          ? 'Stop'
+          : 'Stop failed: $interruptRefusal',
+      keyHint: interruptBusy || interruptRefusal != null ? null : 'Ctrl+X',
+      busy: interruptBusy,
+      refused: interruptRefusal != null,
+    );
+  } else {
+    stop = null;
+  }
+  return NowStrip(
+    state: state,
+    stateLabel: 'agent ${_badges[state]}',
+    step: step,
+    usageLabel: usageLabel,
+    background: tasks.isEmpty
+        ? null
+        : NowBackground(count: tasks.length, label: workLabel ?? ''),
+    stop: stop,
+  );
 }
