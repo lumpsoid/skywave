@@ -5775,18 +5775,22 @@ fn the_now_strips_stop_says_why_an_interrupt_was_refused() {
         .command_result(
             interrupt,
             &CommandResult::Rejected {
-                reason: RejectReason::NoActiveTurn,
+                // `NoActiveTurn` is dropped: nothing to interrupt.
+                reason: RejectReason::UnknownSession,
             },
         )
         .unwrap();
     rig.view();
     let stop = rig.now().stop.expect("a stop: the agent still works");
     assert!(stop.refused && !stop.busy, "{stop:?}");
-    assert_eq!(stop.label, "Stop failed: the agent was not working");
+    assert_eq!(
+        stop.label,
+        "Stop failed: the server does not know this session"
+    );
     assert_eq!(stop.key_hint, None);
     assert_eq!(
         rig.open_session().interrupt_refusal.as_deref(),
-        Some("the agent was not working")
+        Some("the server does not know this session")
     );
 }
 
