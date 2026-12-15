@@ -12,10 +12,11 @@ const approvalDockWidth = 600.0;
 /// Preview lines shown until the user expands the preview.
 const approvalPreviewLines = 8;
 
-/// The approval the agent is blocked on, above the composer: which
-/// subagent asks, if one does, the gated
-/// call and what it will do, then Approve, Deny and Always allow while
-/// this device may answer, and this device's answer once it did.
+/// An approval a session waits on, on the approvals page: which subagent
+/// asks, if one does, the gated call and what it will do, then Approve,
+/// Deny and Always allow while this device may answer, and this device's
+/// answer once it did. The session page asks in its Now strip instead
+/// ([ApprovalAskView]).
 ///
 /// The title and the buttons stay put; only what lies between scrolls
 /// when the panel has less height than it needs.
@@ -24,21 +25,12 @@ class ApprovalPanelView extends StatefulWidget {
     required this.approval,
     required this.sessionId,
     required this.send,
-    this.onShowCall,
-    this.shortcuts = false,
     super.key,
   });
 
   final ApprovalPanel approval;
   final String sessionId;
   final SendIntent send;
-
-  /// Reveals the gated call in the timeline; null when it is not there.
-  final VoidCallback? onShowCall;
-
-  /// The session page binds Ctrl+Shift+A / Ctrl+Shift+D to this panel: its
-  /// buttons say so.
-  final bool shortcuts;
 
   @override
   State<ApprovalPanelView> createState() => _ApprovalPanelViewState();
@@ -56,67 +48,8 @@ class _ApprovalPanelViewState extends State<ApprovalPanelView> {
     }
   }
 
-  void _resolve(DecisionView decision, {int? rule}) => widget.send.act(
-    ActionIntentResolveApproval(
-      approvalId: widget.approval.approvalId,
-      decision: decision,
-      rule: rule,
-    ),
-  );
-
-  /// The button, with the key that answers it named when the page binds one.
-  Widget _tipped(String tip, Widget button) =>
-      widget.shortcuts ? Tooltip(message: tip, child: button) : button;
-
-  Future<void> _always(BuildContext context) async {
-    final suggestions = widget.approval.suggestions;
-    if (!widget.approval.alwaysPicks) {
-      _resolve(DecisionView.approve, rule: suggestions.first.index);
-      return;
-    }
-    final rule = await showDialog<int>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Always allow which rule?'),
-        children: [
-          for (final option in suggestions)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(context).pop(option.index),
-              child: Row(
-                children: [
-                  const Icon(Icons.rule, size: 18),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(option.label)),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-    if (rule != null) _resolve(DecisionView.approve, rule: rule);
-  }
-
-  /// Trusts the prefixes the person keeps, then approves: rules do not
-  /// re-check an approval already pending, so trusting alone would leave
-  /// this one waiting.
-  Future<void> _trust(BuildContext context) async {
-    final rules = await askTrustCommand(
-      context,
-      widget.approval.ruleCandidates,
-      confirmLabel: 'Trust and approve',
-    );
-    if (!mounted || rules == null || rules.isEmpty) return;
-    for (final words in rules) {
-      widget.send.act(
-        ActionIntentSetSafetyRule(
-          sessionId: widget.sessionId,
-          words: words,
-          on: true,
-        ),
-      );
-    }
-    _resolve(DecisionView.approve);
-  }
+  void _resolve(DecisionView decision) =>
+      resolveApproval(widget.send, widget.approval, decision);
 
   @override
   Widget build(BuildContext context) {
@@ -134,28 +67,22 @@ class _ApprovalPanelViewState extends State<ApprovalPanelView> {
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(pad, 4, 4, 0),
-      child: Row(
-        children: [
-          Icon(Icons.gpp_maybe_outlined, color: colors.warning, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Approval needed',
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: colors.warning,
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          children: [
+            Icon(Icons.gpp_maybe_outlined, color: colors.warning, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Approval needed',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: colors.warning,
+                ),
               ),
             ),
-          ),
-          if (widget.onShowCall != null)
-            TextButton.icon(
-              onPressed: widget.onShowCall,
-              icon: const Icon(Icons.visibility_outlined, size: 18),
-              label: const Text('Show call'),
-            )
-          else
-            // The height the button would give the row.
-            const SizedBox(height: 40),
-        ],
+          ],
+        ),
       ),
     );
 
@@ -227,7 +154,7 @@ class _ApprovalPanelViewState extends State<ApprovalPanelView> {
         if (approval.preview case final preview?)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: _Preview(
+            child: ApprovalPreview(
               preview: preview,
               expanded: _expanded,
               onToggle: () => setState(() => _expanded = !_expanded),
@@ -286,7 +213,8 @@ class _ApprovalPanelViewState extends State<ApprovalPanelView> {
                   Expanded(
                     child: TextButton(
                       style: _compact,
-                      onPressed: () => _always(context),
+                      onPressed: () =>
+                          approveAlways(context, widget.send, approval),
                       child: _Label(
                         approval.alwaysPicks ? 'Always allow…' : 'Always allow',
                       ),
@@ -297,28 +225,27 @@ class _ApprovalPanelViewState extends State<ApprovalPanelView> {
                     child: TextButton(
                       key: const Key('approval-trust'),
                       style: _compact,
-                      onPressed: () => _trust(context),
+                      onPressed: () => trustAndApprove(
+                        context,
+                        widget.send,
+                        approval,
+                        widget.sessionId,
+                      ),
                       child: const _Label('Trust…'),
                     ),
                   ),
                 Expanded(
-                  child: _tipped(
-                    'Deny (Ctrl+Shift+D)',
-                    OutlinedButton(
-                      style: _compact,
-                      onPressed: () => _resolve(DecisionView.deny),
-                      child: const _Label('Deny'),
-                    ),
+                  child: OutlinedButton(
+                    style: _compact,
+                    onPressed: () => _resolve(DecisionView.deny),
+                    child: const _Label('Deny'),
                   ),
                 ),
                 Expanded(
-                  child: _tipped(
-                    'Approve (Ctrl+Shift+A)',
-                    FilledButton(
-                      style: _compact,
-                      onPressed: () => _resolve(DecisionView.approve),
-                      child: const _Label('Approve'),
-                    ),
+                  child: FilledButton(
+                    style: _compact,
+                    onPressed: () => _resolve(DecisionView.approve),
+                    child: const _Label('Approve'),
                   ),
                 ),
               ],
@@ -363,9 +290,89 @@ class _ApprovalPanelViewState extends State<ApprovalPanelView> {
   }
 }
 
+/// Answers [approval] with [decision], granting the lasting rule [rule]
+/// with an approval.
+void resolveApproval(
+  SendIntent send,
+  ApprovalPanel approval,
+  DecisionView decision, {
+  int? rule,
+}) => send.act(
+  ActionIntentResolveApproval(
+    approvalId: approval.approvalId,
+    decision: decision,
+    rule: rule,
+  ),
+);
+
+/// Approves [approval] always: with its one rule at once, or with the rule
+/// picked from several.
+Future<void> approveAlways(
+  BuildContext context,
+  SendIntent send,
+  ApprovalPanel approval,
+) async {
+  final suggestions = approval.suggestions;
+  if (!approval.alwaysPicks) {
+    resolveApproval(
+      send,
+      approval,
+      DecisionView.approve,
+      rule: suggestions.first.index,
+    );
+    return;
+  }
+  final rule = await showDialog<int>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Always allow which rule?'),
+      children: [
+        for (final option in suggestions)
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop(option.index),
+            child: Row(
+              children: [
+                const Icon(Icons.rule, size: 18),
+                const SizedBox(width: 12),
+                Expanded(child: Text(option.label)),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+  if (rule != null) {
+    resolveApproval(send, approval, DecisionView.approve, rule: rule);
+  }
+}
+
+/// Trusts the prefixes the person keeps, then approves: rules do not
+/// re-check an approval already pending, so trusting alone would leave
+/// this one waiting.
+Future<void> trustAndApprove(
+  BuildContext context,
+  SendIntent send,
+  ApprovalPanel approval,
+  String sessionId,
+) async {
+  final rules = await askTrustCommand(
+    context,
+    approval.ruleCandidates,
+    confirmLabel: 'Trust and approve',
+  );
+  if (!context.mounted || rules == null || rules.isEmpty) return;
+  for (final words in rules) {
+    send.act(
+      ActionIntentSetSafetyRule(sessionId: sessionId, words: words, on: true),
+    );
+  }
+  resolveApproval(send, approval, DecisionView.approve);
+}
+
 /// The approval's preview, cut to [approvalPreviewLines] until expanded.
-class _Preview extends StatelessWidget {
-  const _Preview({
+class ApprovalPreview extends StatelessWidget {
+  const ApprovalPreview({
+    super.key,
     required this.preview,
     required this.expanded,
     required this.onToggle,

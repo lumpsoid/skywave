@@ -5,8 +5,7 @@ import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/session/agent_settings.dart';
 import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
-import 'package:skywave_gui/session/approval_panel.dart';
-import 'package:skywave_gui/session/question_panel.dart';
+import 'package:skywave_gui/session/ask_strip.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/context_picker.dart';
@@ -24,9 +23,10 @@ import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The open session: its header, a bar under it while the link connects,
-/// the search bar while a search is open, the timeline, the approval it
-/// waits on, the Now strip ([NowStripView]: the agent's state, its step
-/// and Stop), and the composer; the rename prompt over it while open. In
+/// the search bar while a search is open, the timeline, the Now strip
+/// ([NowStripView]: the agent's state, its step and Stop, or the approval
+/// or question it waits on), and the composer; the rename prompt over it
+/// while open. In
 /// shell mode the shell runs take the timeline's place, and with the app
 /// screen open its view does. A tap on the title opens the
 /// session panel ([SessionPanel]): a sheet, or beside the page on a window
@@ -320,7 +320,60 @@ class _SessionPageState extends State<SessionPage> {
   void _openSearch() =>
       widget.send.act(ActionIntentOpenSearch(sessionId: _screen.sessionId));
 
-  /// Reveals the call an approval gates, expanded.
+  /// The ask the agent waits on, one at a time: its id, and the timeline
+  /// row of its call when the timeline has it. An approval and a question
+  /// never wait together (`SessionScreen.question`).
+  static ({String id, String? callKey})? _asked(SessionScreen screen) =>
+      switch ((screen.approval, screen.question)) {
+        (final approval?, _) => (
+          id: approval.approvalId,
+          callKey: approval.gatedKey,
+        ),
+        (_, final question?) => (
+          id: question.approvalId,
+          callKey: question.callKey,
+        ),
+        _ => null,
+      };
+
+  /// The ask whose call Show in chat revealed: its row stays highlighted
+  /// until the ask is gone (answered, or another one waits).
+  String? _shownAsk;
+
+  /// The row Show in chat revealed, while its ask waits.
+  String? get _highlight => switch (_asked(_screen)) {
+    (:final id, :final callKey) when id == _shownAsk => callKey,
+    _ => null,
+  };
+
+  /// The ask the Now strip shows, if the agent waits on one.
+  Widget? _ask(SessionScreen screen) {
+    final asked = _asked(screen);
+    if (asked == null) return null;
+    final key = asked.callKey;
+    final onShowCall = key == null ? null : () => _showAsked(asked.id, key);
+    if (screen.approval case final approval?) {
+      return ApprovalAskView(
+        approval: approval,
+        sessionId: screen.sessionId,
+        send: widget.send,
+        onShowCall: onShowCall,
+      );
+    }
+    return QuestionAskView(
+      question: screen.question!,
+      send: widget.send,
+      onShowCall: onShowCall,
+    );
+  }
+
+  /// Show in chat: reveals the ask's call, expanded and highlighted.
+  void _showAsked(String id, String key) {
+    setState(() => _shownAsk = id);
+    _showCall(key);
+  }
+
+  /// Reveals the call an ask waits on, expanded.
   void _showCall(String key) {
     _timelineView.currentState?.reveal(key);
     final index = widget.timeline.indexOf(key);
@@ -395,9 +448,9 @@ class _SessionPageState extends State<SessionPage> {
     return KeyEventResult.ignored;
   }
 
-  /// Ctrl+Shift+A approves and Ctrl+Shift+D denies the approval on
-  /// screen; with none, Ctrl+Shift+D declines the question. Core drops a
-  /// second answer to the same approval.
+  /// Ctrl+Shift+A approves and Ctrl+Shift+D denies the approval in the
+  /// Now strip; with none, Ctrl+Shift+D declines the question. Core drops
+  /// a second answer to the same approval.
   void _answer({required bool approve}) {
     final screen = _screen;
     if (screen.approval case final approval? when approval.canAnswer) {
@@ -568,61 +621,56 @@ class _SessionPageState extends State<SessionPage> {
               );
             },
           ),
+          // The strip as tall as it needs, up to half the height: an ask
+          // shrinks and scrolls inside with the keyboard up, and the
+          // timeline takes the rest. A `Flexible` strip would not give
+          // back what it leaves of its half, and that height would gape
+          // under the composer.
           Expanded(
-            child: _TimelineAndPanels(
-              // Rebuilt as the app screen opens and closes.
-              timeline: ListenableBuilder(
-                listenable: _appScreenHolder,
-                builder: (context, _) => _appScreenOpen
-                    ? AppScreenView(
-                        sessionId: screen.sessionId,
-                        holder: _appScreenHolder,
-                        send: widget.send,
-                      )
-                    : _shell
-                    ? ShellView(
-                        sessionId: screen.sessionId,
-                        shell: _shellRuns,
-                        send: widget.send,
-                      )
-                    : TimelineView(
-                        key: _timelineView,
-                        sessionId: screen.sessionId,
-                        timeline: widget.timeline,
-                        search: _search,
-                        send: widget.send,
+            child: LayoutBuilder(
+              builder: (context, constraints) => Column(
+                children: [
+                  Expanded(
+                    // Rebuilt as the app screen opens and closes.
+                    child: ListenableBuilder(
+                      listenable: _appScreenHolder,
+                      builder: (context, _) => _appScreenOpen
+                          ? AppScreenView(
+                              sessionId: screen.sessionId,
+                              holder: _appScreenHolder,
+                              send: widget.send,
+                            )
+                          : _shell
+                          ? ShellView(
+                              sessionId: screen.sessionId,
+                              shell: _shellRuns,
+                              send: widget.send,
+                            )
+                          : TimelineView(
+                              key: _timelineView,
+                              sessionId: screen.sessionId,
+                              timeline: widget.timeline,
+                              search: _search,
+                              send: widget.send,
+                              highlight: _highlight,
+                            ),
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: constraints.maxHeight / 2,
+                    ),
+                    child: _Column(
+                      child: NowStripView(
+                        now: screen.now,
+                        onStop: _stopNow,
+                        onBackground: _openPanel,
+                        ask: _ask(screen),
                       ),
+                    ),
+                  ),
+                ],
               ),
-              panels: [
-                if (screen.question case final question?)
-                  QuestionPanelView(
-                    question: question,
-                    send: widget.send,
-                    onShowCall: question.callKey == null
-                        ? null
-                        : () => _showCall(question.callKey!),
-                    // Ctrl+Shift+D goes to the approval when it can
-                    // be answered; otherwise it declines the question.
-                    shortcuts: screen.approval?.canAnswer != true,
-                  ),
-                if (screen.approval case final approval?)
-                  ApprovalPanelView(
-                    approval: approval,
-                    sessionId: screen.sessionId,
-                    send: widget.send,
-                    onShowCall: approval.gatedKey == null
-                        ? null
-                        : () => _showCall(approval.gatedKey!),
-                    shortcuts: true,
-                  ),
-              ],
-            ),
-          ),
-          _Column(
-            child: NowStripView(
-              now: screen.now,
-              onStop: _stopNow,
-              onBackground: _openPanel,
             ),
           ),
           ColoredBox(
@@ -634,6 +682,11 @@ class _SessionPageState extends State<SessionPage> {
                 send: widget.send,
                 snippets: screen.snippets,
                 focusNode: _composerFocus,
+                // What is typed now waits for the turn, which waits on
+                // the answer: it does not answer the ask.
+                hint: _asked(screen) == null
+                    ? null
+                    : 'Message for after this turn',
                 settings: AgentSettingsPill(
                   screen: screen,
                   onPressed: _openAgentSettings,
@@ -684,37 +737,6 @@ class _SessionPageState extends State<SessionPage> {
             child: CreateDialog(prompt: create, send: widget.send),
           ),
       ],
-    );
-  }
-}
-
-/// The timeline over the panels the agent is blocked on. Each panel is as
-/// tall as it needs, up to an equal share with the timeline: with the
-/// keyboard up it shrinks and scrolls instead of overflowing. The timeline
-/// takes the rest. A `Flexible` panel would not give back what it leaves
-/// of its share, and that height would gape under the composer.
-class _TimelineAndPanels extends StatelessWidget {
-  const _TimelineAndPanels({required this.timeline, required this.panels});
-
-  final Widget timeline;
-  final List<Widget> panels;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final share = constraints.maxHeight / (panels.length + 1);
-        return Column(
-          children: [
-            Expanded(child: timeline),
-            for (final panel in panels)
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: share),
-                child: _Column(child: panel),
-              ),
-          ],
-        );
-      },
     );
   }
 }

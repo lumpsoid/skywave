@@ -1956,7 +1956,7 @@ enum CropContent {
 | `Online` | Nothing, whatever is queued: a queued send says so on its own row, and so does a context clear or switch, or a mode, model or effort switch, until the log shows it done. Settings shows the round trip. |
 | `AwaitingApproval` while offline | Show request; the answer is queued like any command. |
 | Approval answered elsewhere | "Approved on <device>", controls removed. |
-| Question pending (`SessionView::pending_question`) | A question panel instead of the approval prompt: each question with its options, their descriptions and previews, and the user's own answer. The picks stay in the head (TUI: `skywave_present::question::QuestionDraft` behind `a`; GUI: the panel's state) until every question has an answer, then go as one `Action::AnswerQuestion`; `x` / Decline is a denial. Its call's row reads "needs an answer", then "answered here / on <device>" (`ApprovalStatus::Answered`), with what was picked in its result. |
+| Question pending (`SessionView::pending_question`) | A question panel instead of the approval prompt: each question with its options, their descriptions and previews, and the user's own answer. The picks stay in the head (TUI: `skywave_present::question::QuestionDraft` behind `a`; GUI: the Now strip's state, where one single-select question goes on a tap) until every question has an answer, then go as one `Action::AnswerQuestion`; `x` / Decline is a denial. Its call's row reads "needs an answer", then "answered here / on <device>" (`ApprovalStatus::Answered`), with what was picked in its result. |
 | New approval while `Online` (`attention.alerts` grows) | Bell or desktop notification naming the session, once; never at start, after a catch-up that resolved it, or for one answered here. The GUI keeps one notification per session (ids from the hub, `PlatformEffect::Notify { id }`) and takes it down (`Dismiss`) once that session has no approval pending, however it went (`AlertUpdate::cleared`); a terminal bell has nothing to take down. |
 | Long shell run of this device's finished, at least 10 s (`attention.shell_alerts` grows; `last_shell`), not while its session is open in shell mode | Notification naming the command, how it ended and the session, once per run, on the `shell` switch and the `activity` channel (D64). Read from the `ShellFinished` alone, so a catch-up's finish alerts too; heads count from 0. A terminal bell or OSC, as for approvals. |
 | An agent went from working to idle (`attention.idle_alerts` grows; `attention.idle` lists the sessions) | Notification `agent idle · <title>`, once per session, on the `idle` switch and the `activity` channel (D64). Only work this device saw, online or busy at start; stopped, errored and deleted sessions never ring. Taken down (`Dismiss`) once the session works again or is gone. In memory only. The TUI has none yet (D64). |
@@ -2007,7 +2007,19 @@ skywave-core                 all logic, sync, replica
   the session panel) and Stop, a round button the size of Send: it
   interrupts the turn (Ctrl+X does the same), or in a background
   subagent's view stops its task after a confirmation. Static: no state
-  label, no progress bar, nothing that moves or counts.
+  label, no progress bar, nothing that moves or counts. While the agent
+  waits on the user the strip becomes the ask
+  (`gui/lib/session/ask_strip.dart`), edged in the warning colour, up to
+  half the height above the composer (its middle scrolls, its head and
+  buttons stay): for an approval the call, Show in chat, its preview,
+  Deny and Approve the same size, and "Always allow …"
+  (`ApprovalPanel::always_link`) and Trust… as links under them; for a
+  question its options as tiles (one single-select question is answered
+  by a tap), Other… for the user's own words, and Decline. Show in chat
+  reveals the call expanded and highlights its row until that ask is
+  gone. Meanwhile the composer reads "Message for after this turn": a
+  message waits for the turn's end, and does not answer the ask. The
+  approvals page keeps the panel form (`approval_panel.dart`).
 - **Agent settings**: how the agent treats the next message, in a pill
   under the composer's field (`AgentSettingsView::pill_label`, `ask ·
   Sonnet · high`; `pill_short`, model and effort, on a phone), with a

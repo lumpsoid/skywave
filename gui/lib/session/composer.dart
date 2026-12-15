@@ -43,6 +43,7 @@ class Composer extends StatefulWidget {
     this.snippets = const [],
     this.focusNode,
     this.settings,
+    this.hint,
     super.key,
   });
 
@@ -60,6 +61,10 @@ class Composer extends StatefulWidget {
 
   /// The field's focus, owned by the caller.
   final FocusNode? focusNode;
+
+  /// The message field's placeholder, in place of the usual one; the
+  /// shell's keeps its own.
+  final String? hint;
 
   @override
   State<Composer> createState() => ComposerState();
@@ -552,7 +557,7 @@ class ComposerState extends State<Composer> {
                           decoration: InputDecoration(
                             hintText: shell
                                 ? 'Run a shell command'
-                                : 'Message the agent',
+                                : widget.hint ?? 'Message the agent',
                             isDense: true,
                             contentPadding: const EdgeInsets.fromLTRB(
                               16,
