@@ -16,8 +16,8 @@
         false
       ],
       "review": [
-        "2026-12-15T16:19:11.749724+00:00",
-        true
+        "2026-12-15T16:48:54.768279+00:00",
+        false
       ],
       "session-page": [
         "2026-12-14T23:21:51.730034+00:00",
@@ -41,10 +41,11 @@
   "tags": [
     "gui",
     "ready",
+    "review",
     "session-page",
     "unattended",
     "ux"
   ],
   "title": "session-page-07-step-folding",
-  "updated": "2026-12-15T16:48:53.126061+00:00"
+  "updated": "2026-12-15T16:48:54.768279+00:00"
 }
