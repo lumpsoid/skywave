@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-14T23:27:43.071898+00:00",
+      "body": "2026-12-15T10:50:46.210868+00:00",
       "status": "2026-12-14T23:21:46.890834+00:00",
       "title": "2026-12-14T23:21:46.890834+00:00"
     },
@@ -11,8 +11,16 @@
         "2026-12-14T23:21:46.890834+00:00",
         false
       ],
+      "ready": [
+        "2026-12-15T10:50:46.210868+00:00",
+        false
+      ],
       "session-page": [
         "2026-12-14T23:21:46.890834+00:00",
+        false
+      ],
+      "unattended": [
+        "2026-12-15T10:50:46.210868+00:00",
         false
       ],
       "ux": [
@@ -22,15 +30,17 @@
     },
     "v": 2
   },
-  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nThe agent's state, the most important fact on the page, is a 10 px icon on the status line. Interrupt sits top right in the header, the hardest place for a thumb. Background work is invisible until you open a menu.\n\n## Goal\nA **Now strip** directly above the composer, one row:\n`[AgentStateIcon] [the step, up to 2 lines] [background count] [Stop]`\n- working: the working icon, the current step as the tool and its argument (`Bash cargo test -p skywave-core link`, the argument in mono), the background-work count (icon + number; taps to the session panel's Background work), and **Stop**: a round icon button the size of Send, in the error tint, tooltip `Stop (Ctrl+X)`, with today's busy (hourglass badge) and refused (error, reason as tooltip) states\n- idle: the idle icon and today's usage numbers (`2m 41s \u00b7 41k ctx \u00b7 $0.82`, from `usage`), muted, plus the background count when there is any\n- in a subagent's view: the subagent's step and the same Stop, which stops the subagent (moves from the header; tooltip says so)\n\nThe status line goes away (02 has taken its chips), and so does the header Interrupt button. Ctrl+X still interrupts.\n\n## Decided\n- **Static and nearly wordless** (meta cross-task decision): the state is `AgentStateIcon` in its colour; no \"Working\" label, no coloured edge, no progress bar, no pulsing, no elapsed timer. The step gets the room.\n- Rust builds the strip's view (a new view on `SessionScreen`, where the other labels are built); Dart only lays it out. Agent-agnostic names (D3).\n\n## Open (decide first)\n- Where does \"the current step\" come from: the newest running row of the timeline, or something the adapter already exposes? It must come from a definitive signal, not a guess. What does it show between steps (the agent thinking or writing)?\n\n## Acceptance criteria\n- [ ] Hub tests: the strip's view for idle, working, interrupting, interrupt refused, subagent.\n- [ ] The strip shows above the composer in chat and shell views; header Interrupt and the status line are gone.\n- [ ] No animation in the strip (a widget test checks for no ticker-driven widget there).\n- [ ] Ctrl+X behaves as before; `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nApprovals and questions in the strip (04), the offline state (05).\n\n## Log",
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nThe agent's state, the most important fact on the page, is a 10 px icon on the status line. Interrupt sits top right in the header, the hardest place for a thumb. Background work is invisible until you open a menu.\n\n## Goal\nA **Now strip** directly above the composer, one row:\n`[AgentStateIcon] [the step, up to 2 lines] [background count] [Stop]`\n- working: the working icon, the current step as the tool and its argument (`Bash cargo test -p skywave-core link`, the argument in mono), the background-work count (icon + number; taps to the session panel's Background work), and **Stop**: a round icon button the size of Send, in the error tint, tooltip `Stop (Ctrl+X)`, with today's busy (hourglass badge) and refused (error, reason as tooltip) states\n- idle: the idle icon and today's usage numbers (`2m 41s \u00b7 41k ctx \u00b7 $0.82`, from `usage`), muted, plus the background count when there is any\n- in a subagent's view: the subagent's step and the same Stop, which stops the subagent (moves from the header; tooltip says so)\n\nThe status line goes away (02 has taken its chips), and so does the header Interrupt button. Ctrl+X still interrupts.\n\n## Decided\n- **Static and nearly wordless** (meta cross-task decision): the state is `AgentStateIcon` in its colour; no \"Working\" label, no coloured edge, no progress bar, no pulsing, no elapsed timer. The step gets the room.\n- Rust builds the strip's view (a new view on `SessionScreen`, where the other labels are built); Dart only lays it out. Agent-agnostic names (D3).\n\n## Open (decide first)\n- Where does \"the current step\" come from: the newest running row of the timeline, or something the adapter already exposes? It must come from a definitive signal, not a guess. What does it show between steps (the agent thinking or writing)?\n\n## Acceptance criteria\n- [ ] Hub tests: the strip's view for idle, working, interrupting, interrupt refused, subagent.\n- [ ] The strip shows above the composer in chat and shell views; header Interrupt and the status line are gone.\n- [ ] No animation in the strip (a widget test checks for no ticker-driven widget there).\n- [ ] Ctrl+X behaves as before; `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nApprovals and questions in the strip (04), the offline state (05).\n\n## Log\n\n## Pre-flight\nAcceptance criteria above stay; the pre-flight's additions follow under `acceptance:`.\n\ntriage: unattended: the goal and layout are set by the brief, the meta's cross-task decisions and the prototype (.scratch/session-page-v2.html now() L257-277). Every acceptance criterion can be checked with hub tests, widget tests or the gates. The one Open fork, where the step comes from, is settled by reading.\n\nacceptance:\n  as in brief, made concrete:\n  - `cargo test -p hub` passes, with new head tests in gui/native/hub/src/head_tests.rs for the strip view in five states. Idle: idle state, usage text, background count. Working: tool name and argument of the newest step. Interrupting: `interrupt_busy`. Refused: `interrupt_refusal`. Subagent: the subagent's step, and Stop aimed at its `task_id`.\n  - `(cd gui && flutter analyze && flutter test)` passes. Widget tests check: the strip sits above the composer in chat and shell views; neither `_InterruptButton` nor `StatusLine` is in the tree anymore; no ticker-driven widget (AnimatedX, ProgressIndicator) sits under the strip's key.\n  - In a widget test, Ctrl+X with no text selected still sends `ActionIntentInterrupt`, and Ctrl+X with text selected still cuts (session_page.dart L348-378).\n  - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` are clean.\n\nmeasure: none\n\nFork notes for the run (settled by reading):\n- Current step: `SubagentStatus.last` (crates/skywave-core/src/model.rs:6085-6131, doc view.rs:2200) holds the newest tool call title or first line of newest message, by log position. Main agent's step comes the same way from main-agent timeline items (`parent: None`), using `ToolView.name` and `.title` (view.rs:2144-2147). Between steps the strip keeps the newest item. A subagent's `last` has no tool name; taking it from the subagent's own items is a cheap logged decision.\n- In a subagent's view, Stop takes over the header's \"Stop this subagent\" button (session_page.dart L573-582), `StopTask` with confirmation, only when `task_id` is set. Foreground subagent (`task_id` None, screen.rs:835-838): Stop interrupts. Ctrl+X stays a plain interrupt.\n- Status line leftovers: `agent_label` (tooltip with \"agent error: <message>\") -> strip icon's tooltip; `stop_label` stays as subtitle of the Stop agent row in the panel (session_page.dart L526); usage text -> strip idle row.\n- Idle usage figures (\"2m 41s \u00b7 41k ctx \u00b7 $0.82\") are a subset of `SessionScreen.usage` (screen.rs:783-786): run picks and logs.\n- Background count from `SessionScreen.tasks`; tap opens the panel's Background work section (from 01).\n- Files: gui/native/hub/src/signals/screen.rs (SessionScreen L723), gui/lib/session/session_page.dart, gui/lib/session/status_line.dart, crates/skywave-present/src/format.rs (`subagent_status` L1077). Run `rinf gen` after signal changes.\n\n## Answers\nnone: pre-flight found no question for the user",
   "created": "2026-12-14T23:21:46.890834+00:00",
   "id": "6cf62d",
   "status": "open",
   "tags": [
     "gui",
+    "ready",
     "session-page",
+    "unattended",
     "ux"
   ],
   "title": "session-page-03-now-strip",
-  "updated": "2026-12-14T23:27:43.071898+00:00"
+  "updated": "2026-12-15T10:50:46.210868+00:00"
 }
