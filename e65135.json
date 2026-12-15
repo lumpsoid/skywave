@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-15T16:19:32.531154+00:00",
+      "status": "2026-12-15T16:19:32.531154+00:00",
+      "title": "2026-12-15T16:19:32.531154+00:00"
+    },
+    "tags": {},
+    "v": 2
+  },
+  "body": "from task 84574b (decision 84574b.D2 at ecb932b1, undone by the user 2026-12-15): in a subagent's view a tap on the title opens the session panel. The mockup (.scratch/session-page-v2.html:285, data-act empty when viewing a subagent) gives the title no action there. Make the title inert in a subagent's view, matching the mockup. 01 landed as is, so this is its own change.",
+  "created": "2026-12-15T16:19:32.531154+00:00",
+  "id": "e65135",
+  "status": "open",
+  "tags": [],
+  "title": "gui: no title tap in a subagent's view",
+  "updated": "2026-12-15T16:19:32.531154+00:00"
+}
