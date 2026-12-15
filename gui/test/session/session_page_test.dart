@@ -8,6 +8,7 @@ import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/now_strip.dart';
+import 'package:skywave_gui/session/row_tile.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/search_holder.dart';
@@ -1182,7 +1183,8 @@ void main() {
         tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Send'));
 
     testWidgets(
-      'one option picked, then sent; descriptions and previews show',
+      'in the Now strip, one question that takes one option is answered by '
+      'a tap; descriptions and previews show',
       (tester) async {
         final sent = <GuiIntent>[];
         await pumpSession(
@@ -1191,15 +1193,16 @@ void main() {
           timeline: holding([]),
           sent: sent,
         );
-        expect(find.text('Which bread?'), findsOneWidget);
+        final strip = find.byKey(const Key('now-strip'));
+        expect(
+          find.descendant(of: strip, matching: find.text('Which bread?')),
+          findsOneWidget,
+        );
         expect(find.text('dense'), findsOneWidget);
         expect(find.textContaining('| LOAF |'), findsOneWidget);
-        expect(send(tester).onPressed, isNull, reason: 'nothing picked yet');
-        await tapIn(tester, find.text('Rye'));
-        await tapIn(tester, find.text('Spelt'));
-        await tester.pump();
+        expect(find.text('Send'), findsNothing, reason: 'a tap sends');
         sent.clear();
-        await tapIn(tester, find.text('Send'));
+        await tapIn(tester, find.text('Spelt'));
         expect(sent, [
           answered(const [
             QuestionAnswerView(picked: [1]),
@@ -1207,6 +1210,34 @@ void main() {
         ]);
       },
     );
+
+    testWidgets('Other… opens a field for an answer of the user\'s own', (
+      tester,
+    ) async {
+      final sent = <GuiIntent>[];
+      await pumpSession(
+        tester,
+        screen: screenWith(question: panel([question('Which bread?')])),
+        timeline: holding([]),
+        sent: sent,
+      );
+      expect(
+        find.widgetWithText(TextField, 'Or your own answer'),
+        findsNothing,
+      );
+      await tapIn(tester, find.text('Other…'));
+      expect(send(tester).onPressed, isNull, reason: 'nothing written yet');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Or your own answer'),
+        'Barley',
+      );
+      await tester.pump();
+      sent.clear();
+      await tapIn(tester, find.text('Send'));
+      expect(sent, [
+        answered(const [QuestionAnswerView(picked: [], text: 'Barley')]),
+      ]);
+    });
 
     testWidgets(
       'several picked and words of the user\'s own, on every question',
@@ -1223,8 +1254,10 @@ void main() {
           timeline: holding([]),
           sent: sent,
         );
+        expect(send(tester).onPressed, isNull, reason: 'nothing picked yet');
         // The single-select one: text replaces the option picked.
         await tapIn(tester, find.text('Rye').first);
+        await tapIn(tester, find.text('Other…').first);
         await tester.enterText(
           find.widgetWithText(TextField, 'Or your own answer'),
           'Barley',
@@ -1233,6 +1266,7 @@ void main() {
         expect(send(tester).onPressed, isNull, reason: 'one still unanswered');
         await tapIn(tester, find.text('Spelt').last);
         await tapIn(tester, find.text('Rye').last);
+        await tapIn(tester, find.text('Other…'));
         await tester.enterText(
           find.widgetWithText(TextField, 'Also, in your own words'),
           'seeds',
@@ -1339,6 +1373,11 @@ void main() {
       ruleCandidates: ruleCandidates,
       alwaysPicks: suggestions.length > 1,
       alwaysLabel: suggestions.isEmpty ? null : 'always allow · …',
+      alwaysLink: switch (suggestions) {
+        [] => null,
+        [final rule] => 'Always allow ${rule.label}',
+        _ => 'Always allow…',
+      },
     );
 
     GuiIntent resolve(DecisionView decision, [int? rule]) => GuiIntentAct(
@@ -1359,12 +1398,16 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      expect(find.text('Approval needed'), findsOneWidget);
+      final strip = find.byKey(const Key('now-strip'));
+      expect(
+        find.descendant(of: strip, matching: find.text('Approve')),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Approve'));
       expect(sent.last, resolve(DecisionView.approve));
       await tester.tap(find.text('Deny'));
       expect(sent.last, resolve(DecisionView.deny));
-      await tester.tap(find.text('Always allow'));
+      await tester.tap(find.text('Always allow Bash(rm:*)'));
       await tester.pumpAndSettle();
       expect(find.byType(SimpleDialog), findsNothing);
       expect(sent.last, resolve(DecisionView.approve, 0));
@@ -1499,6 +1542,31 @@ void main() {
       expect(find.byKey(const Key('approval-trust')), findsNothing);
     });
 
+    testWidgets('Deny and Approve share a row, the same size; Always allow is '
+        'a link under them', (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpSession(
+        tester,
+        screen: screenWith(
+          approval: panel(const [
+            RuleOption(index: 0, label: 'Bash(rm:*) (project)'),
+            RuleOption(index: 1, label: 'Bash(*) (session)'),
+          ]),
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      final deny = tester.getRect(find.byKey(const Key('approval-deny')));
+      final approve = tester.getRect(find.byKey(const Key('approval-approve')));
+      expect(deny.center.dy, approve.center.dy);
+      expect(deny.size, approve.size);
+      final always = tester.getRect(find.byKey(const Key('approval-always')));
+      expect(always.top, greaterThanOrEqualTo(approve.bottom));
+      expect(always.height, lessThan(approve.height));
+    });
+
     testWidgets('a phone with the keyboard up: one button row, no overflow', (
       tester,
     ) async {
@@ -1530,7 +1598,6 @@ void main() {
       expect(tester.takeException(), isNull);
       final row = tester.getCenter(find.text('Approve')).dy;
       expect(tester.getCenter(find.text('Deny')).dy, row);
-      expect(tester.getCenter(find.text('Always allow…')).dy, row);
     });
 
     ApprovalPanel withPreview(int count) => ApprovalPanel(
@@ -1563,11 +1630,15 @@ void main() {
       await tester.tap(find.text('Show 52 more lines'));
       await tester.pump();
       expect(tester.takeException(), isNull);
-      final card = tester.getRect(find.byType(Card).last);
-      for (final fixed in ['Approval needed', 'Approve', 'Deny']) {
-        final at = tester.getRect(find.text(fixed));
+      final strip = tester.getRect(find.byKey(const Key('now-strip')));
+      for (final fixed in [
+        find.textContaining('deploy.sh'),
+        find.text('Approve'),
+        find.text('Deny'),
+      ]) {
+        final at = tester.getRect(fixed);
         expect(
-          card.contains(at.topLeft) && card.contains(at.bottomRight),
+          strip.contains(at.topLeft) && strip.contains(at.bottomRight),
           isTrue,
         );
       }
@@ -1576,7 +1647,7 @@ void main() {
       expect(find.text('line 60').hitTestable(), findsNothing);
     });
 
-    testWidgets('scrolling the panel does not tint the app bar', (
+    testWidgets('scrolling the strip does not tint the app bar', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(360, 780);
@@ -1592,9 +1663,9 @@ void main() {
       // The app bar tints on what the scaffold's observer hears.
       final heard = <ScrollNotification>[];
       ScrollNotificationObserver.of(
-        tester.element(find.text('Approval needed')),
+        tester.element(find.byKey(const Key('now-strip'))),
       ).addListener(heard.add);
-      await tester.drag(find.textContaining('deploy.sh'), const Offset(0, -80));
+      await tester.drag(find.text('line 1'), const Offset(0, -80));
       await tester.pump();
       expect(heard, isEmpty);
     });
@@ -1630,31 +1701,107 @@ void main() {
       expect(find.textContaining('more line'), findsNothing);
     });
 
-    testWidgets('a phone docks the panel to the composer, a wide screen not', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(360, 780);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+    testWidgets('the ask takes the strip\'s place of the step and Stop, with '
+        'the waiting icon, over the composer', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(approval: withPreview(1)),
+        screen: screenWith(
+          state: AgentState.awaitingApproval,
+          approval: withPreview(1),
+          step: const NowStep(tool: 'Bash', text: 'cargo test'),
+        ),
         timeline: holding([]),
         sent: [],
       );
-      Card panel() => tester.widget<Card>(
-        find.ancestor(
-          of: find.text('Approval needed'),
-          matching: find.byType(Card),
-        ),
+      final strip = find.byKey(const Key('now-strip'));
+      expect(
+        find.descendant(of: strip, matching: find.byType(AgentStateIcon)),
+        findsOneWidget,
       );
-      expect(panel().margin, EdgeInsets.zero);
-      expect(panel().shape, isA<Border>());
+      expect(
+        tester.widget<AgentStateIcon>(find.byType(AgentStateIcon)).state,
+        AgentState.awaitingApproval,
+      );
+      expect(find.byKey(const Key('now-step')), findsNothing);
+      expect(find.byKey(const Key('now-stop')), findsNothing);
+      expect(
+        tester.getBottomLeft(strip).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(Composer)).dy),
+      );
+    });
 
-      tester.view.physicalSize = const Size(1200, 800);
-      await tester.pump();
-      expect(panel().margin, isNot(EdgeInsets.zero));
-      expect(panel().shape, isA<RoundedRectangleBorder>());
+    testWidgets('Show in chat reveals the gated call, expanded and '
+        'highlighted, until the approval is gone', (tester) async {
+      final sent = <GuiIntent>[];
+      final call = anyRow(
+        's:1',
+        RowKind.tool,
+        r'$ rm -rf build',
+        expandable: true,
+        tool: shellFacts(r'$ rm -rf build', state: ToolState.running),
+      );
+      // Far above the newest rows: revealing it scrolls.
+      final timeline = holding([
+        call,
+        for (var i = 0; i < 40; i++)
+          anyRow('m:$i', RowKind.agentMessage, 'm$i'),
+      ]);
+      await pumpSession(
+        tester,
+        screen: screenWith(approval: panel(const [])),
+        timeline: timeline,
+        sent: sent,
+      );
+      expect(find.byKey(const Key('timeline-highlight')), findsNothing);
+      sent.clear();
+      await tester.tap(find.text('Show in chat'));
+      await tester.pumpAndSettle();
+      // Scrolled up to it, the timeline stops following too.
+      expect(sent, contains(const GuiIntentExpandItem(key: 's:1')));
+      final highlight = find.byKey(const Key('timeline-highlight'));
+      expect(highlight, findsOneWidget);
+      expect(
+        find.descendant(of: highlight, matching: find.byType(RowTile)),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<RowTile>(
+              find.descendant(of: highlight, matching: find.byType(RowTile)),
+            )
+            .row
+            .key,
+        's:1',
+      );
+      expect(highlight.hitTestable(), findsOneWidget, reason: 'in view');
+
+      // Answered and gone: the highlight goes with it.
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: timeline,
+        sent: sent,
+      );
+      expect(highlight, findsNothing);
+    });
+
+    testWidgets('while it waits, the composer says a message waits for the '
+        'turn', (tester) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(approval: panel(const [])),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.text('Message for after this turn'), findsOneWidget);
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.text('Message for after this turn'), findsNothing);
+      expect(find.text('Message the agent'), findsOneWidget);
     });
 
     testWidgets('a short panel leaves no gap under the composer', (
@@ -1695,7 +1842,8 @@ void main() {
       );
       expect(find.text('you approved · queued 14:02:11'), findsOneWidget);
       expect(find.text('Approve'), findsNothing);
-      expect(find.text('Show call'), findsNothing);
+      // No call in the timeline to show.
+      expect(find.text('Show in chat'), findsNothing);
     });
 
     testWidgets('an input the server lost is said up front', (tester) async {
@@ -4267,7 +4415,7 @@ void main() {
         timeline: holding([]),
         sent: [],
       );
-      expect(find.text('Approval needed'), findsOneWidget);
+      expect(find.text('Approve'), findsOneWidget);
       expect(
         find.text('from subagent: Explore sync · open it to see the call'),
         findsOneWidget,
@@ -4292,7 +4440,7 @@ void main() {
         timeline: holding([]),
         sent: [],
       );
-      expect(find.text('Approval needed'), findsOneWidget);
+      expect(find.text('Approve'), findsOneWidget);
       expect(find.textContaining('from subagent'), findsNothing);
     });
 

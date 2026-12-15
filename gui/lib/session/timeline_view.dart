@@ -41,6 +41,7 @@ class TimelineView extends StatefulWidget {
     required this.timeline,
     required this.search,
     required this.send,
+    this.highlight,
     super.key,
   });
 
@@ -49,6 +50,11 @@ class TimelineView extends StatefulWidget {
   final TimelineHolder timeline;
   final SearchHolder search;
   final SendIntent send;
+
+  /// The row of the call an ask waits on, once Show in chat revealed it:
+  /// edged and tinted in the warning colour, still, until the page drops
+  /// it.
+  final String? highlight;
 
   @override
   State<TimelineView> createState() => TimelineViewState();
@@ -467,23 +473,26 @@ class TimelineViewState extends State<TimelineView> {
                         itemBuilder: (context, i) {
                           final row = rows[rows.length - 1 - i];
                           final current = row.key == currentKey;
+                          final tile = RowTile(
+                            sessionId: widget.sessionId,
+                            row: row,
+                            send: widget.send,
+                            timeline: widget.timeline,
+                            hit: searching
+                                ? widget.search.hitFor(row.key)
+                                : null,
+                            current: current,
+                            currentLine: current ? search?.currentLine : null,
+                            currentLineKey: current ? _lineKey : null,
+                          );
                           return _Slot(
                             key: ValueKey(row.key),
                             rowKey: row.key,
                             slots: _slots,
                             heights: _heights,
-                            child: RowTile(
-                              sessionId: widget.sessionId,
-                              row: row,
-                              send: widget.send,
-                              timeline: widget.timeline,
-                              hit: searching
-                                  ? widget.search.hitFor(row.key)
-                                  : null,
-                              current: current,
-                              currentLine: current ? search?.currentLine : null,
-                              currentLineKey: current ? _lineKey : null,
-                            ),
+                            child: row.key == widget.highlight
+                                ? _Highlight(child: tile)
+                                : tile,
                           );
                         },
                       ),
@@ -640,6 +649,35 @@ class _Heights {
       _knownSum[i] += height;
       _knownCount[i] += count;
     }
+  }
+}
+
+/// A row highlighted for an ask: a warning tint under it and an edge over
+/// it, neither of which changes its height (the list keeps row heights).
+class _Highlight extends StatelessWidget {
+  const _Highlight({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final warning = SkyColors.of(context).warning;
+    final radius = BorderRadius.circular(12);
+    return DecoratedBox(
+      key: const Key('timeline-highlight'),
+      decoration: BoxDecoration(
+        color: warning.withValues(alpha: 0.08),
+        borderRadius: radius,
+      ),
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: warning),
+          borderRadius: radius,
+        ),
+        child: child,
+      ),
+    );
   }
 }
 

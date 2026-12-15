@@ -1003,14 +1003,20 @@ fn approval_panel(prompt: &ApprovalPrompt, session: Option<&SessionView>) -> App
             )
         });
     let can_answer = unanswered(prompt);
-    let always_label = match prompt.suggestions.as_slice() {
-        _ if !can_answer => None,
-        [] => None,
-        [rule] => Some(format!("always allow · {}", rule_text(rule))),
-        rules => Some(format!(
-            "always allow · choose one of {} rules",
-            rules.len()
-        )),
+    let (always_label, always_link) = match prompt.suggestions.as_slice() {
+        _ if !can_answer => (None, None),
+        [] => (None, None),
+        [rule] => (
+            Some(format!("always allow · {}", rule_text(rule))),
+            Some(format!("Always allow {}", rule_text(rule))),
+        ),
+        rules => (
+            Some(format!(
+                "always allow · choose one of {} rules",
+                rules.len()
+            )),
+            Some("Always allow…".to_owned()),
+        ),
     };
     let answer_label = prompt.answer.as_ref().map(|answer| {
         // On its way: how long it has waited says more than "queued".
@@ -1061,6 +1067,7 @@ fn approval_panel(prompt: &ApprovalPrompt, session: Option<&SessionView>) -> App
             .unwrap_or_default(),
         always_picks: can_answer && prompt.suggestions.len() > 1,
         always_label,
+        always_link,
         answer_label,
         answer: prompt.answer.as_ref().map(|a| outgoing_view(&a.outgoing)),
     }
@@ -1612,8 +1619,8 @@ fn badge(state: &SessionState) -> &'static str {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_core::{
-        AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, Schedule, ScheduleId, Seq,
-        TaskId, TaskKind,
+        AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, RuleScope, Schedule,
+        ScheduleId, Seq, TaskId, TaskKind,
     };
     use skywave_present::sections::INPUT_LOST;
 
@@ -2296,6 +2303,43 @@ mod tests {
         let panel = approval_panel(&prompt(kept), Some(&session));
         assert_eq!(panel.lost, None);
         assert_eq!(panel.input_label.as_deref(), Some("full input 2.0 KiB"));
+    }
+
+    /// The strip's link names the one rule it grants, or that there are
+    /// rules to pick from; with none offered there is no link.
+    #[test]
+    fn an_approval_words_its_always_allow_link() {
+        let session = session_view(AgentWork::default(), Vec::new());
+        let rule = |label: &str, scope| RuleSuggestion {
+            label: label.into(),
+            scope,
+        };
+        let link = |suggestions| {
+            let prompt = ApprovalPrompt {
+                id: skywave_core::ApprovalId::new(),
+                call: None,
+                from: None,
+                tool: "Bash".into(),
+                summary: "git push".into(),
+                input: None,
+                suggestions,
+                shell: None,
+                answer: None,
+            };
+            approval_panel(&prompt, Some(&session)).always_link
+        };
+        let one = link(vec![rule("Bash(git push:*)", RuleScope::Project)]);
+        let one = one.unwrap();
+        assert!(one.starts_with("Always allow Bash(git push:*) ("), "{one}");
+        assert_eq!(
+            link(vec![
+                rule("Bash(git push:*)", RuleScope::Project),
+                rule("Bash(*)", RuleScope::Session),
+            ])
+            .as_deref(),
+            Some("Always allow…")
+        );
+        assert_eq!(link(Vec::new()), None);
     }
 
     /// The panel shows the gated call, but the request's own input (other

@@ -8,14 +8,18 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// step itself (the tool muted, its argument in mono, up to two lines),
 /// the background count, and Stop: a round button the size of Send.
 /// At rest it sinks into the page and shows what the last turn took.
+/// When the agent waits on the user the strip becomes the [ask] (an
+/// approval or a question), edged in the warning colour as the mockup
+/// has it.
 ///
-/// Static on purpose: no label for the state, no coloured edge, nothing
-/// that moves or counts. Offline, a state can last hours.
+/// Static on purpose: no label for the state, no coloured edge while it
+/// works, nothing that moves or counts. Offline, a state can last hours.
 class NowStripView extends StatelessWidget {
   const NowStripView({
     required this.now,
     required this.onStop,
     required this.onBackground,
+    this.ask,
     super.key,
   });
 
@@ -27,10 +31,28 @@ class NowStripView extends StatelessWidget {
   /// The background count's tap: the session panel lists the work.
   final VoidCallback onBackground;
 
+  /// What the agent waits on the user for, in place of the row.
+  final Widget? ask;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
+    if (ask case final ask?) {
+      return Padding(
+        key: const Key('now-strip'),
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: colors.warning),
+          ),
+          child: Material(type: MaterialType.transparency, child: ask),
+        ),
+      );
+    }
     final stop = now.stop;
     // Working (something to stop): a raised row; at rest it sinks.
     final raised = stop != null;
