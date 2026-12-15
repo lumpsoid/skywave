@@ -195,9 +195,12 @@ cargo test --workspace
 - `skywave-claude-compat` calls `skywaved`'s adapter internals
   (`agent::claude_code::protocol`). A change to a `pub` item there must
   pass `cargo clippy --workspace`; `-p skywaved` alone misses the break.
-- While iterating, run the narrowest test (`cargo test -p <crate> --test <file> <name>`).
-  In multi-phase work, run only the tests you changed or added. Run the full
-  gates once, at the end.
+- Tests run on CI, never on this machine: not the full suite, not one
+  crate (`cargo test -p`, `agent-check test`), not `flutter test`. While
+  iterating, check locally at most that it compiles or analyzes
+  (`cargo check -p <crate>`, `cargo clippy`, `agent-gated flutter analyze`).
+  A task's proof is `agent-ci` on its work branch (`CI PASSED`), run once
+  at the end.
 
 ## Build setup
 
