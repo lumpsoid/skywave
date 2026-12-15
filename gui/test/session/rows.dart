@@ -209,6 +209,7 @@ SessionScreen screenWith({
   bool conversationOnly = false,
   NowStep? step,
   String? usageLabel,
+  NowOffline? offline,
 }) => SessionScreen(
   sessionId: 's1',
   title: 'work',
@@ -226,6 +227,7 @@ SessionScreen screenWith({
     workLabel: workLabel,
     step: step,
     usageLabel: usageLabel,
+    offline: offline,
   ),
   canInterrupt: canInterrupt,
   interruptBusy: interruptBusy,
@@ -314,6 +316,7 @@ NowStrip nowWith({
   String? workLabel,
   NowStep? step,
   String? usageLabel,
+  NowOffline? offline,
 }) {
   final task = subagent?.taskId;
   final NowStop? stop;
@@ -348,5 +351,16 @@ NowStrip nowWith({
         ? null
         : NowBackground(count: tasks.length, label: workLabel ?? ''),
     stop: stop,
+    offline: offline,
   );
 }
+
+/// The Now strip's offline view the hub sends while the link is down,
+/// with [queued] of this session's messages waiting.
+NowOffline offlineWith({int queued = 0, bool canRetry = true}) => NowOffline(
+  label: 'Offline · server unreachable',
+  queued: queued,
+  queuedLabel: queued == 0 ? null : '$queued queued',
+  retryLabel: 'Retry the link now',
+  canRetry: canRetry,
+);

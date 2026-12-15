@@ -39,20 +39,21 @@ use skywave_present::worktrees;
 use skywave_proto::{RepoListing, RepoWorktrees, WorktreeEntry};
 
 use crate::global_search::{self, GlobalSearch};
-use crate::link::count;
+use crate::link::{self, count};
 use crate::prefs::NotificationPrefs;
 use crate::signals::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
     CandidateView, CompletionPopup, ComposerModeView, ComposerView, ContextRow, ConversationIdView,
     ConversationRowView, ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView,
     InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView, LoginFlowState,
-    ModeOption, ModelOption, NotificationsView, NowBackground, NowStep, NowStop, NowStrip,
-    PairForm, PairingState, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView,
-    RenamePrompt, RepairNotice, RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow,
-    ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SnippetView, StopHeadings, StopTarget,
-    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
-    SubagentHeaderView, SubagentRowView, TaskRow, ToolKindView, UsageGroupingView, UsageRowView,
-    UsageSpanView, WorktreeRemoveView, WorktreeRepoView, WorktreeSessionView, WorktreeView,
+    ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop,
+    NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView, QuestionPanel,
+    QuestionView, RenamePrompt, RepairNotice, RuleOption, SafetyCheckView, SafetyRuleRow,
+    ScheduleRow, ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SnippetView,
+    StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
+    StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
+    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, WorktreeRemoveView,
+    WorktreeRepoView, WorktreeSessionView, WorktreeView,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -434,7 +435,7 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
         archived_label: session
             .archived
             .then(|| "archived · a message brings it back".to_owned()),
-        now: now_strip(session),
+        now: now_strip(session, &view.link),
         can_interrupt: matches!(
             session.state,
             SessionState::AgentWorking | SessionState::AwaitingApproval(_)
@@ -620,7 +621,8 @@ fn agent_label(session: &SessionView) -> String {
 /// Stop interrupting the turn; in a subagent's view the subagent's state
 /// and step, and Stop stopping its task (a foreground subagent has none:
 /// Stop interrupts the turn it runs in).
-fn now_strip(session: &SessionView) -> NowStrip {
+fn now_strip(session: &SessionView, link: &Link) -> NowStrip {
+    let offline = now_offline(session, link);
     let interrupt = || {
         let busy = matches!(
             session.interrupt,
@@ -682,6 +684,7 @@ fn now_strip(session: &SessionView) -> NowStrip {
                 usage_label: None,
                 background,
                 stop,
+                offline,
             }
         }
         None => {
@@ -699,9 +702,42 @@ fn now_strip(session: &SessionView) -> NowStrip {
                     .flatten(),
                 background,
                 stop: interrupt(),
+                offline,
             }
         }
     }
+}
+
+/// The Now strip's offline view while `link` is down and retrying: this
+/// device's messages in `session`'s view that wait for the link, and
+/// Retry. Counted off the timeline the page shows, so the count matches
+/// the queued rows on screen (a subagent's view holds none).
+fn now_offline(session: &SessionView, link: &Link) -> Option<NowOffline> {
+    let Link::Reconnecting { reason, .. } = link else {
+        return None;
+    };
+    // Sending counts too: sent before the link dropped and not answered,
+    // it goes again once the link is back.
+    let queued = session
+        .timeline
+        .iter()
+        .filter(|item| {
+            matches!(
+                item,
+                TimelineItem::Pending {
+                    outgoing: Outgoing::Queued | Outgoing::Sending,
+                    ..
+                }
+            )
+        })
+        .count();
+    Some(NowOffline {
+        label: link::offline_label(*reason),
+        queued: count(queued),
+        queued_label: (queued > 0).then(|| format!("{queued} queued")),
+        retry_label: "Retry the link now".to_owned(),
+        can_retry: link::can_retry_now(link),
+    })
 }
 
 /// A refused stop, in words: Stop's tooltip and the page's snack bar.

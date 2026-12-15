@@ -10,7 +10,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// At rest it sinks into the page and shows what the last turn took.
 /// When the agent waits on the user the strip becomes the [ask] (an
 /// approval or a question), edged in the warning colour as the mockup
-/// has it.
+/// has it. While the link is down (and nothing is asked) it becomes the
+/// queue: the offline icon, this session's queued messages and Retry.
 ///
 /// Static on purpose: no label for the state, no coloured edge while it
 /// works, nothing that moves or counts. Offline, a state can last hours.
@@ -19,6 +20,7 @@ class NowStripView extends StatelessWidget {
     required this.now,
     required this.onStop,
     required this.onBackground,
+    required this.onRetry,
     this.ask,
     super.key,
   });
@@ -30,6 +32,9 @@ class NowStripView extends StatelessWidget {
 
   /// The background count's tap: the session panel lists the work.
   final VoidCallback onBackground;
+
+  /// Retry's tap while offline: the link tries again now.
+  final VoidCallback onRetry;
 
   /// What the agent waits on the user for, in place of the row.
   final Widget? ask;
@@ -51,6 +56,13 @@ class NowStripView extends StatelessWidget {
           ),
           child: Material(type: MaterialType.transparency, child: ask),
         ),
+      );
+    }
+    if (now.offline case final offline?) {
+      return Padding(
+        key: const Key('now-strip'),
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+        child: _OfflineRow(offline: offline, onRetry: onRetry),
       );
     }
     final stop = now.stop;
@@ -139,6 +151,63 @@ class NowStripView extends StatelessWidget {
                 child: row,
               ),
             ),
+    );
+  }
+}
+
+/// The strip while offline, raised like a working row: the offline icon
+/// (its tooltip says the link), the queued count, and Retry.
+class _OfflineRow extends StatelessWidget {
+  const _OfflineRow({required this.offline, required this.onRetry});
+
+  final NowOffline offline;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = SkyColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
+          child: Row(
+            children: [
+              Tooltip(
+                message: offline.label,
+                child: Icon(
+                  Icons.cloud_off,
+                  key: const Key('now-offline'),
+                  size: 22,
+                  color: colors.muted,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  offline.queuedLabel ?? '',
+                  key: const Key('now-queued'),
+                  style: theme.textTheme.bodyMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                key: const Key('now-retry'),
+                tooltip: offline.retryLabel,
+                onPressed: offline.canRetry ? onRetry : null,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

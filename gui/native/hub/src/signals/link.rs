@@ -14,20 +14,18 @@ pub struct LinkUpdate {
     /// state: the status line says those. No key hints.
     pub label: String,
     /// The app bar's status line while the link is on its way back:
-    /// `Connecting…`, `Syncing · 4/9 · 2 queued`, `Offline · retry in 07s ·
-    /// server unreachable`. The countdown goes before the reason, so a
-    /// narrow app bar cuts the reason, not the countdown. `None` while
+    /// `Connecting…`, `Syncing · 4/9 · 2 queued`, `Offline · server
+    /// unreachable`. Offline says no queue (the session page's Now strip
+    /// counts the session's own) and no countdown: the link can stay down
+    /// for hours, and nothing on screen may tick meanwhile. `None` while
     /// online (a queued send says so on its own row), unpaired, or
     /// stopped (the banner says it).
     pub status_label: Option<String>,
     /// The link for Settings, always said: `Connected · 12 ms`,
-    /// `Connecting…`, `Syncing · 4/9`, `Offline · server unreachable · retry
-    /// in 07s`, `Device revoked`, `Not paired`. Carries the round trip while online, so it
+    /// `Connecting…`, `Syncing · 4/9`, `Offline · server unreachable`,
+    /// `Device revoked`, `Not paired`. Carries the round trip while online, so it
     /// changes on every ping: only the tile showing it should rebuild.
     pub connection_label: String,
-    /// While reconnecting: whole seconds until the next attempt, rounded
-    /// up; 0 once it is due. `None` in every other state.
-    pub retry_in_s: Option<u32>,
     /// `RetryNow` would do something: skip the wait while reconnecting, or
     /// ask the server again after a protocol mismatch or a server
     /// certificate change.
@@ -70,7 +68,7 @@ pub enum LinkState {
     Online,
     /// Pulling events; the local replica shows meanwhile.
     CatchingUp,
-    /// Down, waiting to try again ([`LinkUpdate::retry_in_s`]).
+    /// Down, waiting to try again; `RetryNow` skips the wait.
     Reconnecting,
     /// Only pairing again brings the link back: this device was revoked,
     /// the server's CA or names changed, or this device's identity is

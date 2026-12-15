@@ -93,8 +93,9 @@ page.
 
 ### 📡 You always know where you stand
 The link's state is always one glance away: `Connecting…`, `Syncing · 4/9`
-or `Offline · retry in 08s · 3 queued`, under the title on phones and
-desktops, and in the TUI's banner. Input stays enabled in every state.
+or `Offline · server unreachable`, under the title on phones and desktops,
+and in the TUI's banner. Offline, the session page counts what waits to send
+(`2 queued`) and retries on a tap. Input stays enabled in every state.
 
 ### 🔐 Private by default
 `skywaved` runs its own certificate authority. Devices pair with a one-time

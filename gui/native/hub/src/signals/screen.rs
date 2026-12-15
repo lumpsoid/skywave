@@ -831,6 +831,29 @@ pub struct NowStrip {
     pub background: Option<NowBackground>,
     /// Stop, while there is something to stop.
     pub stop: Option<NowStop>,
+    /// While the link is down and retrying, the strip shows this instead
+    /// of the agent's row (an approval or a question still wins: an answer
+    /// queues like a message). `None` in every other link state.
+    pub offline: Option<NowOffline>,
+}
+
+/// The Now strip while the link is down: the offline icon, this session's
+/// queued messages and Retry. Nothing in it counts down: offline can last
+/// hours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct NowOffline {
+    /// The link in words, for the icon's tooltip: `Offline · server
+    /// unreachable`.
+    pub label: String,
+    /// This device's messages in this view waiting for the link: queued,
+    /// or sent and not answered before it dropped.
+    pub queued: u32,
+    /// `1 queued`, `2 queued`; `None` for none.
+    pub queued_label: Option<String>,
+    /// Retry's tooltip: `Retry the link now`.
+    pub retry_label: String,
+    /// Retry does something (`RetryNow`); off otherwise.
+    pub can_retry: bool,
 }
 
 /// A step the Now strip shows: `Bash` `cargo test -p skywave-core`.

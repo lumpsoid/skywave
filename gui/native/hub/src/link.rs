@@ -1,11 +1,9 @@
 //! The link for every screen: core's [`Link`] with the queue and the
-//! approvals elsewhere, as [`LinkUpdate`], and when its countdown next
-//! changes.
-
-use std::time::Duration;
+//! approvals elsewhere, as [`LinkUpdate`]. Nothing in it counts down: the
+//! link can stay down for hours, so it says only what is static.
 
 use chrono::{DateTime, Utc};
-use skywave_core::{Link, LinkRejection};
+use skywave_core::{Link, LinkFailure, LinkRejection};
 use skywave_present::{link, login};
 
 use crate::signals::{LinkState, LinkUpdate};
@@ -24,8 +22,7 @@ pub struct AgentLogin {
 }
 
 /// The banner for `link` at `wall_ms` (ms since the Unix epoch): the
-/// retry countdown runs from it to the link's `retry_at`, and the login
-/// warning from it to `login.expires`.
+/// login warning runs from it to `login.expires`.
 pub fn update(
     link: &Link,
     queued: usize,
@@ -37,8 +34,6 @@ pub fn update(
         0 => String::new(),
         n => format!(" · {n} queued"),
     };
-    let mut retry_in_s = None;
-    let mut retry = String::new();
     let (state, label, status_label) = match link {
         Link::Unpaired => (LinkState::Unpaired, String::new(), None),
         Link::Connecting => (
@@ -55,25 +50,14 @@ pub fn update(
             String::new(),
             Some(format!("Syncing · {}/{}{queued_part}", have.0, server.0)),
         ),
-        Link::Reconnecting {
-            retry_at, reason, ..
-        } => {
-            let left = seconds_left(retry_at.timestamp_millis(), wall_ms);
-            retry_in_s = Some(left);
-            retry = match left {
-                0 => "retrying…".to_owned(),
-                // Two digits (the cap is 30s) keep the line from shifting.
-                n => format!("retry in {n:02}s"),
-            };
-            (
-                LinkState::Reconnecting,
-                String::new(),
-                Some(format!(
-                    "Offline · {retry} · {}{queued_part}",
-                    link::failure(*reason)
-                )),
-            )
-        }
+        // No retry countdown: it would tick for as long as the link is
+        // down. No queue either: the session page's Now strip counts the
+        // session's own, and a global count beside it would disagree.
+        Link::Reconnecting { reason, .. } => (
+            LinkState::Reconnecting,
+            String::new(),
+            Some(offline_label(*reason)),
+        ),
         Link::Rejected(
             rejection @ (LinkRejection::Revoked
             | LinkRejection::ServerChanged
@@ -107,13 +91,8 @@ pub fn update(
         state,
         label,
         status_label,
-        connection_label: connection_label(link, &retry),
-        retry_in_s,
-        can_retry_now: match link {
-            Link::Reconnecting { .. } => true,
-            Link::Rejected(rejection) => rejection.can_retry(),
-            _ => false,
-        },
+        connection_label: connection_label(link),
+        can_retry_now: can_retry_now(link),
         rejected: matches!(link, Link::Rejected(_)),
         can_reset_replica: matches!(link, Link::Rejected(LinkRejection::HistoryLost { .. })),
         queued: count(queued),
@@ -134,17 +113,31 @@ pub fn update(
     }
 }
 
-/// The link as Settings says it, with the round trip while online;
-/// `retry` is the countdown while reconnecting.
-fn connection_label(link: &Link, retry: &str) -> String {
+/// `RetryNow` would do something for `link`: skip the wait while
+/// reconnecting, or ask the server again after a rejection a server-side
+/// fix may clear.
+pub fn can_retry_now(link: &Link) -> bool {
+    match link {
+        Link::Reconnecting { .. } => true,
+        Link::Rejected(rejection) => rejection.can_retry(),
+        _ => false,
+    }
+}
+
+/// The link while down, for the app bar and Settings alike:
+/// `Offline · server unreachable`.
+pub fn offline_label(reason: LinkFailure) -> String {
+    format!("Offline · {}", link::failure(reason))
+}
+
+/// The link as Settings says it, with the round trip while online.
+fn connection_label(link: &Link) -> String {
     match link {
         Link::Unpaired => "Not paired".to_owned(),
         Link::Connecting => "Connecting…".to_owned(),
         Link::Online { latency_ms } => format!("Connected · {latency_ms} ms"),
         Link::CatchingUp { have, server } => format!("Syncing · {}/{}", have.0, server.0),
-        Link::Reconnecting { reason, .. } => {
-            format!("Offline · {} · {retry}", link::failure(*reason))
-        }
+        Link::Reconnecting { reason, .. } => offline_label(*reason),
         Link::Rejected(
             rejection @ (LinkRejection::Revoked
             | LinkRejection::ServerChanged
@@ -170,28 +163,6 @@ fn sentence_case(text: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
-}
-
-/// How long from `wall_ms` until the countdown of `link` shows another
-/// second; `None` when nothing counts down.
-pub fn next_change(link: &Link, wall_ms: i64) -> Option<Duration> {
-    let Link::Reconnecting { retry_at, .. } = link else {
-        return None;
-    };
-    let left_ms = retry_at.timestamp_millis().saturating_sub(wall_ms);
-    // Rounded up, the label changes as `left_ms` crosses a whole second.
-    (left_ms > 0).then(|| {
-        let into = left_ms.rem_euclid(1000);
-        let ms = if into == 0 { 1000 } else { into };
-        Duration::from_millis(ms.unsigned_abs())
-    })
-}
-
-/// Whole seconds from `now_ms` to `at_ms`, rounded up: "1s" until the
-/// moment itself.
-fn seconds_left(at_ms: i64, now_ms: i64) -> u32 {
-    let left = at_ms.saturating_sub(now_ms).max(0).unsigned_abs();
-    u32::try_from(left.div_ceil(1000)).unwrap_or(u32::MAX)
 }
 
 /// A count as the contract carries it.
@@ -234,10 +205,7 @@ mod tests {
             ),
             (
                 reconnecting.clone(),
-                (
-                    String::new(),
-                    Some("Offline · retry in 07s · server unreachable · 2 queued"),
-                ),
+                (String::new(), Some("Offline · server unreachable")),
             ),
             (
                 Link::Rejected(LinkRejection::Revoked),
@@ -288,38 +256,37 @@ mod tests {
             "approvals elsewhere are not the link's to say"
         );
         let banner = update(&reconnecting, 0, 1, AgentLogin::default(), now);
-        assert_eq!(
-            banner.connection_label,
-            "Offline · server unreachable · retry in 07s"
-        );
-        assert_eq!(banner.retry_in_s, Some(7));
+        assert_eq!(banner.connection_label, "Offline · server unreachable");
         assert!(banner.can_retry_now);
         assert_eq!(
             banner.elsewhere_label.as_deref(),
             Some("1 approval elsewhere")
         );
-        // The countdown changes when 6.5s become 6s left.
+    }
+
+    /// Offline for hours, nothing on the banner ticks: the retry coming
+    /// due, or long past, changes no word.
+    #[test]
+    fn offline_says_nothing_that_counts_down() {
+        let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let reconnecting = Link::Reconnecting {
+            attempt: 3,
+            retry_at: at,
+            offline_since: at,
+            reason: skywave_core::LinkFailure::Unreachable,
+        };
+        let at_ms = at.timestamp_millis();
+        let banners: Vec<LinkUpdate> = [at_ms - 29_500, at_ms - 6_500, at_ms, at_ms + 3_600_000]
+            .into_iter()
+            .map(|wall_ms| update(&reconnecting, 2, 0, AgentLogin::default(), wall_ms))
+            .collect();
+        for banner in &banners {
+            assert_eq!(banner, &banners[0]);
+        }
         assert_eq!(
-            next_change(&reconnecting, now),
-            Some(Duration::from_millis(500))
+            banners[0].status_label.as_deref(),
+            Some("Offline · server unreachable")
         );
-        let due = update(
-            &reconnecting,
-            0,
-            0,
-            AgentLogin::default(),
-            at.timestamp_millis() + 10,
-        );
-        assert_eq!(due.retry_in_s, Some(0));
-        assert_eq!(
-            due.status_label.as_deref(),
-            Some("Offline · retrying… · server unreachable")
-        );
-        assert_eq!(
-            due.connection_label,
-            "Offline · server unreachable · retrying…"
-        );
-        assert_eq!(next_change(&reconnecting, at.timestamp_millis()), None);
     }
 
     #[test]

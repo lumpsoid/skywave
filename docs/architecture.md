@@ -1952,7 +1952,7 @@ enum CropContent {
 |-----------|--------------|
 | `Unpaired` | No banner; the pairing screen. |
 | `Connecting`, `CatchingUp` | Render local replica immediately. TUI: banner. GUI: the app bar's status line (`LinkUpdate::status_label`: `Connecting…`, `Syncing · 4/9 · N queued`) in place of the page's subtitle, and a 2 dp progress line along the app bar's bottom edge; neither moves the page. |
-| `Reconnecting` with queued items | TUI: banner: offline · why · N queued · retry in Xs. GUI: the status line (`Offline · retry in 07s · why · N queued`, countdown first so a narrow app bar cuts the reason), whose tap opens a sheet with the line in full and Retry now. Input stays enabled. |
+| `Reconnecting` with queued items | TUI: banner: offline · why · N queued · retry in Xs. GUI: nothing ticks, since offline can last hours (the hub schedules no wake-up for the link). The status line says `Offline · why`, no countdown and no queue; its tap opens a sheet with the line in full and Retry now, except on the session page, where the Now strip becomes the queue (`NowStrip::offline`: the offline icon, this view's own queued or unanswered messages as `N queued`, and a Retry icon button sending `RetryNow`). An ask wins over it on the strip. Input stays enabled. |
 | `Online` | Nothing, whatever is queued: a queued send says so on its own row, and so does a context clear or switch, or a mode, model or effort switch, until the log shows it done. Settings shows the round trip. |
 | `AwaitingApproval` while offline | Show request; the answer is queued like any command. |
 | Approval answered elsewhere | "Approved on <device>", controls removed. |
