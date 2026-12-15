@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
-import 'package:skywave_gui/session/agent_pickers.dart';
+import 'package:skywave_gui/session/agent_settings.dart';
 import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
 import 'package:skywave_gui/session/approval_panel.dart';
@@ -247,7 +247,6 @@ class _SessionPageState extends State<SessionPage> {
       stopping: _stopping,
       // The page's context: a sheet's is gone once it closes.
       onPickContext: () => pickContext(context, screen, widget.send),
-      onPickSafetyCheck: () => pickSafetyCheck(context, screen, widget.send),
       viewControls: isCompact(context),
       onLeave: onLeave,
     );
@@ -273,6 +272,33 @@ class _SessionPageState extends State<SessionPage> {
             valueListenable: _work,
             builder: (_, screen, _) =>
                 _panel(screen, onLeave: () => Navigator.of(sheet).pop()),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Opens the agent settings in a sheet that follows the screen while
+  /// open; a setting's dialog opens over the page once it closes.
+  void _openAgentSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheet).height * 0.85,
+          ),
+          child: ValueListenableBuilder<SessionScreen>(
+            valueListenable: _work,
+            builder: (_, screen, _) => AgentSettingsSheet(
+              screen: screen,
+              send: widget.send,
+              // The page's context: a sheet's is gone once it closes.
+              page: context,
+              onLeave: () => Navigator.of(sheet).pop(),
+            ),
           ),
         ),
       ),
@@ -447,25 +473,6 @@ class _SessionPageState extends State<SessionPage> {
                   icon: const Icon(Icons.forum_outlined),
                   selectedIcon: const Icon(Icons.forum),
                 ),
-                // A subagent's view spends its room on its own
-                // controls; the switch is reached on the session's page.
-                if (screen.subagent == null)
-                  IconButton(
-                    tooltip: screen.safetyCheck.on
-                        ? 'Safety check is on'
-                        : 'Safety check',
-                    isSelected: screen.safetyCheck.on,
-                    style: screen.safetyCheck.on
-                        ? IconButton.styleFrom(
-                            backgroundColor: theme.colorScheme.primary,
-                            foregroundColor: theme.colorScheme.onPrimary,
-                          )
-                        : null,
-                    onPressed: () =>
-                        pickSafetyCheck(context, screen, widget.send),
-                    icon: const Icon(Icons.health_and_safety_outlined),
-                    selectedIcon: const Icon(Icons.health_and_safety),
-                  ),
                 IconButton(
                   tooltip: 'Search (Ctrl+F)',
                   onPressed: _openSearch,
@@ -489,9 +496,7 @@ class _SessionPageState extends State<SessionPage> {
         flexibleSpace: const LinkProgress(),
         bottom: PreferredSize(
           preferredSize: Size.fromHeight(StatusLine.heightOf(context)),
-          child: _Column(
-            child: StatusLine(screen: screen, send: widget.send),
-          ),
+          child: _Column(child: StatusLine(screen: screen)),
         ),
       ),
       body: Column(
@@ -626,6 +631,10 @@ class _SessionPageState extends State<SessionPage> {
                 send: widget.send,
                 snippets: screen.snippets,
                 focusNode: _composerFocus,
+                settings: AgentSettingsPill(
+                  screen: screen,
+                  onPressed: _openAgentSettings,
+                ),
               ),
             ),
           ),

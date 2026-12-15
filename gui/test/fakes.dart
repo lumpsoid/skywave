@@ -103,6 +103,8 @@ const unknownAgent = AgentSettingsView(
   modeLabel: 'mode unknown',
   modelLabel: 'model unknown',
   effortLabel: 'effort unknown',
+  pillLabel: 'mode unknown · model unknown',
+  pillShort: 'model unknown',
   modes: [],
   models: [],
   efforts: [],

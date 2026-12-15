@@ -132,6 +132,24 @@ void main() {
     expect(find.byKey(const Key('shell-toggle')), findsOneWidget);
   });
 
+  testWidgets('the agent settings pill hides in shell mode', (tester) async {
+    await pumpSession(
+      tester,
+      screen: screenWith(composer: shellComposer()),
+      timeline: timelineOf('hello'),
+      sent: [],
+    );
+    expect(find.byKey(const Key('agent-settings')), findsNothing);
+    // Positive control: the same composer messaging the agent.
+    await pumpSession(
+      tester,
+      screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
+      timeline: timelineOf('hello'),
+      sent: [],
+    );
+    expect(find.byKey(const Key('agent-settings')), findsOneWidget);
+  });
+
   testWidgets('shell mode swaps the timeline for the runs and shows the '
       'cwd prompt', (tester) async {
     final sent = <GuiIntent>[];

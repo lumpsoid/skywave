@@ -34,7 +34,6 @@ class SessionPanel extends StatelessWidget {
     required this.send,
     required this.stopping,
     required this.onPickContext,
-    required this.onPickSafetyCheck,
     required this.viewControls,
     this.onLeave,
     super.key,
@@ -49,11 +48,8 @@ class SessionPanel extends StatelessWidget {
   /// Opens the contexts picker over the page.
   final VoidCallback onPickContext;
 
-  /// Opens the safety check's dialog over the page.
-  final VoidCallback onPickSafetyCheck;
-
-  /// Whether the panel also offers Search, Conversation only and the
-  /// safety check: a header too narrow to hold them has them here.
+  /// Whether the panel also offers Search and Conversation only: a header
+  /// too narrow to hold them has them here.
   final bool viewControls;
 
   /// Runs before an action that leaves the panel for something else: a
@@ -241,16 +237,6 @@ class SessionPanel extends StatelessWidget {
               onChanged: (_) => leaving(
                 () => send(const GuiIntentToggleConversationOnly()),
               )(),
-            ),
-            ListTile(
-              leading: Icon(
-                screen.safetyCheck.on
-                    ? Icons.health_and_safety
-                    : Icons.health_and_safety_outlined,
-              ),
-              title: const Text('Safety check'),
-              subtitle: Text(screen.safetyCheck.label),
-              onTap: leaving(onPickSafetyCheck),
             ),
           ],
           const Divider(height: 24),

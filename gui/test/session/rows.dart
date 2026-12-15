@@ -124,6 +124,8 @@ final askAgent = AgentSettingsView(
   modeLabel: 'ask',
   modelLabel: 'Sonnet',
   effortLabel: 'effort medium',
+  pillLabel: 'ask · Sonnet · medium',
+  pillShort: 'Sonnet · medium',
   modelName: 'model-s',
   modes: [
     _mode(PermissionModeView.ask, 'ask', current: true),

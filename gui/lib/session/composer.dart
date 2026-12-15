@@ -42,12 +42,18 @@ class Composer extends StatefulWidget {
     required this.send,
     this.snippets = const [],
     this.focusNode,
+    this.settings,
     super.key,
   });
 
   final String sessionId;
   final ComposerView composer;
   final SendIntent send;
+
+  /// Under the field, beside the input menu: how the agent treats the
+  /// message (the settings pill). Hidden in shell mode, where it does not
+  /// apply.
+  final Widget? settings;
 
   /// What the snippet button offers to put in.
   final List<SnippetView> snippets;
@@ -407,12 +413,13 @@ class ComposerState extends State<Composer> {
     final composer = widget.composer;
     final shell = _shell;
     final notes = [?composer.toLabel, ?composer.historyLabel];
+    final settings = shell ? null : widget.settings;
     final body = Material(
       color: theme.colorScheme.surfaceContainer,
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 8, 8),
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -495,45 +502,20 @@ class ComposerState extends State<Composer> {
                   transcription: transcription,
                   send: widget.send,
                 ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _InputMenu(
-                    actions: [
-                      _InputAction(
-                        key: const Key('composer-snippets'),
-                        icon: Icons.bookmark_outline,
-                        title: shell ? 'Saved commands' : 'Snippets',
-                        onTap: () => _pickSnippet(),
-                      ),
-                      if (!shell)
-                        _InputAction(
-                          key: const Key('attach-file'),
-                          icon: Icons.attach_file,
-                          title: 'Attach file',
-                          onTap: () => _attach(),
-                        ),
-                      _InputAction(
-                        key: const Key('history-older'),
-                        icon: Icons.history,
-                        title: 'Previous prompt',
-                        onTap: () => widget.send(const GuiIntentHistoryOlder()),
-                      ),
-                      if (shell)
-                        _InputAction(
-                          key: const Key('history-search'),
-                          icon: Icons.manage_search,
-                          title: 'Search history',
-                          onTap: () =>
-                              widget.send(const GuiIntentHistorySearchOpen()),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(width: 2),
-                  Expanded(
+              // The field, and under it the input menu, the settings pill
+              // and the buttons, in one box.
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     // Its scrolling stays in the field: it must not tint
                     // the app bar, as the panels' scrolling doesn't.
-                    child: NotificationListener<ScrollNotification>(
+                    NotificationListener<ScrollNotification>(
                       onNotification: (_) => true,
                       child: NotificationListener<ScrollMetricsNotification>(
                         onNotification: (_) => true,
@@ -571,64 +553,110 @@ class ComposerState extends State<Composer> {
                             hintText: shell
                                 ? 'Run a shell command'
                                 : 'Message the agent',
-                            filled: true,
-                            fillColor:
-                                theme.colorScheme.surfaceContainerHighest,
                             isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
+                            contentPadding: const EdgeInsets.fromLTRB(
+                              16,
+                              10,
+                              16,
+                              6,
                             ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(24),
-                              borderSide: BorderSide.none,
-                            ),
+                            border: InputBorder.none,
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  if (_microphone)
-                    IconButton(
-                      key: const Key('microphone'),
-                      tooltip: !_recording
-                          ? 'Record a message'
-                          : 'Stop and transcribe',
-                      onPressed: _recorderBusy ? null : _toggleRecording,
-                      icon: !_recording
-                          ? const Icon(Icons.mic_none)
-                          : Icon(Icons.stop, color: theme.colorScheme.error),
-                    ),
-                  // Hidden while the server runs no shell commands, unless
-                  // in shell mode: switching back out always works.
-                  if (composer.shellEnabled || shell)
-                    IconButton(
-                      key: const Key('shell-toggle'),
-                      tooltip: shell ? 'Message the agent' : 'Shell command',
-                      isSelected: shell,
-                      onPressed: _toggleShell,
-                      icon: const Text(
-                        r'$',
-                        style: TextStyle(
-                          fontFamily: monoFamily,
-                          fontFamilyFallback: monoFallback,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
+                    Row(
+                      children: [
+                        _InputMenu(
+                          actions: [
+                            _InputAction(
+                              key: const Key('composer-snippets'),
+                              icon: Icons.bookmark_outline,
+                              title: shell ? 'Saved commands' : 'Snippets',
+                              onTap: () => _pickSnippet(),
+                            ),
+                            if (!shell)
+                              _InputAction(
+                                key: const Key('attach-file'),
+                                icon: Icons.attach_file,
+                                title: 'Attach file',
+                                onTap: () => _attach(),
+                              ),
+                            _InputAction(
+                              key: const Key('history-older'),
+                              icon: Icons.history,
+                              title: 'Previous prompt',
+                              onTap: () =>
+                                  widget.send(const GuiIntentHistoryOlder()),
+                            ),
+                            if (shell)
+                              _InputAction(
+                                key: const Key('history-search'),
+                                icon: Icons.manage_search,
+                                title: 'Search history',
+                                onTap: () => widget.send(
+                                  const GuiIntentHistorySearchOpen(),
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
+                        Expanded(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: settings,
+                          ),
+                        ),
+                        if (_microphone)
+                          IconButton(
+                            key: const Key('microphone'),
+                            tooltip: !_recording
+                                ? 'Record a message'
+                                : 'Stop and transcribe',
+                            onPressed: _recorderBusy ? null : _toggleRecording,
+                            icon: !_recording
+                                ? const Icon(Icons.mic_none)
+                                : Icon(
+                                    Icons.stop,
+                                    color: theme.colorScheme.error,
+                                  ),
+                          ),
+                        // Hidden while the server runs no shell commands, unless
+                        // in shell mode: switching back out always works.
+                        if (composer.shellEnabled || shell)
+                          IconButton(
+                            key: const Key('shell-toggle'),
+                            tooltip: shell
+                                ? 'Message the agent'
+                                : 'Shell command',
+                            isSelected: shell,
+                            onPressed: _toggleShell,
+                            icon: const Text(
+                              r'$',
+                              style: TextStyle(
+                                fontFamily: monoFamily,
+                                fontFamilyFallback: monoFallback,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        // Follows the field: typing, the hub's text (a recalled
+                        // prompt, an edited queued message) and a sent clear.
+                        ValueListenableBuilder(
+                          valueListenable: _field,
+                          builder: (context, _, _) => IconButton.filled(
+                            tooltip: shell ? 'Run' : 'Send',
+                            onPressed: _nothingToSend || _preparing
+                                ? null
+                                : submit,
+                            icon: const Icon(Icons.arrow_upward),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                     ),
-                  // Follows the field: typing, the hub's text (a recalled
-                  // prompt, an edited queued message) and a sent clear.
-                  ValueListenableBuilder(
-                    valueListenable: _field,
-                    builder: (context, _, _) => IconButton.filled(
-                      tooltip: shell ? 'Run' : 'Send',
-                      onPressed: _nothingToSend || _preparing ? null : submit,
-                      icon: const Icon(Icons.arrow_upward),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),

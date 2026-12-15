@@ -921,6 +921,12 @@ pub struct AgentSettingsView {
     /// `no effort` for a model that takes none, `effort unknown` until the
     /// agent says (`unknown → max` once one is asked for).
     pub effort_label: String,
+    /// The composer's settings pill: mode, model and effort, `ask · Sonnet
+    /// · high` (each worded as above, the effort alone and left out when
+    /// the model takes none or it is unknown).
+    pub pill_label: String,
+    /// The pill on a narrow window: model and effort, `Sonnet · high`.
+    pub pill_short: String,
     /// The model as the agent names it, for the picker's name field.
     pub model_name: Option<String>,
     /// `bypass refused: <why>`, `plan failed: <why>`: the newest refusal
