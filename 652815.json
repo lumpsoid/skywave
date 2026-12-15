@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-15T23:53:46.142470+00:00",
+      "status": "2026-12-15T23:53:46.142470+00:00",
+      "title": "2026-12-15T23:53:46.142470+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-15T23:53:46.142470+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The GUI dropped its offline retry countdown in session-page-05 (4b7851, 21e3f7c3): offline lasts hours and nothing may tick. The TUI's link line still counts down (crates/skywave-tui/src/ui.rs:188-199, 'retry in Xs'). The 05 brief said to ask before changing the TUI: decide whether it follows the GUI (and gains a Retry key), then change it.",
+  "created": "2026-12-15T23:53:46.142470+00:00",
+  "id": "652815",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "tui: drop the link line's retry countdown?",
+  "updated": "2026-12-15T23:53:46.142470+00:00"
+}
