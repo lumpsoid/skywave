@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-15T17:18:59.495900+00:00",
+      "status": "2026-12-15T17:18:59.495900+00:00",
+      "title": "2026-12-15T17:18:59.495900+00:00"
+    },
+    "tags": {},
+    "v": 2
+  },
+  "body": "from task 16216b: the composer settings pill's semantics label joins several safety refusals with a newline inside an otherwise comma-separated label. It may read better joined with commas; check with a screen reader.",
+  "created": "2026-12-15T17:18:59.495900+00:00",
+  "id": "68f9dd",
+  "status": "open",
+  "tags": [],
+  "title": "gui: settings pill's screen-reader label joins refusals oddly",
+  "updated": "2026-12-15T17:18:59.495900+00:00"
+}
