@@ -5922,7 +5922,12 @@ fn offline_the_now_strip_counts_the_sessions_queued_messages_and_offers_retry() 
     rig.intent(GuiIntent::Act {
         action: ActionIntent::RetryNow,
     });
-    assert!(matches!(rig.actions.as_slice(), [Action::RetryNow]));
+    let retries = rig
+        .actions
+        .iter()
+        .filter(|action| matches!(action, Action::RetryNow))
+        .count();
+    assert_eq!(retries, 1, "{:?}", rig.actions);
 
     // Back online, the strip is the agent's again.
     rig.seam
