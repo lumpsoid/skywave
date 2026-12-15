@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-15T11:54:09.748624+00:00",
+      "status": "2026-12-15T11:54:09.748624+00:00",
+      "title": "2026-12-15T11:54:09.748624+00:00"
+    },
+    "tags": {},
+    "v": 2
+  },
+  "body": "from task c79851: a search match inside a folded Steps run is counted in 'N matches' but not marked until the run unfolds (a jump does unfold it). The count can include rows the user can't see; decide whether to mark the folded row or count only visible hits.",
+  "created": "2026-12-15T11:54:09.748624+00:00",
+  "id": "ab93de",
+  "status": "open",
+  "tags": [],
+  "title": "gui: search counts matches hidden in folded steps",
+  "updated": "2026-12-15T11:54:09.748624+00:00"
+}
