@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-15T11:35:56.210599+00:00",
+      "status": "2026-12-15T11:35:56.210599+00:00",
+      "title": "2026-12-15T11:35:56.210599+00:00"
+    },
+    "tags": {},
+    "v": 2
+  },
+  "body": "from task 84574b: the preflight quoted the timeline's maximum width as 760, but the code says 920 (gui/lib/session/timeline_view.dart:18). Any later session-page task (02-07) whose brief uses 760 should be corrected before it runs.",
+  "created": "2026-12-15T11:35:56.210599+00:00",
+  "id": "cbd7d4",
+  "status": "open",
+  "tags": [],
+  "title": "session-page: check the timeline width later tasks assume",
+  "updated": "2026-12-15T11:35:56.210599+00:00"
+}
