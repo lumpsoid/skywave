@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-14T23:27:44.375209+00:00",
+      "body": "2026-12-15T10:50:48.505632+00:00",
       "status": "2026-12-14T23:21:49.268312+00:00",
       "title": "2026-12-14T23:21:49.268312+00:00"
     },
@@ -11,8 +11,16 @@
         "2026-12-14T23:21:49.268312+00:00",
         false
       ],
+      "ready": [
+        "2026-12-15T10:50:48.505632+00:00",
+        false
+      ],
       "session-page": [
         "2026-12-14T23:21:49.268312+00:00",
+        false
+      ],
+      "unattended": [
+        "2026-12-15T10:50:48.505632+00:00",
         false
       ],
       "ux": [
@@ -22,15 +30,17 @@
     },
     "v": 2
   },
-  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nWorking offline is Skywave's reason to exist: a user can queue work for hours. Today the session page shows offline as a header subtitle that counts down every second (`Offline \u00b7 retry in 07s \u00b7 server unreachable \u00b7 2 queued`, `gui/native/hub/src/link.rs`), which is motion and a hub wake-up per second for as long as the device is offline. There is no way to retry from the page.\n\n## Goal\nWhile the link is down, everything about it is **static**:\n- the **Now strip** shows the offline icon, the number of queued messages (`2 queued`), and a **Retry** icon button (tooltip \"Retry the link now\") that dispatches `Action::RetryNow`\n- the header subtitle says `Offline` (plus the reason, `server unreachable`) and nothing that ticks\n- the link bar (`LinkProgress`) stays as today: it shows only while connecting or catching up, never for the whole offline period\n\nAn ask (04) still wins over this: approving offline queues the answer.\n\n## Decided\n- No retry countdown anywhere while offline (meta cross-task decision). Retry gives the user the control the countdown only described.\n- The countdown is dropped from `LinkTitle` itself, so the other pages lose it too: the same reasoning applies to them. That also removes the per-second countdown scheduling in `link.rs` (`next change` timing), if nothing else uses it.\n\n## Open (decide first)\n- Where the queued count comes from: the subtitle's `2 queued` today is global. Does the outbox expose a per-session count? The strip needs this session's.\n- Does `can_retry_now` (`gui/native/hub/src/link.rs`) already gate the button correctly?\n- With the countdown gone, does the TUI's link line keep it? (The TUI is a terminal; ask before changing it.)\n\n## Acceptance criteria\n- [ ] Hub tests: the strip's offline view with 0, 1 and 2 queued messages, and with an approval pending; the link title while offline has no countdown, and the hub schedules no per-second updates for it.\n- [ ] Retry dispatches RetryNow; it is off when the hub says it cannot retry.\n- [ ] `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nChanging the link's retry policy or backoff.\n\n## Log",
+  "body": "Meta: `917de4` \u00b7 Commits: \n\n## Why\nWorking offline is Skywave's reason to exist: a user can queue work for hours. Today the session page shows offline as a header subtitle that counts down every second (`Offline \u00b7 retry in 07s \u00b7 server unreachable \u00b7 2 queued`, `gui/native/hub/src/link.rs`), which is motion and a hub wake-up per second for as long as the device is offline. There is no way to retry from the page.\n\n## Goal\nWhile the link is down, everything about it is **static**:\n- the **Now strip** shows the offline icon, the number of queued messages (`2 queued`), and a **Retry** icon button (tooltip \"Retry the link now\") that dispatches `Action::RetryNow`\n- the header subtitle says `Offline` (plus the reason, `server unreachable`) and nothing that ticks\n- the link bar (`LinkProgress`) stays as today: it shows only while connecting or catching up, never for the whole offline period\n\nAn ask (04) still wins over this: approving offline queues the answer.\n\n## Decided\n- No retry countdown anywhere while offline (meta cross-task decision). Retry gives the user the control the countdown only described.\n- The countdown is dropped from `LinkTitle` itself, so the other pages lose it too: the same reasoning applies to them. That also removes the per-second countdown scheduling in `link.rs` (`next change` timing), if nothing else uses it.\n\n## Open (decide first)\n- Where the queued count comes from: the subtitle's `2 queued` today is global. Does the outbox expose a per-session count? The strip needs this session's.\n- Does `can_retry_now` (`gui/native/hub/src/link.rs`) already gate the button correctly?\n- With the countdown gone, does the TUI's link line keep it? (The TUI is a terminal; ask before changing it.)\n\n## Acceptance criteria\n- [ ] Hub tests: the strip's offline view with 0, 1 and 2 queued messages, and with an approval pending; the link title while offline has no countdown, and the hub schedules no per-second updates for it.\n- [ ] Retry dispatches RetryNow; it is off when the hub says it cannot retry.\n- [ ] `cargo test -p hub`, `flutter analyze && flutter test` green.\n\n## Non-goals\nChanging the link's retry policy or backoff.\n\n## Log\n\n## Pre-flight\nAcceptance criteria above stay; the pre-flight's additions follow under `acceptance:`.\n\ntriage: unattended: the goal and the subtitle's wording are set in the brief, every Open item is settled by reading the code, and done can be checked with `cargo test -p hub` and flutter tests.\nacceptance: as in brief, plus:\n  `grep -rn \"retry in\\|next_change\\|retry_in_s\" gui/native/hub/src gui/lib` -> no hits. The countdown goes from `status_label`, from `connection_label` (Settings tile, gui/native/hub/src/link.rs:146) and from the wake-ups in `Head::next_wake` (gui/native/hub/src/head.rs:858).\n  `cargo clippy --workspace --all-targets -- -D warnings` -> clean\nmeasure: none\n\nSettled forks (notes for the run):\n- Per-session queued count: `ViewState::queued` (crates/skywave-core/src/view.rs:49) is global. The open session's timeline carries this device's unsent messages as `Pending { outgoing: Outgoing, .. }` (view.rs:1922-1939; `Outgoing::Queued`/`Sending` view.rs:366-369). The hub counts them when building the strip on `SessionScreen`. No core change. Which Outgoing states count: run decides, logs.\n- `can_retry_now` gates the button: link.rs:112-116 true for every `Link::Reconnecting`, the only state where the offline strip shows. Bind as is.\n- Settings `connection_label` countdown (link.rs:139-146, settings_page.dart:354) goes too (brief + static-state-ui). Then `next_change` (link.rs:177, used only at head.rs:858) and `LinkUpdate::retry_in_s` (signals/link.rs:30, no Dart reader) are unused: remove with docs.\n- TUI link line has its own countdown (crates/skywave-tui/src/ui.rs:188-199). Brief says ask before changing it: run leaves the TUI alone and files a `-t followup` task.\n- Cheap calls, run logs: whether the offline subtitle on other pages keeps the global `\u00b7 N queued`; whether `LinkTitle`'s tap sheet with Retry now (gui/lib/link/link_status.dart:76-137) stays on the session page now the strip has Retry (never two homes; other pages still need the sheet).\n\nFiles: gui/native/hub/src/link.rs, gui/native/hub/src/signals/link.rs, gui/native/hub/src/head.rs, gui/lib/link/link_status.dart, crates/skywave-core/src/view.rs\n\n## Answers\nnone: pre-flight found no question for the user",
   "created": "2026-12-14T23:21:49.268312+00:00",
   "id": "4b7851",
   "status": "open",
   "tags": [
     "gui",
+    "ready",
     "session-page",
+    "unattended",
     "ux"
   ],
   "title": "session-page-05-offline-in-strip",
-  "updated": "2026-12-14T23:27:44.375209+00:00"
+  "updated": "2026-12-15T10:50:48.505632+00:00"
 }
