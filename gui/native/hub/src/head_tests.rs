@@ -5322,8 +5322,8 @@ fn the_conversation_field_does_nothing_while_the_prompt_is_closed() {
     assert_eq!(queued_creations(&rig), [("/srv/app".to_owned(), None)]);
 }
 
-/// Logs an agent message, then two finished steps (a read of `a.txt` and a
-/// search for `pattern`), a running `make` and a `git push` an approval
+/// Logs an agent message, then a running `make`, two finished steps (a read
+/// of `a.txt` and a search for `pattern`) and a `git push` an approval
 /// waits on.
 fn a_turn_of_steps(rig: &mut Rig, pattern: &str) {
     use skywave_proto::{ApprovalId, CallId, ToolKind};
@@ -5334,11 +5334,11 @@ fn a_turn_of_steps(rig: &mut Rig, pattern: &str) {
             text: "looking".into(),
             full: None,
         },
+        a_call(None, make, "Bash", ToolKind::Shell, "make"),
         a_call(None, read, "Read", ToolKind::FileRead, "src/a.txt"),
         a_result(read),
         a_call(None, grep, "Grep", ToolKind::Search, pattern),
         a_result(grep),
-        a_call(None, make, "Bash", ToolKind::Shell, "make"),
         a_call(None, push, "Bash", ToolKind::Shell, "git push"),
         EventKind::ApprovalRequested {
             id: ApprovalId::new(),

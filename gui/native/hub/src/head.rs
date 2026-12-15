@@ -35,6 +35,7 @@ use crate::attach::{AttachSource, Prepared};
 use crate::clip::{COPY_MAX, Copied, copy, copy_output};
 use crate::crop::CropLines;
 use crate::dispatcher::{Dispatched, Tag};
+use crate::fold::parse_steps_key;
 use crate::global_search::GlobalSearch;
 #[cfg(test)]
 use crate::lifecycle::Target;
@@ -49,9 +50,9 @@ use crate::signals::{
     ScreenUpdate, SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView,
     TimelineRow, TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
-use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key, parse_steps_key};
+use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key};
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
-use crate::{app_screen, intents, link, screen, search, shell, timeline};
+use crate::{app_screen, fold, intents, link, screen, search, shell, timeline};
 
 /// How often running clocks on screen (a tool's elapsed time, how long a
 /// message has waited) are brought up to date.
@@ -2088,14 +2089,17 @@ impl Head {
             (Some(view), Some(session)) => (
                 Some(view.id),
                 view.subagent.as_ref().map(|s| s.call),
-                timeline::rows(
+                fold::fold(
                     view,
-                    &session.expanded,
+                    timeline::rows(
+                        view,
+                        &session.expanded,
+                        &mut session.heads,
+                        &mut session.candidates,
+                        &self.data_dir,
+                        clock.wall_ms,
+                    ),
                     &session.unfolded,
-                    &mut session.heads,
-                    &mut session.candidates,
-                    &self.data_dir,
-                    clock.wall_ms,
                 ),
             ),
             _ => (None, None, Rows::default()),

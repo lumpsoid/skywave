@@ -2095,9 +2095,12 @@ skywave-core                 all logic, sync, replica
   that holds a finished one (not running, its subagent not live, no
   approval pending) gets a `Steps` row at its start (present's
   `steps::runs`, worded there: `read link.rs, searched ProtocolMismatch`
-  and `2 steps`). Folded, the finished steps send no row; running and
-  waiting ones keep theirs, and a folded step's time and "new" rule move to
-  the `Steps` row. `UnfoldSteps` / `FoldSteps` (keyed `g:<first seq>`)
+  and `2 steps`). The hub's `fold` module lays the run out as the session
+  page v2 mockup does, over the rows `timeline::rows` builds one per item
+  (left as it was, the legacy path): the `Steps` row, then the finished
+  steps only when unfolded, then the running and waiting steps. Folded, the
+  finished steps send no row, and their time and "new" rule move to the
+  `Steps` row. `UnfoldSteps` / `FoldSteps` (keyed `g:<first seq>`)
   switch a run; the head keeps the unfolded runs in memory, as it does the
   expanded items. A search jump onto a folded step unfolds its run. This
   replaced the GUI's Conversation only switch; the TUI keeps its `t`.

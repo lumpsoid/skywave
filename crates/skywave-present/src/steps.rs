@@ -1,7 +1,8 @@
 //! Step folding: the agent's finished tool calls between two messages fold
 //! into one summary row, `read link.rs, searched ProtocolMismatch · 2 steps`,
 //! so the conversation reads without hiding what was done in between. A
-//! running step, and one an approval waits on, never folds.
+//! running step, and one an approval waits on, never folds: it follows the
+//! folded row.
 //!
 //! Pure: a head keeps which runs the user unfolded and lays its rows out
 //! from [`runs`].
@@ -28,6 +29,9 @@ pub struct Run {
     pub end: usize,
     /// The timeline indices of the finished steps, which fold.
     pub done: Vec<usize>,
+    /// The timeline indices of the running or waiting steps, which keep
+    /// their own rows after the folded one.
+    pub live: Vec<usize>,
     /// What the finished steps did, joined: `read link.rs, searched ProtocolMismatch`.
     pub summary: String,
 }
@@ -62,7 +66,8 @@ pub fn runs(timeline: &[TimelineItem]) -> Vec<Run> {
         while index < timeline.len() && step_seq(&timeline[index]).is_some() {
             index += 1;
         }
-        let done: Vec<usize> = (start..index).filter(|&i| finished(&timeline[i])).collect();
+        let (done, live): (Vec<usize>, Vec<usize>) =
+            (start..index).partition(|&i| finished(&timeline[i]));
         if done.is_empty() {
             continue;
         }
@@ -72,6 +77,7 @@ pub fn runs(timeline: &[TimelineItem]) -> Vec<Run> {
             start,
             end: index,
             done,
+            live,
             summary,
         });
     }
@@ -279,6 +285,7 @@ mod tests {
         assert_eq!(runs[1].key, Seq(5));
         assert_eq!((runs[1].start, runs[1].end), (4, 7));
         assert_eq!(runs[1].done, [4]);
+        assert_eq!(runs[1].live, [5, 6]);
         assert!(runs[1].folds(4));
         assert!(!runs[1].folds(5) && !runs[1].folds(6));
         assert_eq!(runs[1].summary, "edited link.rs");

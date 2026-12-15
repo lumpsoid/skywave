@@ -29,7 +29,6 @@ use skywave_present::sections::{
     ItemKey, PREVIEW_LINES, Section, change_note, delivery, sections, selectable, starts_turn,
     unseen_blob,
 };
-use skywave_present::steps;
 use skywave_present::text::{clean_line, clean_text};
 
 use crate::crop::target_view;
@@ -66,20 +65,6 @@ pub fn parse_key(text: &str) -> Result<ItemKey, String> {
             .map_err(|_| bad()),
         _ => Err(bad()),
     }
-}
-
-/// The key of the `Steps` row of the run whose first step is `seq`:
-/// `g:<seq>`.
-pub fn steps_key(seq: Seq) -> String {
-    format!("g:{}", seq.0)
-}
-
-/// The run a `Steps` row's key Dart sent back names, or why it is not one.
-pub fn parse_steps_key(text: &str) -> Result<Seq, String> {
-    text.strip_prefix("g:")
-        .and_then(|seq| seq.parse().ok())
-        .map(Seq)
-        .ok_or_else(|| format!("not a steps key: {text:?}"))
 }
 
 /// What expanded sections showed of downloaded blobs, by blob, so a file
@@ -165,13 +150,10 @@ pub struct Rows {
 }
 
 /// Every row of `view`'s timeline at `wall_ms`, the items whose seq is in
-/// `expanded` expanded. Each run's finished steps fold into one `Steps`
-/// row at the run's start, unless the run's key is in `unfolded`.
-/// `data_dir` is where a queued message's images are.
+/// `expanded` expanded. `data_dir` is where a queued message's images are.
 pub fn rows(
     view: &SessionView,
     expanded: &HashSet<Seq>,
-    unfolded: &HashSet<Seq>,
     heads: &mut BlobHeads,
     candidates: &mut RuleCandidates,
     data_dir: &Path,
@@ -184,17 +166,7 @@ pub fn rows(
         out.rows.push(creating_row(pending));
         out.was.push(None);
     }
-    let runs = steps::runs(&view.timeline);
-    let mut runs = runs.iter().peekable();
-    // The folded run the items are in, with its row's index.
-    let mut folding: Option<(&steps::Run, usize)> = None;
     for (index, item) in view.timeline.iter().enumerate() {
-        if let Some(run) = runs.next_if(|run| run.start == index) {
-            let folded = !unfolded.contains(&run.key);
-            folding = folded.then_some((run, out.rows.len()));
-            out.rows.push(steps_row(run, folded));
-            out.was.push(None);
-        }
         let time_label = match item {
             // Imported history shows when the agent recorded it.
             TimelineItem::Logged {
@@ -210,14 +182,6 @@ pub fn rows(
             }
             TimelineItem::Pending { .. } | TimelineItem::Change { .. } => None,
         };
-        // A folded step has no row: its time and "new" rule go to the row
-        // it folds into.
-        if let Some((_, at)) = folding.filter(|(run, _)| run.folds(index)) {
-            let steps = &mut out.rows[at];
-            steps.time_label = steps.time_label.take().or(time_label);
-            steps.unread_rule |= rule == Some(index);
-            continue;
-        }
         let key = ItemKey::of(item);
         let open = matches!(key, ItemKey::Logged(seq) if expanded.contains(&seq));
         let mut row = row(item, view.id, open, heads, candidates, data_dir, wall_ms);
@@ -272,44 +236,6 @@ fn creating_row(pending: &PendingSession) -> TimelineRow {
         files: Vec::new(),
         can_resend_replacing: false,
         steps_label: None,
-    }
-}
-
-/// The `Steps` row of `run`, `folded` or not; its time and "new" rule are
-/// its folded steps', set as they are laid out.
-fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
-    let (text, steps_label) = if folded {
-        (run.summary.clone(), Some(run.count_label()))
-    } else {
-        (run.hide_label(), None)
-    };
-    TimelineRow {
-        key: steps_key(run.key),
-        kind: RowKind::Steps,
-        author: None,
-        own: false,
-        text,
-        markdown: Vec::new(),
-        readable: false,
-        mark: None,
-        time_label: None,
-        at_ms: None,
-        turn_start: false,
-        unread_rule: false,
-        selectable: false,
-        expandable: true,
-        expanded: !folded,
-        outgoing: None,
-        delivery_label: None,
-        discardable: false,
-        command_id: None,
-        tool: None,
-        sections: Vec::new(),
-        blob_target: None,
-        images: Vec::new(),
-        files: Vec::new(),
-        can_resend_replacing: false,
-        steps_label,
     }
 }
 
@@ -1273,7 +1199,7 @@ pub fn content_lines(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use chrono::{TimeZone, Utc};
     use skywave_core::attachment::AttachedFile;
     use skywave_core::{
@@ -1284,7 +1210,7 @@ mod tests {
 
     use super::*;
 
-    fn session(timeline: Vec<TimelineItem>) -> SessionView {
+    pub(crate) fn session(timeline: Vec<TimelineItem>) -> SessionView {
         SessionView {
             subagent: None,
             id: SessionId::new(),
@@ -1329,7 +1255,7 @@ mod tests {
         }
     }
 
-    fn agent(seq: u64, minute: u32, text: &str) -> TimelineItem {
+    pub(crate) fn agent(seq: u64, minute: u32, text: &str) -> TimelineItem {
         TimelineItem::Logged {
             parent: None,
             seq: Seq(seq),
@@ -1379,7 +1305,6 @@ mod tests {
     fn rows_of(timeline: Vec<TimelineItem>) -> Rows {
         rows(
             &session(timeline),
-            &HashSet::new(),
             &HashSet::new(),
             &mut BlobHeads::default(),
             &mut RuleCandidates::default(),
@@ -1706,7 +1631,6 @@ mod tests {
             let rows = rows(
                 &view,
                 expanded,
-                &HashSet::new(),
                 &mut BlobHeads::default(),
                 &mut RuleCandidates::default(),
                 Path::new("/data"),
@@ -1741,7 +1665,6 @@ mod tests {
         let rows = rows(
             &view,
             &HashSet::new(),
-            &HashSet::new(),
             &mut BlobHeads::default(),
             &mut RuleCandidates::default(),
             Path::new("/data"),
@@ -1753,73 +1676,6 @@ mod tests {
             facts,
             [(false, false), (true, false), (false, false), (false, true)]
         );
-    }
-
-    #[test]
-    fn a_folded_steps_time_and_unread_rule_go_to_its_steps_row() {
-        let call = |seq, minute| TimelineItem::Logged {
-            parent: None,
-            seq: Seq(seq),
-            at: Utc.with_ymd_and_hms(2026, 10, 31, 12, minute, 0).unwrap(),
-            context: ContextId::new(),
-            entry: Entry::ToolCall {
-                name: "Read".into(),
-                summary: "a.txt".into(),
-                input: None,
-            },
-        };
-        let mut view = session(vec![
-            agent(1, 0, "A"),
-            call(2, 1),
-            call(3, 2),
-            agent(4, 2, "B"),
-        ]);
-        view.unread_from = Some(Seq(3));
-        let rows = rows_of_view(&view, &HashSet::new());
-        let facts: Vec<_> = rows
-            .iter()
-            .map(|r| (r.key.as_str(), r.time_label.as_deref(), r.unread_rule))
-            .collect();
-        assert_eq!(
-            facts,
-            [
-                ("s:1", Some("12:00"), false),
-                ("g:2", Some("12:01"), true),
-                ("s:4", None, false),
-            ]
-        );
-        assert_eq!(rows[1].text, "used Read");
-        assert_eq!(rows[1].steps_label.as_deref(), Some("2 steps"));
-
-        let rows = rows_of_view(&view, &HashSet::from([Seq(2)]));
-        let facts: Vec<_> = rows
-            .iter()
-            .map(|r| (r.key.as_str(), r.time_label.as_deref(), r.unread_rule))
-            .collect();
-        assert_eq!(
-            facts,
-            [
-                ("s:1", Some("12:00"), false),
-                ("g:2", None, false),
-                ("s:2", Some("12:01"), false),
-                ("s:3", Some("12:02"), true),
-                ("s:4", None, false),
-            ]
-        );
-        assert_eq!(rows[1].text, "Hide 2 steps");
-    }
-
-    fn rows_of_view(view: &SessionView, unfolded: &HashSet<Seq>) -> Vec<TimelineRow> {
-        rows(
-            view,
-            &HashSet::new(),
-            unfolded,
-            &mut BlobHeads::default(),
-            &mut RuleCandidates::default(),
-            Path::new("/data"),
-            0,
-        )
-        .rows
     }
 
     #[test]
@@ -2067,7 +1923,6 @@ mod tests {
         };
         let rows = rows(
             &session(vec![item]),
-            &HashSet::new(),
             &HashSet::new(),
             &mut BlobHeads::default(),
             &mut RuleCandidates::default(),
