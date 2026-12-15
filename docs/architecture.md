@@ -1996,6 +1996,14 @@ skywave-core                 all logic, sync, replica
   bottom sheet below 1260 dp (the timeline's 920 plus the panel's 340),
   beside the page from there, where a header button shows and hides it
   (open when the page opens; held in memory, not stored).
+- **Agent settings**: how the agent treats the next message, in a pill
+  under the composer's field (`AgentSettingsView::pill_label`, `ask ·
+  Sonnet · high`; `pill_short`, model and effort, on a phone), with a
+  warning-coloured safety-off icon while the safety check is off. A tap
+  opens a sheet with the permission mode, model, effort, the safety check
+  switch and the rules granted here; each opens its own dialog. A refusal
+  turns the pill and its row red (and is said once in a snack bar). The
+  pill hides in shell mode.
 - **App screen** (D65): opened from the session panel (`App screen`). The
   GUI keeps the timeline unmounted while it is open. The hub sends
   `AppScreenUpdate` only when it differs from the last one sent, and again on

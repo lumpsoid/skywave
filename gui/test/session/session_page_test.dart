@@ -42,6 +42,20 @@ Future<void> tapInPanel(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+/// Opens the agent settings with a tap on the composer's pill.
+Future<void> openAgentSettings(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('agent-settings')));
+  await tester.pumpAndSettle();
+}
+
+/// Opens the setting keyed `agent-settings-<name>` from the agent
+/// settings: its dialog, once the sheet closes.
+Future<void> openSetting(WidgetTester tester, String name) async {
+  await openAgentSettings(tester);
+  await tester.tap(find.byKey(Key('agent-settings-$name')));
+  await tester.pumpAndSettle();
+}
+
 TimelineHolder holding(List<TimelineRow> rows) =>
     TimelineHolder()
       ..apply(TimelineUpdateSnapshot(sessionId: 's1', items: rows));
@@ -1557,12 +1571,9 @@ void main() {
           isTrue,
         );
       }
-      expect(find.text('line 60'), findsOneWidget);
-      // Below what the panel shows until scrolled to.
-      expect(
-        tester.getTopLeft(find.text('line 60')).dy,
-        greaterThan(card.bottom),
-      );
+      // The last line waits below until scrolled to (the preview builds
+      // lazily, so it may not be built yet).
+      expect(find.text('line 60').hitTestable(), findsNothing);
     });
 
     testWidgets('scrolling the panel does not tint the app bar', (
@@ -2454,6 +2465,8 @@ void main() {
           modeLabel: 'ask',
           modelLabel: 'Sonnet',
           effortLabel: 'effort medium',
+          pillLabel: askAgent.pillLabel,
+          pillShort: askAgent.pillShort,
           modeRefusal: mode,
           modelRefusal: model,
           modes: askAgent.modes,
@@ -2503,7 +2516,13 @@ void main() {
     expect(snack('bogus refused: unknown model'), findsOneWidget);
     expect(snack('bypass refused: not launched for it'), findsNothing);
     await dismiss();
-    expect(byTooltip('bogus refused: unknown model'), findsOneWidget);
+    // The pill keeps both, a line each.
+    expect(
+      byTooltip(
+        'bypass refused: not launched for it\nbogus refused: unknown model',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('no progress bar runs while the agent works', (tester) async {
@@ -2874,12 +2893,11 @@ void main() {
     expect(sent.last, const GuiIntentToggleConversationOnly());
   });
 
-  testWidgets('the safety check is turned on and off from the bar', (
-    tester,
-  ) async {
-    IconButton button(String tooltip) => tester.widget<IconButton>(
-      find.ancestor(of: byTooltip(tooltip), matching: find.byType(IconButton)),
-    );
+  testWidgets('the safety check is turned on and off from the agent '
+      'settings, and only there', (tester) async {
+    bool switchedOn() => tester
+        .widget<SwitchListTile>(find.byKey(const Key('agent-settings-safety')))
+        .value;
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
@@ -2887,10 +2905,14 @@ void main() {
       timeline: holding([]),
       sent: sent,
     );
-    expect(button('Safety check').isSelected, isFalse);
-    expect(button('Safety check').style, isNull);
-    await tester.tap(byTooltip('Safety check'));
+    expect(byTooltip('Safety check'), findsNothing, reason: 'not in the bar');
+    // Off: the pill shows the safety-off icon.
+    expect(find.byKey(const Key('agent-settings-safety-off')), findsOneWidget);
+    await openAgentSettings(tester);
+    expect(switchedOn(), isFalse);
+    await tester.tap(find.byKey(const Key('agent-settings-safety')));
     await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
     expect(find.text('safety check off'), findsOneWidget);
     expect(
       find.textContaining('Skywave approves a shell command'),
@@ -2900,8 +2922,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent.whereType<GuiIntentAct>(), isEmpty);
 
-    await tester.tap(byTooltip('Safety check'));
-    await tester.pumpAndSettle();
+    await openSetting(tester, 'safety');
     await tester.tap(find.text('Turn on'));
     await tester.pumpAndSettle();
     expect(
@@ -2924,9 +2945,10 @@ void main() {
       timeline: holding([]),
       sent: sent,
     );
-    expect(button('Safety check is on').isSelected, isTrue);
-    expect(button('Safety check is on').style, isNotNull);
-    await tester.tap(byTooltip('Safety check is on'));
+    expect(find.byKey(const Key('agent-settings-safety-off')), findsNothing);
+    await openAgentSettings(tester);
+    expect(switchedOn(), isTrue);
+    await tester.tap(find.byKey(const Key('agent-settings-safety')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Turn off'));
     await tester.pumpAndSettle();
@@ -2964,7 +2986,17 @@ void main() {
     await show(screenWith(safetyCheck: refused));
     expect(find.byType(SnackBar), findsNothing);
 
-    await tester.tap(byTooltip('Safety check'));
+    // It stays on the pill and on the switch's row.
+    expect(byTooltip(refusal), findsOneWidget);
+    await openAgentSettings(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('agent-settings-safety')),
+        matching: find.textContaining(refusal, findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('agent-settings-safety')));
     await tester.pumpAndSettle();
     expect(
       find.descendant(
@@ -3269,11 +3301,12 @@ void main() {
         'Archive',
         'Search',
         'Conversation only',
-        'Safety check',
         'Stop agent',
       ]) {
         expect(find.text(title), findsOneWidget, reason: title);
       }
+      // The agent settings' own sheet has it.
+      expect(find.text('Safety check'), findsNothing);
 
       for (final (label, intent) in [
         (
@@ -3294,20 +3327,6 @@ void main() {
         await openPanel(tester);
       }
 
-      // The safety check opens its dialog from the sheet rather than sending.
-      await tapInPanel(tester, 'Safety check');
-      expect(find.byType(BottomSheet), findsNothing);
-      expect(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Safety check'),
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
-      await openPanel(tester);
-
       await tapInPanel(tester, 'Stop agent');
       expect(
         sent.last,
@@ -3326,7 +3345,7 @@ void main() {
     });
   });
 
-  group('the status line', () {
+  group('the agent settings and the status line', () {
     testWidgets('a mode is picked; bypass only once confirmed', (tester) async {
       final sent = <GuiIntent>[];
       await pumpSession(
@@ -3335,8 +3354,7 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('Permission mode'));
-      await tester.pumpAndSettle();
+      await openSetting(tester, 'mode');
       expect(find.text('accept edits detail'), findsOneWidget);
       await tester.tap(find.text('plan'));
       await tester.pumpAndSettle();
@@ -3351,8 +3369,7 @@ void main() {
       );
 
       sent.clear();
-      await tester.tap(byTooltip('Permission mode'));
-      await tester.pumpAndSettle();
+      await openSetting(tester, 'mode');
       await tester.tap(find.text('bypass'));
       await tester.pumpAndSettle();
       expect(find.text('Switch to bypass?'), findsOneWidget);
@@ -3360,8 +3377,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(sent, isEmpty);
 
-      await tester.tap(byTooltip('Permission mode'));
-      await tester.pumpAndSettle();
+      await openSetting(tester, 'mode');
       await tester.tap(find.text('bypass'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Switch to bypass'));
@@ -3384,8 +3400,7 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      await tester.tap(byTooltip('Model'));
-      await tester.pumpAndSettle();
+      await openSetting(tester, 'model');
       await tester.tap(find.text('Opus'));
       await tester.pumpAndSettle();
       expect(
@@ -3395,8 +3410,7 @@ void main() {
         ),
       );
 
-      await tester.tap(byTooltip('Model'));
-      await tester.pumpAndSettle();
+      await openSetting(tester, 'model');
       await tester.enterText(
         find.descendant(
           of: find.byType(AlertDialog),
@@ -3423,9 +3437,8 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      expect(find.text('effort medium'), findsOneWidget);
-      await tester.tap(byTooltip('Effort'));
-      await tester.pumpAndSettle();
+      expect(find.text('ask · Sonnet · medium'), findsOneWidget);
+      await openSetting(tester, 'effort');
       expect(find.byType(AlertDialog), findsOneWidget);
       await tester.tap(find.text('high'));
       await tester.pumpAndSettle();
@@ -3443,8 +3456,7 @@ void main() {
 
       // The level it runs at sends nothing.
       sent.clear();
-      await tester.tap(byTooltip('Effort'));
-      await tester.pumpAndSettle();
+      await openSetting(tester, 'effort');
       await tester.tap(find.text('medium'));
       await tester.pumpAndSettle();
       expect(sent, isEmpty);
@@ -3461,6 +3473,8 @@ void main() {
             modeLabel: 'ask',
             modelLabel: 'Haiku',
             effortLabel: 'no effort',
+            pillLabel: 'ask · Haiku',
+            pillShort: 'Haiku',
             modes: askAgent.modes,
             models: askAgent.models,
             efforts: const [],
@@ -3469,8 +3483,10 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
+      expect(find.text('ask · Haiku'), findsOneWidget);
+      await openAgentSettings(tester);
       expect(find.text('no effort'), findsOneWidget);
-      await tester.tap(byTooltip('Effort'));
+      await tester.tap(find.byKey(const Key('agent-settings-effort')));
       await tester.pumpAndSettle();
       expect(find.text('This model takes no effort level.'), findsOneWidget);
       expect(
@@ -3483,9 +3499,9 @@ void main() {
       expect(sent.whereType<GuiIntentAct>(), isEmpty);
     });
 
-    testWidgets('an effort refusal shows on its chip and in its picker', (
-      tester,
-    ) async {
+    testWidgets('a refusal turns the pill and the refused setting red, and '
+        'shows in its picker', (tester) async {
+      const refusal = 'effort max refused: not for this model';
       await pumpSession(
         tester,
         screen: screenWith(
@@ -3493,7 +3509,9 @@ void main() {
             modeLabel: 'ask',
             modelLabel: 'Sonnet',
             effortLabel: 'effort medium',
-            effortRefusal: 'effort max refused: not for this model',
+            pillLabel: askAgent.pillLabel,
+            pillShort: askAgent.pillShort,
+            effortRefusal: refusal,
             modes: askAgent.modes,
             models: askAgent.models,
             efforts: askAgent.efforts,
@@ -3502,45 +3520,60 @@ void main() {
         timeline: holding([]),
         sent: [],
       );
-      expect(byTooltip('effort max refused: not for this model'), findsOne);
-      await tester.tap(find.text('effort medium'));
+      final error = Theme.of(tester.element(find.byType(SessionPage)))
+          .colorScheme
+          .error;
+      Color? colorOf(Finder text) => tester.widget<Text>(text).style?.color;
+      Finder inside(String key, Finder finder) =>
+          find.descendant(of: find.byKey(Key(key)), matching: finder);
+
+      // The pill: the error colour, the refusal as its tooltip.
+      expect(byTooltip(refusal), findsOneWidget);
+      expect(colorOf(find.text('ask · Sonnet · medium')), error);
+      expect(
+        inside('agent-settings', find.byIcon(Icons.error_outline)),
+        findsOneWidget,
+      );
+
+      // The sheet: the refused row alone, in the error colour.
+      await openAgentSettings(tester);
+      expect(
+        inside(
+          'agent-settings-effort',
+          find.textContaining(refusal, findRichText: true),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Icon>(
+              inside('agent-settings-effort', find.byIcon(Icons.error_outline)),
+            )
+            .color,
+        error,
+      );
+      for (final other in ['mode', 'model']) {
+        expect(
+          inside('agent-settings-$other', find.byIcon(Icons.error_outline)),
+          findsNothing,
+          reason: other,
+        );
+      }
+
+      // Its picker says it over the choices.
+      await tester.tap(find.byKey(const Key('agent-settings-effort')));
       await tester.pumpAndSettle();
       expect(
-        find.text('effort max refused: not for this model'),
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(refusal),
+        ),
         findsOneWidget,
       );
     });
 
-    testWidgets('a narrow line folds the effort refusal onto the chip', (
-      tester,
-    ) async {
-      tester.view
-        ..physicalSize = const Size(360, 700)
-        ..devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          agent: AgentSettingsView(
-            modeLabel: "accept edits → don't ask",
-            modelLabel: 'claude-sonnet-5-5-20261001 → claude-opus-5-5',
-            effortLabel: 'effort medium',
-            effortRefusal: 'effort max refused: not for this model',
-            modes: askAgent.modes,
-            models: const [],
-            efforts: askAgent.efforts,
-          ),
-        ),
-        timeline: holding([]),
-        sent: [],
-      );
-      expect(byTooltip('Effort'), findsNothing, reason: 'folded');
-      expect(byTooltip('effort max refused: not for this model'), findsOne);
-    });
-
-    testWidgets('a refusal shows on its chip and in its picker', (
-      tester,
-    ) async {
+    testWidgets('a mode refusal shows in its picker; an unknown model still '
+        'opens the name field', (tester) async {
       final sent = <GuiIntent>[];
       await pumpSession(
         tester,
@@ -3549,6 +3582,8 @@ void main() {
             modeLabel: 'ask',
             modelLabel: 'model unknown',
             effortLabel: 'effort medium',
+            pillLabel: 'ask · model unknown · medium',
+            pillShort: 'model unknown · medium',
             modeRefusal: 'bypass refused: not launched for it',
             modes: askAgent.modes,
             models: const [],
@@ -3558,13 +3593,20 @@ void main() {
         timeline: holding([]),
         sent: sent,
       );
-      // No model named yet: the chip still opens the name field.
-      expect(find.text('model unknown'), findsOneWidget);
-      expect(find.bySemanticsLabel('Model: model unknown'), findsOneWidget);
       expect(byTooltip('bypass refused: not launched for it'), findsOne);
-      await tester.tap(find.text('ask'));
-      await tester.pumpAndSettle();
+      await openSetting(tester, 'mode');
       expect(find.text('bypass refused: not launched for it'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      await openSetting(tester, 'model');
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('the header grows with the text scale; nothing clips', (
@@ -3607,6 +3649,9 @@ void main() {
     });
 
     testWidgets('long labels are cut short on a phone', (tester) async {
+      const long =
+          "accept edits → don't ask · "
+          'claude-sonnet-5-5-20261001 → claude-opus-5-5 · medium';
       tester.view
         ..physicalSize = const Size(360, 700)
         ..devicePixelRatio = 1;
@@ -3619,6 +3664,8 @@ void main() {
             modeLabel: "accept edits → don't ask",
             modelLabel: 'claude-sonnet-5-5-20261001 → claude-opus-5-5',
             effortLabel: 'effort medium',
+            pillLabel: long,
+            pillShort: 'claude-sonnet-5-5-20261001 → claude-opus-5-5 · medium',
             modes: askAgent.modes,
             models: const [],
             efforts: askAgent.efforts,
@@ -3628,25 +3675,29 @@ void main() {
         sent: [],
       );
       expect(tester.takeException(), isNull);
-      // Too narrow for both labels: one chip lists them in full.
-      expect(byTooltip('Permission mode'), findsNothing);
-      await tester.tap(byTooltip('Agent settings'));
-      await tester.pumpAndSettle();
-      expect(find.text("accept edits → don't ask"), findsOneWidget);
+      // The phone's pill: model and effort, cut short; the sheet has all.
+      expect(find.text(long), findsNothing);
+      final pill = tester.getRect(find.byKey(const Key('agent-settings')));
+      expect(pill.right, lessThanOrEqualTo(360));
+      await openAgentSettings(tester);
       final sheet = find.byType(BottomSheet);
-      expect(
-        find.descendant(
-          of: sheet,
-          matching: find.text('claude-sonnet-5-5-20261001 → claude-opus-5-5'),
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Permission mode'));
+      for (final label in [
+        "accept edits → don't ask",
+        'claude-sonnet-5-5-20261001 → claude-opus-5-5',
+      ]) {
+        expect(
+          find.descendant(of: sheet, matching: find.text(label)),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+      await tester.tap(find.byKey(const Key('agent-settings-mode')));
       await tester.pumpAndSettle();
       expect(find.text('accept edits detail'), findsOneWidget);
     });
 
-    testWidgets('an unknown mode and model say so, folded too', (tester) async {
+    testWidgets('an unknown mode and model say so; the phone pill shows the '
+        'model, a screen reader hears them all', (tester) async {
       tester.view
         ..physicalSize = const Size(360, 700)
         ..devicePixelRatio = 1;
@@ -3658,6 +3709,8 @@ void main() {
             modeLabel: 'mode unknown',
             modelLabel: 'unknown → claude-opus-5-5',
             effortLabel: 'effort unknown',
+            pillLabel: 'mode unknown · unknown → claude-opus-5-5',
+            pillShort: 'unknown → claude-opus-5-5',
             modes: askAgent.modes,
             models: const [],
             efforts: askAgent.efforts,
@@ -3668,16 +3721,14 @@ void main() {
       );
       expect(
         find.bySemanticsLabel(
-          'Agent settings: mode unknown · unknown → claude-opus-5-5 · '
-          'effort unknown',
+          'Agent settings: mode unknown · unknown → claude-opus-5-5, '
+          'safety check off',
         ),
         findsOneWidget,
       );
-      // The folded chip shows only the model; the sheet lists the rest.
       expect(find.text('unknown → claude-opus-5-5'), findsOneWidget);
       expect(find.text('mode unknown'), findsNothing);
-      await tester.tap(byTooltip('Agent settings'));
-      await tester.pumpAndSettle();
+      await openAgentSettings(tester);
       final sheet = find.byType(BottomSheet);
       for (final label in [
         'mode unknown',
@@ -3769,27 +3820,110 @@ void main() {
       );
     });
 
-    testWidgets('the chips take taps over 48 dp', (tester) async {
+    testWidgets('the pill takes taps over 48 dp', (tester) async {
       await pumpSession(
         tester,
         screen: screenWith(),
         timeline: holding([]),
         sent: [],
       );
-      for (final tooltip in ['Permission mode', 'Model', 'Effort']) {
-        final size = tester.getSize(
-          find.descendant(
-            of: byTooltip(tooltip),
-            matching: find.byType(InkWell),
-          ),
+      final size = tester.getSize(find.byKey(const Key('agent-settings')));
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+    });
+
+    testWidgets('the status line has no settings left', (tester) async {
+      await pumpSession(
+        tester,
+        screen: screenWith().copyWith(
+          rules: ['Bash(git status)'],
+          rulesLabel: () => '1 rule',
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      final line = find.byType(StatusLine);
+      for (final text in ['ask', 'Sonnet', 'effort medium', '1 rule']) {
+        expect(
+          find.descendant(of: line, matching: find.text(text)),
+          findsNothing,
+          reason: text,
         );
-        expect(size.width, greaterThanOrEqualTo(48), reason: tooltip);
-        expect(size.height, greaterThanOrEqualTo(48), reason: tooltip);
       }
+      expect(
+        find.descendant(of: line, matching: find.byType(InkWell)),
+        findsNothing,
+      );
     });
   });
+
+  group('the composer pill', () {
+    testWidgets('shows mode, model and effort and opens the agent settings; '
+        'a phone shows model and effort', (tester) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: [],
+      );
+      final pill = find.byKey(const Key('agent-settings'));
+      expect(
+        find.descendant(of: pill, matching: find.text('ask · Sonnet · medium')),
+        findsOneWidget,
+      );
+      await openAgentSettings(tester);
+      for (final key in ['mode', 'model', 'effort', 'safety']) {
+        expect(
+          find.byKey(Key('agent-settings-$key')),
+          findsOneWidget,
+          reason: key,
+        );
+      }
+      expect(find.byKey(const Key('agent-settings-rules')), findsNothing);
+
+      tester.view
+        ..physicalSize = const Size(360, 700)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(
+        find.descendant(of: pill, matching: find.text('Sonnet · medium')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the rules granted here are listed from the sheet', (
+      tester,
+    ) async {
+      await pumpSession(
+        tester,
+        screen: screenWith().copyWith(
+          rules: ['Bash(git status)'],
+          rulesLabel: () => '1 rule',
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      await openAgentSettings(tester);
+      await tester.tap(find.byKey(const Key('agent-settings-rules')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Bash(git status)'),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('semantics', () {
-    testWidgets('the status-line chips read as named buttons', (tester) async {
+    testWidgets('the pill reads as one named button', (tester) async {
       final semantics = tester.ensureSemantics();
       await pumpSession(
         tester,
@@ -3798,6 +3932,8 @@ void main() {
             modeLabel: 'ask',
             modelLabel: 'Sonnet',
             effortLabel: 'effort medium',
+            pillLabel: askAgent.pillLabel,
+            pillShort: askAgent.pillShort,
             modelRefusal: 'no such model',
             modes: askAgent.modes,
             models: askAgent.models,
@@ -3807,21 +3943,19 @@ void main() {
         timeline: holding([]),
         sent: [],
       );
+      const label =
+          'Agent settings: ask · Sonnet · medium, safety check off, '
+          'refused: no such model';
       expect(
-        tester.getSemantics(find.bySemanticsLabel('Permission mode: ask')),
+        tester.getSemantics(find.bySemanticsLabel(label)),
         matchesSemantics(
-          label: 'Permission mode: ask',
+          label: label,
           isButton: true,
           isFocusable: true,
           hasTapAction: true,
           hasFocusAction: true,
         ),
       );
-      expect(
-        find.bySemanticsLabel('Model: Sonnet, refused: no such model'),
-        findsOneWidget,
-      );
-      expect(find.bySemanticsLabel('Effort: effort medium'), findsOneWidget);
       semantics.dispose();
     });
 

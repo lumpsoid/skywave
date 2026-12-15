@@ -4335,6 +4335,10 @@ fn a_mode_switch_shows_as_waiting_and_a_refused_model_as_its_reason() {
     let agent = rig.agent();
     assert_eq!(agent.mode_label, "ask");
     assert_eq!(agent.model_label, "Sonnet");
+    assert_eq!(
+        agent.pill_label, "ask · Sonnet",
+        "an unknown effort is left out"
+    );
     // No bypass until a server allows it; then last, asking once more.
     use crate::signals::PermissionModeView as V;
     let offered = |agent: &crate::signals::AgentSettingsView| -> Vec<V> {
@@ -4734,6 +4738,9 @@ fn an_effort_reads_unknown_then_its_level_and_its_switch_as_waiting() {
     ]);
     let agent = rig.agent();
     assert_eq!(agent.effort_label, "effort high");
+    // The pill says the level alone, after the mode and model.
+    assert_eq!(agent.pill_label, "mode unknown · Sonnet · high");
+    assert_eq!(agent.pill_short, "Sonnet · high");
     let flags = |a: &crate::signals::AgentSettingsView| {
         a.efforts
             .iter()
@@ -4776,6 +4783,7 @@ fn an_effort_reads_unknown_then_its_level_and_its_switch_as_waiting() {
     rig.view();
     let agent = rig.agent();
     assert_eq!(agent.effort_label, "high → low");
+    assert_eq!(agent.pill_short, "Sonnet · high → low");
     assert_eq!(
         flags(&agent),
         [
@@ -4829,6 +4837,7 @@ fn a_model_that_takes_no_effort_reads_no_effort_with_nothing_to_pick() {
     ]);
     let agent = rig.agent();
     assert_eq!(agent.effort_label, "no effort");
+    assert_eq!(agent.pill_short, "Haiku", "no effort to show");
     assert!(agent.efforts.is_empty());
 }
 

@@ -653,6 +653,21 @@ pub fn agent_effort_label(agent: &AgentView) -> Option<String> {
     }
 }
 
+/// The effort alone, for a label that already says what it is (the
+/// composer's settings pill): `high`, and a switch as
+/// [`agent_effort_label`] words it; `None` when the model takes none or
+/// nothing is known.
+pub fn agent_effort_level(agent: &AgentView) -> Option<String> {
+    match (agent.effort, agent.effort_change.as_ref()) {
+        (Some(Some(current)), None) => Some(effort_label(current).to_owned()),
+        (Some(Some(current)), Some(change)) if change.value == current => {
+            Some(effort_label(current).to_owned())
+        }
+        (Some(None), None) => None,
+        _ => agent_effort_label(agent),
+    }
+}
+
 /// The agent's newest refusal of a mode, in words: `bypass refused: …`.
 pub fn mode_refusal(agent: &AgentView) -> Option<String> {
     let refused = agent.mode_refused.as_ref()?;
@@ -2021,6 +2036,33 @@ mod tests {
         assert_eq!(label(Some(None), None).as_deref(), Some("no effort"));
         assert_eq!(
             label(Some(None), change(Effort::High)).as_deref(),
+            Some("no effort → high")
+        );
+
+        // The pill's: the level alone, a switch as above, nothing for none.
+        let level = |effort, effort_change| {
+            agent_effort_level(&AgentView {
+                effort,
+                effort_change,
+                ..AgentView::default()
+            })
+        };
+        assert_eq!(level(None, None), None);
+        assert_eq!(
+            level(Some(Some(Effort::High)), None).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            level(Some(Some(Effort::High)), change(Effort::High)).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            level(Some(Some(Effort::High)), change(Effort::Max)).as_deref(),
+            Some("high → max")
+        );
+        assert_eq!(level(Some(None), None), None);
+        assert_eq!(
+            level(Some(None), change(Effort::High)).as_deref(),
             Some("no effort → high")
         );
     }

@@ -15,12 +15,12 @@ use skywave_core::{
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, IMPORTING_HISTORY, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
     StopAction, TRAIL_SEPARATOR, activity_label, adopting_note, agent_effort_label,
-    agent_mode_label, agent_model_label, answer_words, approval_origin, background_rows, blob_size,
-    bytes, context_moved_label, context_row, conversation_detail, conversation_link,
-    conversation_title, conversations_empty, conversations_status, delivery_label, dir_name,
-    dollars, effort_label, effort_refusal, fail_reason, mode_detail, mode_label,
-    mode_needs_confirmation, mode_refusal, model_refusal, move_refusal, offered_modes, on_off,
-    outgoing_label, repeat_word, safety_check_label, scope_label, session_usage_fields,
+    agent_effort_level, agent_mode_label, agent_model_label, answer_words, approval_origin,
+    background_rows, blob_size, bytes, context_moved_label, context_row, conversation_detail,
+    conversation_link, conversation_title, conversations_empty, conversations_status,
+    delivery_label, dir_name, dollars, effort_label, effort_refusal, fail_reason, mode_detail,
+    mode_label, mode_needs_confirmation, mode_refusal, model_refusal, move_refusal, offered_modes,
+    on_off, outgoing_label, repeat_word, safety_check_label, scope_label, session_usage_fields,
     stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint, work_summary,
 };
 use skywave_present::limits;
@@ -697,15 +697,28 @@ fn agent_settings(agent: &AgentView) -> AgentSettingsView {
             .choice(&c.value)
             .map_or(c.value.as_str(), |m| m.id.as_str())
     });
+    // A bare `unknown` would not say what is unknown, alone on a chip or
+    // folded with the other's; likewise the model.
+    let mode = match (waiting.mode, &waiting.mode_change) {
+        (None, None) => "mode unknown".to_owned(),
+        _ => clean_line(&agent_mode_label(&waiting)),
+    };
+    let model =
+        agent_model_label(&waiting).map_or_else(|| "model unknown".to_owned(), |l| clean_line(&l));
+    let effort = agent_effort_level(&waiting).map(|l| clean_line(&l));
+    let pill = |parts: &[Option<&str>]| {
+        parts
+            .iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
     AgentSettingsView {
-        // A bare `unknown` would not say what is unknown, alone on a chip
-        // or folded with the other's; likewise the model below.
-        mode_label: match (waiting.mode, &waiting.mode_change) {
-            (None, None) => "mode unknown".to_owned(),
-            _ => clean_line(&agent_mode_label(&waiting)),
-        },
-        model_label: agent_model_label(&waiting)
-            .map_or_else(|| "model unknown".to_owned(), |l| clean_line(&l)),
+        pill_label: pill(&[Some(&mode), Some(&model), effort.as_deref()]),
+        pill_short: pill(&[Some(&model), effort.as_deref()]),
+        mode_label: mode,
+        model_label: model,
         effort_label: agent_effort_label(&waiting)
             .map_or_else(|| "effort unknown".to_owned(), |l| clean_line(&l)),
         model_name: agent.model.as_deref().map(clean_line),

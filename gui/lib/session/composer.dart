@@ -42,12 +42,17 @@ class Composer extends StatefulWidget {
     required this.send,
     this.snippets = const [],
     this.focusNode,
+    this.settings,
     super.key,
   });
 
   final String sessionId;
   final ComposerView composer;
   final SendIntent send;
+
+  /// Under the field: how the agent treats the message (the settings
+  /// pill). Hidden in shell mode, where it does not apply.
+  final Widget? settings;
 
   /// What the snippet button offers to put in.
   final List<SnippetView> snippets;
@@ -407,12 +412,14 @@ class ComposerState extends State<Composer> {
     final composer = widget.composer;
     final shell = _shell;
     final notes = [?composer.toLabel, ?composer.historyLabel];
+    final settings = shell ? null : widget.settings;
     final body = Material(
       color: theme.colorScheme.surfaceContainer,
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 8, 8),
+          // The settings row's tap area has room enough under its pill.
+          padding: EdgeInsets.fromLTRB(4, 8, 8, settings == null ? 8 : 0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -630,6 +637,15 @@ class ComposerState extends State<Composer> {
                   ),
                 ],
               ),
+              if (settings != null)
+                // Under the field, past the input menu (48) and its gap.
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 50),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: settings,
+                  ),
+                ),
             ],
           ),
         ),
