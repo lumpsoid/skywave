@@ -21,8 +21,8 @@ use skywave_present::format::{
     conversation_link, conversation_title, conversations_empty, conversations_status,
     delivery_label, dir_name, dollars, effort_label, effort_refusal, fail_reason, mode_detail,
     mode_label, mode_needs_confirmation, mode_refusal, model_refusal, move_refusal, offered_modes,
-    on_off, outgoing_label, repeat_word, safety_check_label, scope_label, session_usage_fields,
-    stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint, work_summary,
+    on_off, outgoing_label, repeat_word, safety_check_label, scope_label, stop_heading,
+    stop_warning, subagent_status, task_kind_word, trail, viewing_hint, work_summary,
 };
 use skywave_present::limits;
 use skywave_present::login;
@@ -534,7 +534,12 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
         usage: session
             .usage
             .as_ref()
-            .map(|usage| session_usage_fields(usage, session.agent.model.is_none()))
+            .map(|usage| {
+                session_info::panel_usage(usage, session.agent.model.is_none())
+                    .into_iter()
+                    .map(info_field)
+                    .collect()
+            })
             .unwrap_or_default(),
         approval: session
             .pending_approval
@@ -1616,15 +1621,7 @@ fn session_info_view(view: &SessionInfoView, wall_ms: i64) -> ScreenView {
             .into_iter()
             .map(|section| InfoSectionView {
                 title: section.title.to_owned(),
-                fields: section
-                    .fields
-                    .into_iter()
-                    .map(|field| InfoFieldView {
-                        label: clean_line(&field.label),
-                        // A workdir is shown whole; nothing here is multi-line.
-                        value: clean_line(&field.value),
-                    })
-                    .collect(),
+                fields: section.fields.into_iter().map(info_field).collect(),
             })
             .collect(),
         limits: limits_view(&view.limits, wall_ms),
@@ -1632,6 +1629,14 @@ fn session_info_view(view: &SessionInfoView, wall_ms: i64) -> ScreenView {
             .is_empty()
             .then(|| session_info::NO_SUBAGENTS.to_owned()),
         subagents,
+    }
+}
+
+fn info_field(field: session_info::Field) -> InfoFieldView {
+    InfoFieldView {
+        label: clean_line(&field.label),
+        // A workdir is shown whole; nothing here is multi-line.
+        value: clean_line(&field.value),
     }
 }
 

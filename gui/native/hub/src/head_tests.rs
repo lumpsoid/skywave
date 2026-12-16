@@ -5660,7 +5660,12 @@ fn the_footer_shows_the_context_fill_and_a_finished_subagent_its_own_figures() {
     assert_eq!(rig.tool_row("Agent").status.as_deref(), Some(status));
     // The two numbers stay apart: the footer shows the main thread's only.
     let usage = rig.open_session().usage;
-    assert!(usage.contains(&"ctx 19k/1M · 2%".to_owned()), "{usage:?}");
+    assert!(
+        usage
+            .iter()
+            .any(|f| f.label == "Context" && f.value == "19k/1M · 2%"),
+        "{usage:?}"
+    );
     rig.view_subagent(Some(agent));
     let header = rig.open_session().subagent.expect("a subagent's view");
     assert_eq!(header.status_label, status);

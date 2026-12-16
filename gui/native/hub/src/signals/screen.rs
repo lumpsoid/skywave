@@ -781,10 +781,10 @@ pub struct SessionScreen {
     pub agent: AgentSettingsView,
     /// Skywave's safety check: its switch and what a tap on it asks for.
     pub safety_check: SafetyCheckView,
-    /// `last turn 12.4s`, `3.1k in / 812 out`, `$0.04`, `ctx 19k/1M · 2%`
-    /// (`ctx ?` while unknown), `session $1.27`, `<model>` until the agent
-    /// names its model in `agent`: drop from the front when short of room.
-    pub usage: Vec<String>,
+    /// What the turns took, one figure a row: `Last turn` `12.4s · $0.04`,
+    /// `Turn tokens`, `Context` (`unknown` while unknown), `Session cost`,
+    /// then `Model` until the agent names its model in `agent`.
+    pub usage: Vec<InfoFieldView>,
     /// The approval the agent is blocked on.
     pub approval: Option<ApprovalPanel>,
     /// The question the agent is blocked on; at most one of it and

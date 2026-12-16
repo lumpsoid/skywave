@@ -186,7 +186,7 @@ SessionScreen screenWith({
   List<SnippetView> snippets = const [],
   ApprovalPanel? approval,
   QuestionPanel? question,
-  List<String> usage = const [],
+  List<InfoFieldView> usage = const [],
   RenamePrompt? renamePrompt,
   String? archivedLabel,
   AgentSettingsView? agent,

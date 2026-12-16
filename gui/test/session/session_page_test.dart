@@ -3312,7 +3312,10 @@ void main() {
     await pumpSession(
       tester,
       screen: screenWith(
-        usage: [r'$0.04', r'session $1.27'],
+        usage: const [
+          InfoFieldView(label: 'Last turn', value: r'$0.04'),
+          InfoFieldView(label: 'Session cost', value: r'$1.27'),
+        ],
         canInterrupt: false,
         usageLabel: r'2m 41s · 41k ctx · $1.27',
       ),
@@ -3323,10 +3326,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent.whereType<GuiIntentAct>(), isEmpty);
     await openPanel(tester);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('panel-usage'))).data,
-      r'$0.04 · session $1.27',
-    );
+    // One figure a row, its label beside it.
+    final usage = find.byKey(const Key('panel-usage'));
+    for (final text in ['Last turn', r'$0.04', 'Session cost', r'$1.27']) {
+      expect(
+        find.descendant(of: usage, matching: find.text(text)),
+        findsOneWidget,
+        reason: text,
+      );
+    }
     await tapInPanel(tester, 'All details');
     expect(sent.whereType<GuiIntentAct>(), [
       const GuiIntentAct(action: ActionIntentOpenSessionInfo(sessionId: 's1')),
@@ -3367,7 +3375,9 @@ void main() {
     await pumpSession(
       tester,
       screen: screenWith(
-        usage: ['last turn 12.4s', '3.1k in / 812 out', r'$0.04'],
+        usage: const [
+          InfoFieldView(label: 'Last turn', value: r'12.4s · $0.04'),
+        ],
         archivedLabel: 'archived · a message brings it back',
       ),
       timeline: holding([]),
@@ -3434,7 +3444,7 @@ void main() {
   testWidgets('the panel\'s sections come in order, the same as a sheet and '
       'beside the page', (tester) async {
     final screen = screenWith(
-      usage: [r'$0.04'],
+      usage: const [InfoFieldView(label: 'Last turn', value: r'$0.04')],
       workLabel: '1 background task',
       tasks: const [
         TaskRow(taskId: 't1', depth: 0, kindLabel: 'shell', title: 'npm test'),
@@ -3949,7 +3959,11 @@ void main() {
               data: MediaQuery.of(context)
                   .copyWith(textScaler: const TextScaler.linear(1.5)),
               child: SessionPage(
-                screen: screenWith(usage: [r'$0.04']),
+                screen: screenWith(
+                  usage: const [
+                    InfoFieldView(label: 'Last turn', value: r'$0.04'),
+                  ],
+                ),
                 timeline: holding([row('s:1', 'first row')]),
                 send: (_) {},
               ),
@@ -3983,7 +3997,9 @@ void main() {
       await pumpSession(
         tester,
         screen: screenWith(
-          usage: ['last turn 12.4s', r'$0.04'],
+          usage: const [
+            InfoFieldView(label: 'Last turn', value: r'12.4s · $0.04'),
+          ],
           agent: AgentSettingsView(
             modeLabel: "accept edits → don't ask",
             modelLabel: 'claude-sonnet-5-5-20261001 → claude-opus-5-5',
@@ -4119,7 +4135,9 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(usage: [r'$0.04']),
+        screen: screenWith(
+          usage: const [InfoFieldView(label: 'Last turn', value: r'$0.04')],
+        ),
         timeline: holding([]),
         sent: [],
       );
@@ -4776,7 +4794,10 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(state: AgentState.working, usage: [r'$0.04']),
+        screen: screenWith(
+          state: AgentState.working,
+          usage: const [InfoFieldView(label: 'Last turn', value: r'$0.04')],
+        ),
         timeline: holding([]),
         sent: [],
       );

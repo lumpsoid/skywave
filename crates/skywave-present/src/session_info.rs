@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use skywave_core::{AgentView, SessionInfoView, SubagentHeader};
+use skywave_core::{AgentView, SessionInfoView, SessionUsage, SubagentHeader};
 
 use crate::format::{
     agent_effort_label, agent_mode_label, agent_model_label, context_fill, count, dollars,
@@ -50,6 +50,44 @@ fn field(label: &str, value: impl Into<String>) -> Field {
         label: label.to_owned(),
         value: value.into(),
     }
+}
+
+/// What the session's turns took, one figure a row for the session panel
+/// to skim: `Last turn` `5.7s · $0.67`, `Turn tokens` `184k in / 327 out`,
+/// `Context` `93k/1M · 9%` (`unknown` while not known, D46), `Session cost`
+/// `$2.21`, then `Model` (with `model`; a head that names the model
+/// elsewhere leaves it out). Figures the agent did not report are left out.
+pub fn panel_usage(usage: &SessionUsage, model: bool) -> Vec<Field> {
+    let turn = &usage.last_turn;
+    let mut fields = Vec::new();
+    let last: Vec<String> = turn
+        .duration_ms
+        .map(turn_time)
+        .into_iter()
+        .chain(turn.cost_usd.map(dollars))
+        .collect();
+    if !last.is_empty() {
+        fields.push(field("Last turn", last.join(" · ")));
+    }
+    let read = turn.tokens_in.map(|n| format!("{} in", tokens(n)));
+    let written = turn.tokens_out.map(|n| format!("{} out", tokens(n)));
+    let turn_tokens: Vec<String> = read.into_iter().chain(written).collect();
+    if !turn_tokens.is_empty() {
+        fields.push(field("Turn tokens", turn_tokens.join(" / ")));
+    }
+    fields.push(field(
+        "Context",
+        usage
+            .context
+            .map_or_else(|| "unknown".to_owned(), context_fill),
+    ));
+    if let Some(cost) = usage.total.cost_usd {
+        fields.push(field("Session cost", dollars(cost)));
+    }
+    if let Some(name) = usage.total.model.as_ref().filter(|_| model) {
+        fields.push(field("Model", name.as_str()));
+    }
+    fields
 }
 
 /// The page's sections, in order: the session, its usage, its agent, and
@@ -325,6 +363,58 @@ mod tests {
             [
                 ("opus", "$0.75 · 2.0k in · 400 out · 2 turns"),
                 ("unknown model", "$0.10 · 1.0k in · 200 out · 1 turn"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_panel_usage_puts_one_figure_a_row() {
+        let context = ContextId::new();
+        let mut usage = SessionUsage::new(
+            context,
+            &TurnUsage {
+                duration_ms: Some(5_700),
+                tokens_in: Some(184_000),
+                tokens_out: Some(327),
+                cost_usd: Some(0.67),
+                model: Some("model-a".into()),
+                context_tokens: Some(93_000),
+                context_window: Some(1_000_000),
+                context_compacted: false,
+            },
+        );
+        let rows = |usage: &SessionUsage, model| {
+            panel_usage(usage, model)
+                .into_iter()
+                .map(|f| (f.label, f.value))
+                .collect::<Vec<_>>()
+        };
+        let row = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+        assert_eq!(
+            rows(&usage, true),
+            [
+                row("Last turn", "5.7s · $0.67"),
+                row("Turn tokens", "184k in / 327 out"),
+                row("Context", "93k/1M · 9%"),
+                row("Session cost", "$0.67"),
+                row("Model", "model-a"),
+            ]
+        );
+        // A compacting turn reports no fill, nor tokens or cost.
+        usage.add(
+            context,
+            &TurnUsage {
+                duration_ms: Some(30_000),
+                context_compacted: true,
+                ..TurnUsage::default()
+            },
+        );
+        assert_eq!(
+            rows(&usage, false),
+            [
+                row("Last turn", "30.0s"),
+                row("Context", "unknown"),
+                row("Session cost", "$0.67"),
             ]
         );
     }
