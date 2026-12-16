@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:20:45.773102+00:00",
+      "status": "2026-12-16T13:20:45.773102+00:00",
+      "title": "2026-12-16T13:20:45.773102+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:20:45.773102+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A lone Chat tab is hidden, so where the server runs no shell and drives no screens the tab row holds only Search. The v2 mockup always shows three tabs; confirm which is right.\n\nSource: session-page track (meta `917de4`), task 06 `5d4944`.",
+  "created": "2026-12-16T13:20:45.773102+00:00",
+  "id": "e2e266",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: confirm hiding a lone Chat tab against the mockup",
+  "updated": "2026-12-16T13:20:45.773102+00:00"
+}
