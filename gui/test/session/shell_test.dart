@@ -376,6 +376,12 @@ void main() {
     // No taller than the field: the row under it stays where it is.
     expect(prompt.bottom, lessThanOrEqualTo(text.bottom));
     expect(prompt.top, greaterThanOrEqualTo(text.top));
+    // On the text's baseline: the sigil and the hint share a style, so
+    // their lines match exactly when their baselines do.
+    final sigil = tester.getRect(find.byKey(const Key('shell-sigil')));
+    final hint = tester.getRect(find.text('command'));
+    expect(sigil.top, moreOrLessEquals(hint.top, epsilon: 0.5));
+    expect(sigil.bottom, moreOrLessEquals(hint.bottom, epsilon: 0.5));
     // Nothing between the strip and the box: the composer starts with it,
     // under its own top padding.
     expect(
@@ -383,6 +389,33 @@ void main() {
       lessThanOrEqualTo(6),
     );
     expect(find.byKey(const Key('shell-stop')), findsNothing);
+  });
+
+  testWidgets('the field and the row under it keep their place across '
+      'Chat and Shell', (tester) async {
+    final timeline = timelineOf('hello');
+    Future<(Rect, Rect)> measure(ComposerModeView mode) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(composer: shellComposer(mode: mode)),
+        timeline: timeline,
+        sent: [],
+      );
+      return (
+        tester.getRect(
+          find.descendant(
+            of: find.byType(Composer),
+            matching: find.byType(TextField),
+          ),
+        ),
+        tester.getRect(find.byKey(const Key('composer-menu'))),
+      );
+    }
+
+    final (chatField, chatMenu) = await measure(ComposerModeView.agent);
+    final (shellField, shellMenu) = await measure(ComposerModeView.shell);
+    expect(shellField.height, chatField.height);
+    expect(shellMenu, chatMenu);
   });
 
   testWidgets('a long cwd ellipsizes and leaves the field room on a phone', (

@@ -414,6 +414,14 @@ class ComposerState extends State<Composer> {
     final shell = _shell;
     final notes = [?composer.toLabel, ?composer.historyLabel];
     final settings = shell ? null : widget.settings;
+    // One line height in both modes, whatever the font's own metrics: mono
+    // runs taller, and the field (with the row under it) would move on a
+    // switch. Its hint takes it too: an empty field is the hint's height.
+    final fieldStyle = theme.textTheme.bodyLarge!.copyWith(
+      height: 1.5,
+      fontFamily: shell ? monoFamily : null,
+      fontFamilyFallback: shell ? monoFallback : null,
+    );
     final body = Material(
       color: theme.colorScheme.surfaceContainer,
       child: SafeArea(
@@ -508,6 +516,7 @@ class ComposerState extends State<Composer> {
                       prompt: shell
                           ? _ShellPrompt(
                               prompt: composer.prompt,
+                              style: fieldStyle,
                               onCondition: () => widget.send(
                                 GuiIntentCycleCondition(
                                   sessionId: widget.sessionId,
@@ -545,16 +554,18 @@ class ComposerState extends State<Composer> {
                                     ],
                                     onContentInserted: _contentInserted,
                                   ),
-                            style: shell
-                                ? const TextStyle(
-                                    fontFamily: monoFamily,
-                                    fontFamilyFallback: monoFallback,
-                                  )
-                                : null,
+                            style: fieldStyle,
+                            strutStyle: StrutStyle.fromTextStyle(
+                              fieldStyle,
+                              forceStrutHeight: true,
+                            ),
                             decoration: InputDecoration(
                               hintText: shell
                                   ? 'command'
                                   : widget.hint ?? 'Message the agent',
+                              hintStyle: fieldStyle.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                               isDense: true,
                               // The shell's prompt holds the left edge.
                               contentPadding: EdgeInsets.fromLTRB(
@@ -822,8 +833,9 @@ class _ImageChip extends StatelessWidget {
 }
 
 /// The field, with [prompt] (when there is one) before its text on its
-/// first line, inside the same box. The prompt takes at most 60% of the
-/// width, so the text always has room on a phone.
+/// first line, inside the same box: on the text's baseline, so the two
+/// read as one line whatever their fonts. The prompt takes at most 60% of
+/// the width, so the text always has room on a phone.
 class _Prompted extends StatelessWidget {
   const _Prompted({required this.prompt, required this.field});
 
@@ -836,7 +848,8 @@ class _Prompted extends StatelessWidget {
     if (prompt == null) return field;
     return LayoutBuilder(
       builder: (context, constraints) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
@@ -855,9 +868,16 @@ class _Prompted extends StatelessWidget {
 /// ellipsizes. No stop here: each run in the Shell tab has its own, and
 /// Ctrl+X stops the shell.
 class _ShellPrompt extends StatelessWidget {
-  const _ShellPrompt({required this.prompt, required this.onCondition});
+  const _ShellPrompt({
+    required this.prompt,
+    required this.style,
+    required this.onCondition,
+  });
 
   final ShellPromptView? prompt;
+
+  /// The field's text style, so the prompt reads as its first line.
+  final TextStyle style;
   final VoidCallback onCondition;
 
   @override
@@ -865,68 +885,61 @@ class _ShellPrompt extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
     final prompt = this.prompt;
-    // The field's own text style, so the prompt reads as its first line.
-    final mono = theme.textTheme.bodyLarge!.copyWith(
-      fontFamily: monoFamily,
-      fontFamilyFallback: monoFallback,
-    );
-    final line = (mono.fontSize ?? 16) * (mono.height ?? 1.5);
+    final mono = style;
     return Padding(
       key: const Key('shell-prompt'),
-      // The field's top padding: on its first line, and no taller than it.
-      padding: const EdgeInsets.only(left: 16, top: 10),
-      child: SizedBox(
-        height: line,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (prompt?.cwd case final cwd?) ...[
-              Flexible(
-                child: Text(
-                  cwd,
-                  key: const Key('shell-cwd'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mono,
-                ),
+      padding: const EdgeInsets.only(left: 16),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          if (prompt?.cwd case final cwd?) ...[
+            Flexible(
+              child: Text(
+                cwd,
+                key: const Key('shell-cwd'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: mono,
               ),
-              const SizedBox(width: 8),
-            ],
-            Tooltip(
-              message:
-                  'When it runs: always, if the last run succeeded, or '
-                  'if it failed',
-              child: InkWell(
-                key: const Key('shell-condition'),
-                onTap: onCondition,
-                borderRadius: BorderRadius.circular(6),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: theme.colorScheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    prompt?.whenLabel ?? 'always',
-                    style: mono.copyWith(
-                      fontSize: theme.textTheme.labelMedium?.fontSize,
-                      height: 1.4,
-                      color: colors.muted,
-                    ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Tooltip(
+            message:
+                'When it runs: always, if the last run succeeded, or '
+                'if it failed',
+            child: InkWell(
+              key: const Key('shell-condition'),
+              onTap: onCondition,
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  prompt?.whenLabel ?? 'always',
+                  style: mono.copyWith(
+                    fontSize: theme.textTheme.labelMedium?.fontSize,
+                    height: 1.4,
+                    color: colors.muted,
                   ),
                 ),
               ),
             ),
-            if (prompt != null) ...[
-              const SizedBox(width: 8),
-              Text(
-                prompt.sigil,
-                key: const Key('shell-sigil'),
-                style: mono.copyWith(color: colors.muted),
-              ),
-            ],
+          ),
+          if (prompt != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              prompt.sigil,
+              key: const Key('shell-sigil'),
+              style: mono.copyWith(color: colors.muted),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
