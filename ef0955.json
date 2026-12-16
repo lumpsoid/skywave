@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T14:34:50.466180+00:00",
+      "status": "2026-12-16T14:34:50.466180+00:00",
+      "title": "2026-12-16T14:34:50.466180+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T14:34:50.466180+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-16T14:34:50.466180+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Source: session-page track (`917de4`), task 01 (`84574b`). Seen by the user 2026-12-16.\n\n## Why\nOn a wide window the side session panel is only as tall as its content and sits centred, with bare black window above and below it. It sits in a `Row` beside the page (`gui/lib/session/session_page.dart`, `_SessionPageState.build`, the `Row` holding `Expanded(child: page)` and the `session-panel-side` Container). A Row centres its children vertically by default. The page fills the height through `Expanded`, but the panel's Container gets loose height constraints and shrinks to its `SingleChildScrollView`. Nothing paints behind it. Hidden whenever the content is taller than the window.\n\n## Goal\nThe side panel fills the window's height in its own colour, as `.side` does in `.scratch/session-page-v2.html`.\n\n## Decided\n- Stretch the Row (`crossAxisAlignment: CrossAxisAlignment.stretch`) rather than giving the panel a fixed height. The phone sheet is unaffected.\n\n## Acceptance criteria\n- [ ] A widget test on a wide, tall window whose panel content is short: the `session-panel-side` box is as tall as the page.\n- [ ] Seen in the running GUI: no black above or below the panel.\n\n## Non-goals\nThe Context row's contents (its own task).",
+  "created": "2026-12-16T14:34:50.466180+00:00",
+  "id": "ef0955",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui"
+  ],
+  "title": "gui: the side session panel fills the window's height",
+  "updated": "2026-12-16T14:34:50.466180+00:00"
+}
