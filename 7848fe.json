@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:21:08.180406+00:00",
+      "status": "2026-12-16T13:21:08.180406+00:00",
+      "title": "2026-12-16T13:21:08.180406+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:21:08.180406+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The offline app bar line lost the global `\u00b7 N queued` on every page, not just the session page; other pages now show no queue while offline.\n\nSource: session-page track (meta `917de4`), task 05 `4b7851`.",
+  "created": "2026-12-16T13:21:08.180406+00:00",
+  "id": "7848fe",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: show the queue while offline on pages other than the session",
+  "updated": "2026-12-16T13:21:08.180406+00:00"
+}
