@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:21:02.710150+00:00",
+      "status": "2026-12-16T13:21:02.710150+00:00",
+      "title": "2026-12-16T13:21:02.710150+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:21:02.710150+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The ask strip's warning border is read from the mockup, against the track's \"no coloured edge\" decision for the Now strip. Confirm it.\n\nSource: session-page track (meta `917de4`), task 04 `f837d7`.",
+  "created": "2026-12-16T13:21:02.710150+00:00",
+  "id": "87e8fa",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: confirm the ask strip's warning border",
+  "updated": "2026-12-16T13:21:02.710150+00:00"
+}
