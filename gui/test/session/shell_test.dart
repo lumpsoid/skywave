@@ -373,6 +373,9 @@ void main() {
     final text = tester.getRect(field);
     expect(prompt.right, lessThanOrEqualTo(text.left));
     expect(prompt.top, lessThan(text.center.dy));
+    // No taller than the field: the row under it stays where it is.
+    expect(prompt.bottom, lessThanOrEqualTo(text.bottom));
+    expect(prompt.top, greaterThanOrEqualTo(text.top));
     // Nothing between the strip and the box: the composer starts with it,
     // under its own top padding.
     expect(

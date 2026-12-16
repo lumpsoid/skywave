@@ -1067,7 +1067,7 @@ fn capitalised(text: &str) -> String {
 /// condition picked with Ctrl-O, then `$`, e.g. `skywave [if ok ✓] $`.
 /// The condition is never part of the text written.
 fn shell_prompt_line(session: Option<&SessionView>, when: RunWhen) -> String {
-    clean(&shell_prompt(session.and_then(|s| s.shell.cwd.as_deref()), when).to_string())
+    clean(&shell_prompt(session.and_then(SessionView::shell_cwd), when).to_string())
 }
 
 fn render_composer(frame: &mut Frame, area: Rect, app: &App, ui: &SessionUi) {

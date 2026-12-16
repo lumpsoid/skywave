@@ -2006,7 +2006,9 @@ skywave-core                 all logic, sync, replica
   `SetComposerMode`, which also closes the app screen). The Now strip and
   the composer stay in every tab; Ctrl+X stops the shell in Shell and
   interrupts otherwise. In Shell the prompt (cwd, condition chip, sigil)
-  sits inside the composer's input box before the text, and the composer
+  sits inside the composer's input box on the text's first line, no
+  taller than it; its cwd is `SessionView::shell_cwd`, the last run's or
+  else the workdir (the TUI's border uses it too). The composer
   has no stop of its own: each run in the tab has one. The header keeps
   back, the title and the
   approvals bell (and the panel toggle on a wide window).

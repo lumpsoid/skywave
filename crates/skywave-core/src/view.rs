@@ -1493,6 +1493,12 @@ pub struct SessionView {
 }
 
 impl SessionView {
+    /// Where the session's next shell run starts: the last known
+    /// [`cwd`](ShellView::cwd), else the workdir, where a first run starts.
+    pub fn shell_cwd(&self) -> Option<&str> {
+        self.shell.cwd.as_deref().or(self.workdir.as_deref())
+    }
+
     /// The messages sent into the session, newest first, for a head to
     /// recall into its composer: every device's logged messages, then this
     /// device's not yet logged, a message repeated back to back listed once.
