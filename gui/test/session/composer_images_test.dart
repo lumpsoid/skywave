@@ -46,7 +46,6 @@ ComposerView _draft({
   cursorUtf16: text.length,
   rev: rev,
   mode: mode,
-  shellEnabled: false,
   canStop: false,
   images: images,
   files: const [],

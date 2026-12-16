@@ -22,18 +22,19 @@ import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// The open session: its header, a bar under it while the link connects,
-/// the search bar while a search is open, the timeline, the Now strip
+/// The open session: its header (back, title, approvals), a bar under it
+/// while the link connects, the view tabs ([_ViewTabs]: Chat, Shell,
+/// Screen, with Search and Conversation only in Chat; none in a
+/// subagent's view), the search bar while a search is open, the view (the
+/// timeline, the shell runs or the app screen), the Now strip
 /// ([NowStripView]: the agent's state, its step and Stop, or the approval
-/// or question it waits on), and the composer; the rename prompt over it
-/// while open. In
-/// shell mode the shell runs take the timeline's place, and with the app
-/// screen open its view does. A tap on the title opens the
-/// session panel ([SessionPanel]): a sheet, or beside the page on a window
-/// wide enough, where a header button shows and hides it.
+/// or question it waits on) in every view, and the composer; the rename
+/// prompt over it while open. A tap on the title opens the session panel
+/// ([SessionPanel]): a sheet, or beside the page on a window wide enough,
+/// where a header button shows and hides it.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
-/// selected: then it cuts; in shell mode it stops the shell), Ctrl+F
+/// selected: then it cuts; in the Shell tab it stops the shell), Ctrl+F
 /// searches, Ctrl+Shift+A approves and Ctrl+Shift+D denies the approval
 /// on screen (or declines the question), PgUp/PgDn scroll, Esc closes the
 /// search, leaves the composer, or goes back.
@@ -87,13 +88,9 @@ class _SessionPageState extends State<SessionPage> {
 
   SessionScreen get _screen => widget.screen;
 
-  bool get _shell => _screen.composer.mode == ComposerModeView.shell;
+  bool get _shell => _screen.view == SessionViewKind.shell;
 
-  /// Whether the app screen is shown: Rust has it open, of this session.
-  bool get _appScreenOpen {
-    final update = _appScreenHolder.update;
-    return update?.open == true && update?.sessionId == _screen.sessionId;
-  }
+  bool get _chat => _screen.view == SessionViewKind.chat;
 
   /// The screen for the session panel's sheet, which stays open across
   /// updates.
@@ -249,8 +246,7 @@ class _SessionPageState extends State<SessionPage> {
     widget.send.act(ActionIntentInterrupt(sessionId: _screen.sessionId));
   }
 
-  /// The session panel over [screen]; [onLeave] closes its sheet. On a
-  /// phone it also holds the view controls the header has no room for.
+  /// The session panel over [screen]; [onLeave] closes its sheet.
   Widget _panel(SessionScreen screen, {VoidCallback? onLeave}) {
     return SessionPanel(
       screen: screen,
@@ -258,9 +254,15 @@ class _SessionPageState extends State<SessionPage> {
       stopping: _stopping,
       // The page's context: a sheet's is gone once it closes.
       onPickContext: () => pickContext(context, screen, widget.send),
-      viewControls: isCompact(context),
       onLeave: onLeave,
     );
+  }
+
+  /// Shows [view], a tab; the Shell tab hands the keyboard to its
+  /// composer, to type a command.
+  void _showView(SessionViewKind view) {
+    widget.send(GuiIntentShowView(sessionId: _screen.sessionId, view: view));
+    if (view == SessionViewKind.shell) _composerFocus.requestFocus();
   }
 
   /// Opens the session panel: beside the page where it fits, else as a
@@ -418,8 +420,9 @@ class _SessionPageState extends State<SessionPage> {
       }
       return KeyEventResult.handled;
     }
-    // The timeline's: the run list has neither search nor pages.
-    if (_shell &&
+    // The timeline's: the run list and the app screen have neither search
+    // nor pages.
+    if (!_chat &&
         ((ctrl && key == LogicalKeyboardKey.keyF) ||
             key == LogicalKeyboardKey.pageUp ||
             key == LogicalKeyboardKey.pageDown)) {
@@ -480,8 +483,6 @@ class _SessionPageState extends State<SessionPage> {
     final renamePrompt = screen.renamePrompt;
     final compact = isCompact(context);
     final side = fitsSidePanel(context);
-    void toggleConversationOnly() =>
-        widget.send(const GuiIntentToggleConversationOnly());
 
     final page = Scaffold(
       appBar: AppBar(
@@ -509,30 +510,6 @@ class _SessionPageState extends State<SessionPage> {
                   ),
                 ),
               ),
-              if (!compact) ...[
-                // The button itself says the mode is on: filled, in
-                // the accent colour, as a pressed toggle.
-                IconButton(
-                  tooltip: screen.conversationOnly
-                      ? 'Conversation only is on: show tool calls'
-                      : 'Conversation only: hide tool calls',
-                  isSelected: screen.conversationOnly,
-                  style: screen.conversationOnly
-                      ? IconButton.styleFrom(
-                          backgroundColor: theme.colorScheme.primary,
-                          foregroundColor: theme.colorScheme.onPrimary,
-                        )
-                      : null,
-                  onPressed: toggleConversationOnly,
-                  icon: const Icon(Icons.forum_outlined),
-                  selectedIcon: const Icon(Icons.forum),
-                ),
-                IconButton(
-                  tooltip: 'Search (Ctrl+F)',
-                  onPressed: _openSearch,
-                  icon: const Icon(Icons.search),
-                ),
-              ],
               ApprovalsButton(send: widget.send),
               if (side)
                 IconButton(
@@ -550,111 +527,117 @@ class _SessionPageState extends State<SessionPage> {
       ),
       body: Column(
         children: [
-          if (screen.archivedLabel case final archived?)
-            Material(
-              color: theme.colorScheme.secondaryContainer,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 6,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.inventory_2_outlined,
-                      size: 16,
-                      color: theme.colorScheme.onSecondaryContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        archived,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onSecondaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          if (screen.viewingHint case final hint?)
-            Material(
-              color: theme.colorScheme.tertiaryContainer,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 2,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.visibility_outlined,
-                      size: 16,
-                      color: theme.colorScheme.onTertiaryContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        hint,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onTertiaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ListenableBuilder(
-            listenable: _search,
-            builder: (context, _) {
-              final search = _search.search;
-              if (search == null || !search.open) {
-                return const SizedBox.shrink();
-              }
-              return SessionSearchBar(
-                search: search,
-                send: widget.send,
-                focusNode: _searchFocus,
-                onEdit: _openSearch,
-              );
-            },
-          ),
-          // The strip as tall as it needs, up to half the height: an ask
-          // shrinks and scrolls inside with the keyboard up, and the
-          // timeline takes the rest. A `Flexible` strip would not give
-          // back what it leaves of its half, and that height would gape
-          // under the composer.
+          // The strip as tall as it needs, up to half the height under the
+          // header: an ask shrinks and scrolls inside with the keyboard up,
+          // and the view takes the rest, the tabs and banners coming out of
+          // the view's share, not the strip's. A `Flexible` strip would not
+          // give back what it leaves of its half, and that height would
+          // gape under the composer.
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) => Column(
                 children: [
-                  Expanded(
-                    // Rebuilt as the app screen opens and closes.
-                    child: ListenableBuilder(
-                      listenable: _appScreenHolder,
-                      builder: (context, _) => _appScreenOpen
-                          ? AppScreenView(
-                              sessionId: screen.sessionId,
-                              holder: _appScreenHolder,
-                              send: widget.send,
-                            )
-                          : _shell
-                          ? ShellView(
-                              sessionId: screen.sessionId,
-                              shell: _shellRuns,
-                              send: widget.send,
-                            )
-                          : TimelineView(
-                              key: _timelineView,
-                              sessionId: screen.sessionId,
-                              timeline: widget.timeline,
-                              search: _search,
-                              send: widget.send,
-                              highlight: _highlight,
-                            ),
+                  if (screen.tabs.isNotEmpty)
+                    _ViewTabs(
+                      screen: screen,
+                      onShow: _showView,
+                      onSearch: _openSearch,
+                      onConversationOnly: () =>
+                          widget.send(const GuiIntentToggleConversationOnly()),
                     ),
+                  if (screen.archivedLabel case final archived?)
+                    Material(
+                      color: theme.colorScheme.secondaryContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.inventory_2_outlined,
+                              size: 16,
+                              color: theme.colorScheme.onSecondaryContainer,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                archived,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: theme.colorScheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (screen.viewingHint case final hint?)
+                    Material(
+                      color: theme.colorScheme.tertiaryContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.visibility_outlined,
+                              size: 16,
+                              color: theme.colorScheme.onTertiaryContainer,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                hint,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: theme.colorScheme.onTertiaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ListenableBuilder(
+                    listenable: _search,
+                    builder: (context, _) {
+                      final search = _search.search;
+                      // The timeline's: kept, not shown, over another view.
+                      if (search == null || !search.open || !_chat) {
+                        return const SizedBox.shrink();
+                      }
+                      return SessionSearchBar(
+                        search: search,
+                        send: widget.send,
+                        focusNode: _searchFocus,
+                        onEdit: _openSearch,
+                      );
+                    },
+                  ),
+                  Expanded(
+                    child: switch (screen.view) {
+                      SessionViewKind.chat => TimelineView(
+                        key: _timelineView,
+                        sessionId: screen.sessionId,
+                        timeline: widget.timeline,
+                        search: _search,
+                        send: widget.send,
+                        highlight: _highlight,
+                      ),
+                      SessionViewKind.shell => ShellView(
+                        sessionId: screen.sessionId,
+                        shell: _shellRuns,
+                        send: widget.send,
+                      ),
+                      SessionViewKind.screen => AppScreenView(
+                        sessionId: screen.sessionId,
+                        holder: _appScreenHolder,
+                        send: widget.send,
+                      ),
+                    },
                   ),
                   ConstrainedBox(
                     constraints: BoxConstraints(
@@ -757,6 +740,103 @@ class _Column extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: timelineMaxWidth),
         child: child,
+      ),
+    );
+  }
+}
+
+/// The view tabs' row height, its border included.
+const viewTabsHeight = 40.0;
+
+/// The tabs under the header: the views as Rust lists them (Chat, Shell,
+/// Screen), then in the chat view Conversation only and Search at the
+/// right end. A lone Chat tab is left out: there is nothing to switch to.
+class _ViewTabs extends StatelessWidget {
+  const _ViewTabs({
+    required this.screen,
+    required this.onShow,
+    required this.onSearch,
+    required this.onConversationOnly,
+  });
+
+  final SessionScreen screen;
+  final ValueChanged<SessionViewKind> onShow;
+  final VoidCallback onSearch;
+  final VoidCallback onConversationOnly;
+
+  static IconData _icon(SessionViewKind kind) => switch (kind) {
+    SessionViewKind.chat => Icons.chat_bubble_outline,
+    SessionViewKind.shell => Icons.terminal,
+    SessionViewKind.screen => Icons.phone_android,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final only = screen.conversationOnly;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+        ),
+      ),
+      // Compact, as the mockup's row: it takes its height from the view.
+      child: Theme(
+        data: theme.copyWith(
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: _Column(
+          child: Container(
+            height: viewTabsHeight,
+            padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+            child: Row(
+              children: [
+                if (screen.tabs.length > 1)
+                  SegmentedButton<SessionViewKind>(
+                    key: const Key('view-tabs'),
+                    showSelectedIcon: false,
+                    segments: [
+                      for (final tab in screen.tabs)
+                        ButtonSegment(
+                          value: tab.kind,
+                          icon: Icon(_icon(tab.kind), size: 18),
+                          label: Text(tab.label),
+                        ),
+                    ],
+                    selected: {screen.view},
+                    onSelectionChanged: (selected) => onShow(selected.first),
+                  ),
+                const Spacer(),
+                if (screen.view == SessionViewKind.chat) ...[
+                  // The button itself says the mode is on: filled, in the
+                  // accent colour, as a pressed toggle.
+                  IconButton(
+                    tooltip: only
+                        ? 'Conversation only is on: show tool calls'
+                        : 'Conversation only: hide tool calls',
+                    isSelected: only,
+                    style: only
+                        ? IconButton.styleFrom(
+                            backgroundColor: theme.colorScheme.primary,
+                            foregroundColor: theme.colorScheme.onPrimary,
+                          )
+                        : null,
+                    onPressed: onConversationOnly,
+                    icon: const Icon(Icons.forum_outlined),
+                    selectedIcon: const Icon(Icons.forum),
+                  ),
+                  IconButton(
+                    tooltip: 'Search (Ctrl+F)',
+                    onPressed: onSearch,
+                    icon: const Icon(Icons.search),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

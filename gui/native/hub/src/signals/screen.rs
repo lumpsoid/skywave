@@ -804,8 +804,31 @@ pub struct SessionScreen {
     /// Only the conversation shows: the timeline's rows leave out tool
     /// calls, but one an approval waits on (`ToggleConversationOnly`).
     pub conversation_only: bool,
-    /// The server drives screens: the App screen entry shows.
-    pub screen_enabled: bool,
+    /// What the page's body shows (`ShowView` switches it); always `Chat`
+    /// in a subagent's view.
+    pub view: SessionViewKind,
+    /// The tabs under the header, in order: Chat, then Shell while the
+    /// server runs shell commands (or shell mode is on), then Screen where
+    /// it drives screens. None in a subagent's view.
+    pub tabs: Vec<ViewTab>,
+}
+
+/// One of the session page's views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
+pub enum SessionViewKind {
+    /// The timeline, with the agent composer.
+    Chat,
+    /// This session's shell runs, with the shell composer.
+    Shell,
+    /// The app screen the server drives.
+    Screen,
+}
+
+/// A tab of the session page: `Chat`, `Shell`, `Screen`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ViewTab {
+    pub kind: SessionViewKind,
+    pub label: String,
 }
 
 /// The Now strip above the composer, one row: the state icon, the step,
@@ -1265,11 +1288,8 @@ pub struct ComposerView {
     /// of its own.
     pub to_label: Option<String>,
     /// What the composer writes: a message to the agent, or a shell
-    /// command (`ToggleShellMode`). Its text is that mode's draft.
+    /// command (the Shell tab, `ShowView`). Its text is that mode's draft.
     pub mode: ComposerModeView,
-    /// The server runs shell commands: the shell toggle shows. Switching
-    /// back out of shell mode works without it.
-    pub shell_enabled: bool,
     /// In shell mode, the prompt before the field.
     pub prompt: Option<ShellPromptView>,
     /// In shell mode, the stop button does something (`StopShell`).

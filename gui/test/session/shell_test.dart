@@ -14,13 +14,11 @@ ComposerView shellComposer({
   String? whenLabel,
   bool canStop = false,
   ComposerModeView mode = ComposerModeView.shell,
-  bool shellEnabled = true,
 }) => ComposerView(
   text: text,
   cursorUtf16: text.length,
   rev: rev,
   mode: mode,
-  shellEnabled: shellEnabled,
   prompt: mode == ComposerModeView.shell
       ? ShellPromptView(cwd: 'work', whenLabel: whenLabel, sigil: r'$')
       : null,
@@ -98,38 +96,33 @@ void main() {
     expect(notified, 4);
   });
 
-  testWidgets('the shell toggle is hidden while the server runs no shell '
-      'commands, and switches modes when shown', (tester) async {
+  testWidgets('the Shell tab shows only while the server runs shell '
+      'commands, and the composer has no shell toggle', (tester) async {
     final sent = <GuiIntent>[];
-    await pumpSession(
-      tester,
-      screen: screenWith(
-        composer: shellComposer(
-          mode: ComposerModeView.agent,
-          shellEnabled: false,
-        ),
-      ),
-      timeline: timelineOf('hello'),
-      sent: sent,
-    );
-    expect(find.byKey(const Key('shell-toggle')), findsNothing);
-    // Positive control: the same composer with the server's shell on.
     await pumpSession(
       tester,
       screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
       timeline: timelineOf('hello'),
       sent: sent,
     );
-    await tester.tap(find.byKey(const Key('shell-toggle')));
-    expect(sent.whereType<GuiIntentToggleShellMode>().single.sessionId, 's1');
-    // In shell mode it stays, to switch back, even with the shell off.
+    expect(find.text('Shell'), findsNothing);
+    // Positive control: the same page with the server's shell on.
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(shellEnabled: false)),
+      screen: screenWith(
+        composer: shellComposer(mode: ComposerModeView.agent),
+        shellEnabled: true,
+      ),
       timeline: timelineOf('hello'),
       sent: sent,
     );
-    expect(find.byKey(const Key('shell-toggle')), findsOneWidget);
+    // The shell is a tab now, not a composer mode.
+    expect(find.text(r'$'), findsNothing);
+    await tester.tap(find.text('Shell'));
+    expect(
+      sent.whereType<GuiIntentShowView>().single,
+      const GuiIntentShowView(sessionId: 's1', view: SessionViewKind.shell),
+    );
   });
 
   testWidgets('the agent settings pill hides in shell mode', (tester) async {

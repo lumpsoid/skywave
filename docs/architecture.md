@@ -1996,6 +1996,17 @@ skywave-core                 all logic, sync, replica
   bottom sheet below 1260 dp (the timeline's 920 plus the panel's 340),
   beside the page from there, where a header button shows and hides it
   (open when the page opens; held in memory, not stored).
+- **View tabs** (`SessionScreen::view`, `SessionScreen::tabs`): a row under
+  the header, Chat, Shell (while the server runs shell commands, or in
+  shell mode) and Screen (where the server drives screens), with
+  Conversation only and Search at its right end in Chat; a lone Chat tab is
+  left out, and a subagent's view has no row. The hub works the view out
+  from the core's composer mode and its own app-screen flag (D65), so
+  there is one source: `ShowView` sets them (Chat and Shell through
+  `SetComposerMode`, which also closes the app screen). The Now strip and
+  the composer stay in every tab; Ctrl+X stops the shell in Shell and
+  interrupts otherwise. The header keeps back, the title and the
+  approvals bell (and the panel toggle on a wide window).
 - **Now strip** (`SessionScreen::now`, `gui/lib/session/now_strip.dart`):
   one row between the timeline (or the shell runs) and the composer, in
   place of a status line and a header Interrupt. The agent's state icon
@@ -2028,7 +2039,7 @@ skywave-core                 all logic, sync, replica
   switch and the rules granted here; each opens its own dialog. A refusal
   turns the pill and its row red (and is said once in a snack bar). The
   pill hides in shell mode.
-- **App screen** (D65): opened from the session panel (`App screen`). The
+- **App screen** (D65): opened from the Screen tab (`ShowView`). The
   GUI keeps the timeline unmounted while it is open. The hub sends
   `AppScreenUpdate` only when it differs from the last one sent, and again on
   `AppReady`.
@@ -2245,7 +2256,7 @@ skywave-core                 all logic, sync, replica
   the newest row. `HistorySearchMove`, `HistorySearchAccept` (fills the
   field, caret at the end, never runs it), `HistorySearchPick` (a row tap)
   and `HistorySearchClose` (Esc, keeps the text) are the other intents;
-  `ToggleShellMode` and `ComposerSubmit` close it.
+  leaving shell mode (`ShowView`) and `ComposerSubmit` close it.
   `ComposerView::history_search` carries at most 100 rows, the selected row,
   a `matching/total` count and an empty label, each row's matched chars as
   `Utf16Range`s. Dart only

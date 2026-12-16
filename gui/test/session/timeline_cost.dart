@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -34,8 +35,10 @@ Future<TimelineHolder> pumpRows(
   WidgetTester tester,
   List<TimelineRow> rows,
 ) async {
+  // The timeline as tall as a 600 px window left it before the tab row,
+  // which these tests were measured with: the row's height is added back.
   tester.view
-    ..physicalSize = const Size(400, 600)
+    ..physicalSize = const Size(400, 600 + viewTabsHeight)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final timeline = holding(rows);

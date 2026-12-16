@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/session/app_screen_view.dart';
 import 'package:skywave_gui/session/approval_panel.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
@@ -11,6 +12,7 @@ import 'package:skywave_gui/session/now_strip.dart';
 import 'package:skywave_gui/session/row_tile.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/session_panel.dart';
+import 'package:skywave_gui/session/shell_view.dart';
 import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
@@ -2075,7 +2077,6 @@ void main() {
             cursorUtf16: 8,
             rev: 1,
             mode: ComposerModeView.agent,
-            shellEnabled: false,
             canStop: false,
             images: [],
             files: [],
@@ -2108,7 +2109,6 @@ void main() {
             cursorUtf16: 8,
             rev: 2,
             mode: ComposerModeView.agent,
-            shellEnabled: false,
             canStop: false,
             images: [],
             files: [],
@@ -2164,7 +2164,6 @@ void main() {
             cursorUtf16: 0,
             rev: 2,
             mode: ComposerModeView.agent,
-            shellEnabled: false,
             canStop: false,
             images: [],
             files: [],
@@ -2185,7 +2184,6 @@ void main() {
             cursorUtf16: 6,
             rev: 3,
             mode: ComposerModeView.agent,
-            shellEnabled: false,
             canStop: false,
             images: [],
             files: [],
@@ -2219,7 +2217,6 @@ void main() {
             cursorUtf16: 0,
             rev: 1,
             mode: ComposerModeView.agent,
-            shellEnabled: false,
             canStop: false,
             images: [],
             files: [],
@@ -2240,7 +2237,6 @@ void main() {
             cursorUtf16: 11,
             rev: 2,
             mode: ComposerModeView.agent,
-            shellEnabled: false,
             canStop: false,
             images: [],
             files: [],
@@ -2726,32 +2722,150 @@ void main() {
     }
   });
 
-  testWidgets('App screen is offered only where the server drives screens', (
-    tester,
-  ) async {
-    final sent = <GuiIntent>[];
-    Future<void> open({required bool screenEnabled}) async {
+  group('the view tabs', () {
+    Finder tab(String label) => find.descendant(
+      of: find.byKey(const Key('view-tabs')),
+      matching: find.text(label),
+    );
+
+    testWidgets('Screen shows only where the server drives screens, and the '
+        'App screen entry is gone from the panel', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(screenEnabled: screenEnabled),
+        screen: screenWith(shellEnabled: true),
         timeline: holding([]),
+        sent: [],
+      );
+      expect(tab('Chat'), findsOneWidget);
+      expect(tab('Shell'), findsOneWidget);
+      expect(tab('Screen'), findsNothing);
+      // Positive control: the same page where the server drives screens.
+      await pumpSession(
+        tester,
+        screen: screenWith(shellEnabled: true, screenEnabled: true),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(tab('Screen'), findsOneWidget);
+      await openPanel(tester);
+      expect(find.text('App screen'), findsNothing);
+    });
+
+    testWidgets('a tap asks for its view, and the body and the tab row follow '
+        'the view Rust sends; the Now strip stays in each', (tester) async {
+      final sent = <GuiIntent>[];
+      Future<void> show(SessionViewKind view) => pumpSession(
+        tester,
+        screen: screenWith(shellEnabled: true, screenEnabled: true, view: view),
+        timeline: holding([row('s:1', 'from the agent')]),
         sent: sent,
       );
-      await openPanel(tester);
-    }
 
-    await open(screenEnabled: false);
-    expect(find.text('App screen'), findsNothing);
-    await tester.tapAt(Offset.zero);
-    await tester.pumpAndSettle();
+      await show(SessionViewKind.chat);
+      expect(find.byType(TimelineView), findsOneWidget);
+      expect(find.byType(ShellView), findsNothing);
+      expect(find.byType(AppScreenView), findsNothing);
+      expect(find.byType(NowStripView), findsOneWidget);
+      expect(byTooltip('Search (Ctrl+F)'), findsOneWidget);
+      // The tab shown sends nothing: only another one does.
+      for (final (label, view) in [
+        ('Shell', SessionViewKind.shell),
+        ('Screen', SessionViewKind.screen),
+      ]) {
+        await tester.tap(tab(label));
+        await tester.pump();
+        expect(
+          sent.last,
+          GuiIntentShowView(sessionId: 's1', view: view),
+          reason: label,
+        );
+      }
 
-    await open(screenEnabled: true);
-    expect(find.text('App screen'), findsOneWidget);
-    await tapInPanel(tester, 'App screen');
-    expect(find.byType(BottomSheet), findsNothing, reason: 'it closed');
-    expect(sent.whereType<GuiIntentAppScreenToggle>(), [
-      const GuiIntentAppScreenToggle(sessionId: 's1'),
-    ]);
+      await show(SessionViewKind.shell);
+      await tester.tap(tab('Chat'));
+      await tester.pump();
+      expect(
+        sent.last,
+        const GuiIntentShowView(sessionId: 's1', view: SessionViewKind.chat),
+      );
+      expect(find.byType(ShellView), findsOneWidget);
+      expect(find.byType(TimelineView), findsNothing);
+      expect(find.byType(NowStripView), findsOneWidget);
+      // Search and Conversation only are the timeline's.
+      expect(byTooltip('Search (Ctrl+F)'), findsNothing);
+      expect(byTooltip('Conversation only: hide tool calls'), findsNothing);
+
+      await show(SessionViewKind.screen);
+      expect(find.byType(AppScreenView), findsOneWidget);
+      expect(find.byType(TimelineView), findsNothing);
+      expect(find.byType(NowStripView), findsOneWidget);
+    });
+
+    testWidgets('a lone Chat tab is left out, but Search stays', (
+      tester,
+    ) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.byKey(const Key('view-tabs')), findsNothing);
+      expect(byTooltip('Search (Ctrl+F)'), findsOneWidget);
+    });
+
+    testWidgets('a subagent\'s view has no tab row', (tester) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(
+          shellEnabled: true,
+          subagent: subagentHeader('call-1'),
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.byKey(const Key('view-tabs')), findsNothing);
+      expect(byTooltip('Search (Ctrl+F)'), findsNothing);
+      // Positive control: the main view has one.
+      await pumpSession(
+        tester,
+        screen: screenWith(shellEnabled: true),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.byKey(const Key('view-tabs')), findsOneWidget);
+    });
+
+    testWidgets('Ctrl+X stops the shell in the Shell tab and interrupts in '
+        'Chat', (tester) async {
+      final sent = <GuiIntent>[];
+      Future<void> ctrlX(SessionViewKind view) async {
+        await pumpSession(
+          tester,
+          screen: screenWith(shellEnabled: true, view: view),
+          timeline: holding([]),
+          sent: sent,
+        );
+        // The keyboard in the empty composer: nothing to cut there.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(Composer),
+            matching: find.byType(TextField),
+          ),
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      }
+
+      await ctrlX(SessionViewKind.shell);
+      expect(sent.last, const GuiIntentStopShell(sessionId: 's1'));
+      await ctrlX(SessionViewKind.chat);
+      expect(
+        sent.last,
+        const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
+      );
+    });
   });
 
   group('contexts', () {
@@ -3015,38 +3129,42 @@ void main() {
     });
   });
 
-  testWidgets('conversation only switches from a header button that shows it', (
-    tester,
-  ) async {
-    const off = 'Conversation only: hide tool calls';
-    const on = 'Conversation only is on: show tool calls';
-    IconButton button(String tooltip) => tester.widget<IconButton>(
-      find.ancestor(of: byTooltip(tooltip), matching: find.byType(IconButton)),
-    );
-    final sent = <GuiIntent>[];
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: holding([]),
-      sent: sent,
-    );
-    expect(button(off).isSelected, isFalse);
-    expect(button(off).style, isNull);
-    await tester.tap(byTooltip(off));
-    expect(sent.last, const GuiIntentToggleConversationOnly());
+  testWidgets(
+    'conversation only switches from a tab row button that shows it',
+    (tester) async {
+      const off = 'Conversation only: hide tool calls';
+      const on = 'Conversation only is on: show tool calls';
+      IconButton button(String tooltip) => tester.widget<IconButton>(
+        find.ancestor(
+          of: byTooltip(tooltip),
+          matching: find.byType(IconButton),
+        ),
+      );
+      final sent = <GuiIntent>[];
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: sent,
+      );
+      expect(button(off).isSelected, isFalse);
+      expect(button(off).style, isNull);
+      await tester.tap(byTooltip(off));
+      expect(sent.last, const GuiIntentToggleConversationOnly());
 
-    await pumpSession(
-      tester,
-      screen: screenWith(conversationOnly: true),
-      timeline: holding([]),
-      sent: sent,
-    );
-    expect(button(on).isSelected, isTrue);
-    expect(button(on).style, isNotNull, reason: 'filled while on');
-    expect(find.byIcon(Icons.forum), findsOneWidget);
-    await tester.tap(byTooltip(on));
-    expect(sent.last, const GuiIntentToggleConversationOnly());
-  });
+      await pumpSession(
+        tester,
+        screen: screenWith(conversationOnly: true),
+        timeline: holding([]),
+        sent: sent,
+      );
+      expect(button(on).isSelected, isTrue);
+      expect(button(on).style, isNotNull, reason: 'filled while on');
+      expect(find.byIcon(Icons.forum), findsOneWidget);
+      await tester.tap(byTooltip(on));
+      expect(sent.last, const GuiIntentToggleConversationOnly());
+    },
+  );
 
   testWidgets('the safety check is turned on and off from the agent '
       'settings, and only there', (tester) async {
@@ -3312,7 +3430,6 @@ void main() {
       'Session',
       'New session here',
       'Archive',
-      'App screen',
       'Stop agent',
     ];
     void inOrder(Finder within) {
@@ -3440,15 +3557,43 @@ void main() {
         'More',
         'Workdir',
         'Session panel',
+      ]) {
+        expect(byTooltip(tooltip), findsNothing, reason: tooltip);
+      }
+      // Back, the title, and the approvals bell, which shows only while
+      // approvals wait elsewhere (none here). Search and Conversation only
+      // are the tab row's.
+      final header = find.byType(AppBar);
+      expect(
+        find.descendant(of: header, matching: find.byType(IconButton)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: header, matching: find.byType(BackButton)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byKey(const Key('session-title')),
+        ),
+        findsOneWidget,
+      );
+      for (final tooltip in [
         'Search (Ctrl+F)',
         'Conversation only: hide tool calls',
       ]) {
-        expect(byTooltip(tooltip), findsNothing, reason: tooltip);
+        expect(
+          find.descendant(of: header, matching: byTooltip(tooltip)),
+          findsNothing,
+          reason: tooltip,
+        );
+        expect(byTooltip(tooltip), findsOneWidget, reason: tooltip);
       }
     });
 
     testWidgets('the title opens the panel as a sheet with the name, the '
-        'path, every action and the view controls; a tap closes it', (
+        'path and every action, but no view controls; a tap closes it', (
       tester,
     ) async {
       final sent = <GuiIntent>[];
@@ -3465,21 +3610,25 @@ void main() {
         'Switch context…',
         'New session here',
         'Archive',
-        'Search',
-        'Conversation only',
         'Stop agent',
       ]) {
         expect(find.text(title), findsOneWidget, reason: title);
+      }
+      // The tab row's.
+      for (final title in ['Search', 'Conversation only']) {
+        expect(
+          find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text(title),
+          ),
+          findsNothing,
+          reason: title,
+        );
       }
       // The agent settings' own sheet has it.
       expect(find.text('Safety check'), findsNothing);
 
       for (final (label, intent) in [
-        (
-          'Search',
-          const GuiIntentAct(action: ActionIntentOpenSearch(sessionId: 's1')),
-        ),
-        ('Conversation only', const GuiIntentToggleConversationOnly()),
         (
           'New session here',
           const GuiIntentAct(
@@ -3499,15 +3648,6 @@ void main() {
         const GuiIntentAct(action: ActionIntentStopSession(sessionId: 's1')),
       );
       expect(find.byType(BottomSheet), findsNothing);
-    });
-
-    testWidgets('the sheet shows conversation only as on', (tester) async {
-      await phone(tester, screenWith(conversationOnly: true), <GuiIntent>[]);
-      await openPanel(tester);
-      final toggle = tester.widget<SwitchListTile>(
-        find.widgetWithText(SwitchListTile, 'Conversation only'),
-      );
-      expect(toggle.value, isTrue);
     });
   });
 
@@ -4502,7 +4642,6 @@ void main() {
             cursorUtf16: 0,
             rev: 1,
             mode: ComposerModeView.agent,
-            shellEnabled: false,
             canStop: false,
             images: [],
             files: [],
@@ -4581,7 +4720,7 @@ void main() {
         'and the shell views', (tester) async {
       for (final composer in [
         composerAt1,
-        composerAt1.copyWith(mode: ComposerModeView.shell, shellEnabled: true),
+        composerAt1.copyWith(mode: ComposerModeView.shell),
       ]) {
         await pumpSession(
           tester,

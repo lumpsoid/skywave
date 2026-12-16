@@ -6,7 +6,8 @@ use serde::Deserialize;
 use super::app_screen::AppScreenKeyView;
 use super::crop::{BlobUseView, LineSpanView};
 use super::screen::{
-    EffortView, PermissionModeView, StorageGroupingView, UsageGroupingView, UsageSpanView,
+    EffortView, PermissionModeView, SessionViewKind, StorageGroupingView, UsageGroupingView,
+    UsageSpanView,
 };
 use super::timeline::SafetyJudgmentView;
 use super::workdir::WorkdirPaneKind;
@@ -58,12 +59,6 @@ pub enum GuiIntent {
     },
     /// Closes the picker, keeping the text as typed.
     HistorySearchClose,
-    /// Switch the composer between agent and shell mode. The text written
-    /// so far stays as its mode's draft, and the other mode's draft shows.
-    /// Into shell mode only while the server runs shell commands.
-    ToggleShellMode {
-        session_id: String,
-    },
     /// Step the shell command's condition: always → if ok → if failed →
     /// always. Kept with the shell draft.
     CycleCondition {
@@ -99,11 +94,14 @@ pub enum GuiIntent {
         session_id: String,
         run_id: String,
     },
-    /// Show the open session's app screen in place of the timeline, or the
-    /// timeline again. Opening it lists the devices, unless they are listed
-    /// or being listed.
-    AppScreenToggle {
+    /// Show one of the open session's views (its tab). Chat and Shell set
+    /// the composer's mode, whose text stays as that mode's draft; Shell
+    /// only while the server runs shell commands. Screen only where it
+    /// drives screens, and it lists the devices unless they are listed or
+    /// being listed.
+    ShowView {
         session_id: String,
+        view: SessionViewKind,
     },
     /// List the attached devices again.
     AppScreenDevices {

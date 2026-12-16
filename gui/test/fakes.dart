@@ -90,7 +90,6 @@ const _composer = ComposerView(
   cursorUtf16: 0,
   rev: 1,
   mode: ComposerModeView.agent,
-  shellEnabled: false,
   canStop: false,
   images: [],
   files: [],
@@ -132,6 +131,9 @@ ScreenUpdate listScreen() => const ScreenUpdate(
   repair: null,
 );
 
+/// The main view's one tab while the server runs no shell nor screens.
+const _chatTab = ViewTab(kind: SessionViewKind.chat, label: 'Chat');
+
 const _headings = StopHeadings(
   stopAgent: 'Stop the agent?',
   newContext: 'Start a new context?',
@@ -165,7 +167,8 @@ ScreenUpdate sessionScreen({SubagentHeaderView? subagent}) => ScreenUpdate(
       canInterrupt: false,
       interruptBusy: false,
       canClear: false,
-      screenEnabled: false,
+      view: SessionViewKind.chat,
+      tabs: subagent == null ? const [_chatTab] : const [],
       stopHeadings: _headings,
       tasks: const [],
       schedules: const [],
