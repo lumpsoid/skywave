@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/reader_page.dart';
@@ -77,9 +78,25 @@ Future<void> pumpOpenReader(
   await tester.pumpAndSettle();
 }
 
+/// A point on a message's author label, which belongs to the row (its tap
+/// and menu), not to the text's selection.
+Offset authorOf(WidgetTester tester, Finder bubble) =>
+    tester.getTopLeft(bubble) + const Offset(16, 12);
+
+/// The labels of the open popup menu's entries.
+List<String> menuLabels(WidgetTester tester) => [
+  for (final tile in tester.widgetList<ListTile>(
+    find.descendant(
+      of: find.byWidgetPredicate((w) => w is PopupMenuItem),
+      matching: find.byType(ListTile),
+    ),
+  ))
+    (tile.title! as Text).data!,
+];
+
 void main() {
   testWidgets(
-    'Read opens the reader; closing it keeps the timeline where it was',
+    'Read in the menu opens the reader; closing it keeps the timeline where it was',
     (tester) async {
       tester.view
         ..physicalSize = const Size(800, 900)
@@ -107,16 +124,21 @@ void main() {
         sent: sent,
       );
 
+      final corner = find.byKey(const Key('readable-corner'));
       await tester.scrollUntilVisible(
-        find.byKey(const Key('read-message')),
+        corner,
         100,
         scrollable: timelineScrollable(),
       );
       await tester.pumpAndSettle();
       final before = timelineOffset(tester);
       expect(before, greaterThan(0));
+      expect(find.text('Read'), findsNothing);
 
-      await tester.tap(find.byKey(const Key('read-message')));
+      await tester.longPressAt(authorOf(tester, corner));
+      await tester.pumpAndSettle();
+      expect(menuLabels(tester).first, 'Read');
+      await tester.tap(find.text('Read'));
       await tester.pumpAndSettle();
       expect(find.byType(ReaderView), findsOneWidget);
       expect(
@@ -136,9 +158,68 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ReaderView), findsNothing);
       expect(timelineOffset(tester), before);
-      expect(find.byKey(const Key('read-message')), findsOneWidget);
+      expect(corner, findsOneWidget);
     },
   );
+
+  testWidgets('a right click on a readable message offers Read too', (
+    tester,
+  ) async {
+    final timeline = holding([
+      anyRow(
+        's:1',
+        RowKind.agentMessage,
+        '# Plan',
+        author: 'agent',
+        readable: true,
+        markdown: [headingBlock(1, 'Plan'), paragraphBlock('the body')],
+      ),
+    ]);
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      timeline: timeline,
+      sent: <GuiIntent>[],
+    );
+
+    await tester.tapAt(
+      authorOf(tester, find.byKey(const Key('readable-corner'))),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(ReaderView),
+        matching: find.text('the body', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a short message has no folded corner and no Read', (
+    tester,
+  ) async {
+    final timeline = holding([
+      anyRow('s:1', RowKind.agentMessage, 'short', author: 'agent'),
+    ]);
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      timeline: timeline,
+      sent: <GuiIntent>[],
+    );
+    expect(find.byKey(const Key('readable-corner')), findsNothing);
+
+    await tester.tapAt(
+      tester.getTopLeft(find.text('agent')) + const Offset(4, 4),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    expect(menuLabels(tester), contains('Copy'));
+    expect(menuLabels(tester), isNot(contains('Read')));
+  });
 
   testWidgets('the outline jumps to a heading; copy goes through the hub', (
     tester,
