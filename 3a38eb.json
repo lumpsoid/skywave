@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:21:05.253522+00:00",
+      "status": "2026-12-16T13:21:05.253522+00:00",
+      "title": "2026-12-16T13:21:05.253522+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:21:05.253522+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The Now strip's offline count is read off the shown timeline: a subagent's view, or an older context's, shows no count even when messages wait.\n\nSource: session-page track (meta `917de4`), task 05 `4b7851`.",
+  "created": "2026-12-16T13:21:05.253522+00:00",
+  "id": "3a38eb",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: count offline messages waiting outside the shown timeline",
+  "updated": "2026-12-16T13:21:05.253522+00:00"
+}
