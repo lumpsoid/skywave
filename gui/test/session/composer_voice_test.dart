@@ -22,7 +22,6 @@ ComposerView _draft({
   cursorUtf16: 0,
   rev: rev,
   mode: ComposerModeView.agent,
-  canStop: false,
   images: const [],
   files: const [],
   preparing: 0,

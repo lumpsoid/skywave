@@ -2005,7 +2005,10 @@ skywave-core                 all logic, sync, replica
   there is one source: `ShowView` sets them (Chat and Shell through
   `SetComposerMode`, which also closes the app screen). The Now strip and
   the composer stay in every tab; Ctrl+X stops the shell in Shell and
-  interrupts otherwise. The header keeps back, the title and the
+  interrupts otherwise. In Shell the prompt (cwd, condition chip, sigil)
+  sits inside the composer's input box before the text, and the composer
+  has no stop of its own: each run in the tab has one. The header keeps
+  back, the title and the
   approvals bell (and the panel toggle on a wide window).
 - **Now strip** (`SessionScreen::now`, `gui/lib/session/now_strip.dart`):
   one row between the timeline (or the shell runs) and the composer, in
@@ -2284,7 +2287,7 @@ skywave-core                 all logic, sync, replica
   `ComposerView::history_search` carries at most 100 rows, the selected row,
   a `matching/total` count and an empty label, each row's matched chars as
   `Utf16Range`s. Dart only
-  draws it: an inline list at the top of the composer, above its shell bar
+  draws it: an inline list at the top of the composer, above its input box
   (the field keeps focus), newest row at the bottom as in fzf, matched chars
   highlighted. Up/Down and Ctrl-P/N move while it is open, Enter and Tab
   accept, Esc closes.

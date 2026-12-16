@@ -24,7 +24,6 @@ ComposerView _draft({
   prompt: mode == ComposerModeView.shell
       ? const ShellPromptView(cwd: 'work', sigil: r'$')
       : null,
-  canStop: false,
   images: const [],
   files: const [],
   preparing: 0,
@@ -77,7 +76,7 @@ void main() {
     expect(sent, contains(const GuiIntentHistorySearchPick(index: 1)));
   });
 
-  testWidgets('the picker sits above the shell bar', (tester) async {
+  testWidgets('the picker sits above the shell prompt', (tester) async {
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,

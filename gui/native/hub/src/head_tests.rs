@@ -6766,7 +6766,6 @@ fn history_search_typing_resets_the_selection() {
 fn the_stops_take_back_a_pending_run_and_stop_a_running_one() {
     let mut rig = Rig::new();
     rig.switch_to_shell();
-    assert!(!rig.composer().can_stop, "nothing to stop");
     let id = rig.session.0.to_string();
     rig.intent(GuiIntent::StopShell {
         session_id: id.clone(),
@@ -6784,7 +6783,6 @@ fn the_stops_take_back_a_pending_run_and_stop_a_running_one() {
     let row = rig.runs()[0].clone();
     assert_eq!(row.state, crate::signals::ShellRunKind::Pending);
     assert!(row.can_stop && row.discardable, "{row:?}");
-    assert!(rig.composer().can_stop);
     rig.actions.clear();
     rig.intent(GuiIntent::StopShell {
         session_id: id.clone(),
@@ -6851,7 +6849,6 @@ fn the_stops_take_back_a_pending_run_and_stop_a_running_one() {
         "{}",
         row.state_label
     );
-    assert!(!rig.composer().can_stop, "nothing left to stop");
     rig.actions.clear();
     rig.intent(GuiIntent::StopShellRun {
         session_id: id,

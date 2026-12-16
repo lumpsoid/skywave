@@ -470,16 +470,6 @@ class ComposerState extends State<Composer> {
                     ],
                   ),
                 ),
-              if (shell)
-                _ShellBar(
-                  composer: composer,
-                  onCondition: () => widget.send(
-                    GuiIntentCycleCondition(sessionId: widget.sessionId),
-                  ),
-                  onStop: () => widget.send(
-                    GuiIntentStopShell(sessionId: widget.sessionId),
-                  ),
-                ),
               if (!shell &&
                   (composer.images.isNotEmpty || composer.preparing > 0))
                 _ImageChips(
@@ -505,6 +495,7 @@ class ComposerState extends State<Composer> {
               // The field, and under it the input menu, the settings pill
               // and the buttons, in one box.
               DecoratedBox(
+                key: const Key('composer-box'),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(18),
@@ -513,54 +504,67 @@ class ComposerState extends State<Composer> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Its scrolling stays in the field: it must not tint
-                    // the app bar, as the panels' scrolling doesn't.
-                    NotificationListener<ScrollNotification>(
-                      onNotification: (_) => true,
-                      child: NotificationListener<ScrollMetricsNotification>(
-                        onNotification: (_) => true,
-                        child: TextField(
-                          controller: _field,
-                          focusNode: _focus,
-                          minLines: 1,
-                          maxLines: 8,
-                          keyboardType: TextInputType.multiline,
-                          textInputAction: TextInputAction.newline,
-                          textCapitalization: shell
-                              ? TextCapitalization.none
-                              : TextCapitalization.sentences,
-                          autocorrect: !shell,
-                          enableSuggestions: !shell,
-                          // The phone keyboard's images (agent mode only).
-                          contentInsertionConfiguration: shell
-                              ? null
-                              : ContentInsertionConfiguration(
-                                  allowedMimeTypes: const [
-                                    'image/png',
-                                    'image/jpeg',
-                                    'image/gif',
-                                    'image/webp',
-                                  ],
-                                  onContentInserted: _contentInserted,
+                    _Prompted(
+                      prompt: shell
+                          ? _ShellPrompt(
+                              prompt: composer.prompt,
+                              onCondition: () => widget.send(
+                                GuiIntentCycleCondition(
+                                  sessionId: widget.sessionId,
                                 ),
-                          style: shell
-                              ? const TextStyle(
-                                  fontFamily: monoFamily,
-                                  fontFamilyFallback: monoFallback,
-                                )
-                              : null,
-                          decoration: InputDecoration(
-                            hintText: shell
-                                ? 'Run a shell command'
-                                : widget.hint ?? 'Message the agent',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.fromLTRB(
-                              16,
-                              10,
-                              16,
-                              6,
+                              ),
+                            )
+                          : null,
+                      // Its scrolling stays in the field: it must not tint
+                      // the app bar, as the panels' scrolling doesn't.
+                      field: NotificationListener<ScrollNotification>(
+                        onNotification: (_) => true,
+                        child: NotificationListener<ScrollMetricsNotification>(
+                          onNotification: (_) => true,
+                          child: TextField(
+                            controller: _field,
+                            focusNode: _focus,
+                            minLines: 1,
+                            maxLines: 8,
+                            keyboardType: TextInputType.multiline,
+                            textInputAction: TextInputAction.newline,
+                            textCapitalization: shell
+                                ? TextCapitalization.none
+                                : TextCapitalization.sentences,
+                            autocorrect: !shell,
+                            enableSuggestions: !shell,
+                            // The phone keyboard's images (agent mode only).
+                            contentInsertionConfiguration: shell
+                                ? null
+                                : ContentInsertionConfiguration(
+                                    allowedMimeTypes: const [
+                                      'image/png',
+                                      'image/jpeg',
+                                      'image/gif',
+                                      'image/webp',
+                                    ],
+                                    onContentInserted: _contentInserted,
+                                  ),
+                            style: shell
+                                ? const TextStyle(
+                                    fontFamily: monoFamily,
+                                    fontFamilyFallback: monoFallback,
+                                  )
+                                : null,
+                            decoration: InputDecoration(
+                              hintText: shell
+                                  ? 'Run a shell command'
+                                  : widget.hint ?? 'Message the agent',
+                              isDense: true,
+                              // The shell's prompt holds the left edge.
+                              contentPadding: EdgeInsets.fromLTRB(
+                                shell ? 8 : 16,
+                                10,
+                                16,
+                                6,
+                              ),
+                              border: InputBorder.none,
                             ),
-                            border: InputBorder.none,
                           ),
                         ),
                       ),
@@ -817,32 +821,59 @@ class _ImageChip extends StatelessWidget {
   }
 }
 
-/// Over the field in shell mode: the prompt in the hub's order (the cwd,
-/// the condition chip, the sigil: `work [if ok ✓] $`; the chip steps
-/// always → if ok → if failed, and resets after each run sent) and the
-/// stop, off while there is nothing to stop.
-class _ShellBar extends StatelessWidget {
-  const _ShellBar({
-    required this.composer,
-    required this.onCondition,
-    required this.onStop,
-  });
+/// The field, with [prompt] (when there is one) before its text on its
+/// first line, inside the same box. The prompt takes at most 60% of the
+/// width, so the text always has room on a phone.
+class _Prompted extends StatelessWidget {
+  const _Prompted({required this.prompt, required this.field});
 
-  final ComposerView composer;
+  final Widget? prompt;
+  final Widget field;
+
+  @override
+  Widget build(BuildContext context) {
+    final prompt = this.prompt;
+    if (prompt == null) return field;
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+            child: prompt,
+          ),
+          Expanded(child: field),
+        ],
+      ),
+    );
+  }
+}
+
+/// The shell's prompt at the start of the field, in the hub's order: the
+/// cwd, the condition chip, the sigil (`work [if ok ✓] $`). The chip steps
+/// always → if ok → if failed, and resets after each run sent. A long cwd
+/// ellipsizes. No stop here: each run in the Shell tab has its own, and
+/// Ctrl+X stops the shell.
+class _ShellPrompt extends StatelessWidget {
+  const _ShellPrompt({required this.prompt, required this.onCondition});
+
+  final ShellPromptView? prompt;
   final VoidCallback onCondition;
-  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final prompt = composer.prompt;
-    final mono = theme.textTheme.labelLarge?.copyWith(
+    final prompt = this.prompt;
+    final mono = theme.textTheme.bodyLarge?.copyWith(
       fontFamily: monoFamily,
       fontFamilyFallback: monoFallback,
     );
     return Padding(
-      padding: const EdgeInsets.only(left: 12, bottom: 4),
+      key: const Key('shell-prompt'),
+      // Centred on the field's first line.
+      padding: const EdgeInsets.only(left: 12, top: 6),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           if (prompt?.cwd case final cwd?) ...[
             Flexible(
@@ -854,32 +885,22 @@ class _ShellBar extends StatelessWidget {
                 style: mono,
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ],
           ActionChip(
             key: const Key('shell-condition'),
             tooltip:
                 'When it runs: always, if the last run succeeded, or '
                 'if it failed',
-            avatar: const Icon(Icons.rule, size: 16),
             label: Text(prompt?.whenLabel ?? 'always'),
             onPressed: onCondition,
             visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           if (prompt != null) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Text(prompt.sigil, key: const Key('shell-sigil'), style: mono),
           ],
-          const Spacer(),
-          IconButton(
-            key: const Key('shell-stop'),
-            tooltip: 'Stop the running command (Ctrl+X)',
-            onPressed: composer.canStop ? onStop : null,
-            icon: Icon(
-              Icons.stop_circle_outlined,
-              color: composer.canStop ? theme.colorScheme.error : null,
-            ),
-          ),
         ],
       ),
     );
