@@ -30,6 +30,7 @@ TimelineRow anyRow(
   String? mark,
   bool turnStart = false,
   bool unreadRule = false,
+  String? stepsLabel,
 }) => TimelineRow(
   key: key,
   kind: kind,
@@ -54,6 +55,7 @@ TimelineRow anyRow(
   images: images,
   files: files,
   canResendReplacing: canResendReplacing,
+  stepsLabel: stepsLabel,
 );
 
 ToolFacts shellFacts(
@@ -209,7 +211,6 @@ SessionScreen screenWith({
   List<TaskRow> tasks = const [],
   List<ScheduleRow> schedules = const [],
   SubagentHeaderView? subagent,
-  bool conversationOnly = false,
   NowStep? step,
   String? usageLabel,
   NowOffline? offline,
@@ -278,7 +279,6 @@ SessionScreen screenWith({
   subagent: subagent,
   renamePrompt: renamePrompt,
   archivedLabel: archivedLabel,
-  conversationOnly: conversationOnly,
   view: subagent != null
       ? SessionViewKind.chat
       : view ??

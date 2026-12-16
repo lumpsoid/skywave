@@ -1999,7 +1999,7 @@ skywave-core                 all logic, sync, replica
 - **View tabs** (`SessionScreen::view`, `SessionScreen::tabs`): a row under
   the header, Chat, Shell (while the server runs shell commands, or in
   shell mode) and Screen (where the server drives screens), with
-  Conversation only and Search at its right end in Chat; a lone Chat tab is
+  Search at its right end in Chat; a lone Chat tab is
   left out, and a subagent's view has no row. The hub works the view out
   from the core's composer mode and its own app-screen flag (D65), so
   there is one source: `ShowView` sets them (Chat and Shell through
@@ -2091,6 +2091,23 @@ skywave-core                 all logic, sync, replica
   (`reader_page.dart`, D71): selectable, an outline of its headings, Copy
   through the hub. The reader follows the row: a long message shows its
   head until Read it all expands it.
+- **Finished steps fold.** Each run of consecutive tool calls and results
+  that holds a finished one (not running, its subagent not live, no
+  approval pending) gets a `Steps` row at its start (present's
+  `steps::runs`, worded there: `read link.rs, searched ProtocolMismatch`
+  and `2 steps`). The hub's `chat` module builds the Chat tab's rows as the
+  session page v2 mockup lays them out: the `Steps` row, then the finished
+  steps only when unfolded, then the running and waiting steps; folded, the
+  finished steps send no row. It places each row against the row shown
+  before it, not the item before: a time label when the minute changes, the
+  "new" rule above the first row holding an unread item, a turn separator
+  above a user message. A folded run's `Steps` row takes its first step's
+  time. Only an item's own row is shared (`item_row`, with the keyed diff);
+  the legacy list (`timeline::rows`, one row per item in item order) is
+  kept as it was and no longer shown. `UnfoldSteps` / `FoldSteps` (keyed
+  `g:<first seq>`) switch a run; the head keeps the unfolded runs in memory, as it does the
+  expanded items. A search jump onto a folded step unfolds its run. This
+  replaced the GUI's Conversation only switch; the TUI keeps its `t`.
 - **Images are prepared off the hub task.** An attach intent makes the head
   emit `Out::Prepare`; `run` prepares the picked or pasted image on a
   blocking thread (`attach::prepare_image`: read, `attachment::prepare`,

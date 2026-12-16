@@ -492,7 +492,7 @@ void main() {
   testWidgets('rows in view leaving while scrolled back lay out cleanly', (
     tester,
   ) async {
-    // As conversation only does: the rows on screen go at once.
+    // As folding a run of steps does: the rows on screen go at once.
     final timeline = holding([
       for (var i = 0; i < 60; i++) row('s:$i', 'row $i'),
     ]);
@@ -2791,9 +2791,8 @@ void main() {
       expect(find.byType(ShellView), findsOneWidget);
       expect(find.byType(TimelineView), findsNothing);
       expect(find.byType(NowStripView), findsOneWidget);
-      // Search and Conversation only are the timeline's.
+      // Search is the timeline's.
       expect(byTooltip('Search (Ctrl+F)'), findsNothing);
-      expect(byTooltip('Conversation only: hide tool calls'), findsNothing);
 
       await show(SessionViewKind.screen);
       expect(find.byType(AppScreenView), findsOneWidget);
@@ -3129,42 +3128,42 @@ void main() {
     });
   });
 
-  testWidgets(
-    'conversation only switches from a tab row button that shows it',
-    (tester) async {
-      const off = 'Conversation only: hide tool calls';
-      const on = 'Conversation only is on: show tool calls';
-      IconButton button(String tooltip) => tester.widget<IconButton>(
-        find.ancestor(
-          of: byTooltip(tooltip),
-          matching: find.byType(IconButton),
+  testWidgets('a steps row shows what it folds and a tap unfolds or folds it', (
+    tester,
+  ) async {
+    final sent = <GuiIntent>[];
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      timeline: holding([
+        anyRow(
+          'g:1',
+          RowKind.steps,
+          'read link.rs, searched ProtocolMismatch',
+          expandable: true,
+          stepsLabel: '2 steps',
         ),
-      );
-      final sent = <GuiIntent>[];
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: holding([]),
-        sent: sent,
-      );
-      expect(button(off).isSelected, isFalse);
-      expect(button(off).style, isNull);
-      await tester.tap(byTooltip(off));
-      expect(sent.last, const GuiIntentToggleConversationOnly());
+        anyRow(
+          'g:5',
+          RowKind.steps,
+          'Hide 1 step',
+          expandable: true,
+          expanded: true,
+        ),
+      ]),
+      sent: sent,
+    );
+    sent.clear();
+    expect(find.text('2 steps'), findsOneWidget);
+    expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+    expect(find.byIcon(Icons.expand_more), findsOneWidget);
 
-      await pumpSession(
-        tester,
-        screen: screenWith(conversationOnly: true),
-        timeline: holding([]),
-        sent: sent,
-      );
-      expect(button(on).isSelected, isTrue);
-      expect(button(on).style, isNotNull, reason: 'filled while on');
-      expect(find.byIcon(Icons.forum), findsOneWidget);
-      await tester.tap(byTooltip(on));
-      expect(sent.last, const GuiIntentToggleConversationOnly());
-    },
-  );
+    await tester.tap(find.text('read link.rs, searched ProtocolMismatch'));
+    expect(sent.last, const GuiIntentUnfoldSteps(key: 'g:1'));
+    await tester.tap(find.text('Hide 1 step'));
+    expect(sent.last, const GuiIntentFoldSteps(key: 'g:5'));
+    expect(sent.whereType<GuiIntentExpandItem>(), isEmpty);
+  });
 
   testWidgets('the safety check is turned on and off from the agent '
       'settings, and only there', (tester) async {
@@ -3561,8 +3560,7 @@ void main() {
         expect(byTooltip(tooltip), findsNothing, reason: tooltip);
       }
       // Back, the title, and the approvals bell, which shows only while
-      // approvals wait elsewhere (none here). Search and Conversation only
-      // are the tab row's.
+      // approvals wait elsewhere (none here). Search is the tab row's.
       final header = find.byType(AppBar);
       expect(
         find.descendant(of: header, matching: find.byType(IconButton)),
@@ -3579,17 +3577,12 @@ void main() {
         ),
         findsOneWidget,
       );
-      for (final tooltip in [
-        'Search (Ctrl+F)',
-        'Conversation only: hide tool calls',
-      ]) {
-        expect(
-          find.descendant(of: header, matching: byTooltip(tooltip)),
-          findsNothing,
-          reason: tooltip,
-        );
-        expect(byTooltip(tooltip), findsOneWidget, reason: tooltip);
-      }
+      const search = 'Search (Ctrl+F)';
+      expect(
+        find.descendant(of: header, matching: byTooltip(search)),
+        findsNothing,
+      );
+      expect(byTooltip(search), findsOneWidget);
     });
 
     testWidgets('the title opens the panel as a sheet with the name, the '
@@ -3615,7 +3608,7 @@ void main() {
         expect(find.text(title), findsOneWidget, reason: title);
       }
       // The tab row's.
-      for (final title in ['Search', 'Conversation only']) {
+      for (final title in ['Search']) {
         expect(
           find.descendant(
             of: find.byType(BottomSheet),

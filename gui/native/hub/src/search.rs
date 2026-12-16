@@ -1,15 +1,16 @@
 //! The timeline search as [`SearchUpdate`]: present's [`TimelineSearch`]
 //! with its matches placed in the rows' own strings, in UTF-16.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use skywave_core::SessionView;
 use skywave_present::policy::TimelineSearch;
 use skywave_present::sections::ItemKey;
 
+use crate::item_row::key_string;
 use crate::link::count;
 use crate::signals::{LineHit, SearchHit, SearchUpdate, TimelineRow, Utf16Range};
-use crate::timeline::key_string;
 
 /// No search open.
 pub fn closed() -> SearchUpdate {
@@ -34,10 +35,15 @@ pub fn update(search: &TimelineSearch, view: &SessionView, rows: &[TimelineRow])
             .map(utf16_range)
             .collect()
     };
+    // A match in a folded step has no row to mark.
+    let by_key: HashMap<&str, &TimelineRow> = rows.iter().map(|r| (r.key.as_str(), r)).collect();
     let hits = search
         .hits()
         .iter()
-        .filter_map(|hit| rows.get(hit.index))
+        .filter_map(|hit| {
+            let key = key_string(ItemKey::of(view.timeline.get(hit.index)?));
+            by_key.get(key.as_str()).copied()
+        })
         .map(|row| SearchHit {
             key: row.key.clone(),
             text: ranges(&row.text),

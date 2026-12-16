@@ -20,11 +20,11 @@ use skywave_present::format::{blob_size, bytes};
 use skywave_present::output::output_text;
 use skywave_present::text::{clean, clean_line};
 
+use crate::item_row::blob_facts;
 use crate::signals::{
     BlobTargetView, BlobUseView, CropContentKind, CropLine, CropLinesUpdate, CropPresetView,
     CropScreen, LineSpanView, ScreenView,
 };
-use crate::timeline::blob_facts;
 
 /// Most lines one `CropLines` window carries; a larger ask is cut to it.
 pub const CROP_WINDOW_MAX: u32 = 1000;

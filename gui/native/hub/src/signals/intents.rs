@@ -229,9 +229,14 @@ pub enum GuiIntent {
         session_id: String,
         name: String,
     },
-    /// Show only the conversation, tool calls hidden, in every session; or
-    /// every row again.
-    ToggleConversationOnly,
+    /// Show the finished steps a `Steps` row folds, each as its own row
+    /// under it; or fold them into it again.
+    UnfoldSteps {
+        key: String,
+    },
+    FoldSteps {
+        key: String,
+    },
     /// Whether the newest timeline row is on screen; what reaches the
     /// session while it is counts as read.
     FollowingChanged {
