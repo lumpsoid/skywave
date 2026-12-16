@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:20:53.274994+00:00",
+      "status": "2026-12-16T13:20:53.274994+00:00",
+      "title": "2026-12-16T13:20:53.274994+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:20:53.274994+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "With no usage figures yet, the resting Now strip shows only the state icon.\n\nSource: session-page track (meta `917de4`), task 03 `6cf62d`.",
+  "created": "2026-12-16T13:20:53.274994+00:00",
+  "id": "d1fc62",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: decide what the resting Now strip shows before any usage",
+  "updated": "2026-12-16T13:20:53.274994+00:00"
+}
