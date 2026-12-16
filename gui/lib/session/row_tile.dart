@@ -1117,8 +1117,10 @@ class _Creating extends StatelessWidget {
 
 /// A line that is not a message: interrupted, stopped, renamed, archived,
 /// a mode or model switch or its refusal, a turn's usage.
-/// A run's finished steps: folded, what they did on one line and how many;
-/// unfolded, `Hide N steps` above them.
+/// A run's steps: folded, what they did on one line and how many, with the
+/// state of a step not over in place of the chevron (still, no spinner: the
+/// row keeps its size while steps come and go); unfolded, `Hide N steps`
+/// above them.
 class _Steps extends StatelessWidget {
   const _Steps({required this.row});
 
@@ -1126,15 +1128,20 @@ class _Steps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = SkyColors.of(context).muted;
+    final colors = SkyColors.of(context);
+    final muted = colors.muted;
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: muted);
+    final (icon, color) = switch (row.stepsState) {
+      final state? when state == ToolState.needsApproval => (
+        Icons.warning_amber_rounded,
+        colors.tool(state),
+      ),
+      final state? => (Icons.play_arrow_rounded, colors.tool(state)),
+      null => (row.expanded ? Icons.expand_more : Icons.chevron_right, muted),
+    };
     return Row(
       children: [
-        Icon(
-          row.expanded ? Icons.expand_more : Icons.chevron_right,
-          size: 16,
-          color: muted,
-        ),
+        Icon(icon, size: 16, color: color),
         const SizedBox(width: 6),
         Expanded(
           child: Text(

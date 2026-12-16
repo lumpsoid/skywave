@@ -313,7 +313,7 @@ session's cost and the model, and the session list shows each session's cost.
 | `Enter` | Send (`Shift`/`Alt`+`Enter` or `Ctrl-J` for a newline) |
 | `Tab` | Switch between composer and timeline |
 | `j` / `k`, `PgUp` / `PgDn` | Move through the timeline |
-| `t` | Conversation only: hide the tool calls, or show them again (the apps fold each run of finished tool calls into one row instead; tap it to unfold) |
+| `t` | Conversation only: hide the tool calls, or show them again (the apps fold each run of tool calls into one row instead; tap it to unfold) |
 | `Enter` / `Space` | Expand a tool output |
 | `d` | Download a blob |
 | `y` / `Y` | Copy the selected output, diff, file or message / its command |

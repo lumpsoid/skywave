@@ -2091,14 +2091,19 @@ skywave-core                 all logic, sync, replica
   (`reader_page.dart`, D71): selectable, an outline of its headings, Copy
   through the hub. The reader follows the row: a long message shows its
   head until Read it all expands it.
-- **Finished steps fold.** Each run of consecutive tool calls and results
-  that holds a finished one (not running, its subagent not live, no
-  approval pending) gets a `Steps` row at its start (present's
+- **Steps fold, live ones too.** Each run of consecutive tool calls and
+  results gets a `Steps` row at its start from its first step on (present's
   `steps::runs`, worded there: `read link.rs, searched ProtocolMismatch`
-  and `2 steps`). The hub's `chat` module builds the Chat tab's rows as the
-  session page v2 mockup lays them out: the `Steps` row, then the finished
-  steps only when unfolded, then the running and waiting steps; folded, the
-  finished steps send no row. It places each row against the row shown
+  and `2 steps`), so a fast chain of calls never grows and shrinks the
+  list. Running and waiting steps fold too: the summary names them last
+  and the row carries their state (`steps_state`, drawn in place of the
+  chevron); the Now strip and the ask strip show the step itself. Only a
+  live subagent's call keeps its own row, after the `Steps` row: it runs
+  long and opens on its own. The hub's `chat` module builds the Chat tab's
+  rows as the session page v2 mockup lays them out: the `Steps` row, then
+  all the run's steps in order only when unfolded; folded, they send no
+  row. `ShowCall` (Show in chat on an ask) unfolds the run that holds the
+  call, which then stays unfolded. It places each row against the row shown
   before it, not the item before: a time label when the minute changes, the
   "new" rule above the first row holding an unread item, a turn separator
   above a user message. A folded run's `Steps` row takes its first step's

@@ -1,7 +1,8 @@
 //! The Chat tab's rows, as the v2 mockup lays the timeline out: each run
 //! of steps between two messages shows a `Steps` row first, then (only
-//! when unfolded) its finished steps, then its running and waiting steps.
-//! Folded, the finished steps send no row.
+//! when unfolded) its steps in order, then its live subagents' calls.
+//! Folded, its steps send no row, running and waiting ones included: the
+//! run keeps one row while its steps come and go.
 //!
 //! This list is built here, from the session's timeline, and placed as it
 //! shows: the time label, the "new" rule and the turn separator are judged
@@ -20,7 +21,7 @@ use skywave_present::steps;
 use crate::item_row::{
     BlobHeads, Rows, RuleCandidates, creating_row, is_expanded, logged_at, replaced, row,
 };
-use crate::signals::{RowKind, TimelineRow};
+use crate::signals::{RowKind, TimelineRow, ToolState};
 
 /// The key of the `Steps` row of the run whose first step is `seq`:
 /// `g:<seq>`.
@@ -83,12 +84,12 @@ enum Shown<'a> {
 
 impl Shown<'_> {
     /// The timeline indices of the items this row stands for: its own
-    /// item, or a folded run's finished steps. An unfolded run's `Steps`
-    /// row stands for none: its steps follow it with their own rows.
+    /// item, or a folded run's steps. An unfolded run's `Steps` row stands
+    /// for none: its steps follow it with their own rows.
     fn items(&self) -> &[usize] {
         match self {
             Shown::Item(index) => std::slice::from_ref(index),
-            Shown::Steps { run, folded: true } => &run.done,
+            Shown::Steps { run, folded: true } => &run.folded,
             Shown::Steps { folded: false, .. } => &[],
         }
     }
@@ -96,8 +97,8 @@ impl Shown<'_> {
 
 /// The order the Chat tab shows the timeline's `len` items in, as the
 /// mockup does: items in order, but each run of steps as its `Steps` row,
-/// then its finished steps when its key is in `unfolded`, then its running
-/// and waiting steps.
+/// then all its steps in order when its key is in `unfolded`, else only its
+/// live subagents' calls.
 fn layout<'a>(len: usize, runs: &'a [steps::Run], unfolded: &HashSet<Seq>) -> Vec<Shown<'a>> {
     let mut out = Vec::with_capacity(len);
     let mut runs = runs.iter().peekable();
@@ -110,10 +111,11 @@ fn layout<'a>(len: usize, runs: &'a [steps::Run], unfolded: &HashSet<Seq>) -> Ve
         };
         let folded = !unfolded.contains(&run.key);
         out.push(Shown::Steps { run, folded });
-        if !folded {
-            out.extend(run.done.iter().map(|&done| Shown::Item(done)));
+        if folded {
+            out.extend(run.apart.iter().map(|&apart| Shown::Item(apart)));
+        } else {
+            out.extend((run.start..run.end).map(Shown::Item));
         }
-        out.extend(run.live.iter().map(|&live| Shown::Item(live)));
         index = run.end;
     }
     out
@@ -172,6 +174,11 @@ fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
     } else {
         (run.hide_label(), None)
     };
+    // Unfolded, the live step shows its own state in its row.
+    let steps_state = run.live.filter(|_| folded).map(|live| match live {
+        steps::Live::Waiting => ToolState::NeedsApproval,
+        steps::Live::Running => ToolState::Running,
+    });
     TimelineRow {
         key: steps_key(run.key),
         kind: RowKind::Steps,
@@ -199,6 +206,7 @@ fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
         files: Vec::new(),
         can_resend_replacing: false,
         steps_label,
+        steps_state,
     }
 }
 
@@ -295,19 +303,50 @@ mod tests {
         assert_eq!(rows[1].text, "Hide 2 steps");
     }
 
+    fn keys(rows: &[TimelineRow]) -> Vec<&str> {
+        rows.iter().map(|r| r.key.as_str()).collect()
+    }
+
     #[test]
-    fn a_live_step_follows_the_steps_row_and_its_finished_steps() {
+    fn a_live_step_folds_and_shows_in_place_once_unfolded() {
         let view = session(vec![
             agent(1, 0, "A"),
             tool(2, 1, "make.log", true),
             tool(3, 1, "a.txt", false),
         ]);
-        let keys = |rows: Vec<TimelineRow>| rows.into_iter().map(|r| r.key).collect::<Vec<_>>();
-        assert_eq!(keys(folded(&view, &HashSet::new())), ["s:1", "g:2", "s:2"]);
-        assert_eq!(
-            keys(folded(&view, &HashSet::from([Seq(2)]))),
-            ["s:1", "g:2", "s:3", "s:2"]
-        );
+        let rows = folded(&view, &HashSet::new());
+        assert_eq!(keys(&rows), ["s:1", "g:2"]);
+        assert_eq!(rows[1].text, "read a.txt, read make.log");
+        assert_eq!(rows[1].steps_label.as_deref(), Some("2 steps"));
+        assert_eq!(rows[1].steps_state, Some(ToolState::Running));
+
+        let rows = folded(&view, &HashSet::from([Seq(2)]));
+        assert_eq!(keys(&rows), ["s:1", "g:2", "s:2", "s:3"]);
+        assert_eq!(rows[1].steps_state, None, "the step's own row shows it");
+    }
+
+    #[test]
+    fn a_run_keeps_one_row_while_its_steps_start_and_finish() {
+        // Three steps start and finish one at a time; each snapshot is the
+        // timeline as it stands then.
+        let mut snapshots = Vec::new();
+        for steps in 1..=3 {
+            for running in [true, false] {
+                let mut timeline = vec![agent(1, 0, "A")];
+                for seq in 2..steps + 2 {
+                    let live = running && seq == steps + 1;
+                    timeline.push(tool(seq, 1, &format!("{seq}.txt"), live));
+                }
+                snapshots.push(session(timeline));
+            }
+        }
+        for view in &snapshots {
+            let rows = folded(view, &HashSet::new());
+            assert_eq!(keys(&rows), ["s:1", "g:2"], "{:?}", view.timeline.len());
+        }
+        let last = folded(&snapshots[5], &HashSet::new());
+        assert_eq!(last[1].text, "read 2.txt, read 3.txt, read 4.txt");
+        assert_eq!(last[1].steps_state, None);
     }
 
     #[test]
@@ -318,13 +357,14 @@ mod tests {
             tool(3, 1, "a.txt", false),
             agent(4, 2, "B"),
         ]);
-        // The running step comes after the Steps row that took 12:01.
+        // The second step comes after the one that took 12:01.
         assert_eq!(
-            facts(&folded(&view, &HashSet::new())),
+            facts(&folded(&view, &HashSet::from([Seq(2)]))),
             [
                 ("s:1", Some("12:00"), false),
-                ("g:2", Some("12:01"), false),
-                ("s:2", None, false),
+                ("g:2", None, false),
+                ("s:2", Some("12:01"), false),
+                ("s:3", None, false),
                 ("s:4", Some("12:02"), false),
             ]
         );

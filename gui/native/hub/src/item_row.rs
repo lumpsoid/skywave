@@ -226,6 +226,7 @@ pub fn creating_row(pending: &PendingSession) -> TimelineRow {
         files: Vec::new(),
         can_resend_replacing: false,
         steps_label: None,
+        steps_state: None,
     }
 }
 
@@ -269,6 +270,7 @@ pub fn row(
         files: Vec::new(),
         can_resend_replacing: false,
         steps_label: None,
+        steps_state: None,
     };
     let (at, entry) = match item {
         TimelineItem::Pending {

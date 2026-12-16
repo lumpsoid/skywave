@@ -31,6 +31,7 @@ TimelineRow anyRow(
   bool turnStart = false,
   bool unreadRule = false,
   String? stepsLabel,
+  ToolState? stepsState,
 }) => TimelineRow(
   key: key,
   kind: kind,
@@ -56,6 +57,7 @@ TimelineRow anyRow(
   files: files,
   canResendReplacing: canResendReplacing,
   stepsLabel: stepsLabel,
+  stepsState: stepsState,
 );
 
 ToolFacts shellFacts(
