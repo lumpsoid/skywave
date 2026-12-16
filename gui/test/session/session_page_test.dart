@@ -3540,6 +3540,22 @@ void main() {
       expect(side, findsOneWidget);
     });
 
+    testWidgets('the side panel is as tall as the page, even when its '
+        'content is short', (tester) async {
+      tester.view
+        ..physicalSize = const Size(1600, 4000)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(tester.getRect(side).top, 0);
+      expect(tester.getSize(side).height, 4000);
+    });
+
     testWidgets('the side panel stays open after an action', (tester) async {
       final sent = <GuiIntent>[];
       await wide(tester, sent);
