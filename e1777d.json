@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T16:38:48.527754+00:00",
+      "status": "2026-12-16T16:38:48.527754+00:00",
+      "title": "2026-12-16T16:38:48.527754+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T16:38:48.527754+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-16T16:38:48.527754+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Source: the user, 2026-12-16, from a screenshot of the GUI's Now strip on an idle session: `29.4s \u00b7 147k ctx \u00b7 $3.06`.\n\n## Why\nWhile the agent rests, the Now strip mixes scopes. `skywave_present::now::resting_usage` (`crates/skywave-present/src/now.rs:92`) shows:\n- `usage.last_turn.duration_ms`: the last turn only.\n- `usage.context` as bare tokens (`147k ctx`): no window, so no sense of how full it is.\n- `usage.total.cost_usd`: already the session's.\n\nWhat the user wants at a glance on an idle session is the session's state, most of all how full the context window is, in percent.\n\n## Goal\nThe resting strip shows session figures: the context fill as a percentage of the window first, then the session's time, then its cost. For example `74% ctx \u00b7 12m 03s \u00b7 $3.06`.\n\n## Decided\n- Time is `usage.total.duration_ms`: the sum of the turns' reported durations, i.e. the agent's working time, not wall-clock since the session began. The user said that is fine to use. - It is already summed in `SessionUsage::total` and shown as \"Time\" on the session info page (`session_info.rs`, `usage`).\n- Percent comes from `ContextFill { tokens, window }`, rounded as `format::context_fill` does (`<1%` for a non-zero fill under 1%). - One rounding rule across the strip and the info page.\n\n## Open (decide first)\n- Without a window (`window: None`), fall back to the token count (`147k ctx`) or drop the field? Leaning: fall back to tokens; a figure we have beats none.\n- Show tokens beside the percent (`74% \u00b7 147k ctx`) or percent alone? The strip is short; the info page already has `147k/200k \u00b7 74%`. Leaning: percent alone.\n- Order of fields: context first since it matters most?\n\n## Acceptance criteria\n- [ ] `resting_usage` returns the context percent, the session's summed time and the session's cost; its tests in `now.rs` cover the windowless fallback and an unreported figure being left out.\n- [ ] Hub test `head_tests.rs` (the `usage_label` asserts near line 5889) updated to the new label.\n- [ ] Doc comments on `resting_usage` and `signals/screen.rs` `usage_label` (line ~847) describe session figures, not \"the last turn\".\n- [ ] `agent-ci` on the work branch: CI PASSED.\n\n## Non-goals\n- A progress bar, colour thresholds or a live-ticking timer (static state UI only).\n- Wall-clock session age.\n- The TUI: it does not call `resting_usage` today.\n\n## Log",
+  "created": "2026-12-16T16:38:48.527754+00:00",
+  "id": "e1777d",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui"
+  ],
+  "title": "present: show session usage, context % first, in the resting Now strip",
+  "updated": "2026-12-16T16:38:48.527754+00:00"
+}
