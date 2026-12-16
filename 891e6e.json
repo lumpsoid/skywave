@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:20:49.240966+00:00",
+      "status": "2026-12-16T13:20:49.240966+00:00",
+      "title": "2026-12-16T13:20:49.240966+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:20:49.240966+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "When Stop turns off or on (busy), Material's default colour change fades briefly. Within any one state nothing moves, but the page's rule is that nothing animates.\n\nSource: session-page track (meta `917de4`), task 03 `6cf62d`.",
+  "created": "2026-12-16T13:20:49.240966+00:00",
+  "id": "891e6e",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: keep the Now strip's Stop from fading when it turns busy",
+  "updated": "2026-12-16T13:20:49.240966+00:00"
+}
