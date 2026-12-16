@@ -78,8 +78,8 @@ machine-local and swept, so nothing that has to last goes there.
   body. `git task list -s doing -t <track>` is the active task.
 - A body is one field, and the last write wins when two machines edit it
   between syncs. To change it, write the whole new body to a file in
-  scratch, then `git task edit <id> --body "$(cat <file>)"`. One writer per
-  task at a time.
+  scratch, then `git task edit <id> -F <file>` (`git task add` takes `-F`
+  too). One writer per task at a time.
 - **Starting a task:** `git task start <id>`.
 - **Finishing a task:** tick its acceptance criteria and add a Log line with
   the commit shas, then `git task done <id>`. In the meta, give its entry a
