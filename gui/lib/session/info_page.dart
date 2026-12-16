@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
+import 'package:skywave_gui/session/field_rows.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 
@@ -110,71 +111,19 @@ class _Heading extends StatelessWidget {
   }
 }
 
-/// A section's heading, then a row per field: its label, and its value
-/// whole and selectable (a workdir is copied from here). Labels share a
-/// column; one too wide for it (a long model name) is never cut: it takes
-/// its own line, its value beneath.
+/// A section's heading, then its [FieldRows].
 class _Section extends StatelessWidget {
   const _Section({required this.section});
-
-  /// The label column's width, at the text scale of 1.
-  static const labelWidth = 112.0;
 
   final InfoSectionView section;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final label = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    final value = theme.textTheme.bodyMedium;
-    final scaler = MediaQuery.textScalerOf(context);
-    final column = scaler.scale(labelWidth);
-    bool fits(String text) {
-      final painter = TextPainter(
-        text: TextSpan(text: text, style: label),
-        textDirection: Directionality.of(context),
-        textScaler: scaler,
-        maxLines: 1,
-      )..layout();
-      final width = painter.width;
-      painter.dispose();
-      return width <= column;
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Heading(section.title),
-        for (final field in section.fields)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: fits(field.label)
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: column,
-                        child: Text(field.label, style: label),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: SelectableText(field.value, style: value),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SelectableText(field.label, style: label),
-                      Padding(
-                        padding: EdgeInsets.only(left: column + 8),
-                        child: SelectableText(field.value, style: value),
-                      ),
-                    ],
-                  ),
-          ),
+        FieldRows(fields: section.fields),
       ],
     );
   }
@@ -205,7 +154,7 @@ class _IdRow extends StatelessWidget {
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final column = MediaQuery.textScalerOf(context).scale(_Section.labelWidth);
+    final column = MediaQuery.textScalerOf(context).scale(FieldRows.labelWidth);
     final id = value;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

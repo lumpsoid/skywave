@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/background_work.dart';
+import 'package:skywave_gui/session/field_rows.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -117,13 +118,10 @@ class SessionPanel extends StatelessWidget {
           BackgroundWork(screen: screen, send: send, onLeave: onLeave),
           const _Heading('Usage'),
           if (screen.usage.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-              child: Text(
-                screen.usage.join(' · '),
-                key: const Key('panel-usage'),
-                style: theme.textTheme.bodyMedium,
-              ),
+            FieldRows(
+              key: const Key('panel-usage'),
+              fields: screen.usage,
+              horizontalPadding: 24,
             ),
           ListTile(
             leading: const Icon(Icons.info_outline),

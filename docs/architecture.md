@@ -1626,7 +1626,9 @@ no longer decodes rather than failing.
   `ContextSwitched` restores; a `ContextStarted` context is unknown until
   its first turn reports one. Heads put it in the
   session footer as `skywave_present::format::context_label` (`ctx
-  19k/1M · 2%`, `ctx ?`), among `session_usage_fields`. A
+  19k/1M · 2%`, `ctx ?`), among `session_usage_fields`; the GUI's session
+  panel shows it as a `Context` row (`19k/1M · 2%`, `unknown`) of
+  `skywave_present::session_info::panel_usage`, one figure a row. A
   `SubagentUsage` event folds into its call's `SubagentStatus::usage`, which
   `subagent_status` shows once the subagent finished (`finished · 1 step ·
   4.3s · ctx 12k`): its own context at its end, not what it spent. A
