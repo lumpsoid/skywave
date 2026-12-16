@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T14:34:51.649804+00:00",
+      "status": "2026-12-16T14:34:51.649804+00:00",
+      "title": "2026-12-16T14:34:51.649804+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T14:34:51.649804+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-16T14:34:51.649804+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Source: session-page track (`917de4`), task 01 (`84574b`). Seen by the user 2026-12-16.\n\n## Why\nThe panel's Context section opens with a chat-bubble row showing the current context's picker label (`ContextRow.label`: `radiant poppy \u00b7 <first prompt>`), `gui/lib/session/session_panel.dart` (the `current != null` ListTile). On a session with one context that repeats the session title. The mockup (`.scratch/session-page-v2.html`, `sessionPanel()`) shows where you are instead: eye icon, **Context 2 of 2**, *Started 14:02 \u00b7 current*. 01 kept `gui/native/hub` unchanged and so reused the picker's label. That was before the track's rule \"the mockup is the spec; the new design gets new code, don't bend it to reuse old machinery\" (user, 2026-12-15).\n\n## Goal\nThe Context section's first row reads as the mockup's: position among the contexts and when this one started. The hub words both, and Dart only lays them out.\n\n## Decided\n- New hub fields for the panel's line, not a reshaped `ContextRow`: the picker keeps its own labels (track rule: never bend the new design to the old machinery).\n- Rust words the text; names stay agent-agnostic (D3).\n\n## Open (decide first)\n- Where the start time comes from: the context's first event, or its clear/switch command. Pick a definitive signal (log position), not a guess.\n- How the viewing hint (`viewingHint` + Show all) sits next to the new row when you view an older context: the mockup has no such state; keep it as is unless the user says otherwise.\n\n## Acceptance criteria\n- [ ] Hub test: a session with two contexts, the second current, gives `Context 2 of 2` and `Started <time> \u00b7 current`.\n- [ ] Widget test: the panel's Context section shows that row with the eye icon, and no chat-bubble row.\n- [ ] `agent-ci` on the branch: CI PASSED.\n\n## Non-goals\nThe panel's height (its own task). The contexts picker.",
+  "created": "2026-12-16T14:34:51.649804+00:00",
+  "id": "27a022",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui"
+  ],
+  "title": "gui: the panel's Context row shows the mockup's position, not the conversation",
+  "updated": "2026-12-16T14:34:51.649804+00:00"
+}
