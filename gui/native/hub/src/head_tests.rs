@@ -4259,7 +4259,7 @@ fn an_inline_output_expanded_is_cut_short_like_a_blob() {
     let key = rig.rows().last().unwrap().key.clone();
     rig.intent(GuiIntent::ExpandItem { key });
     let section = &rig.rows().last().unwrap().sections[1];
-    assert_eq!(section.lines.len(), crate::timeline::SHOW_LINES);
+    assert_eq!(section.lines.len(), crate::item_row::SHOW_LINES);
     assert!(section.cut_short);
     assert_eq!(
         section.note.as_deref(),

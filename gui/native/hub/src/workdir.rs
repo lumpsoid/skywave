@@ -30,7 +30,7 @@ use crate::signals::{
 };
 use skywave_present::text::clean_line;
 
-use crate::timeline::{blob_facts, content_lines};
+use crate::item_row::{blob_facts, content_lines};
 
 /// Most of a diff or file the hub carries. Lower than the TUI's 4 MiB:
 /// its lines cross to Dart in `WorkdirTextUpdate`, decoded on Dart's UI

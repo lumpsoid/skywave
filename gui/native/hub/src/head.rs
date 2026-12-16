@@ -32,11 +32,12 @@ use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
 
 use crate::attach::{AttachSource, Prepared};
+use crate::chat::parse_steps_key;
 use crate::clip::{COPY_MAX, Copied, copy, copy_output};
 use crate::crop::CropLines;
 use crate::dispatcher::{Dispatched, Tag};
-use crate::fold::parse_steps_key;
 use crate::global_search::GlobalSearch;
+use crate::item_row::{BlobHeads, Rows, RuleCandidates, parse_key};
 #[cfg(test)]
 use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
@@ -50,9 +51,8 @@ use crate::signals::{
     ScreenUpdate, SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView,
     TimelineRow, TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
-use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key};
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
-use crate::{app_screen, fold, intents, link, screen, search, shell, timeline};
+use crate::{app_screen, chat, intents, item_row, link, screen, search, shell};
 
 /// How often running clocks on screen (a tool's elapsed time, how long a
 /// message has waited) are brought up to date.
@@ -853,7 +853,7 @@ impl Head {
             session
                 .zip(open)
                 .and_then(|(s, v)| s.marker.next_wake(clock.now, v.last_seq, s.following(v))),
-            open.filter(|v| timeline::live(v) || shell::live(v))
+            open.filter(|v| item_row::live(v) || shell::live(v))
                 .map(|_| clock.now + TICK),
             matches!(view.screen, Screen::SessionList(_)).then(|| clock.now + LIST_TICK),
             self.global_search.next_wake(),
@@ -2089,17 +2089,14 @@ impl Head {
             (Some(view), Some(session)) => (
                 Some(view.id),
                 view.subagent.as_ref().map(|s| s.call),
-                fold::fold(
+                chat::rows(
                     view,
-                    timeline::rows(
-                        view,
-                        &session.expanded,
-                        &mut session.heads,
-                        &mut session.candidates,
-                        &self.data_dir,
-                        clock.wall_ms,
-                    ),
+                    &session.expanded,
                     &session.unfolded,
+                    &mut session.heads,
+                    &mut session.candidates,
+                    &self.data_dir,
+                    clock.wall_ms,
                 ),
             ),
             _ => (None, None, Rows::default()),
@@ -2107,7 +2104,7 @@ impl Head {
         // Another view's rows are another list: a snapshot, not a diff.
         let updates = match &self.sent.timeline {
             Some((sent_id, sent_call, old)) if (*sent_id, *sent_call) == (id, call) => {
-                timeline::diff(old, &rows)
+                item_row::diff(old, &rows)
             }
             _ => None,
         };

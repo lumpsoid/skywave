@@ -8,9 +8,9 @@ use skywave_core::SessionView;
 use skywave_present::policy::TimelineSearch;
 use skywave_present::sections::ItemKey;
 
+use crate::item_row::key_string;
 use crate::link::count;
 use crate::signals::{LineHit, SearchHit, SearchUpdate, TimelineRow, Utf16Range};
-use crate::timeline::key_string;
 
 /// No search open.
 pub fn closed() -> SearchUpdate {

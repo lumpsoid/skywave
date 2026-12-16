@@ -2095,13 +2095,17 @@ skywave-core                 all logic, sync, replica
   that holds a finished one (not running, its subagent not live, no
   approval pending) gets a `Steps` row at its start (present's
   `steps::runs`, worded there: `read link.rs, searched ProtocolMismatch`
-  and `2 steps`). The hub's `fold` module lays the run out as the session
-  page v2 mockup does, over the rows `timeline::rows` builds one per item
-  (left as it was, the legacy path): the `Steps` row, then the finished
-  steps only when unfolded, then the running and waiting steps. Folded, the
-  finished steps send no row, and their time and "new" rule move to the
-  `Steps` row. `UnfoldSteps` / `FoldSteps` (keyed `g:<first seq>`)
-  switch a run; the head keeps the unfolded runs in memory, as it does the
+  and `2 steps`). The hub's `chat` module builds the Chat tab's rows as the
+  session page v2 mockup lays them out: the `Steps` row, then the finished
+  steps only when unfolded, then the running and waiting steps; folded, the
+  finished steps send no row. It places each row against the row shown
+  before it, not the item before: a time label when the minute changes, the
+  "new" rule above the first row holding an unread item, a turn separator
+  above a user message. A folded run's `Steps` row takes its first step's
+  time. Only an item's own row is shared (`item_row`, with the keyed diff);
+  the legacy list (`timeline::rows`, one row per item in item order) is
+  kept as it was and no longer shown. `UnfoldSteps` / `FoldSteps` (keyed
+  `g:<first seq>`) switch a run; the head keeps the unfolded runs in memory, as it does the
   expanded items. A search jump onto a folded step unfolds its run. This
   replaced the GUI's Conversation only switch; the TUI keeps its `t`.
 - **Images are prepared off the hub task.** An attach intent makes the head

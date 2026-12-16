@@ -58,7 +58,7 @@ use crate::signals::{
 };
 use skywave_present::text::{clean, clean_line};
 
-use crate::timeline::{key_string, outgoing_view, preview_view, tool_kind};
+use crate::item_row::{key_string, outgoing_view, preview_view, tool_kind};
 use crate::{crop, workdir};
 
 /// Most lines of the gated call's content the approval panel shows.

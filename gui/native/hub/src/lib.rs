@@ -17,13 +17,14 @@
 mod app_screen;
 mod attach;
 mod boot;
+mod chat;
 mod clip;
 mod crop;
 pub mod dispatcher;
-mod fold;
 mod global_search;
 mod head;
 mod intents;
+mod item_row;
 mod lifecycle;
 mod link;
 mod logging;
