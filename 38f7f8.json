@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-16T17:20:38.264435+00:00",
-      "status": "2026-12-16T15:29:27.875088+00:00",
+      "status": "2026-12-16T17:20:40.789977+00:00",
       "title": "2026-12-16T15:06:30.564803+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Source: session-page track (`917de4`). Seen by the user 2026-12-16. Commits: 22302a73\n\n## Why\nTapping the Now strip's background count (Key `now-background`, `gui/lib/session/now_strip.dart` `_BackgroundCount`) opens the whole session panel: `session_page.dart` passes `onBackground: _openPanel`, which shows `SessionPanel` beside the page or as a sheet. The background work is one section in the middle of it (`BackgroundWork`, `session_panel.dart:117`), so the tap lands on the session's name, workdir and so on, not on the work it counted. In the mockup (`.scratch/session-page-v2.html`) the pill acts `open:work`, a sheet with only \"Background work\" and its rows (`sheets()`, `s === 'work'`); the title opens the full panel.\n\n## Goal\nThe background count opens the background work itself: on a phone a sheet with only the `BackgroundWork` list, as the mockup; the title keeps opening the full panel.\n\n## Decided\n- Desktop width opens the same work-only sheet (`BackgroundWorkSheet`), not the side panel scrolled to its section: the side panel may be closed or already showing, and the sheet is the mockup's `.sheet.desk`.\n- The page's three sheets share one `_openSheet` that follows the live screen.\n\n## Acceptance criteria\n- [x] Widget test: tapping `now-background` on a phone width shows `BackgroundWork` and no other `SessionPanel` section (no `panel-usage`).\n- [x] Widget test: the sheet follows the screen while open (a task ending updates its rows), and leaving it (Open on a subagent) closes it, as the panel's sheet does.\n- [x] Seen in the running GUI on a phone width and a desktop width (user, 2026-12-16).\n\n## Non-goals\nThe session panel's own contents; the strip's layout (`f9dbf8`).\n\n## Log\n- 2026-12-16: 22302a73 fix(gui): open the background work, not the panel, from its count; branch `feat/session-page-followups`, CI PASSED. Checked in the running GUI by the user, 2026-12-16.",
   "created": "2026-12-16T15:06:30.564803+00:00",
   "id": "38f7f8",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "followup",
     "gui"
   ],
   "title": "gui: the background count opens the background work, not the session panel",
-  "updated": "2026-12-16T17:20:38.264435+00:00"
+  "updated": "2026-12-16T17:20:40.789977+00:00"
 }
