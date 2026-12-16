@@ -13,13 +13,12 @@ Finder pageScrollable() => find
 void _ignore() {}
 
 void main() {
-  testWidgets('settings shows the device and the toggle sets the policy', (
+  testWidgets('settings shows the device and the picker sets the policy', (
     tester,
   ) async {
-    // Tall enough that the fingerprint and agent login, under the blob
-    // wording, are built.
+    // Tall enough that the Server section, near the end, is built.
     tester.view
-      ..physicalSize = const Size(800, 900)
+      ..physicalSize = const Size(800, 2000)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final sent = <GuiIntent>[];
@@ -63,18 +62,37 @@ void main() {
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
+    // Each value says what to compare it with.
+    expect(find.textContaining('skywaved devices list'), findsOneWidget);
+    expect(find.textContaining('skywaved pair'), findsOneWidget);
+
+    // The picker says what details are and what each choice costs; a
+    // closed picker sends nothing.
+    final policy = find.byKey(const Key('blob-policy'));
+    await tester.tap(policy);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('full input and output'), findsOneWidget);
+    expect(find.textContaining('Ready offline'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    await tester.tap(policy);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('blob-policy-eager')));
+    await tester.pumpAndSettle();
+
+    final rePair = find.byKey(const Key('re-pair'));
     expect(
-      find.textContaining('workdir diffs and files always download'),
+      find.descendant(of: rePair, matching: find.textContaining('Drops')),
       findsOneWidget,
     );
-    await tester.tap(find.text('Eager'));
-    await tester.drag(find.byType(ListView), const Offset(0, -300));
-    await tester.pump();
-    await tester.tap(find.text('Re-pair'));
+    await tester.ensureVisible(rePair);
+    await tester.pumpAndSettle();
+    await tester.tap(rePair);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('confirm-cancel')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Re-pair'));
+    await tester.tap(rePair);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('confirm-ok')));
     await tester.pumpAndSettle();
@@ -158,7 +176,6 @@ void main() {
     final toggle = find.byKey(const Key('stay-connected'));
     await tester.pumpWidget(settings([]));
     expect(toggle, findsNothing);
-    expect(find.text('Background'), findsNothing);
 
     final sent = <GuiIntent>[];
     await tester.pumpWidget(settings(sent, stayConnected: false));
@@ -230,8 +247,13 @@ void main() {
     await tester.pumpWidget(
       settings(sent, serverAddresses: '2 other addresses'),
     );
+    // In the Server section, below the fold.
+    final tile = find.byKey(const Key('server-addresses'));
+    await tester.scrollUntilVisible(tile, 200, scrollable: pageScrollable());
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
     expect(find.text('srv:7443\n2 other addresses'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('server-addresses')));
+    await tester.tap(tile);
     expect(sent, [
       const GuiIntentAct(
         action: ActionIntentNavigate(route: RouteView.serverAddresses),
@@ -262,6 +284,13 @@ void main() {
 
   testWidgets('an unpaired device has no address to change', (tester) async {
     await tester.pumpWidget(settings([]));
+    // Scrolled to the Server section, so the lazy list has built it.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('connection-label')),
+      200,
+      scrollable: pageScrollable(),
+    );
+    expect(find.text('not paired'), findsOneWidget);
     expect(find.byKey(const Key('server-addresses')), findsNothing);
   });
 
@@ -292,7 +321,14 @@ void main() {
       200,
       scrollable: pageScrollable(),
     );
-    expect(find.text('Safety rules'), findsOneWidget);
+    expect(find.text('Trusted commands'), findsOneWidget);
+    expect(
+      find.text(
+        'In every session with the safety check on, these run without '
+        'asking.',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('git commit'), findsOneWidget);
     expect(find.text('cargo test'), findsOneWidget);
     expect(find.text('adding'), findsOneWidget);
@@ -389,19 +425,54 @@ void main() {
     ]);
   });
 
-  testWidgets('no safety rules shows how to add one', (tester) async {
+  testWidgets('no safety rules says what they do and where to add one', (
+    tester,
+  ) async {
     const hint =
-        'Commands you trust run without asking. Add one from a shell row\'s '
-        'menu.';
+        'None yet. In every session with the safety check on, a trusted '
+        'command runs without asking. To trust one, pick "Trust command…" in '
+        'a shell command\'s menu, or "Trust…" on its approval.';
     await tester.pumpWidget(settings([]));
-    // Below the fold, so the lazy list has not built it yet.
     await tester.scrollUntilVisible(
       find.text(hint),
       200,
       scrollable: pageScrollable(),
     );
-    expect(find.text('Safety rules'), findsOneWidget);
+    expect(find.text('Trusted commands'), findsOneWidget);
     expect(find.text(hint), findsOneWidget);
+  });
+
+  testWidgets('every row in New sessions has an icon', (tester) async {
+    await tester.pumpWidget(settings([]));
+    expect(
+      tester
+          .widget<SwitchListTile>(find.byKey(const Key('default-safety-check')))
+          .secondary,
+      isNotNull,
+    );
+  });
+
+  testWidgets('the sections run from the most visited to About', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(800, 3000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(settings([], serverAddresses: '1 other address'));
+    const order = [
+      'New sessions',
+      'Trusted commands',
+      'Alerts',
+      'Usage and data',
+      'Server',
+      'About',
+    ];
+    final tops = [
+      for (final section in order)
+        tester.getTopLeft(find.text(section).first).dy,
+    ];
+    expect(tops, [...tops]..sort(), reason: '$order');
   });
 
   testWidgets('the connection tile follows the link and its latency', (

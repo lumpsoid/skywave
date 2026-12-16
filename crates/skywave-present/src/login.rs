@@ -109,6 +109,21 @@ pub fn flow_lines(login: &LoginView, now: DateTime<Utc>) -> Vec<String> {
     }
 }
 
+/// What the button that starts a login says, as of `now`: `Start again`
+/// after a login that ended without logging in, `Log in` while the agent is
+/// logged out or its login expired, and `Renew` while it is good, since a
+/// login can be renewed early.
+pub fn start_label(login: &LoginView, now: DateTime<Utc>) -> &'static str {
+    let expired = login
+        .expires
+        .is_some_and(|expires| days_left(expires - now) == 0);
+    match &login.flow {
+        LoginFlowView::Done(outcome) if *outcome != LoginOutcome::LoggedIn => "Start again",
+        _ if login.logged_out || expired => "Log in",
+        _ => "Renew",
+    }
+}
+
 /// Why a pasted code was not sent.
 fn refused_line(refused: &LoginCodeRefused) -> String {
     match refused {
@@ -356,6 +371,42 @@ mod tests {
         assert_eq!(
             done(LoginOutcome::Failed("bad code".into())),
             ["login failed: bad code · start again"]
+        );
+    }
+
+    /// A good login reads `Renew`, so a logged-in agent never looks logged
+    /// out; only a login that is out or expired reads `Log in`.
+    #[test]
+    fn the_start_button_says_renew_while_the_login_is_good() {
+        let label = |logged_out, expires: Option<TimeDelta>, flow| {
+            let login = LoginView {
+                offered: true,
+                logged_out,
+                expires: expires.map(|left| now() + left),
+                flow,
+            };
+            start_label(&login, now())
+        };
+        let days = TimeDelta::days;
+        assert_eq!(label(false, Some(days(26)), LoginFlowView::Idle), "Renew");
+        assert_eq!(label(false, None, LoginFlowView::Idle), "Renew");
+        assert_eq!(label(true, Some(days(26)), LoginFlowView::Idle), "Log in");
+        assert_eq!(label(false, Some(days(-1)), LoginFlowView::Idle), "Log in");
+        assert_eq!(
+            label(false, Some(TimeDelta::zero()), LoginFlowView::Idle),
+            "Log in"
+        );
+        assert_eq!(
+            label(
+                false,
+                Some(days(365)),
+                LoginFlowView::Done(LoginOutcome::LoggedIn)
+            ),
+            "Renew"
+        );
+        assert_eq!(
+            label(true, None, LoginFlowView::Done(LoginOutcome::Busy)),
+            "Start again"
         );
     }
 }

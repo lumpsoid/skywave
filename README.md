@@ -71,9 +71,9 @@ queued like any other command.
 ### 📦 Bandwidth for what you read
 Large tool inputs and outputs become **blobs**: you get a short preview in the timeline
 and fetch the full content only when you open it. Downloads resume where they
-stopped. Prefer everything up front on a good link? Switch the blob policy
-from `OnDemand` to `Eager`. Workdir diffs and files still download only when
-you open them.
+stopped. Prefer everything up front on a good link? In Settings, set
+**Download tool details** to **Right away** (the TUI's blob policy `Eager`).
+Workdir diffs and files still download only when you open them.
 
 ### 📂 See the workdir
 Check what the agent actually changed without a shell on the server. Open a
