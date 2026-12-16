@@ -57,10 +57,10 @@ pub use screen::{
     NowStop, NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView,
     QuestionPanel, QuestionView, RenamePrompt, RepairNotice, RuleOption, SafetyCheckView,
     SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView, SessionRowView,
-    SessionScreen, ShellPromptView, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
-    StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
-    SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView, WorktreeRemoveView,
-    WorktreeRepoView, WorktreeSessionView, WorktreeView,
+    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
+    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
+    SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
+    ViewTab, WorktreeRemoveView, WorktreeRepoView, WorktreeSessionView, WorktreeView,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};

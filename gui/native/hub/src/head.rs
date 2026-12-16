@@ -45,8 +45,8 @@ use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, CopyWhat, CropLinesUpdate, GuiIntent, HistoryRowView,
     HistorySearchView, LinkUpdate, NotifyKind, PairForm, PlatformEffect, RenamePrompt,
-    ScreenUpdate, SearchUpdate, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow,
-    TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
+    ScreenUpdate, SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView,
+    TimelineRow, TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
 use crate::timeline::{BlobHeads, Rows, RuleCandidates, parse_key};
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
@@ -180,7 +180,6 @@ impl Composer {
                 // The mode's own fields are the open session's, set when
                 // published.
                 mode: ComposerModeView::Agent,
-                shell_enabled: false,
                 prompt: None,
                 can_stop: false,
                 images: Vec::new(),
@@ -979,33 +978,8 @@ impl Head {
                     session.history_search = None;
                 }
             }
-            GuiIntent::ToggleShellMode { session_id } => {
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                let (id, shell) = (session.id, session.shell());
-                session.history_search = None;
-                // Into shell mode only while the server runs shell
-                // commands; back out always, should it have stopped since.
-                let enabled = open_session(&self.view).is_some_and(|v| v.shell.enabled);
-                if !shell && !enabled {
-                    out.push(Out::Effect(PlatformEffect::Notice {
-                        text: "shell commands are off on this server".to_owned(),
-                    }));
-                    return Ok(());
-                }
-                let mode = if shell {
-                    ComposerMode::Agent
-                } else {
-                    ComposerMode::Shell
-                };
-                // Saves the draft under the mode it was written in first;
-                // the composer swaps once the core switched (`on_view`).
-                let action = Action::SetComposerMode {
-                    session_id: id,
-                    mode,
-                };
-                self.dispatch_user(action, Purpose::Plain, clock, out);
+            GuiIntent::ShowView { session_id, view } => {
+                self.show_view(&session_id, view, clock, out);
             }
             GuiIntent::CycleCondition { session_id } => {
                 if let Some(session) = self.open_head(&session_id).filter(|s| s.shell()) {
@@ -1059,27 +1033,6 @@ impl Head {
                     .map(|run| copy_output(run, COPY_MAX));
                 if let Some(copied) = copied {
                     self.copied(copied, clock, out)?;
-                }
-            }
-            GuiIntent::AppScreenToggle { session_id } => {
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                session.app_screen = !session.app_screen;
-                let open = session.app_screen;
-                let Some(view) = open_session(&self.view) else {
-                    return Ok(());
-                };
-                // The devices are asked for once: not while listed, nor
-                // while a listing waits.
-                let listing =
-                    view.app_screen.devices.is_empty()
-                        && !view.app_screen.requests.iter().any(|r| {
-                            matches!(r.action, ScreenAction::Devices) && present::waiting(r)
-                        });
-                if open && listing {
-                    let action = present::devices(view);
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
                 }
             }
             GuiIntent::AppScreenDevices { session_id } => {
@@ -2031,7 +1984,6 @@ impl Head {
                     ComposerMode::Agent => ComposerModeView::Agent,
                     ComposerMode::Shell => ComposerModeView::Shell,
                 },
-                shell_enabled: open.is_some_and(|v| v.shell.enabled),
                 prompt: shell.map(|view| shell::prompt(view, s.when)),
                 can_stop: shell.and_then(shell_stop).is_some(),
                 images: match open.filter(|view| view.id == s.id) {
@@ -2095,6 +2047,7 @@ impl Head {
             plain_list: self.plain_list,
             notifications: self.notify,
             conversation_only: self.conversation_only.on(),
+            app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
             search: &self.global_search,
         };
         let shown = screen::update(view, ui);
@@ -2243,6 +2196,68 @@ impl Head {
         self.session
             .as_mut()
             .filter(|s| s.id.0.to_string() == session_id)
+    }
+
+    /// Shows `shown`, one of the open session's views (`ShowView`): the app
+    /// screen, or the timeline or shell runs with the composer in their
+    /// mode. Leaving the app screen for Chat or Shell closes it; the mode
+    /// stays as it was under the app screen.
+    fn show_view(
+        &mut self,
+        session_id: &str,
+        shown: SessionViewKind,
+        clock: Clock,
+        out: &mut Vec<Out>,
+    ) {
+        let Some(view) = open_session(&self.view) else {
+            return;
+        };
+        let (shell_enabled, screen_enabled) = (view.shell.enabled, view.screen_enabled);
+        // The devices are asked for once: not while listed, nor while a
+        // listing waits.
+        let listing = view.app_screen.devices.is_empty()
+            && !view
+                .app_screen
+                .requests
+                .iter()
+                .any(|r| matches!(r.action, ScreenAction::Devices) && present::waiting(r));
+        let devices = listing.then(|| present::devices(view));
+        let Some(session) = self.open_head(session_id) else {
+            return;
+        };
+        let mode = match shown {
+            SessionViewKind::Screen => {
+                if screen_enabled {
+                    session.app_screen = true;
+                    if let Some(devices) = devices {
+                        self.dispatch_user(devices, Purpose::Plain, clock, out);
+                    }
+                }
+                return;
+            }
+            SessionViewKind::Chat => ComposerMode::Agent,
+            SessionViewKind::Shell => ComposerMode::Shell,
+        };
+        session.app_screen = false;
+        if session.mode == mode {
+            return;
+        }
+        // Into shell mode only while the server runs shell commands; back
+        // out always, should it have stopped since.
+        if mode == ComposerMode::Shell && !shell_enabled {
+            out.push(Out::Effect(PlatformEffect::Notice {
+                text: "shell commands are off on this server".to_owned(),
+            }));
+            return;
+        }
+        session.history_search = None;
+        // Saves the draft under the mode it was written in first; the
+        // composer swaps once the core switched (`on_view`).
+        let action = Action::SetComposerMode {
+            session_id: session.id,
+            mode,
+        };
+        self.dispatch_user(action, Purpose::Plain, clock, out);
     }
 
     /// An input to the app screen's device of the open session, aimed at

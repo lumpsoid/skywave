@@ -318,11 +318,6 @@ class ComposerState extends State<Composer> {
     onInserted: _focus.requestFocus,
   );
 
-  void _toggleShell() {
-    widget.send(GuiIntentToggleShellMode(sessionId: widget.sessionId));
-    _focus.requestFocus();
-  }
-
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -624,26 +619,6 @@ class ComposerState extends State<Composer> {
                                     Icons.stop,
                                     color: theme.colorScheme.error,
                                   ),
-                          ),
-                        // Hidden while the server runs no shell commands, unless
-                        // in shell mode: switching back out always works.
-                        if (composer.shellEnabled || shell)
-                          IconButton(
-                            key: const Key('shell-toggle'),
-                            tooltip: shell
-                                ? 'Message the agent'
-                                : 'Shell command',
-                            isSelected: shell,
-                            onPressed: _toggleShell,
-                            icon: const Text(
-                              r'$',
-                              style: TextStyle(
-                                fontFamily: monoFamily,
-                                fontFamilyFallback: monoFallback,
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
                           ),
                         // Follows the field: typing, the hub's text (a recalled
                         // prompt, an edited queued message) and a sent clear.

@@ -21,7 +21,6 @@ ComposerView _draft({
   cursorUtf16: text.length,
   rev: rev,
   mode: mode,
-  shellEnabled: true,
   prompt: mode == ComposerModeView.shell
       ? const ShellPromptView(cwd: 'work', sigil: r'$')
       : null,

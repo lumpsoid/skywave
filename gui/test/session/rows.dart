@@ -96,7 +96,6 @@ const composerAt1 = ComposerView(
   cursorUtf16: 0,
   rev: 1,
   mode: ComposerModeView.agent,
-  shellEnabled: false,
   canStop: false,
   images: [],
   files: [],
@@ -176,7 +175,9 @@ const _badges = {
 };
 
 /// A session screen, idle unless told otherwise: a working agent's bar
-/// runs, so a test showing one pumps rather than settles.
+/// runs, so a test showing one pumps rather than settles. Its view is the
+/// composer's mode's unless [view] says (the hub's rule), and its tabs
+/// follow [shellEnabled] and [screenEnabled]; none in a subagent's view.
 SessionScreen screenWith({
   ComposerView composer = composerAt1,
   List<SnippetView> snippets = const [],
@@ -192,7 +193,9 @@ SessionScreen screenWith({
   bool interruptBusy = false,
   String? interruptRefusal,
   bool canClear = false,
+  bool shellEnabled = false,
   bool screenEnabled = false,
+  SessionViewKind? view,
   List<ContextRow> contexts = const [
     ContextRow(contextId: 'c1', label: 'start', current: true, canMove: false),
   ],
@@ -236,7 +239,6 @@ SessionScreen screenWith({
       ? null
       : 'Stop failed: $interruptRefusal',
   canClear: canClear,
-  screenEnabled: screenEnabled,
   workLabel: workLabel,
   stopWarning: stopWarning,
   stopHeadings: const StopHeadings(
@@ -277,6 +279,21 @@ SessionScreen screenWith({
   renamePrompt: renamePrompt,
   archivedLabel: archivedLabel,
   conversationOnly: conversationOnly,
+  view: subagent != null
+      ? SessionViewKind.chat
+      : view ??
+            (composer.mode == ComposerModeView.shell
+                ? SessionViewKind.shell
+                : SessionViewKind.chat),
+  tabs: [
+    if (subagent == null) ...[
+      const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
+      if (shellEnabled || composer.mode == ComposerModeView.shell)
+        const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
+      if (screenEnabled)
+        const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
+    ],
+  ],
 );
 
 /// The session page over [timeline], [shell] and [search], recording what

@@ -34,7 +34,6 @@ class SessionPanel extends StatelessWidget {
     required this.send,
     required this.stopping,
     required this.onPickContext,
-    required this.viewControls,
     this.onLeave,
     super.key,
   });
@@ -47,10 +46,6 @@ class SessionPanel extends StatelessWidget {
 
   /// Opens the contexts picker over the page.
   final VoidCallback onPickContext;
-
-  /// Whether the panel also offers Search and Conversation only: a header
-  /// too narrow to hold them has them here.
-  final bool viewControls;
 
   /// Runs before an action that leaves the panel for something else: a
   /// sheet closes. A task's Stop stays, to show its progress.
@@ -210,35 +205,6 @@ class SessionPanel extends StatelessWidget {
               ),
             ),
           ),
-          // Only where the server drives screens (`[screen] enabled`).
-          if (screen.screenEnabled)
-            ListTile(
-              leading: const Icon(Icons.phone_android),
-              title: const Text('App screen'),
-              onTap: leaving(
-                () => send(GuiIntentAppScreenToggle(sessionId: id)),
-              ),
-            ),
-          if (viewControls) ...[
-            ListTile(
-              leading: const Icon(Icons.search),
-              title: const Text('Search'),
-              onTap: leaving(
-                () => send.act(ActionIntentOpenSearch(sessionId: id)),
-              ),
-            ),
-            SwitchListTile(
-              secondary: Icon(
-                screen.conversationOnly ? Icons.forum : Icons.forum_outlined,
-              ),
-              title: const Text('Conversation only'),
-              subtitle: const Text('Hide tool calls'),
-              value: screen.conversationOnly,
-              onChanged: (_) => leaving(
-                () => send(const GuiIntentToggleConversationOnly()),
-              )(),
-            ),
-          ],
           const Divider(height: 24),
           ListTile(
             enabled: !stopped,

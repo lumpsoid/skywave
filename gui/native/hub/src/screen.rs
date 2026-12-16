@@ -5,12 +5,13 @@
 use chrono::{DateTime, Local, Utc};
 use skywave_core::{
     AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, Candidate,
-    CandidateSource, Completion, CompletionStatus, ConversationPicker, ConversationsStatus, Effort,
-    Entry, Link, ListKind, LoginFlowView, LoginOutcome, LoginView, Outgoing, PairingStatus,
-    PairingView, PendingSession, PermissionMode, QuestionPrompt, RuleSuggestion, SafetyRuleView,
-    Screen, SessionId, SessionInfoView, SessionListView, SessionRow, SessionState, SessionView,
-    SettingsView, Snippet, StorageStatus, StorageView, SubagentHeader, TimelineItem,
-    UsageLimitsView, UsageView, ViewState, WaitingApproval, WorktreeSession, WorktreesView,
+    CandidateSource, Completion, CompletionStatus, ComposerMode, ConversationPicker,
+    ConversationsStatus, Effort, Entry, Link, ListKind, LoginFlowView, LoginOutcome, LoginView,
+    Outgoing, PairingStatus, PairingView, PendingSession, PermissionMode, QuestionPrompt,
+    RuleSuggestion, SafetyRuleView, Screen, SessionId, SessionInfoView, SessionListView,
+    SessionRow, SessionState, SessionView, SettingsView, Snippet, StorageStatus, StorageView,
+    SubagentHeader, TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
+    WorktreeSession, WorktreesView,
 };
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, IMPORTING_HISTORY, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
@@ -49,10 +50,10 @@ use crate::signals::{
     ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop,
     NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView, QuestionPanel,
     QuestionView, RenamePrompt, RepairNotice, RuleOption, SafetyCheckView, SafetyRuleRow,
-    ScheduleRow, ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SnippetView,
-    StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
+    ScheduleRow, ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SessionViewKind,
+    SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
     StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
-    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, WorktreeRemoveView,
+    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab, WorktreeRemoveView,
     WorktreeRepoView, WorktreeSessionView, WorktreeView,
 };
 use skywave_present::text::{clean, clean_line};
@@ -88,6 +89,8 @@ pub struct Ui<'a> {
     pub notifications: NotificationPrefs,
     /// Only the conversation shows: tool calls are hidden.
     pub conversation_only: bool,
+    /// The open session's app screen is open (`ShowView`).
+    pub app_screen: bool,
     /// The search page's query and hits.
     pub search: &'a GlobalSearch,
 }
@@ -555,7 +558,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             history_search: None,
             to_label: None,
             mode: ComposerModeView::Agent,
-            shell_enabled: false,
             prompt: None,
             can_stop: false,
             images: Vec::new(),
@@ -581,9 +583,46 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             .filter(|create| create.recreate == Some(session.id))
             .map(|create| create_prompt(create, None, &view.link)),
         conversation_only: ui.conversation_only,
-        screen_enabled: session.screen_enabled,
+        view: shown_view(session, ui.app_screen),
+        tabs: view_tabs(session),
     }
     .with_recipient(session)
+}
+
+/// What `session`'s page shows: its app screen while open where the
+/// server drives screens, else its shell runs in shell mode, else the
+/// timeline; a subagent's view is always its timeline.
+fn shown_view(session: &SessionView, app_screen: bool) -> SessionViewKind {
+    if session.subagent.is_some() {
+        SessionViewKind::Chat
+    } else if app_screen && session.screen_enabled {
+        SessionViewKind::Screen
+    } else if session.mode == ComposerMode::Shell {
+        SessionViewKind::Shell
+    } else {
+        SessionViewKind::Chat
+    }
+}
+
+/// The tabs `session`'s page offers: Shell while the server runs shell
+/// commands, or while in shell mode (so it can be left), Screen where the
+/// server drives screens; none in a subagent's view.
+fn view_tabs(session: &SessionView) -> Vec<ViewTab> {
+    if session.subagent.is_some() {
+        return Vec::new();
+    }
+    let tab = |kind, label: &str| ViewTab {
+        kind,
+        label: label.to_owned(),
+    };
+    let mut tabs = vec![tab(SessionViewKind::Chat, "Chat")];
+    if session.shell.enabled || session.mode == ComposerMode::Shell {
+        tabs.push(tab(SessionViewKind::Shell, "Shell"));
+    }
+    if session.screen_enabled {
+        tabs.push(tab(SessionViewKind::Screen, "Screen"));
+    }
+    tabs
 }
 
 /// The state of `session`'s agent, a session still being created included.
@@ -2193,6 +2232,7 @@ mod tests {
             plain_list: false,
             notifications: NotificationPrefs::ON,
             conversation_only: false,
+            app_screen: false,
             search: &search,
         };
         match update(&view, ui).screen {
@@ -2244,6 +2284,45 @@ mod tests {
             last_seq: Seq(0),
             unread_from: None,
         }
+    }
+
+    /// A subagent's view has no tabs and shows its timeline, whatever the
+    /// session's mode; the main view's tabs follow the server.
+    #[test]
+    fn a_subagents_view_has_no_tabs_and_shows_its_timeline() {
+        let mut session = session_view(AgentWork::default(), Vec::new());
+        session.mode = skywave_core::ComposerMode::Shell;
+        session.shell.enabled = true;
+        session.screen_enabled = true;
+        let main = screen_of(session.clone());
+        assert_eq!(main.view, SessionViewKind::Shell);
+        let kinds: Vec<_> = main.tabs.iter().map(|t| t.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                SessionViewKind::Chat,
+                SessionViewKind::Shell,
+                SessionViewKind::Screen
+            ]
+        );
+
+        session.subagent = Some(SubagentHeader {
+            call: skywave_core::CallId::new(),
+            title: "Review the diff".into(),
+            detail: None,
+            prompt: None,
+            status: skywave_core::SubagentStatus {
+                task: None,
+                live: true,
+                steps: 0,
+                last: None,
+                usage: None,
+            },
+            trail: Vec::new(),
+        });
+        let sub = screen_of(session);
+        assert_eq!(sub.view, SessionViewKind::Chat);
+        assert!(sub.tabs.is_empty(), "{:?}", sub.tabs);
     }
 
     /// A question's panel carries every question and option as asked, and
