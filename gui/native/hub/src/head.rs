@@ -1297,6 +1297,25 @@ impl Head {
                     session.unfolded.remove(&seq);
                 }
             }
+            GuiIntent::ShowCall { key } => {
+                let item = parse_key(&key)?;
+                let run = open_session(&self.view).and_then(|view| {
+                    let index = find(view, item)?;
+                    steps::runs(&view.timeline)
+                        .into_iter()
+                        .find(|run| run.folds(index))
+                });
+                let Some(session) = &mut self.session else {
+                    return Ok(());
+                };
+                if let Some(run) = run {
+                    session.unfolded.insert(run.key);
+                }
+                // Expanding again would ask for its blobs again.
+                if !logged(item).is_some_and(|seq| session.expanded.contains(&seq)) {
+                    self.intent(GuiIntent::ExpandItem { key }, clock, out)?;
+                }
+            }
             GuiIntent::FollowingChanged { following } => {
                 if let Some(session) = &mut self.session {
                     session.following = following;

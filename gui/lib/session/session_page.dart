@@ -375,15 +375,11 @@ class _SessionPageState extends State<SessionPage> {
     _showCall(key);
   }
 
-  /// Reveals the call an ask waits on, expanded.
+  /// Reveals the call an ask waits on, expanded: the hub unfolds the run
+  /// of steps it is folded into, and the reveal waits for its row.
   void _showCall(String key) {
     _timelineView.currentState?.reveal(key);
-    final index = widget.timeline.indexOf(key);
-    if (index < 0) return;
-    final row = widget.timeline.rows[index];
-    if (row.expandable && !row.expanded) {
-      widget.send(GuiIntentExpandItem(key: key));
-    }
+    widget.send(GuiIntentShowCall(key: key));
   }
 
   /// Text is selected in the focused field: Ctrl+X cuts it there.

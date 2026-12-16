@@ -109,6 +109,10 @@ pub struct TimelineRow {
     pub can_resend_replacing: bool,
     /// A folded `Steps` row's count: `2 steps`; `None` for every other row.
     pub steps_label: Option<String>,
+    /// A folded `Steps` row whose run is not over: `NeedsApproval` while an
+    /// approval waits on one of its steps, else `Running`; shown in place of
+    /// the chevron. `None` once every step finished, and for every other row.
+    pub steps_state: Option<ToolState>,
 }
 
 /// A non-image file on a queued message's row.
@@ -183,12 +187,14 @@ pub enum RowKind {
     /// result whose call was not imported (`tool.name` `result`). Never
     /// running and never gated.
     ImportedTool,
-    /// The finished steps of a run of tool calls between two messages.
-    /// Folded (`expanded` false), `text` is what they did (`read link.rs,
-    /// searched ProtocolMismatch`) and `steps_label` how many, and the steps
-    /// have no rows; `UnfoldSteps` shows them. Unfolded, `text` is `Hide 2
-    /// steps` and the steps follow as their own rows; `FoldSteps` folds them.
-    /// Running steps, and one an approval waits on, always have their rows.
+    /// The steps of a run of tool calls between two messages, from its
+    /// first step on, so the run keeps one row while its steps come and go.
+    /// Folded (`expanded` false), `text` is what they did, the live ones
+    /// last (`read link.rs, searched ProtocolMismatch`), `steps_label` how
+    /// many and `steps_state` whether one is not over, and the steps have no
+    /// rows; `UnfoldSteps` shows them. Unfolded, `text` is `Hide 2 steps` and
+    /// the steps follow in order as their own rows; `FoldSteps` folds them.
+    /// A live subagent's call always has its row, after the run's.
     Steps,
 }
 

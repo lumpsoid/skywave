@@ -1759,7 +1759,7 @@ void main() {
       await tester.tap(find.text('Show in chat'));
       await tester.pumpAndSettle();
       // Scrolled up to it, the timeline stops following too.
-      expect(sent, contains(const GuiIntentExpandItem(key: 's:1')));
+      expect(sent, contains(const GuiIntentShowCall(key: 's:1')));
       final highlight = find.byKey(const Key('timeline-highlight'));
       expect(highlight, findsOneWidget);
       expect(
@@ -3163,6 +3163,39 @@ void main() {
     await tester.tap(find.text('Hide 1 step'));
     expect(sent.last, const GuiIntentFoldSteps(key: 'g:5'));
     expect(sent.whereType<GuiIntentExpandItem>(), isEmpty);
+  });
+
+  testWidgets('a folded run with a step not over shows its state in place '
+      'of the chevron', (tester) async {
+    final sent = <GuiIntent>[];
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      timeline: holding([
+        anyRow(
+          'g:1',
+          RowKind.steps,
+          'read link.rs, ran cargo test',
+          expandable: true,
+          stepsLabel: '2 steps',
+          stepsState: ToolState.running,
+        ),
+        anyRow(
+          'g:5',
+          RowKind.steps,
+          'ran git push',
+          expandable: true,
+          stepsLabel: '1 step',
+          stepsState: ToolState.needsApproval,
+        ),
+      ]),
+      sent: sent,
+    );
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.chevron_right), findsNothing);
+    await tester.tap(find.text('read link.rs, ran cargo test'));
+    expect(sent.last, const GuiIntentUnfoldSteps(key: 'g:1'));
   });
 
   testWidgets('the safety check is turned on and off from the agent '

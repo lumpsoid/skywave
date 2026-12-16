@@ -5367,7 +5367,7 @@ fn kinds_and_texts(rig: &Rig) -> Vec<(RowKind, String)> {
 }
 
 #[test]
-fn finished_steps_fold_into_one_row_and_running_or_waiting_ones_stay() {
+fn every_step_folds_into_one_row_the_live_ones_named_last() {
     let mut rig = Rig::new();
     a_turn_of_steps(&mut rig, "ProtocolMismatch");
     let steps = rig
@@ -5377,17 +5377,16 @@ fn finished_steps_fold_into_one_row_and_running_or_waiting_ones_stay() {
         .expect("a steps row")
         .clone();
     assert!(!steps.expanded && steps.expandable && !steps.selectable);
-    assert_eq!(steps.steps_label.as_deref(), Some("2 steps"));
+    assert_eq!(steps.steps_label.as_deref(), Some("4 steps"));
+    assert_eq!(steps.steps_state, Some(ToolState::NeedsApproval));
     assert_eq!(
         kinds_and_texts(&rig)[1..],
         [
             (RowKind::AgentMessage, "looking".to_owned()),
             (
                 RowKind::Steps,
-                "read a.txt, searched ProtocolMismatch".to_owned()
+                "read a.txt, searched ProtocolMismatch, ran make, ran git push".to_owned()
             ),
-            (RowKind::Tool, "make".to_owned()),
-            (RowKind::Tool, "git push".to_owned()),
         ]
     );
 }
@@ -5410,15 +5409,18 @@ fn a_steps_row_unfolds_and_folds_again() {
         kinds_and_texts(&rig)[1..],
         [
             (RowKind::AgentMessage, "looking".to_owned()),
-            (RowKind::Steps, "Hide 2 steps".to_owned()),
+            (RowKind::Steps, "Hide 4 steps".to_owned()),
+            (RowKind::Tool, "make".to_owned()),
             (RowKind::Tool, "src/a.txt".to_owned()),
             (RowKind::Tool, "ProtocolMismatch".to_owned()),
-            (RowKind::Tool, "make".to_owned()),
             (RowKind::Tool, "git push".to_owned()),
         ]
     );
     let steps = &rig.rows()[2];
-    assert!(steps.expanded && steps.steps_label.is_none(), "{steps:?}");
+    assert!(
+        steps.expanded && steps.steps_label.is_none() && steps.steps_state.is_none(),
+        "{steps:?}"
+    );
 
     // A step finishing while unfolded keeps the run unfolded.
     rig.log(vec![EventKind::AgentMessage {
@@ -5433,6 +5435,69 @@ fn a_steps_row_unfolds_and_folds_again() {
     let mut again = folded;
     again.push((RowKind::AgentMessage, "done".to_owned()));
     assert_eq!(kinds_and_texts(&rig), again);
+}
+
+#[test]
+fn show_in_chat_unfolds_the_run_that_holds_the_asked_call() {
+    use skywave_proto::{ApprovalId, CallId, Decision, ToolKind};
+    let mut rig = Rig::new();
+    let (read, push, approval) = (CallId::new(), CallId::new(), ApprovalId::new());
+    rig.log(vec![
+        a_call(None, read, "Read", ToolKind::FileRead, "src/a.txt"),
+        a_result(read),
+        a_call(None, push, "Bash", ToolKind::Shell, "git push"),
+        EventKind::ApprovalRequested {
+            id: approval,
+            call: Some(push),
+            tool: "Bash".into(),
+            summary: "git push".into(),
+            input: None,
+            suggestions: Vec::new(),
+            shell: Some("git push".into()),
+        },
+    ]);
+    let key = rig
+        .open_session()
+        .approval
+        .and_then(|panel| panel.gated_key)
+        .expect("the ask names its call");
+    assert!(
+        !rig.rows().iter().any(|row| row.key == key),
+        "the call is folded"
+    );
+
+    rig.intent(GuiIntent::ShowCall { key: key.clone() });
+    let steps = rig
+        .rows()
+        .iter()
+        .find(|row| row.kind == RowKind::Steps)
+        .expect("a steps row")
+        .clone();
+    assert!(steps.expanded, "its run is unfolded");
+    let row = rig
+        .rows()
+        .iter()
+        .find(|row| row.key == key)
+        .expect("the call has its row")
+        .clone();
+    assert_eq!(row.tool.map(|t| t.state), Some(ToolState::NeedsApproval));
+
+    // Answered, the run stays as the user saw it last.
+    let me = rig.seam.pairing().unwrap().credentials.device_id;
+    rig.log(vec![EventKind::ApprovalResolved {
+        id: approval,
+        decision: Decision::Approve,
+        by: me,
+        rule: None,
+    }]);
+    assert!(
+        rig.rows()
+            .iter()
+            .any(|row| row.key == steps.key && row.expanded),
+        "{:?}",
+        rig.rows()
+    );
+    assert!(rig.rows().iter().any(|row| row.key == key));
 }
 
 #[test]
@@ -5657,7 +5722,8 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
         "fn sync",
     )]);
     assert!(snapshots(&outs).is_empty(), "{outs:?}");
-    assert_eq!(upserts(&outs), 1, "{outs:?}");
+    // Its row, and its unfolded run's `Hide 2 steps`.
+    assert_eq!(upserts(&outs), 2, "{outs:?}");
     let rev = rig.composer().rev;
 
     let outs = rig.intent(GuiIntent::Act {

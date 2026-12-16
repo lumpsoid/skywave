@@ -237,6 +237,12 @@ pub enum GuiIntent {
     FoldSteps {
         key: String,
     },
+    /// Show in chat: give the call an ask waits on its own row, expanded
+    /// when it has more to show. The run of steps it folds into unfolds and
+    /// stays unfolded, as if the user had opened it.
+    ShowCall {
+        key: String,
+    },
     /// Whether the newest timeline row is on screen; what reaches the
     /// session while it is counts as read.
     FollowingChanged {
