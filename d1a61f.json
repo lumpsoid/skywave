@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T15:35:57.429315+00:00",
+      "status": "2026-12-16T15:35:57.429315+00:00",
+      "title": "2026-12-16T15:35:57.429315+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T15:35:57.429315+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Source: db1cd0 (markdown selection across blocks). gui/lib/workdir/workdir_page.dart _LineSelectionDelegate extends MultiSelectableSelectionContainerDelegate with a no-op ensureChildUpdated, the same shape that made a drag over a markdown message stop at its first block. Check whether a mouse drag across several file or diff lines selects them all; if not, extend StaticSelectionContainerDelegate as markdown_body.dart now does, with a drag test.",
+  "created": "2026-12-16T15:35:57.429315+00:00",
+  "id": "d1a61f",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: a drag over workdir file lines may stop at the first line",
+  "updated": "2026-12-16T15:35:57.429315+00:00"
+}
