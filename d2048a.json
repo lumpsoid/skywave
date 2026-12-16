@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:20:56.752838+00:00",
+      "status": "2026-12-16T13:20:56.752838+00:00",
+      "title": "2026-12-16T13:20:56.752838+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:20:56.752838+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The 200 dp height at which the ask's links stay under the buttons was estimated from the layout, not seen on a device. Check a phone with the keyboard up.\n\nSource: session-page track (meta `917de4`), task 04 `f837d7`.",
+  "created": "2026-12-16T13:20:56.752838+00:00",
+  "id": "d2048a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: check the ask strip's links threshold on a phone",
+  "updated": "2026-12-16T13:20:56.752838+00:00"
+}
