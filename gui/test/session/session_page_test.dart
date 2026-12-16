@@ -5012,39 +5012,94 @@ void main() {
       }
     });
 
-    testWidgets('the background count opens the session panel', (tester) async {
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          canInterrupt: false,
-          workLabel: '1 background task',
-          tasks: const [
-            TaskRow(
-              taskId: 't0',
-              depth: 0,
-              kindLabel: 'shell',
-              title: 'npm run dev',
-            ),
-          ],
-        ),
-        timeline: holding([]),
-        sent: [],
+    group('the background count', () {
+      const shell = TaskRow(
+        taskId: 't0',
+        depth: 0,
+        kindLabel: 'shell',
+        title: 'npm run dev',
       );
+      const subagent = TaskRow(
+        taskId: 't1',
+        depth: 0,
+        kindLabel: 'subagent',
+        title: 'review the diff',
+        call: 'call-1',
+      );
+      SessionScreen working(List<TaskRow> tasks) => screenWith(
+        canInterrupt: false,
+        workLabel: '${tasks.length} background tasks',
+        tasks: tasks,
+      );
+      Future<void> show(
+        WidgetTester tester,
+        Size size,
+        List<TaskRow> tasks,
+        List<GuiIntent> sent,
+      ) async {
+        tester.view
+          ..physicalSize = size
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await pumpSession(
+          tester,
+          screen: working(tasks),
+          timeline: holding([]),
+          sent: sent,
+        );
+      }
+
       final count = find.byKey(const Key('now-background'));
-      expect(
-        find.descendant(of: count, matching: find.text('1')),
-        findsOneWidget,
-      );
-      expect(byTooltip('1 background task'), findsOneWidget);
-      await tester.tap(count);
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: find.byType(BottomSheet),
-          matching: find.text('npm run dev'),
-        ),
-        findsOneWidget,
-      );
+      Finder inSheet(Finder finder) =>
+          find.descendant(of: find.byType(BottomSheet), matching: finder);
+
+      testWidgets('opens the background work alone on a phone; the sheet '
+          'follows the screen and closes on Open', (tester) async {
+        final sent = <GuiIntent>[];
+        await show(tester, const Size(360, 780), [shell, subagent], sent);
+        expect(
+          find.descendant(of: count, matching: find.text('2')),
+          findsOneWidget,
+        );
+        expect(byTooltip('2 background tasks'), findsOneWidget);
+
+        await tester.tap(count);
+        await tester.pumpAndSettle();
+        expect(inSheet(find.byType(BackgroundWork)), findsOneWidget);
+        expect(inSheet(find.text('npm run dev')), findsOneWidget);
+        expect(find.byType(SessionPanel), findsNothing);
+        expect(find.byKey(const Key('panel-usage')), findsNothing);
+        expect(find.text('All details'), findsNothing);
+
+        // A task ends: the open sheet drops its row.
+        await pumpSession(
+          tester,
+          screen: working([subagent]),
+          timeline: holding([]),
+          sent: sent,
+        );
+        expect(inSheet(find.text('npm run dev')), findsNothing);
+        expect(inSheet(find.text('review the diff')), findsOneWidget);
+
+        await tester.tap(inSheet(find.text('Open')));
+        await tester.pumpAndSettle();
+        expect(
+          sent.last,
+          const GuiIntentAct(
+            action: ActionIntentViewSubagent(sessionId: 's1', call: 'call-1'),
+          ),
+        );
+        expect(find.byType(BottomSheet), findsNothing);
+      });
+
+      testWidgets('opens the same sheet on a desktop width', (tester) async {
+        await show(tester, const Size(1600, 900), [shell], []);
+        await tester.tap(count);
+        await tester.pumpAndSettle();
+        expect(inSheet(find.byType(BackgroundWork)), findsOneWidget);
+        expect(inSheet(find.text('npm run dev')), findsOneWidget);
+        expect(inSheet(find.byType(SessionPanel)), findsNothing);
+      });
     });
 
     testWidgets('Ctrl+X with text selected cuts, without interrupting', (

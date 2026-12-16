@@ -233,6 +233,38 @@ class SessionPanel extends StatelessWidget {
   }
 }
 
+/// The background work alone, as the Now strip's count opens it: the
+/// panel's Background work section and nothing else of the panel.
+class BackgroundWorkSheet extends StatelessWidget {
+  const BackgroundWorkSheet({
+    required this.screen,
+    required this.send,
+    this.onLeave,
+    super.key,
+  });
+
+  final SessionScreen screen;
+  final SendIntent send;
+
+  /// Runs before Open leaves for a subagent's steps: the sheet closes.
+  final VoidCallback? onLeave;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Heading('Background work', detail: screen.workLabel),
+          BackgroundWork(screen: screen, send: send, onLeave: onLeave),
+        ],
+      ),
+    );
+  }
+}
+
 /// A section's heading, with what it holds in a word when there is one.
 class _Heading extends StatelessWidget {
   const _Heading(this.title, {this.detail});

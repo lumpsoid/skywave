@@ -30,7 +30,7 @@ class NowStripView extends StatelessWidget {
   /// Stop's tap: the page knows how to interrupt or stop a task.
   final ValueChanged<NowStop> onStop;
 
-  /// The background count's tap: the session panel lists the work.
+  /// The background count's tap: opens the work it counts.
   final VoidCallback onBackground;
 
   /// Retry's tap while offline: the link tries again now.

@@ -2015,7 +2015,8 @@ skywave-core                 all logic, sync, replica
   (`skywave_present::now::current_step`, by log position), the tool name
   muted and its argument in mono; at rest what the last turn took
   (`2m 41s · 41k ctx · $0.82`). Then the background count (a tap opens
-  the session panel) and Stop, a round button the size of Send: it
+  the background work alone in a sheet, on every width) and Stop, a round
+  button the size of Send: it
   interrupts the turn (Ctrl+X does the same), or in a background
   subagent's view stops its task after a confirmation. Static: no state
   label, no progress bar, nothing that moves or counts. While the agent
