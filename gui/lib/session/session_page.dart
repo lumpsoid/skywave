@@ -685,6 +685,7 @@ class _SessionPageState extends State<SessionPage> {
         Focus(
           onKeyEvent: _onKey,
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(child: page),
               if (side && _panelOpen)
