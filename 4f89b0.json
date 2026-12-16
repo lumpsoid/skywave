@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:20:38.345480+00:00",
+      "status": "2026-12-16T13:20:38.345480+00:00",
+      "title": "2026-12-16T13:20:38.345480+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:20:38.345480+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "A subagent's view has no tab row, so on a phone it has no Search button (desktop still has Ctrl+F).\n\nSource: session-page track (meta `917de4`), task 06 `5d4944`.",
+  "created": "2026-12-16T13:20:38.345480+00:00",
+  "id": "4f89b0",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: give a subagent's view a way to search on a phone",
+  "updated": "2026-12-16T13:20:38.345480+00:00"
+}
