@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:21:00.077354+00:00",
+      "status": "2026-12-16T13:21:00.077354+00:00",
+      "title": "2026-12-16T13:21:00.077354+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:21:00.077354+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "The approval's head cuts the call at three lines; with no preview, the rest is only in the timeline (Show in chat).\n\nSource: session-page track (meta `917de4`), task 04 `f837d7`.",
+  "created": "2026-12-16T13:21:00.077354+00:00",
+  "id": "c8feb9",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: show more than three lines of an approval's call without a preview",
+  "updated": "2026-12-16T13:21:00.077354+00:00"
+}
