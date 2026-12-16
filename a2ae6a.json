@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T23:13:16.871314+00:00",
+      "status": "2026-12-16T23:13:16.871314+00:00",
+      "title": "2026-12-16T23:13:16.871314+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T23:13:16.871314+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "## Why\n`skywaved`'s `an_upload_cut_off_midway_keeps_its_partial_and_resumes`\n(crates/skywaved/tests/api.rs:2304) failed once on CI with \"the server holds\nthe 4000 bytes that arrived\", on a branch that did not touch skywaved\n(feat/settings-navigation, CI run 49927684551, 2026-12-17). The next run on\nthe same code passed: a flaky test.\n\n## Goal\nThe test decides from a definitive signal, not timing, and cannot fail\nthis way.\n\n## Acceptance criteria\n- [ ] The cause is named (likely the partial is checked before the server\n      has written what arrived).\n- [ ] The test waits on a definitive signal; agent-ci green.",
+  "created": "2026-12-16T23:13:16.871314+00:00",
+  "id": "a2ae6a",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "flaky: an_upload_cut_off_midway_keeps_its_partial_and_resumes",
+  "updated": "2026-12-16T23:13:16.871314+00:00"
+}
