@@ -212,8 +212,10 @@ class _JoinedSelectionState extends State<_JoinedSelection> {
       SelectionContainer(delegate: _delegate, child: widget.child);
 }
 
-class _JoinedSelectionDelegate
-    extends MultiSelectableSelectionContainerDelegate {
+/// Static, as the region's own delegate is: it passes a drag's edges on to
+/// a block the drag enters, which a bare multi-selectable delegate leaves
+/// out, so a drag would stop at the block it started in.
+class _JoinedSelectionDelegate extends StaticSelectionContainerDelegate {
   @override
   SelectedContent? getSelectedContent() {
     final copied = StringBuffer();
@@ -231,9 +233,6 @@ class _JoinedSelectionDelegate
     }
     return first ? null : SelectedContent(plainText: copied.toString());
   }
-
-  @override
-  void ensureChildUpdated(Selectable selectable) {}
 }
 
 /// One block as one selectable: copied with [prefix] when the selection
@@ -275,8 +274,9 @@ class _BlockSelectionState extends State<_BlockSelection> {
   }
 }
 
-class _BlockSelectionDelegate
-    extends MultiSelectableSelectionContainerDelegate {
+/// Static for the same reason as [_JoinedSelectionDelegate]: a code block
+/// or table holds more than one selectable.
+class _BlockSelectionDelegate extends StaticSelectionContainerDelegate {
   String lead = '';
   String prefix = '';
   String suffix = '';
@@ -297,9 +297,6 @@ class _BlockSelectionDelegate
       lead: lead,
     );
   }
-
-  @override
-  void ensureChildUpdated(Selectable selectable) {}
 }
 
 /// The style of [span] in [scheme]: bold, italic and strike as it says,

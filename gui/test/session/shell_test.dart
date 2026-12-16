@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart';
+import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_output.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
@@ -12,7 +14,7 @@ ComposerView shellComposer({
   String text = '',
   int rev = 1,
   String? whenLabel,
-  bool canStop = false,
+  String cwd = 'work',
   ComposerModeView mode = ComposerModeView.shell,
 }) => ComposerView(
   text: text,
@@ -20,9 +22,8 @@ ComposerView shellComposer({
   rev: rev,
   mode: mode,
   prompt: mode == ComposerModeView.shell
-      ? ShellPromptView(cwd: 'work', whenLabel: whenLabel, sigil: r'$')
+      ? ShellPromptView(cwd: cwd, whenLabel: whenLabel, sigil: r'$')
       : null,
-  canStop: canStop,
   images: const [],
   files: const [],
   preparing: 0,
@@ -347,28 +348,71 @@ void main() {
     expect(find.text('if ok ✓'), findsNothing);
   });
 
-  testWidgets('the stop button is off while there is nothing to stop', (
-    tester,
-  ) async {
-    final sent = <GuiIntent>[];
-    final timeline = timelineOf('hello');
+  testWidgets('the prompt sits inside the input box, nothing between the '
+      'Now strip and it, and no stop of its own', (tester) async {
     await pumpSession(
       tester,
       screen: screenWith(composer: shellComposer()),
-      timeline: timeline,
-      sent: sent,
+      timeline: timelineOf('hello'),
+      sent: [],
     );
-    expect(iconButton(tester, 'shell-stop').onPressed, isNull);
-    // Positive control: something to stop.
+    final field = find.descendant(
+      of: find.byType(Composer),
+      matching: find.byType(TextField),
+    );
+    final box = find.byKey(const Key('composer-box'));
+    for (final key in ['shell-cwd', 'shell-condition', 'shell-sigil']) {
+      expect(
+        find.descendant(of: box, matching: find.byKey(Key(key))),
+        findsOneWidget,
+        reason: key,
+      );
+    }
+    // The prompt is on the field's first line, before its text.
+    final prompt = tester.getRect(find.byKey(const Key('shell-prompt')));
+    final text = tester.getRect(field);
+    expect(prompt.right, lessThanOrEqualTo(text.left));
+    expect(prompt.top, lessThan(text.center.dy));
+    // Nothing between the strip and the box: the composer starts with it,
+    // under its own top padding.
+    expect(
+      tester.getTopLeft(box).dy - tester.getTopLeft(find.byType(Composer)).dy,
+      lessThanOrEqualTo(6),
+    );
+    expect(find.byKey(const Key('shell-stop')), findsNothing);
+  });
+
+  testWidgets('a long cwd ellipsizes and leaves the field room on a phone', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(360, 780)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(canStop: true)),
-      timeline: timeline,
+      screen: screenWith(
+        composer: shellComposer(cwd: 'a-very-long-directory-name/' * 6),
+      ),
+      timeline: timelineOf('hello'),
       sent: sent,
     );
-    expect(iconButton(tester, 'shell-stop').onPressed, isNotNull);
-    await tester.tap(find.byKey(const Key('shell-stop')));
-    expect(sent.whereType<GuiIntentStopShell>().single.sessionId, 's1');
+    expect(tester.takeException(), isNull);
+    final field = find.descendant(
+      of: find.byType(Composer),
+      matching: find.byType(TextField),
+    );
+    final text = tester.getRect(field);
+    expect(text.right, lessThanOrEqualTo(360));
+    expect(text.width, greaterThanOrEqualTo(360 * 0.3));
+    final cwd = tester.renderObject<RenderParagraph>(
+      find.byKey(const Key('shell-cwd')),
+    );
+    expect(cwd.didExceedMaxLines, isTrue);
+    // The chip still steps.
+    await tester.tap(find.byKey(const Key('shell-condition')));
+    expect(sent.whereType<GuiIntentCycleCondition>(), hasLength(1));
   });
 
   testWidgets('a saved command is put in with a tap and run with a long '

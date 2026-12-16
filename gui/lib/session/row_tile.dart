@@ -20,9 +20,9 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// above it, its time, then the item by kind, with its content sections.
 /// A tap selects it and expands or collapses it; a long press or right
 /// click opens its menu (copy, save as snippet, safety feedback, trust
-/// command, download, edit or discard). A message's
-/// text selects, with its own menu. An agent message worth it has Read,
-/// which opens the reader. A call that starts a subagent has an
+/// command, download, edit or discard; Read, which opens the reader, on an
+/// agent message worth it). A message's text selects, with its own menu.
+/// A call that starts a subagent has an
 /// Open that shows the subagent's own steps.
 class RowTile extends StatelessWidget {
   const RowTile({
@@ -77,16 +77,16 @@ class RowTile extends StatelessWidget {
     if (items.isEmpty) return;
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final chosen = await showMenu<GuiIntent>(
+    final choice = await showMenu<_Choice>(
       context: context,
       position: RelativeRect.fromRect(
         at & const Size(1, 1),
         Offset.zero & overlay.size,
       ),
       items: [
-        for (final (label, icon, intent) in items)
+        for (final (label, icon, choice) in items)
           PopupMenuItem(
-            value: intent,
+            value: choice,
             child: ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
@@ -96,16 +96,32 @@ class RowTile extends StatelessWidget {
           ),
       ],
     );
+    if (!context.mounted) return;
+    switch (choice) {
+      case null:
+        return;
+      case _Read():
+        await showReader(
+          context,
+          timeline: timeline,
+          rowKey: row.key,
+          send: send,
+        );
+      case _Send(:final intent):
+        await _sendChosen(context, intent);
+    }
+  }
+
+  /// Sends the intent chosen in the menu, asking first for what it needs.
+  Future<void> _sendChosen(BuildContext context, GuiIntent chosen) async {
     if (chosen is GuiIntentSaveSnippet) {
       // The name comes first; the menu only says which message.
-      if (!context.mounted) return;
       final name = await askSnippetName(context);
       if (name != null) send(GuiIntentSaveSnippet(key: row.key, name: name));
     } else if (chosen case GuiIntentAct(
       action: final ActionIntentSafetyCheckFeedback action,
     )) {
       // The note comes first; the menu only says which judgment.
-      if (!context.mounted) return;
       final text = await askSafetyFeedbackNote(context, action.judgment);
       if (text != null) {
         send(
@@ -117,7 +133,6 @@ class RowTile extends StatelessWidget {
     } else if (chosen case GuiIntentAct(action: ActionIntentSetSafetyRule())) {
       // The prefixes come first; the menu only says which row. Each one the
       // person keeps is its own rule.
-      if (!context.mounted) return;
       final rules = await askTrustCommand(
         context,
         row.tool?.ruleCandidates ?? const <List<String>>[],
@@ -134,14 +149,24 @@ class RowTile extends StatelessWidget {
           ),
         );
       }
-    } else if (chosen != null) {
+    } else {
       send(chosen);
     }
   }
 
-  List<(String, IconData, GuiIntent)> _menuItems() {
+  List<(String, IconData, _Choice)> _menuItems() {
     // A steps row only folds and unfolds, on a tap.
     if (row.kind == RowKind.steps) return const [];
+    return [
+      // First: the way to read a long message whole.
+      if (row.readable) ('Read', Icons.chrome_reader_mode_outlined, _Read()),
+      for (final (label, icon, intent) in _intentItems())
+        (label, icon, _Send(intent)),
+    ];
+  }
+
+  /// The menu's entries that send an intent.
+  List<(String, IconData, GuiIntent)> _intentItems() {
     // A switch has no message to edit: it can only be dismissed.
     final notice =
         row.kind == RowKind.contextDivider || row.kind == RowKind.agentSetting;
@@ -237,7 +262,6 @@ class RowTile extends StatelessWidget {
         hit: hit,
         mark: mark,
         send: send,
-        timeline: timeline,
         onTap: row.selectable || row.expandable ? _tap : null,
       ),
       RowKind.tool ||
@@ -436,6 +460,22 @@ class RowTile extends StatelessWidget {
   }
 }
 
+/// What an entry of a row's menu does: send an intent, or open the reader,
+/// which is the page's own and has no intent.
+sealed class _Choice {
+  const _Choice();
+}
+
+final class _Send extends _Choice {
+  const _Send(this.intent);
+
+  final GuiIntent intent;
+}
+
+final class _Read extends _Choice {
+  const _Read();
+}
+
 /// How strongly a row shows. Imported history is dimmed: a record from
 /// outside Skywave. A collapsed call steps back too, so the messages stand
 /// out to someone skimming; not one an approval waits on.
@@ -513,14 +553,14 @@ class _UnreadRule extends StatelessWidget {
 
 /// A message: the author, the text and its files, and for this device's own,
 /// how it went out (with Edit and Discard while it can be taken back, and
-/// Replace & resend when a file it carries is already in the workdir).
+/// Replace & resend when a file it carries is already in the workdir). One
+/// the reader opens whole has a folded corner: its menu has Read.
 class _Message extends StatelessWidget {
   const _Message({
     required this.row,
     required this.hit,
     required this.mark,
     required this.send,
-    required this.timeline,
     required this.onTap,
   });
 
@@ -528,7 +568,6 @@ class _Message extends StatelessWidget {
   final SearchHit? hit;
   final TextStyle mark;
   final SendIntent send;
-  final TimelineHolder timeline;
 
   /// The row's tap, for a tap on the text.
   final VoidCallback? onTap;
@@ -606,13 +645,14 @@ class _Message extends StatelessWidget {
     final pending = row.kind == RowKind.pendingMessage;
     final body = theme.textTheme.bodyMedium!.copyWith(color: foreground);
 
-    final bubble = Container(
+    final box = Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       decoration: BoxDecoration(
         color: pending ? background.withValues(alpha: 0.6) : background,
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(16),
-          topRight: const Radius.circular(16),
+          // The folded corner takes the place of the round one.
+          topRight: Radius.circular(row.readable ? 0 : 16),
           bottomLeft: Radius.circular(mine ? 16 : 4),
           bottomRight: Radius.circular(mine ? 4 : 16),
         ),
@@ -701,6 +741,9 @@ class _Message extends StatelessWidget {
         ],
       ),
     );
+    final bubble = row.readable
+        ? _FoldedCorner(fold: scheme.outlineVariant, child: box)
+        : box;
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -717,8 +760,7 @@ class _Message extends StatelessWidget {
               if (outgoing != null ||
                   row.deliveryLabel != null ||
                   row.discardable ||
-                  row.canResendReplacing ||
-                  row.readable)
+                  row.canResendReplacing)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Wrap(
@@ -727,19 +769,6 @@ class _Message extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 2,
                     children: [
-                      if (row.readable)
-                        _LinkButton(
-                          key: const Key('read-message'),
-                          label: 'Read',
-                          onPressed: () => unawaited(
-                            showReader(
-                              context,
-                              timeline: timeline,
-                              rowKey: row.key,
-                              send: send,
-                            ),
-                          ),
-                        ),
                       if (outgoing != null)
                         StateBadge(
                           label: outgoing.label,
@@ -776,6 +805,81 @@ class _Message extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A message's bubble with its top right corner folded down, as a page's: a
+/// quiet sign that it opens whole in the reader. Not a control of its own;
+/// Read is in the row's menu.
+class _FoldedCorner extends StatelessWidget {
+  const _FoldedCorner({required this.fold, required this.child});
+
+  /// The color of the fold's underside.
+  final Color fold;
+  final Widget child;
+
+  static const _size = 12.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      key: const Key('readable-corner'),
+      children: [
+        ClipPath(clipper: const _CutCorner(_size), child: child),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: Tooltip(
+            message: 'Long press or right click to read',
+            child: CustomPaint(
+              size: const Size.square(_size),
+              painter: _Flap(fold),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Cuts a box's top right corner off along its diagonal.
+class _CutCorner extends CustomClipper<Path> {
+  const _CutCorner(this.size);
+
+  final double size;
+
+  @override
+  Path getClip(Size box) => Path()
+    ..moveTo(0, 0)
+    ..lineTo(box.width - size, 0)
+    ..lineTo(box.width, size)
+    ..lineTo(box.width, box.height)
+    ..lineTo(0, box.height)
+    ..close();
+
+  @override
+  bool shouldReclip(_CutCorner oldClipper) => oldClipper.size != size;
+}
+
+/// The folded-down flap: the lower left half of its square.
+class _Flap extends CustomPainter {
+  const _Flap(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, 0)
+        ..lineTo(0, size.height)
+        ..lineTo(size.width, size.height)
+        ..close(),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_Flap oldDelegate) => oldDelegate.color != color;
 }
 
 /// One image on a message's row: its picture where there is a file to

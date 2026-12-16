@@ -100,7 +100,6 @@ const composerAt1 = ComposerView(
   cursorUtf16: 0,
   rev: 1,
   mode: ComposerModeView.agent,
-  canStop: false,
   images: [],
   files: [],
   preparing: 0,

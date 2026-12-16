@@ -31,7 +31,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// or question it waits on) in every view, and the composer; the rename
 /// prompt over it while open. A tap on the title opens the session panel
 /// ([SessionPanel]): a sheet, or beside the page on a window wide enough,
-/// where a header button shows and hides it.
+/// where a header button shows and hides it. The Now strip's background
+/// count opens the background work alone, in a sheet on every width.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
 /// selected: then it cuts; in the Shell tab it stops the shell), Ctrl+F
@@ -272,6 +273,34 @@ class _SessionPageState extends State<SessionPage> {
       setState(() => _panelOpen = true);
       return;
     }
+    _openSheet((screen, leave) => _panel(screen, onLeave: leave));
+  }
+
+  /// Opens the background work alone, as the Now strip's count asks: a
+  /// sheet on every width, the side panel's other sections being no
+  /// answer to the count.
+  void _openWork() => _openSheet(
+    (screen, leave) =>
+        BackgroundWorkSheet(screen: screen, send: widget.send, onLeave: leave),
+  );
+
+  /// Opens the agent settings in a sheet; a setting's dialog opens over
+  /// the page once it closes.
+  void _openAgentSettings() => _openSheet(
+    (screen, leave) => AgentSettingsSheet(
+      screen: screen,
+      send: widget.send,
+      // The page's context: a sheet's is gone once it closes.
+      page: context,
+      onLeave: leave,
+    ),
+  );
+
+  /// Opens a sheet built by [build] from the live screen, so it follows
+  /// the screen while open; the callback it gets closes it.
+  void _openSheet(
+    Widget Function(SessionScreen screen, VoidCallback leave) build,
+  ) {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -284,34 +313,7 @@ class _SessionPageState extends State<SessionPage> {
           child: ValueListenableBuilder<SessionScreen>(
             valueListenable: _work,
             builder: (_, screen, _) =>
-                _panel(screen, onLeave: () => Navigator.of(sheet).pop()),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Opens the agent settings in a sheet that follows the screen while
-  /// open; a setting's dialog opens over the page once it closes.
-  void _openAgentSettings() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheet).height * 0.85,
-          ),
-          child: ValueListenableBuilder<SessionScreen>(
-            valueListenable: _work,
-            builder: (_, screen, _) => AgentSettingsSheet(
-              screen: screen,
-              send: widget.send,
-              // The page's context: a sheet's is gone once it closes.
-              page: context,
-              onLeave: () => Navigator.of(sheet).pop(),
-            ),
+                build(screen, () => Navigator.of(sheet).pop()),
           ),
         ),
       ),
@@ -641,7 +643,7 @@ class _SessionPageState extends State<SessionPage> {
                       child: NowStripView(
                         now: screen.now,
                         onStop: _stopNow,
-                        onBackground: _openPanel,
+                        onBackground: _openWork,
                         onRetry: () =>
                             widget.send.act(const ActionIntentRetryNow()),
                         ask: _ask(screen),

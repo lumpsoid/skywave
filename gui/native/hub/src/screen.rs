@@ -557,7 +557,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             to_label: None,
             mode: ComposerModeView::Agent,
             prompt: None,
-            can_stop: false,
             images: Vec::new(),
             files: Vec::new(),
             preparing: 0,

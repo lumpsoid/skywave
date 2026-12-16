@@ -1287,10 +1287,8 @@ pub struct ComposerView {
     /// What the composer writes: a message to the agent, or a shell
     /// command (the Shell tab, `ShowView`). Its text is that mode's draft.
     pub mode: ComposerModeView,
-    /// In shell mode, the prompt before the field.
+    /// In shell mode, the prompt at the start of the field.
     pub prompt: Option<ShellPromptView>,
-    /// In shell mode, the stop button does something (`StopShell`).
-    pub can_stop: bool,
     /// The images of the agent draft, in the order they were attached; none
     /// in shell mode.
     pub images: Vec<ComposerImage>,

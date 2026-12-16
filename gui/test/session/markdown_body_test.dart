@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
@@ -345,6 +346,70 @@ void main() {
     expect(copied.single, isNot(contains('-')));
     expect(copied.single, isNot(contains('\n')));
     expect('first item here'.contains(copied.single), isTrue);
+  });
+
+  group('a drag selects across blocks', () {
+    // `- bullet text⏎  new line⏎    1. line⏎    2. line⏎    3. line`: the
+    // soft break is a space, the ordered list nested under the bullet.
+    final nested = [
+      paragraph([span('bullet text new line')], depth: 1, marker: '•'),
+      paragraph([span('first')], depth: 2, marker: '1.'),
+      paragraph([span('second')], depth: 2, marker: '2.'),
+      paragraph([span('third')], depth: 2, marker: '3.'),
+    ];
+    const whole =
+        '- bullet text new line\n'
+        '    1. first\n'
+        '    2. second\n'
+        '    3. third';
+
+    /// Drags with [kind] from the first character of the bullet to past
+    /// the end of the last item; a touch holds first, to start selecting.
+    Future<void> dragAcross(WidgetTester tester, PointerDeviceKind kind) async {
+      final from =
+          tester.getTopLeft(find.text('bullet text new line')) +
+          const Offset(1, 4);
+      final to = tester.getTopRight(find.text('third')) + const Offset(-1, 4);
+      final gesture = await tester.startGesture(from, kind: kind);
+      await tester.pump();
+      if (kind == PointerDeviceKind.touch) {
+        await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      }
+      // In steps, through each block, as a hand moves.
+      for (var step = 1; step <= 8; step++) {
+        await gesture.moveTo(Offset.lerp(from, to, step / 8)!);
+        await tester.pump();
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('with a mouse, and copies every block in order', (
+      tester,
+    ) async {
+      final copied = await pumpSelectable(tester, nested);
+      await dragAcross(tester, PointerDeviceKind.mouse);
+      await copyShortcut(tester);
+      expect(copied, [whole]);
+    });
+
+    testWidgets('with a long press then a drag on touch', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        final copied = await pumpSelectable(tester, nested);
+        await dragAcross(tester, PointerDeviceKind.touch);
+        await copyShortcut(tester);
+        // The long press selects the word it lands on first, so the
+        // selection starts at the bullet's first word.
+        expect(copied, hasLength(1));
+        expect(copied.single, endsWith('    3. third'));
+        for (final text in ['bullet text new line', '1. first', '2. second']) {
+          expect(copied.single, contains(text), reason: text);
+        }
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
   });
 
   testWidgets('a link asks before it opens, showing where it goes', (

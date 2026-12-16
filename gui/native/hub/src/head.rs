@@ -183,7 +183,6 @@ impl Composer {
                 // published.
                 mode: ComposerModeView::Agent,
                 prompt: None,
-                can_stop: false,
                 images: Vec::new(),
                 files: Vec::new(),
                 preparing: 0,
@@ -2001,7 +2000,6 @@ impl Head {
                     ComposerMode::Shell => ComposerModeView::Shell,
                 },
                 prompt: shell.map(|view| shell::prompt(view, s.when)),
-                can_stop: shell.and_then(shell_stop).is_some(),
                 images: match open.filter(|view| view.id == s.id) {
                     Some(view) if !s.shell() => view
                         .draft_images
