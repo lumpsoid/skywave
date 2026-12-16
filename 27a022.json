@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "deleted": null,
+    "deleted": "2026-12-16T14:40:52.455809+00:00",
     "fields": {
       "body": "2026-12-16T14:34:51.649804+00:00",
       "status": "2026-12-16T14:34:51.649804+00:00",
@@ -27,5 +27,5 @@
     "gui"
   ],
   "title": "gui: the panel's Context row shows the mockup's position, not the conversation",
-  "updated": "2026-12-16T14:34:51.649804+00:00"
+  "updated": "2026-12-16T14:40:52.455809+00:00"
 }
