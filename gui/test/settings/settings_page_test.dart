@@ -437,9 +437,9 @@ void main() {
     await tester.pump();
     expect(shown(), 'Connected · 30 ms');
 
-    holder.apply(link(LinkState.reconnecting, 'Offline · retry in 07s'));
+    holder.apply(link(LinkState.reconnecting, 'Offline · server unreachable'));
     await tester.pump();
-    expect(shown(), 'Offline · retry in 07s');
+    expect(shown(), 'Offline · server unreachable');
     expect(find.byIcon(Icons.link_off), findsOneWidget);
   });
 

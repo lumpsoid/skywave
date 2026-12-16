@@ -4699,6 +4699,7 @@ void main() {
         screenWith(state: AgentState.working, interruptBusy: true),
         screenWith(state: AgentState.working, interruptRefusal: 'no'),
         screenWith(canInterrupt: false, usageLabel: '2m 41s'),
+        screenWith(offline: offlineWith(queued: 2)),
       ];
       for (final (i, screen) in screens.indexed) {
         // Each state as it shows when it arrives: a fresh tree, so no
@@ -4712,6 +4713,7 @@ void main() {
                 now: screen.now,
                 onStop: (_) {},
                 onBackground: () {},
+                onRetry: () {},
               ),
             ),
           ),
@@ -4734,6 +4736,90 @@ void main() {
           findsNothing,
         );
       }
+    });
+
+    testWidgets('offline shows the queue and Retry in place of the agent', (
+      tester,
+    ) async {
+      for (final queued in [0, 1, 2]) {
+        final sent = <GuiIntent>[];
+        await pumpSession(
+          tester,
+          screen: screenWith(
+            state: AgentState.working,
+            step: step,
+            offline: offlineWith(queued: queued),
+          ),
+          timeline: holding([]),
+          sent: sent,
+        );
+        expect(
+          find.descendant(
+            of: strip,
+            matching: find.byKey(const Key('now-offline')),
+          ),
+          findsOneWidget,
+        );
+        expect(byTooltip('Offline · server unreachable'), findsOneWidget);
+        expect(
+          find.descendant(of: strip, matching: find.text('$queued queued')),
+          queued == 0 ? findsNothing : findsOneWidget,
+          reason: '$queued queued',
+        );
+        // The agent's row is gone: no state icon, step or Stop.
+        expect(find.byKey(const Key('now-step')), findsNothing);
+        expect(find.byKey(const Key('now-stop')), findsNothing);
+        expect(
+          find.descendant(of: strip, matching: find.byType(AgentStateIcon)),
+          findsNothing,
+        );
+        sent.clear();
+        await tester.tap(find.byKey(const Key('now-retry')));
+        await tester.pump();
+        expect(sent, [const GuiIntentAct(action: ActionIntentRetryNow())]);
+      }
+    });
+
+    testWidgets('Retry is off when the hub says the link cannot retry', (
+      tester,
+    ) async {
+      final sent = <GuiIntent>[];
+      await pumpSession(
+        tester,
+        screen: screenWith(offline: offlineWith(canRetry: false)),
+        timeline: holding([]),
+        sent: sent,
+      );
+      final retry = tester.widget<IconButton>(
+        find.byKey(const Key('now-retry')),
+      );
+      expect(retry.onPressed, isNull);
+      expect(byTooltip('Retry the link now'), findsOneWidget);
+    });
+
+    testWidgets('an approval wins over offline', (tester) async {
+      await pumpSession(
+        tester,
+        screen: screenWith(
+          approval: const ApprovalPanel(
+            approvalId: 'a1',
+            gatedKey: 's:1',
+            kind: ToolKindView.shell,
+            tool: 'Bash',
+            title: r'$ ls',
+            canAnswer: true,
+            suggestions: [],
+            ruleCandidates: [],
+            alwaysPicks: false,
+          ),
+          offline: offlineWith(queued: 1),
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.byKey(const Key('now-offline')), findsNothing);
+      expect(find.byKey(const Key('now-retry')), findsNothing);
+      expect(find.text('Approve'), findsOneWidget);
     });
 
     testWidgets('Stop carries Ctrl+X where a keyboard is the norm', (

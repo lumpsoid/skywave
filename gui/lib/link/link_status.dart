@@ -26,21 +26,27 @@ class LinkScope extends InheritedWidget {
 
 /// An app bar's title, with the link's status line under it while the
 /// link is on its way back (Rust's `statusLabel`: `Connecting…`,
-/// `Syncing · 4/9`, `Offline · retry in 07s · …`) in place of the page's
-/// own [subtitle]. The line fits the toolbar ([toolbarHeight]), so
+/// `Syncing · 4/9`, `Offline · server unreachable`) in place of the
+/// page's own [subtitle]. The line fits the toolbar ([toolbarHeight]), so
 /// nothing below moves when it comes and goes. While offline a tap on it
-/// says the link in full, with Retry now.
+/// says the link in full, with Retry now, unless [offersRetry] is off.
 class LinkTitle extends StatelessWidget {
   const LinkTitle({
     required this.title,
     required this.send,
     this.subtitle,
+    this.offersRetry = true,
     super.key,
   });
 
   final Widget title;
   final Widget? subtitle;
   final SendIntent send;
+
+  /// A tap on the status line offers Retry now. Off on a page with a
+  /// Retry of its own (the session page's Now strip), so Retry has one
+  /// home there.
+  final bool offersRetry;
 
   /// The toolbar's height for a [LinkTitle] in the theme's app bar title
   /// style: the standard one, or taller when the text scale makes the
@@ -73,7 +79,7 @@ class LinkTitle extends StatelessWidget {
           final status? => _Status(
             link: link!,
             status: status,
-            onTap: link.canRetryNow
+            onTap: offersRetry && link.canRetryNow
                 ? () => _showLink(context, holder, send)
                 : null,
           ),

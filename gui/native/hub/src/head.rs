@@ -843,9 +843,9 @@ impl Head {
         out
     }
 
-    /// When something is due without input: a draft save, a read mark, the
-    /// retry countdown, a running clock on screen, the list's ages. `None`:
-    /// nothing is.
+    /// When something is due without input: a draft save, a read mark, a
+    /// running clock on screen, the list's ages. `None`: nothing is. Never
+    /// the link while offline: nothing about it counts down.
     pub fn next_wake(&self, clock: Clock) -> Option<Instant> {
         let view = self.view.as_ref()?;
         let open = open_session(&self.view);
@@ -855,7 +855,6 @@ impl Head {
             session
                 .zip(open)
                 .and_then(|(s, v)| s.marker.next_wake(clock.now, v.last_seq, s.following(v))),
-            link::next_change(&view.link, clock.wall_ms).map(|d| clock.now + d),
             open.filter(|v| timeline::live(v) || shell::live(v))
                 .map(|_| clock.now + TICK),
             matches!(view.screen, Screen::SessionList(_)).then(|| clock.now + LIST_TICK),

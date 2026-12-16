@@ -140,7 +140,7 @@ void main() {
       (LinkState.unpaired, null),
       (LinkState.connecting, 'Connecting…'),
       (LinkState.catchingUp, 'Syncing · 4/9'),
-      (LinkState.reconnecting, 'Offline · retry in 07s · server unreachable'),
+      (LinkState.reconnecting, 'Offline · server unreachable'),
     ]) {
       holder.apply(
         link(

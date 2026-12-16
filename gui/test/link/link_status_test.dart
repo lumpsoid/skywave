@@ -13,7 +13,7 @@ void main() {
   late List<GuiIntent> sent;
 
   /// A page whose app bar shows the link, as every page's does.
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {bool offersRetry = true}) async {
     holder = LinkHolder();
     sent = [];
     await tester.pumpWidget(
@@ -30,6 +30,7 @@ void main() {
                   title: const Text('work'),
                   subtitle: const Text('~/src/work'),
                   send: sent.add,
+                  offersRetry: offersRetry,
                 ),
                 actions: [ApprovalsButton(send: sent.add)],
               ),
@@ -56,7 +57,7 @@ void main() {
     for (final (state, status) in [
       (LinkState.connecting, 'Connecting…'),
       (LinkState.catchingUp, 'Syncing · 4/9 · 2 queued'),
-      (LinkState.reconnecting, 'Offline · retry in 07s · server unreachable'),
+      (LinkState.reconnecting, 'Offline · server unreachable'),
     ]) {
       holder.apply(link(state, '', statusLabel: status));
       // The progress line never settles while connecting.
@@ -95,7 +96,7 @@ void main() {
   testWidgets('a tap on the offline line says it in full, with Retry now', (
     tester,
   ) async {
-    const offline = 'Offline · retry in 07s · server unreachable · 4 queued';
+    const offline = 'Offline · server unreachable';
     await pump(tester);
     holder.apply(link(LinkState.connecting, '', statusLabel: 'Connecting…'));
     await tester.pump();
@@ -114,6 +115,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, [const GuiIntentAct(action: ActionIntentRetryNow())]);
     expect(find.text('Retry now'), findsNothing, reason: 'the sheet closed');
+  });
+
+  testWidgets('a page with its own Retry offers none on the offline line', (
+    tester,
+  ) async {
+    await pump(tester, offersRetry: false);
+    holder.apply(
+      link(
+        LinkState.reconnecting,
+        '',
+        statusLabel: 'Offline · server unreachable',
+        canRetryNow: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('link-status')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('link-status-full')), findsNothing);
+    expect(find.text('Retry now'), findsNothing);
   });
 
   testWidgets(
@@ -166,7 +186,7 @@ void main() {
       link(
         LinkState.reconnecting,
         '',
-        statusLabel: 'Offline · retry in 07s · server unreachable · 4 queued',
+        statusLabel: 'Offline · server unreachable',
         elsewhere: 12,
         elsewhereLabel: '12 approvals elsewhere',
       ),

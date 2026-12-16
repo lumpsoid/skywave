@@ -5865,6 +5865,119 @@ fn the_now_strip_in_a_subagents_view_shows_its_step_and_stops_its_task() {
     assert_eq!(stop.key_hint.as_deref(), Some("Ctrl+X"));
 }
 
+impl Rig {
+    /// The link down, retrying at `retry_at`.
+    fn go_offline(&mut self, retry_at: chrono::DateTime<Utc>) {
+        self.seam.set_link(skywave_core::PairedLink::Reconnecting {
+            attempt: 2,
+            retry_at,
+            offline_since: Utc::now(),
+            reason: skywave_core::LinkFailure::Unreachable,
+        });
+        self.view();
+    }
+
+    /// Sends `text` from the composer.
+    fn send_message(&mut self, text: &str) {
+        self.edit(text);
+        self.submit();
+        self.results();
+        self.view();
+    }
+}
+
+#[test]
+fn offline_the_now_strip_counts_the_sessions_queued_messages_and_offers_retry() {
+    let mut rig = Rig::new();
+    rig.view();
+    assert_eq!(rig.now().offline, None, "not offline yet");
+
+    rig.go_offline(Utc::now() + chrono::TimeDelta::seconds(20));
+    let offline = rig.now().offline.expect("the offline view");
+    assert_eq!(offline.label, "Offline · server unreachable");
+    assert_eq!((offline.queued, offline.queued_label), (0, None));
+    assert_eq!(offline.retry_label, "Retry the link now");
+    assert!(offline.can_retry);
+    assert_eq!(
+        rig.head.sent.link.as_ref().unwrap().status_label.as_deref(),
+        Some("Offline · server unreachable"),
+        "the app bar says the link, with no countdown and no queue"
+    );
+
+    rig.send_message("one");
+    let offline = rig.now().offline.unwrap();
+    assert_eq!(
+        (offline.queued, offline.queued_label.as_deref()),
+        (1, Some("1 queued"))
+    );
+    rig.send_message("two");
+    let offline = rig.now().offline.unwrap();
+    assert_eq!(
+        (offline.queued, offline.queued_label.as_deref()),
+        (2, Some("2 queued"))
+    );
+
+    // Retry is the core's RetryNow.
+    rig.actions.clear();
+    rig.intent(GuiIntent::Act {
+        action: ActionIntent::RetryNow,
+    });
+    let retries = rig
+        .actions
+        .iter()
+        .filter(|action| matches!(action, Action::RetryNow))
+        .count();
+    assert_eq!(retries, 1, "{:?}", rig.actions);
+
+    // Back online, the strip is the agent's again.
+    rig.seam
+        .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+    rig.view();
+    assert_eq!(rig.now().offline, None);
+}
+
+/// An ask wins over offline on the page: the strip still knows the link
+/// is down, and an answer queues like a message.
+#[test]
+fn offline_with_an_approval_pending_the_strip_keeps_both() {
+    use skywave_proto::ApprovalId;
+    let mut rig = Rig::new();
+    rig.go_offline(Utc::now() + chrono::TimeDelta::seconds(20));
+    rig.send_message("first");
+    rig.log(vec![EventKind::ApprovalRequested {
+        id: ApprovalId::new(),
+        call: None,
+        tool: "Bash".into(),
+        summary: "ls".into(),
+        input: None,
+        suggestions: vec![],
+        shell: Some("ls".into()),
+    }]);
+    let session = rig.open_session();
+    assert!(session.approval.is_some());
+    let offline = session.now.offline.expect("the offline view");
+    assert_eq!(offline.queued_label.as_deref(), Some("1 queued"));
+}
+
+/// Offline for hours, the hub never wakes for the link: no countdown to
+/// redraw, whether the retry is far off, due or long past.
+#[test]
+fn offline_the_link_asks_for_no_wake_up() {
+    let mut rig = Rig::new();
+    rig.seam
+        .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+    rig.view();
+    let online = rig.head.next_wake(rig.clock);
+    for retry_in in [20, 0, -3_600] {
+        rig.go_offline(Utc::now() + chrono::TimeDelta::seconds(retry_in));
+        assert_eq!(
+            rig.head.next_wake(rig.clock),
+            online,
+            "the retry {retry_in}s off"
+        );
+    }
+}
+
 #[test]
 fn a_subagents_shell_approval_offers_its_commands_to_trust() {
     use skywave_proto::{ApprovalId, CallId, ToolKind};

@@ -665,6 +665,8 @@ class _SessionPageState extends State<SessionPage> {
                         now: screen.now,
                         onStop: _stopNow,
                         onBackground: _openPanel,
+                        onRetry: () =>
+                            widget.send.act(const ActionIntentRetryNow()),
                         ask: _ask(screen),
                       ),
                     ),
@@ -797,6 +799,8 @@ class _Title extends StatelessWidget {
         subagent?.trail ?? (compact ? screen.workdirName : screen.workdir);
     return LinkTitle(
       send: send,
+      // Retry lives in the Now strip while offline: one home for it.
+      offersRetry: false,
       subtitle: under == null
           ? null
           : Text(
