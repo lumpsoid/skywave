@@ -196,7 +196,7 @@ pub fn live(view: &SessionView) -> bool {
 /// The shell composer's prompt for `view`, the next command running on
 /// `when`.
 pub fn prompt(view: &SessionView, when: RunWhen) -> ShellPromptView {
-    let prompt = shell_prompt(view.shell.cwd.as_deref(), when);
+    let prompt = shell_prompt(view.shell_cwd(), when);
     ShellPromptView {
         cwd: prompt.cwd.map(clean_line),
         when_label: prompt.marker.map(str::to_owned),

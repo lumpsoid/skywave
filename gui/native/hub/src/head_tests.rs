@@ -6514,7 +6514,8 @@ fn toggling_saves_the_agent_draft_first_and_loads_the_shell_draft_once_switched(
     assert_eq!(
         composer.prompt,
         Some(ShellPromptView {
-            cwd: None,
+            // No run yet: the first starts in the workdir.
+            cwd: Some("work".into()),
             when_label: Some("if ok ✓".into()),
             sigil: "$".into(),
         })

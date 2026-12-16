@@ -553,7 +553,7 @@ class ComposerState extends State<Composer> {
                                 : null,
                             decoration: InputDecoration(
                               hintText: shell
-                                  ? 'Run a shell command'
+                                  ? 'command'
                                   : widget.hint ?? 'Message the agent',
                               isDense: true,
                               // The shell's prompt holds the left edge.
@@ -863,45 +863,70 @@ class _ShellPrompt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = SkyColors.of(context);
     final prompt = this.prompt;
-    final mono = theme.textTheme.bodyLarge?.copyWith(
+    // The field's own text style, so the prompt reads as its first line.
+    final mono = theme.textTheme.bodyLarge!.copyWith(
       fontFamily: monoFamily,
       fontFamilyFallback: monoFallback,
     );
+    final line = (mono.fontSize ?? 16) * (mono.height ?? 1.5);
     return Padding(
       key: const Key('shell-prompt'),
-      // Centred on the field's first line.
-      padding: const EdgeInsets.only(left: 12, top: 6),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (prompt?.cwd case final cwd?) ...[
-            Flexible(
-              child: Text(
-                cwd,
-                key: const Key('shell-cwd'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mono,
+      // The field's top padding: on its first line, and no taller than it.
+      padding: const EdgeInsets.only(left: 16, top: 10),
+      child: SizedBox(
+        height: line,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (prompt?.cwd case final cwd?) ...[
+              Flexible(
+                child: Text(
+                  cwd,
+                  key: const Key('shell-cwd'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mono,
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Tooltip(
+              message:
+                  'When it runs: always, if the last run succeeded, or '
+                  'if it failed',
+              child: InkWell(
+                key: const Key('shell-condition'),
+                onTap: onCondition,
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: theme.colorScheme.outlineVariant),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    prompt?.whenLabel ?? 'always',
+                    style: mono.copyWith(
+                      fontSize: theme.textTheme.labelMedium?.fontSize,
+                      height: 1.4,
+                      color: colors.muted,
+                    ),
+                  ),
+                ),
               ),
             ),
-            const SizedBox(width: 6),
+            if (prompt != null) ...[
+              const SizedBox(width: 8),
+              Text(
+                prompt.sigil,
+                key: const Key('shell-sigil'),
+                style: mono.copyWith(color: colors.muted),
+              ),
+            ],
           ],
-          ActionChip(
-            key: const Key('shell-condition'),
-            tooltip:
-                'When it runs: always, if the last run succeeded, or '
-                'if it failed',
-            label: Text(prompt?.whenLabel ?? 'always'),
-            onPressed: onCondition,
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          if (prompt != null) ...[
-            const SizedBox(width: 6),
-            Text(prompt.sigil, key: const Key('shell-sigil'), style: mono),
-          ],
-        ],
+        ),
       ),
     );
   }
