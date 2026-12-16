@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T13:20:42.118594+00:00",
+      "status": "2026-12-16T13:20:42.118594+00:00",
+      "title": "2026-12-16T13:20:42.118594+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T13:20:42.118594+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "If shell mode was on when a subagent's view opened, its composer stays a shell composer with no way to leave until going back: the view has no tab row.\n\nSource: session-page track (meta `917de4`), task 06 `5d4944`.",
+  "created": "2026-12-16T13:20:42.118594+00:00",
+  "id": "f3e43b",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "gui: let a subagent's view leave shell mode",
+  "updated": "2026-12-16T13:20:42.118594+00:00"
+}
