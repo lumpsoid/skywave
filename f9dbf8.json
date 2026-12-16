@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-16T14:34:52.925040+00:00",
+      "status": "2026-12-16T14:34:52.925040+00:00",
+      "title": "2026-12-16T14:34:52.925040+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-16T14:34:52.925040+00:00",
+        false
+      ],
+      "gui": [
+        "2026-12-16T14:34:52.925040+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Source: session-page track (`917de4`), task 03 (`6cf62d`). Seen by the user 2026-12-16.\n\n## Why\nThe Now strip sits flush on the composer: its wrapper pads `fromLTRB(10, 6, 10, 0)` (`gui/lib/session/now_strip.dart`, Key `now-strip`), and the composer starts right under it as a full-width `surfaceContainer` band (`gui/lib/session/composer.dart` build, and the `ColoredBox` around it in `session_page.dart`). So the strip's rounded box touches the band's edge. In the mockup (`.scratch/session-page-v2.html`) `.nowwrap` pads `6px 10px 0` and `.composer` pads `8px 10px 10px` on the page's own colour. The input is a rounded box (`.cbox`, `--s3`, radius 18). That leaves 8 px of page between the strip and the input box, and no band.\n\n## Goal\nThe strip and the composer read as in the mockup: page-coloured space between them, the input as a rounded box.\n\n## Open (decide first)\n- Whether to drop the composer's band for the mockup's rounded box (the mockup is the spec for the look, per the track), or only add the 8 px gap. The mockup says the former; confirm with the user since it changes every screen's composer.\n\n## Acceptance criteria\n- [ ] Widget test: the gap between the strip's box and the composer's input box is 8 dp, in every strip state (quiet, working, ask, offline).\n- [ ] Seen in the running GUI on a phone width and a desktop width.\n\n## Non-goals\nThe strip's own contents.",
+  "created": "2026-12-16T14:34:52.925040+00:00",
+  "id": "f9dbf8",
+  "status": "open",
+  "tags": [
+    "followup",
+    "gui"
+  ],
+  "title": "gui: space between the Now strip and the composer, as the mockup",
+  "updated": "2026-12-16T14:34:52.925040+00:00"
+}
