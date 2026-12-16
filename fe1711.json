@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-16T14:52:58.539525+00:00",
+      "body": "2026-12-16T15:40:46.947210+00:00",
       "status": "2026-12-16T15:26:48.653980+00:00",
       "title": "2026-12-16T14:52:58.539525+00:00"
     },
@@ -18,7 +18,7 @@
     },
     "v": 2
   },
-  "body": "Source: the reader track (`631dfc`, done). Asked by the user 2026-12-16.\n\n## Why\nA long agent message (`RowView.readable`) has a `Read` link button under its bubble (`gui/lib/session/row_tile.dart`, Key `read-message`, which opens `showReader`). It adds a line of chrome under every long message. A row already has a menu for its own actions: long press, or a secondary tap (right click, two-finger tap on a touchpad) opens `_menu` with `_menuItems()` (Copy, Save as snippet, Copy call, ...). Read is an action on the message, so it belongs there with the others.\n\n## Goal\nRead opens from the message's row menu (long press / secondary tap), and the link under the bubble is gone.\n\n## Decided\n- One home: remove the `Read` link in the same change (session-page rule: never two homes for one control).\n- Shown only for `row.readable`, as now.\n\n## Open (decide first)\n- `_menuItems()` returns `(label, icon, GuiIntent)` and sends the chosen intent, but Read is Dart-only (`showReader`, no intent). Either a menu entry that runs a callback, or a `GuiIntent` the page answers by opening the reader. Pick the one that keeps the menu's single shape.\n- Place in the menu: first (the main way to read a long message), or after Copy.\n- Discoverability: with the link gone, nothing shows that a long message can be opened whole. Is the menu enough, or does the bubble keep a quiet sign (an icon, no text)? Ask the user.\n\n## Acceptance criteria\n- [ ] Widget test: a long press on a readable message shows `Read` in the menu, and choosing it opens the reader on that message; a secondary tap does the same.\n- [ ] Widget test: no `read-message` link under a readable message; a short message's menu has no `Read`.\n- [ ] `agent-ci` on the branch: CI PASSED.\n\n## Non-goals\nThe reader page itself.",
+  "body": "Source: the reader track (`631dfc`, done). Asked by the user 2026-12-16. Commits: 844dc9ae\n\n## Why\nA long agent message (`RowView.readable`) has a `Read` link button under its bubble (`gui/lib/session/row_tile.dart`, Key `read-message`, which opens `showReader`). It adds a line of chrome under every long message. A row already has a menu for its own actions: long press, or a secondary tap (right click, two-finger tap on a touchpad) opens `_menu` with `_menuItems()` (Copy, Save as snippet, Copy call, ...). Read is an action on the message, so it belongs there with the others.\n\n## Goal\nRead opens from the message's row menu (long press / secondary tap), and the link under the bubble is gone.\n\n## Decided\n- One home: remove the `Read` link in the same change (session-page rule: never two homes for one control).\n- Shown only for `row.readable`, as now.\n- Menu shape: entries carry a sealed Dart `_Choice` (`_Send(intent)` / `_Read`), not a hub intent: the reader is Dart-only navigation.\n- Place: first in the menu.\n- Discoverability: a fine visual touch, not a control (user, 2026-12-16): the bubble's top right corner is folded like a page (Key `readable-corner`), with a desktop tooltip naming long press / right click.\n\n## Acceptance criteria\n- [x] Widget test: a long press on a readable message shows `Read` in the menu, and choosing it opens the reader on that message; a secondary tap does the same. (`reader_page_test.dart`)\n- [x] Widget test: no `read-message` link under a readable message; a short message's menu has no `Read`.\n- [x] `agent-ci` on the branch: CI PASSED.\n\n## Non-goals\nThe reader page itself.\n\n## Log\n- 2026-12-16: 844dc9ae feat(gui): open a long message's reader from its row menu; branch `feat/session-page-followups`, CI PASSED. On touch a long press on the text still selects it (as before for Copy): the menu opens from the bubble outside the text, e.g. the author label.",
   "created": "2026-12-16T14:52:58.539525+00:00",
   "id": "fe1711",
   "status": "doing",
@@ -27,5 +27,5 @@
     "gui"
   ],
   "title": "gui: open a long message's reader from its row menu, not a Read link",
-  "updated": "2026-12-16T15:26:48.653980+00:00"
+  "updated": "2026-12-16T15:40:46.947210+00:00"
 }
