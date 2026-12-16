@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-16T15:06:32.294741+00:00",
-      "status": "2026-12-16T15:06:32.294741+00:00",
+      "status": "2026-12-16T15:30:53.884391+00:00",
       "title": "2026-12-16T15:06:32.294741+00:00"
     },
     "tags": {
@@ -21,11 +21,11 @@
   "body": "Source: session-page track (`917de4`). Seen by the user 2026-12-16.\n\n## Why\nIn the Shell tab the composer still has a bar above its input box: `_ShellBar` (`gui/lib/session/composer.dart`, built at `:474`) puts the cwd, the condition `ActionChip` (Key `shell-condition`, \"always\"), the sigil and a Stop `IconButton` (Key `shell-stop`) in a row over the field, between the Now strip and the input. The mockup (`.scratch/session-page-v2.html`, `page()`) has no such bar: the prompt is inside the field, before the text, as `skywave [always] $ command`, and the row under the field reads \"Your commands run in the workdir\" in place of the agent pill (no mic). The Now strip stays as it is in every tab.\n\n## Goal\nThe Shell tab's composer reads as in the mockup: the cwd, condition chip and sigil sit inside the input box as the field's prefix, and nothing sits between the Now strip and the box.\n\n## Open (decide first)\n- Where the shell's Stop goes. The mockup shows none: the Now strip's round Stop is the agent's. Options: in the field's bottom row beside Send, or Send turns into Stop while a command runs. Ask the user; Ctrl+X keeps working either way.\n- Whether \"Your commands run in the workdir\" is worth a line on a phone, or the bottom row holds only + and Send.\n\n## Acceptance criteria\n- [ ] Widget test: in the Shell tab, `shell-cwd`, `shell-condition` and `shell-sigil` are inside the composer's input box, and nothing is laid out between the Now strip and that box.\n- [ ] Widget test: tapping the chip still steps always \u2192 if ok \u2192 if failed, and a long cwd ellipsizes without pushing the text field off a phone-width screen.\n- [ ] The shell Stop is where the user decided, off while nothing runs.\n- [ ] Seen in the running GUI on a phone width and a desktop width.\n\n## Non-goals\nThe space between the strip and the composer and the composer's band (`f9dbf8`); the chat composer.",
   "created": "2026-12-16T15:06:32.294741+00:00",
   "id": "e62099",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "followup",
     "gui"
   ],
   "title": "gui: shell prompt inside the composer's field, as the mockup",
-  "updated": "2026-12-16T15:06:32.294741+00:00"
+  "updated": "2026-12-16T15:30:53.884391+00:00"
 }
