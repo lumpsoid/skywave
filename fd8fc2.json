@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-17T10:28:46.617816+00:00",
+      "status": "2026-12-17T10:28:46.617816+00:00",
+      "title": "2026-12-17T10:28:46.617816+00:00"
+    },
+    "tags": {
+      "workdir-ux": [
+        "2026-12-17T10:28:46.617816+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `794bc5` \u00b7 Commits: none yet\n\n## Why\nFirst-time-user walkthrough, 2026-12-17, viewing `Cargo.toml` in Files:\n- The status line reads \"downloaded\". A user can't tell whether a copy was saved to their disk (and where) or whether the app only fetched it to show.\n- \"Open\" appears twice, once next to \"downloaded\" and once as \u2197 in the app bar, plus \u2b07. Are they the same?\n- The heading shows `Cargo.toml`, not its path, so deep in `crates/\u2026` you can't tell where you are.\n- It's unclear whether \u2190 goes back to the folder or to the session.\n\nHeuristics: #1 Visibility of system status (downloaded, path), #3 User control and freedom (back target). Hit on every file viewed.\n\n## Goal\nThe viewer says plainly what is on the device and where, offers each action once, shows the file's path, and its back target is obvious.\n\n## Decided\n- Path segments in the heading reuse the breadcrumbs from `d0f438` (filed 2026-11-23), not a second mechanism.\n\n## Open (decide first)\n- Wording for \"fetched to show\" vs \"saved to your device at <place>\", and whether the first needs saying at all.\n- Which Open survives: the inline one or the app bar's.\n- Coordinate with `c7f2b7` (doing: Open downloads afresh and opens with the system handler). Don't start before it lands.\n\n## Acceptance criteria\n- [ ] The viewer's status says where the file is on the device, or nothing when it's only shown\n- [ ] One Open and one Download in the viewer\n- [ ] The heading shows the file's path from the workdir root\n- [ ] agent-ci CI PASSED on the work branch\n\n## Non-goals\nRow actions in the list (`03`). Breadcrumb navigation in the list itself (`d0f438`).\n\n## Log",
+  "created": "2026-12-17T10:28:46.617816+00:00",
+  "id": "fd8fc2",
+  "status": "open",
+  "tags": [
+    "workdir-ux"
+  ],
+  "title": "workdir-ux-04-viewer-status-and-path",
+  "updated": "2026-12-17T10:28:46.617816+00:00"
+}
