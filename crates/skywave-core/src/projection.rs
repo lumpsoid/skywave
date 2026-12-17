@@ -97,23 +97,36 @@ pub struct SessionUsage {
     /// `context` shows again once the session switches back to one.
     #[serde(default)]
     pub fills: BTreeMap<ContextId, ContextFill>,
+    /// Each context's limit, as its newest `ContextLimitChanged` gave it:
+    /// where its agent compacts. Kept across turns and compactions, since
+    /// the agent reports it only when it changes.
+    #[serde(default)]
+    pub limits: BTreeMap<ContextId, u64>,
 }
 
-/// How full a context is: what its next request will read, of what its
-/// model holds.
+/// How full a context is: what its next request will read, of what it can
+/// hold before the agent compacts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextFill {
     pub tokens: u64,
-    /// `None` when the agent did not say.
+    /// The context's limit when the agent reported one, capped at the
+    /// turn's model window, else that window; `None` when the agent said
+    /// neither.
     pub window: Option<u64>,
 }
 
 impl ContextFill {
-    /// The fill `turn` reported, if any.
-    fn of(turn: &TurnUsage) -> Option<ContextFill> {
+    /// The fill `turn` reported, if any, measured against `limit`, the
+    /// context's last reported limit. A model switched to a smaller window
+    /// caps a limit reported before the switch.
+    fn of(turn: &TurnUsage, limit: Option<u64>) -> Option<ContextFill> {
+        let window = match (limit, turn.context_window) {
+            (Some(limit), Some(window)) => Some(limit.min(window)),
+            (limit, window) => limit.or(window),
+        };
         Some(ContextFill {
             tokens: turn.context_tokens?,
-            window: turn.context_window,
+            window,
         })
     }
 }
@@ -131,6 +144,7 @@ impl SessionUsage {
             },
             context: None,
             fills: BTreeMap::new(),
+            limits: BTreeMap::new(),
         };
         usage.note_fill(context, turn);
         usage
@@ -159,6 +173,18 @@ impl SessionUsage {
         }
     }
 
+    /// The agent reported `limit` for `context`: its known fill, and the
+    /// fills of its turns to come, are measured against it.
+    pub fn set_limit(&mut self, context: ContextId, current: ContextId, limit: u64) {
+        self.limits.insert(context, limit);
+        if let Some(fill) = self.fills.get_mut(&context) {
+            fill.window = Some(limit);
+            if context == current {
+                self.context = Some(*fill);
+            }
+        }
+    }
+
     /// The session made `context` current: its last known fill, if any.
     pub fn switch_to(&mut self, context: ContextId) {
         self.context = self.fills.get(&context).copied();
@@ -168,7 +194,8 @@ impl SessionUsage {
     /// the context's last known one. A turn that compacted the context
     /// reports none and leaves it unknown; any other keeps the last known.
     fn note_fill(&mut self, context: ContextId, turn: &TurnUsage) {
-        if let Some(fill) = ContextFill::of(turn) {
+        let limit = self.limits.get(&context).copied();
+        if let Some(fill) = ContextFill::of(turn, limit) {
             self.fills.insert(context, fill);
             self.context = Some(fill);
         } else if turn.context_compacted {
@@ -275,7 +302,8 @@ impl SessionSummary {
     /// mode or model event only the agent settings, a change of background
     /// tasks or schedules only the agent's work, a context cleared or
     /// switched only the current context, a safety check switch only its
-    /// flag, and the models an agent offers, its conversation, or a context
+    /// flag, a context's limit only its usage, and the models an agent
+    /// offers, its conversation, or a context
     /// moved away nothing here, imported history only an unset
     /// `first_prompt`, a deleted or cropped blob nothing here: none is
     /// activity, so they move neither
@@ -325,6 +353,13 @@ impl SessionSummary {
             | EventKind::BlobCropped { .. } => return,
             EventKind::ImportFinished { .. } => {
                 self.importing = false;
+                return;
+            }
+            // Comes after a turn that reported a fill, so usage is there.
+            EventKind::ContextLimitChanged { limit } => {
+                if let Some(usage) = &mut self.usage {
+                    usage.set_limit(event.context, self.context, *limit);
+                }
                 return;
             }
             EventKind::SafetyCheckSet { on, .. } => {
@@ -401,6 +436,7 @@ impl SessionSummary {
             }
             EventKind::AgentMessage { .. }
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
             | EventKind::ToolCall { .. }
             | EventKind::ToolResult { .. }
             | EventKind::TurnInterrupted
@@ -519,6 +555,7 @@ pub fn is_notable(kind: &EventKind) -> bool {
         | EventKind::WorktreeRemoved { .. }
         | EventKind::TurnUsage(_)
         | EventKind::SubagentUsage(_)
+        | EventKind::ContextLimitChanged { .. }
         | EventKind::PermissionModeRequested { .. }
         | EventKind::PermissionModeChanged { .. }
         | EventKind::PermissionModeRefused { .. }

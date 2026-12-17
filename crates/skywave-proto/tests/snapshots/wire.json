@@ -1,7 +1,7 @@
 {
-  "protocol_version": 47,
+  "protocol_version": 48,
   "hello": {
-    "protocol_version": 47,
+    "protocol_version": 48,
     "server_id": "01920000-0000-7000-8000-000000000006",
     "device_id": "01920000-0000-7000-8000-000000000003",
     "head": 16,
@@ -788,6 +788,16 @@
           "duration_ms": 4284,
           "tool_uses": 1,
           "context_tokens": 11850
+        }
+      },
+      {
+        "session_id": "01920000-0000-7000-8000-000000000001",
+        "at": "2026-10-29T12:00:00Z",
+        "command_id": null,
+        "context": "01920000-0000-7000-8000-000000000008",
+        "kind": {
+          "type": "context_limit_changed",
+          "limit": 400000
         }
       },
       {

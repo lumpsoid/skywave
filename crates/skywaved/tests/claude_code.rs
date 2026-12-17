@@ -85,7 +85,10 @@ fn normalized(message: &Value) -> Value {
 ///
 /// A `get_settings` the protocol writes where the recording has none (the
 /// fixtures made before effort reads) is dropped: the recorded CLI never saw
-/// it, so no answer comes. [`replay_strict`] fails on one instead.
+/// it, so no answer comes. [`replay_strict`] fails on one instead. A
+/// `get_context_usage` the protocol writes where the recording has none is
+/// dropped in both, and one the recording driver wrote where the protocol
+/// writes none is skipped.
 ///
 /// Each recorded user message carries the `uuid` the recording driver gave
 /// it; the CLI's `command_lifecycle` lines name it, and are fed in naming
@@ -107,13 +110,22 @@ fn is_get_settings(message: &Value) -> bool {
     message["type"] == "control_request" && message["request"]["subtype"] == "get_settings"
 }
 
-/// Drops the effort reads at the front of `written` that the recording does
-/// not have, unless `strict`; `next` is the next recorded stdin line.
+fn is_context_read(message: &Value) -> bool {
+    message["type"] == "control_request" && message["request"]["subtype"] == "get_context_usage"
+}
+
+/// Drops the reads at the front of `written` that the recording does not
+/// have; `next` is the next recorded stdin line. Effort reads are kept when
+/// `strict`. Context reads never are: the recordings made before the
+/// adapter read the context after each turn have them only where the
+/// recording driver read it itself.
 fn drop_unrecorded_reads(written: &mut VecDeque<Value>, next: Option<&Value>, strict: bool) {
-    if strict || next.is_some_and(is_get_settings) {
-        return;
-    }
-    while written.front().is_some_and(is_get_settings) {
+    while let Some(front) = written.front() {
+        let unrecorded = (is_context_read(front) && !next.is_some_and(is_context_read))
+            || (!strict && is_get_settings(front) && !next.is_some_and(is_get_settings));
+        if !unrecorded {
+            break;
+        }
         written.pop_front();
     }
 }
@@ -189,6 +201,17 @@ fn replay_records(
                         .unwrap_or_default(),
                     // Written by the protocol on the answer it follows.
                     ("control_request", Some("get_settings")) => Default::default(),
+                    // Written by the protocol on the turn it follows, or by
+                    // the recording driver after one the protocol does not
+                    // read after: then the protocol never sees its answer
+                    // (the driver's ids are not the protocol's).
+                    ("control_request", Some("get_context_usage"))
+                        if !written.front().is_some_and(is_context_read) =>
+                    {
+                        n_in += 1;
+                        continue;
+                    }
+                    ("control_request", Some("get_context_usage")) => Default::default(),
                     ("user", _) => match &msg["message"]["content"] {
                         Value::String(text) => protocol.send_message(text.to_owned()),
                         Value::Array(blocks) => protocol.send_input(recorded_input(name, blocks)),
@@ -432,6 +455,7 @@ fn describe(events: &[AdapterEvent]) -> Vec<String> {
                     AdapterEvent::BackgroundTasks(_)
                         | AdapterEvent::Schedules(_)
                         | AdapterEvent::SubagentUsage { .. }
+                        | AdapterEvent::ContextLimit(_)
                 )
         })
         .map(|event| match event {
@@ -462,6 +486,7 @@ fn describe(events: &[AdapterEvent]) -> Vec<String> {
                 format!("cancelled {}: {}", request.0, cut(reason))
             }
             AdapterEvent::TurnUsage(_) => "turn usage".to_owned(),
+            AdapterEvent::ContextLimit(limit) => format!("context limit: {limit}"),
             AdapterEvent::TurnEnded(outcome) => format!("turn ended: {outcome:?}"),
             AdapterEvent::ResumeHandle(handle) => {
                 format!(
@@ -937,22 +962,46 @@ fn fills(events: &[AdapterEvent]) -> Vec<(Option<u64>, Option<u64>)> {
         .collect()
 }
 
+/// The CLI version the context recordings were made with, ahead of
+/// [`PINNED_VERSION`] until the pin moves to it.
+const CONTEXT_RECORDED_WITH: &str = "2.1.351";
+
+/// [`replay`] of a context recording, whose driver read the context itself
+/// after some turns: the protocol's reads match those, and the rest are
+/// dropped or skipped.
+fn replay_context(name: &str) -> Vec<AdapterEvent> {
+    let (events, version) = replay_records(name, fixture(name), Uuid::new_v4(), false, &[], false);
+    assert_eq!(version.as_deref(), Some(CONTEXT_RECORDED_WITH));
+    events
+}
+
+/// The context limits reported, in order.
+fn limits(events: &[AdapterEvent]) -> Vec<u64> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AdapterEvent::ContextLimit(limit) => Some(*limit),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn replay_the_fill_is_the_last_request_and_none_after_compact() {
-    let events = replay_subagent("context_fill");
+    let events = replay_context("context_fill");
     let (usages, _) = usages(&events);
     assert!(usages.iter().all(|u| u.model.as_deref() == Some(OPUS)));
     assert_eq!(
         fills(&events),
         [
             // PONG: its one request.
-            (Some(18_495), Some(1_000_000)),
+            (Some(20_707), Some(1_000_000)),
             // Three requests: `tokens_in` sums them, the fill is the last.
-            (Some(18_723), Some(1_000_000)),
+            (Some(20_935), Some(1_000_000)),
             // `/compact`: no request listed, so no fill.
             (None, Some(1_000_000)),
             // The recall after it, from the summary.
-            (Some(19_475), Some(1_000_000)),
+            (Some(21_670), Some(1_000_000)),
         ]
     );
     assert_eq!(
@@ -963,9 +1012,37 @@ fn replay_the_fill_is_the_last_request_and_none_after_compact() {
         [false, false, true, false]
     );
     assert!(
-        usages[1].tokens_in.unwrap() > 3 * 18_000,
+        usages[1].tokens_in.unwrap() > 3 * 20_000,
         "a sum: {usages:?}"
     );
+}
+
+#[test]
+fn replay_the_context_limit_is_read_after_each_filled_turn_and_sent_on_change() {
+    let events = replay_context("context_fill");
+    // `maxTokens` was 1000000 after the first turn and 400000 (a
+    // server-side experiment) after the second and the fourth, while
+    // `contextWindow` stayed 1000000. The `/compact` turn has no fill and
+    // gets no read; the fourth repeats the limit and reports nothing.
+    assert_eq!(limits(&events), [1_000_000, 400_000]);
+    // Each comes after its turn's end: the turn never waits for it.
+    let ended = |n: usize| {
+        events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, AdapterEvent::TurnEnded(_)))
+            .nth(n)
+            .unwrap()
+            .0
+    };
+    let limit_at = |limit: u64| {
+        events
+            .iter()
+            .position(|e| matches!(e, AdapterEvent::ContextLimit(l) if *l == limit))
+            .unwrap()
+    };
+    assert!(ended(0) < limit_at(1_000_000) && limit_at(1_000_000) < ended(1));
+    assert!(ended(1) < limit_at(400_000) && limit_at(400_000) < ended(2));
 }
 
 #[test]
@@ -4761,7 +4838,8 @@ fn steps(events: &[AdapterEvent]) -> Vec<String> {
 /// Fixture `name` without the stdin lines the recording driver wrote on
 /// its own (a `send_task_message`, `background_tasks` or
 /// `get_context_usage` control request, a user message to a subagent) and
-/// the CLI's answers to them: the adapter writes none of those.
+/// the CLI's answers to them: the adapter writes none of those, but for its
+/// own context reads, which the replay then drops as unrecorded.
 fn without_probe_writes(name: &str) -> Vec<Value> {
     let records = fixture(name);
     let probe: Vec<Value> = records

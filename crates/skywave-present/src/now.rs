@@ -216,6 +216,7 @@ mod tests {
                 window: Some(200_000),
             }),
             fills: Default::default(),
+            limits: Default::default(),
         };
         assert_eq!(
             resting_usage(&usage).as_deref(),
@@ -226,6 +227,7 @@ mod tests {
             total: TurnUsage::default(),
             context: None,
             fills: Default::default(),
+            limits: Default::default(),
         };
         assert_eq!(resting_usage(&nothing), None);
     }

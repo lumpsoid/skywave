@@ -5300,6 +5300,8 @@ impl Model {
                 EventKind::TurnUsage(usage) => Some(Entry::TurnUsage(usage.clone())),
                 // Folded into its call's subagent status (`Tools::step`).
                 EventKind::SubagentUsage(_) => None,
+                // Folded into the session's usage: the context fill's limit.
+                EventKind::ContextLimitChanged { .. } => None,
                 // Folded into the session summary; nothing in the timeline.
                 EventKind::BackgroundTasksChanged { .. } | EventKind::SchedulesChanged { .. } => {
                     None

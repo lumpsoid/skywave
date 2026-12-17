@@ -400,6 +400,7 @@ fn all_event_kinds() -> Vec<EventKind> {
             tool_uses: Some(1),
             context_tokens: Some(11_850),
         }),
+        EventKind::ContextLimitChanged { limit: 400_000 },
         EventKind::PermissionModeRequested {
             mode: PermissionMode::Plan,
             by: device(),
@@ -2335,8 +2336,8 @@ fn conversation_caps() {
 }
 
 #[test]
-fn protocol_is_v47() {
-    assert_eq!(PROTOCOL_VERSION, 47);
+fn protocol_is_v48() {
+    assert_eq!(PROTOCOL_VERSION, 48);
     assert_eq!(limits::TRANSCRIBE_AUDIO_MAX_BYTES, 25 * 1024 * 1024);
     assert_eq!(limits::CONTEXT_NAME_MAX_CHARS, 40);
     assert_eq!(limits::CONVERSATION_ID_MAX_CHARS, 128);

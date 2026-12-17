@@ -490,6 +490,7 @@ impl EventLog {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1235,6 +1236,7 @@ pub(crate) fn append_in(
         | EventKind::FileWritten { .. }
         | EventKind::TurnUsage(_)
         | EventKind::SubagentUsage(_)
+        | EventKind::ContextLimitChanged { .. }
         | EventKind::ModelsOffered { .. }
         | EventKind::AgentVersionUnconfirmed { .. }
         | EventKind::TaskStopRequested { .. }
@@ -2236,6 +2238,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::SessionStateChanged(_) => "SessionStateChanged",
         EventKind::TurnUsage(_) => "TurnUsage",
         EventKind::SubagentUsage(_) => "SubagentUsage",
+        EventKind::ContextLimitChanged { .. } => "ContextLimitChanged",
         EventKind::PermissionModeRequested { .. } => "PermissionModeRequested",
         EventKind::PermissionModeChanged { .. } => "PermissionModeChanged",
         EventKind::PermissionModeRefused { .. } => "PermissionModeRefused",

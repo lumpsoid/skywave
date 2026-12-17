@@ -287,7 +287,7 @@ first `total_cost_usd`; the next turn's two entries add up to the difference
 of the totals. A background subagent's spend lands in the `result` of the
 next turn to end, a turn the CLI starts itself included.
 
-### 2.6 How full the context is (recorded 2026-11-08)
+### 2.6 How full the context is (recorded 2026-11-08, the limit rechecked on 2.1.351 on 2026-12-17)
 
 `usage` in `result` sums the turn's requests (§2.5), so it counts the same
 context once per request and says nothing about how full the context is.
@@ -322,8 +322,24 @@ model, categories, …}`.
   (`autocompactSource: "env"`; a value of 30000 became 100000, which looks
   like a floor), but `contextWindow` does not. A `set_model` changes
   `maxTokens` at once, and `contextWindow` only in the next `result`
-  (probes, 2026-11-08). `get_context_usage` answers mid-turn too. Its first
-  call in a process took 0.6–1.1 s; later ones took ~10 ms.
+  (probes, 2026-11-08). `get_context_usage` answers mid-turn too.
+- **The limit can change mid-process.** With 2.1.351 (`context_fill`,
+  2026-12-17) one process answered `maxTokens` 1000000
+  (`autocompactSource: "model-default"`) after its first turn and 400000
+  (`"experiment"`) after its second and fourth, while `contextWindow` stayed
+  1000000. The CLI compacts at `maxTokens`, so `contextWindow` overstates
+  the room left. It comes from a server-side experiment, not the CLI
+  version: another account may never see it, and nothing may assume either
+  value.
+- **What a read costs** (probes on 2.1.351, 2026-12-17, a fresh process
+  each, `strace -f -e trace=connect`): the first `get_context_usage` of a
+  process opens about 20 connections to the API host at once and takes
+  0.6 s after a turn (0.8 s before any); it counts tokens over the network.
+  Later reads open none and take 5–10 ms, except that before the first turn
+  each still took ~200 ms. The first read after a `set_model` took 0.47 s
+  (no new connection; `maxTokens` moved to the new model's at once). No
+  read changes any cost: `total_cost_usd` stayed the sum of the turns'
+  `costUSD`.
 - **Compaction** sends `system/status` `"compacting"`, then
   `system/compact_boundary` `{compact_metadata: {trigger, pre_tokens,
   post_tokens, cumulative_dropped_tokens, duration_ms, preserved_segment,
@@ -343,11 +359,19 @@ model, categories, …}`.
 - **What the adapter reads** (`usage.rs`, `protocol.rs`): the fill as the
   sum above of the last `iterations` entry (`None` for an empty array) as
   `TurnUsage.context_tokens`; the `contextWindow` under the turn's
-  `system/init` model as `context_window`; and a `completed`
+  `system/init` model as `context_window`; a `completed`
   `task_notification`'s `usage` as `SubagentUsage` (`total_tokens` as
   `context_tokens`, `tool_uses`, `duration_ms`) for the call its
-  `task_started` named. Not read: `get_context_usage` (the effective limit
-  below), `compact_boundary`, `task_progress`, and the Agent result's own
+  `task_started` named; and `get_context_usage.maxTokens` as
+  `ContextLimit`. The adapter writes that read after every `result` with a
+  fill, so after its `TurnEnded`, never holding the turn; a `result` with
+  none (`/compact`, `aborted_streaming`) gets no read. It reports the limit
+  only when it differs from the last one it reported in the process. Only
+  the first read of a process (and the first after a `set_model`) reaches
+  the network, and reading only after the first turn and after a
+  `set_model` would miss an experiment that switches on later, as the one
+  above did, so it reads every turn. Not read: `get_context_usage`'s other
+  fields, `compact_boundary`, `task_progress`, and the Agent result's own
   figures and `resolvedModel`.
 - **A subagent's own figures**, when it ends:
   - Every completed `local_agent` task's `system/task_notification` carries

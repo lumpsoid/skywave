@@ -48,6 +48,7 @@ const AGENT_EXITED: &str = "agent exited";
 /// | `QuestionAsked` | `QuestionAsked` with a new [`ApprovalId`], linked to its call, cut to the limits; kept and cancelled as an approval |
 /// | `ApprovalCancelled` | `ApprovalCancelled` (if still pending) |
 /// | `TurnUsage` | `TurnUsage`, as is (only in an open turn, and not empty) |
+/// | `ContextLimit` | `ContextLimitChanged`, in a turn or outside one |
 /// | `TurnEnded(Completed \| Interrupted)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Idle)` |
 /// | `TurnEnded(Failed)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Errored)` |
 /// | `ResumeHandle` | stored in `contexts.agent_state` for the mapper's context; `AgentConversation` when the id it names is new |
@@ -506,6 +507,10 @@ impl EventMapper {
                     });
                     seqs.push(self.append(log, storage, kind)?);
                 }
+            }
+            AdapterEvent::ContextLimit(limit) => {
+                let kind = EventKind::ContextLimitChanged { limit };
+                seqs.push(self.append(log, storage, kind)?);
             }
             AdapterEvent::TurnEnded(outcome) => {
                 self.turn_open = false;

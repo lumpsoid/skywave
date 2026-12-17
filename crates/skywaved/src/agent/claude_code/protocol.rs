@@ -272,6 +272,16 @@ pub fn get_settings_request(request_id: &str) -> Value {
     })
 }
 
+/// The request that reads how full the context is and where the CLI
+/// compacts it (docs/agents/claude-code.md §2.6): what `/context` shows.
+pub fn context_usage_request(request_id: &str) -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "get_context_usage" },
+    })
+}
+
 /// The request that starts a claude.ai login (docs/agents/claude-code.md
 /// §3.17): the CLI answers with the URLs to sign in at.
 pub fn authenticate_request(request_id: &str) -> Value {
@@ -626,6 +636,9 @@ pub struct Protocol {
     /// The mode the process was started in with `--permission-mode`, until
     /// the initialize answer says whether it runs in it.
     start_mode: Option<PermissionMode>,
+    /// The context limit last reported as `ContextLimit`: an answer that
+    /// repeats it reports nothing.
+    context_limit: Option<u64>,
 }
 
 /// A control request waiting for its `control_response`.
@@ -642,6 +655,8 @@ enum Asked {
     },
     /// A `stop_task` for the task with this id.
     StopTask(String),
+    /// A `get_context_usage` after a turn that reported a fill.
+    ContextUsage,
 }
 
 impl Protocol {
@@ -677,6 +692,7 @@ impl Protocol {
             effort_unread: false,
             echoes: VecDeque::new(),
             start_mode: None,
+            context_limit: None,
         }
     }
 
@@ -1556,6 +1572,23 @@ impl Protocol {
                 task,
                 reason: reason(),
             }),
+            Asked::ContextUsage => {
+                // The body also lists what fills the context (files, tools,
+                // memory): only `maxTokens` is read.
+                let limit = body
+                    .get("maxTokens")
+                    .and_then(Value::as_u64)
+                    .filter(|&limit| limit > 0);
+                match limit {
+                    Some(limit) if self.context_limit != Some(limit) => {
+                        self.context_limit = Some(limit);
+                        out.events.push(AdapterEvent::ContextLimit(limit));
+                    }
+                    Some(_) => {}
+                    None if success => tracing::debug!("agent reports no context limit"),
+                    None => tracing::debug!("cannot read the agent's context: {}", reason()),
+                }
+            }
         }
     }
 
@@ -1727,10 +1760,21 @@ impl Protocol {
         // A background task's approvals outlive the turn.
         self.cancel_pending(|p| p.task.is_none(), reason, out);
         let usage = usage::turn_usage(message, self.model.as_deref());
+        let filled = usage.context_tokens.is_some();
         if !usage.is_empty() {
             out.events.push(AdapterEvent::TurnUsage(usage));
         }
         out.events.push(AdapterEvent::TurnEnded(outcome));
+        // Where the CLI compacts can change mid-process (a server-side
+        // experiment, a model switch): read it after every turn with a fill
+        // (§2.6). The answer comes after `TurnEnded`, which never waits on
+        // it. A turn with no fill (`/compact`, an interrupt while text
+        // streamed) measured nothing to set it against.
+        if filled {
+            let id = self.request_id();
+            out.writes.push(context_usage_request(&id));
+            self.settings.insert(id, Asked::ContextUsage);
+        }
         self.tools.clear();
         self.turn_open = false;
         self.interrupt_sent = false;

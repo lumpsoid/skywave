@@ -403,6 +403,11 @@ pub enum AdapterEvent {
         call: AgentCallId,
         usage: SubagentFigures,
     },
+    /// The context can hold `limit` tokens before the agent compacts it: at
+    /// most its model's window. Reported after a turn that reported a fill,
+    /// first after the process's first such turn, then only when it
+    /// changes; it may come after that turn's `TurnEnded`. Optional.
+    ContextLimit(u64),
     /// The current turn is over.
     TurnEnded(TurnOutcome),
     /// The handle to persist for resuming this context; replaces any earlier.

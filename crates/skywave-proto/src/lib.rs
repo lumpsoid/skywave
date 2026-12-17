@@ -242,7 +242,9 @@ pub use fingerprint::{Fingerprint, InvalidFingerprint};
 /// `transcribe` on `hello`.
 ///
 /// v47: `EventKind::AgentConversation`.
-pub const PROTOCOL_VERSION: u32 = 47;
+///
+/// v48: `EventKind::ContextLimitChanged`.
+pub const PROTOCOL_VERSION: u32 = 48;
 
 /// The oldest [`PROTOCOL_VERSION`] whose stored data (the server's database,
 /// a device's replica) this build migrates (D43). Each later version has
@@ -660,6 +662,15 @@ pub enum EventKind {
     /// A subagent finished, and its agent reported what it ran: at most once
     /// a subagent, inside a turn or outside any. Not notable.
     SubagentUsage(SubagentUsage),
+    /// How many tokens the context of this event's context can fill before
+    /// the agent compacts it, as the agent reported it: at most the model's
+    /// window ([`TurnUsage::context_window`]), lower when the agent compacts
+    /// sooner. Logged after a turn that reported a fill, when the agent's
+    /// process first reports it and whenever it changes; a head measures the
+    /// fill against it. Not notable, not activity.
+    ContextLimitChanged {
+        limit: u64,
+    },
     /// A `SetPermissionMode` command asked the agent for `mode`. Answered
     /// by a `PermissionModeChanged` or `PermissionModeRefused` naming the
     /// command; see [`AgentSettings`].
@@ -1257,6 +1268,7 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1325,6 +1337,7 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1374,6 +1387,7 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
             | EventKind::PermissionModeRequested { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
@@ -1474,6 +1488,7 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
             | EventKind::PermissionModeRequested { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }

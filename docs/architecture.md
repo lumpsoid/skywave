@@ -632,6 +632,13 @@ the daemon's appends, which would otherwise stop `serve` (below).
   one for each context that holds a handle, once, at startup
   (`Supervisor::backfill_conversations`, from `recover`), through the
   adapter's `conversation`. Heads show it on the session info page.
+- **Context limit**: an adapter whose agent compacts below its model's
+  window reports where (`AdapterEvent::ContextLimit`), and the mapper logs
+  each report as `ContextLimitChanged` in its context, neither notable nor
+  activity. The adapter reports only changes within one process, so a new
+  process reports its limit once more after its first turn with a fill.
+  The Claude Code adapter reads it with `get_context_usage` after every
+  turn that reported a fill (docs/agents/claude-code.md §2.6).
 - **Storage report** (`GET /v1/storage`, `crates/skywaved/src/storage.rs`):
   sizes, never content, for an operator deciding what to remove. The
   file sizes come from the file system (database and WAL, `shell/`, the
@@ -1620,9 +1627,14 @@ no longer decodes rather than failing.
   list.
 - **Context fill and subagent figures** (D46): two separate numbers, never
   added. The session's `SessionUsage::context` is the newest `TurnUsage`'s
-  `context_tokens` of `context_window`, set at each turn's end; a turn that
-  reports none keeps it, and one marked `context_compacted` makes it
-  unknown. `SessionUsage::fills` keeps each context's last fill, which a
+  `context_tokens` of the context's limit, set at each turn's end; a turn
+  that reports none keeps it, and one marked `context_compacted` makes it
+  unknown. The limit is where the agent compacts: the newest
+  `ContextLimitChanged` of that context (`SessionUsage::limits`, kept
+  across turns, as the agent sends it only when it changes), capped at the
+  turn's `context_window`, or that window while the agent has sent none.
+  A `ContextLimitChanged` comes after its turn's end and re-measures the
+  known fill at once. `SessionUsage::fills` keeps each context's last fill, which a
   `ContextSwitched` restores; a `ContextStarted` context is unknown until
   its first turn reports one. Heads put it in the
   session footer as `skywave_present::format::context_label` (`ctx
