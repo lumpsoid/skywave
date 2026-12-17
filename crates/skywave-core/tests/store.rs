@@ -12,9 +12,10 @@ use skywave_core::attachment::{
 use skywave_core::store::{OutboxFile, read_device_storage};
 use skywave_core::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_core::{
-    Action, AttachmentRefusal, BlobFate, BlobPolicy, BlobStatus, ComposerMode, Core, CoreError,
-    Draft, LockError, OutboxStatus, PairedCredentials, PendingCrop, ReadMark, RunWhen, SafetyRule,
-    Screen, ServerAddress, ServerFacts, Settings, Snippet, SnippetId, Store, StoreError,
+    Action, AttachmentRefusal, BlobFate, BlobPolicy, BlobStatus, ComposerMode, ContextFill, Core,
+    CoreError, Draft, LockError, OutboxStatus, PairedCredentials, PendingCrop, ReadMark, RunWhen,
+    SafetyRule, Screen, ServerAddress, ServerFacts, Settings, Snippet, SnippetId, Store,
+    StoreError,
 };
 use skywave_proto::{
     AgentWork, ApprovalId, BackgroundTask, BlobId, BlobRef, BlobUse, ChangeSet, ChangedFile,
@@ -2548,6 +2549,62 @@ fn v47_opens_a_v46_replica_with_its_events() {
         .query_row("SELECT event FROM events WHERE seq = 1", [], |r| r.get(0))
         .unwrap();
     assert_eq!(stored, json);
+}
+
+/// A v47 replica opens as v48: v48 added `ContextLimitChanged`, a new kind,
+/// and per-context limits in a session's usage, which v47 JSON lacks and
+/// reads as none. The fill v47 stored stays.
+#[test]
+fn v48_opens_a_v47_replica_with_its_usage() {
+    let (_tmp, dir) = data_dir();
+    let id = SessionId::new();
+    let usage = TurnUsage {
+        duration_ms: Some(12_400),
+        model: Some("model-a".into()),
+        context_tokens: Some(390_000),
+        context_window: Some(1_000_000),
+        ..TurnUsage::default()
+    };
+    let batch = EventBatch {
+        from: Seq(1),
+        events: vec![
+            event(
+                id,
+                0,
+                EventKind::SessionCreated {
+                    workdir: "/srv/x".into(),
+                    context_name: "start".into(),
+                    from: None,
+                    worktree: None,
+                },
+            ),
+            event(id, 1, EventKind::TurnUsage(usage.clone())),
+        ],
+    };
+    let mut store = Store::open(&dir).unwrap();
+    store.apply_batch(&batch, Utc::now()).unwrap();
+    drop(store);
+    // What v47 wrote: the same JSON without the limits v48 added.
+    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    conn.execute_batch(
+        "UPDATE sessions SET usage = json_remove(usage, '$.limits');
+         UPDATE protocol_stamp SET version = 47;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = Store::open(&dir).unwrap();
+    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    let session = store.session(id).unwrap().unwrap().usage.unwrap();
+    assert_eq!(session.last_turn, usage);
+    assert!(session.limits.is_empty());
+    assert_eq!(
+        session.context,
+        Some(ContextFill {
+            tokens: 390_000,
+            window: Some(1_000_000),
+        })
+    );
 }
 
 fn usage_limits_read() -> UsageLimitsResult {

@@ -5913,6 +5913,43 @@ fn the_now_strip_at_rest_shows_the_last_turns_figures_and_the_background_count()
 }
 
 #[test]
+fn the_now_strip_while_compacting_says_so_then_a_divider_row_says_it_compacted() {
+    use skywave_proto::{CallId, CompactionOutcome, CompactionTrigger, SessionState, ToolKind};
+    let mut rig = Rig::new();
+    rig.log(vec![
+        EventKind::SessionStateChanged(SessionState::AgentWorking),
+        a_call(None, CallId::new(), "Bash", ToolKind::Shell, "seq 1 2500"),
+        EventKind::ContextCompactionStarted,
+    ]);
+    let now = rig.now();
+    // The working state's icon, a fixed label, no step: the last call is
+    // not what the agent does now. Stop still interrupts the turn.
+    assert_eq!(now.state, AgentState::Working);
+    assert_eq!(now.state_label, "agent compacting the context");
+    assert_eq!(now.step, None);
+    assert!(now.stop.is_some());
+
+    rig.log(vec![EventKind::ContextCompactionEnded {
+        outcome: CompactionOutcome::Compacted {
+            trigger: CompactionTrigger::Auto,
+            tokens_before: Some(30_559),
+            tokens_after: Some(7_116),
+        },
+    }]);
+    let now = rig.now();
+    assert_eq!(now.state_label, "agent working");
+    assert_eq!(now.step.expect("the step again").text, "seq 1 2500");
+    let last = rig.rows().last().expect("rows");
+    assert_eq!(
+        (last.kind, last.text.as_str()),
+        (
+            RowKind::ContextDivider,
+            "Context compacted automatically · 31k → 7.1k tokens"
+        )
+    );
+}
+
+#[test]
 fn the_now_strip_while_working_shows_the_newest_step_and_stop() {
     use skywave_proto::{CallId, SessionState, ToolKind};
     let mut rig = Rig::new();

@@ -5,8 +5,8 @@
 # every run is the same.
 #
 # It writes its argv to ./argv.txt and its pid to ./pid.txt (the session
-# workdir). It reports version 2.1.310, or the one `--fake-version <v>`
-# names. A user message containing "approve" asks for a Write permission;
+# workdir). It reports version 2.1.351 (`PINNED_VERSION`; move both
+# together), or the one `--fake-version <v>` names. A user message containing "approve" asks for a Write permission;
 # one containing "hang" streams until interrupted; one containing "crash"
 # exits 3 with a stderr line; one containing "deaf" gets the text "deaf",
 # then the CLI stops reading stdin (a wedged CLI); any other message gets the text "echo". One containing
@@ -101,7 +101,7 @@ effort="medium"
 resume=""
 fork=""
 allow_bypass=""
-version="2.1.310"
+version="2.1.351"
 login_dir=""
 prev=""
 for arg in "$@"; do

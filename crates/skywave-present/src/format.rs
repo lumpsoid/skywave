@@ -7,11 +7,12 @@ use std::time::Duration;
 use chrono::{DateTime, TimeZone, Utc};
 use skywave_core::{
     AgentSetting, AgentView, AgentWork, AttachmentRefusal, BackgroundTask, BlobState, CallId,
-    ContextFill, ContextView, ConversationItem, ConversationPicker, ConversationsStatus,
-    ConversationsUnavailable, Decision, Delivery, DeviceRef, Effort, FailReason, ImportOutcome,
-    Outgoing, Pause, PendingChange, PendingSession, PermissionMode, RejectReason, RuleScope,
-    RuleSuggestion, RunWhen, Schedule, SessionId, SessionRef, SessionUsage, SessionView, ShellEnd,
-    ShellRun, ShellRunState, SubagentStatus, TaskId, TaskKind,
+    CompactionOutcome, CompactionTrigger, ContextFill, ContextView, ConversationItem,
+    ConversationPicker, ConversationsStatus, ConversationsUnavailable, Decision, Delivery,
+    DeviceRef, Effort, FailReason, ImportOutcome, Outgoing, Pause, PendingChange, PendingSession,
+    PermissionMode, RejectReason, RuleScope, RuleSuggestion, RunWhen, Schedule, SessionId,
+    SessionRef, SessionUsage, SessionView, ShellEnd, ShellRun, ShellRunState, SubagentStatus,
+    TaskId, TaskKind,
 };
 
 use crate::text::clean_line;
@@ -729,6 +730,37 @@ pub fn agent_version_line(version: &str, confirmed: &str) -> String {
     )
 }
 
+/// The agent's state while it compacts the context: a fixed label, shown
+/// with the working state's icon, nothing that moves or counts.
+pub const COMPACTING_LABEL: &str = "agent compacting the context";
+
+/// The divider where the agent compacted the context: `Context compacted
+/// automatically · 31k → 7.1k tokens`, `Context compacted · 21k → 3.9k
+/// tokens` for one asked for, or that it failed. A figure the agent did not
+/// report is left out.
+pub fn compaction_line(outcome: &CompactionOutcome) -> String {
+    let CompactionOutcome::Compacted {
+        trigger,
+        tokens_before,
+        tokens_after,
+    } = outcome
+    else {
+        return "Context not compacted · the agent failed to compact it".to_owned();
+    };
+    let how = match trigger {
+        CompactionTrigger::Auto => "Context compacted automatically",
+        CompactionTrigger::Manual => "Context compacted",
+    };
+    match (tokens_before, tokens_after) {
+        (Some(before), Some(after)) => {
+            format!("{how} · {} → {} tokens", tokens(*before), tokens(*after))
+        }
+        (Some(before), None) => format!("{how} · from {} tokens", tokens(*before)),
+        (None, Some(after)) => format!("{how} · now {} tokens", tokens(*after)),
+        (None, None) => how.to_owned(),
+    }
+}
+
 /// Who asked for a setting change, for after [`agent_setting_line`]: `by
 /// laptop`, `by this device`, or nothing when the agent changed on its own.
 pub fn asked_by(by: Option<&DeviceRef>) -> Option<String> {
@@ -1278,6 +1310,37 @@ mod tests {
         assert_eq!(
             refused(AttachmentRefusal::Missing),
             "a file is no longer on this device"
+        );
+    }
+
+    #[test]
+    fn a_compaction_says_how_it_came_and_what_it_left() {
+        let compacted = |trigger, tokens_before, tokens_after| {
+            compaction_line(&CompactionOutcome::Compacted {
+                trigger,
+                tokens_before,
+                tokens_after,
+            })
+        };
+        assert_eq!(
+            compacted(CompactionTrigger::Auto, Some(30_559), Some(7_116)),
+            "Context compacted automatically · 31k → 7.1k tokens"
+        );
+        assert_eq!(
+            compacted(CompactionTrigger::Manual, Some(20_935), Some(3_886)),
+            "Context compacted · 21k → 3.9k tokens"
+        );
+        assert_eq!(
+            compacted(CompactionTrigger::Manual, Some(20_935), None),
+            "Context compacted · from 21k tokens"
+        );
+        assert_eq!(
+            compacted(CompactionTrigger::Auto, None, None),
+            "Context compacted automatically"
+        );
+        assert_eq!(
+            compaction_line(&CompactionOutcome::Failed),
+            "Context not compacted · the agent failed to compact it"
         );
     }
 
@@ -2242,6 +2305,7 @@ mod tests {
             switch: None,
             pending_approval: None,
             pending_question: None,
+            compacting: false,
             rules: Vec::new(),
             usage: None,
             agent: AgentView::default(),

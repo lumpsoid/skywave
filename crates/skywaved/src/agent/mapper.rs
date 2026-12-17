@@ -14,8 +14,8 @@ use skywave_proto::limits::{
 };
 use skywave_proto::{
     self as proto, AgentSettings, AgentWork, ApprovalId, BackgroundTask, Body, BodyFormat, CallId,
-    CommandId, ContextId, Effort, EventKind, Full, ModelChoice, PermissionMode, Schedule, Seq,
-    SessionId, SessionState, TaskId, ToolCall, ToolKind, ToolResult, check_conversation_id,
+    CommandId, ContextId, DeviceId, Effort, EventKind, Full, ModelChoice, PermissionMode, Schedule,
+    Seq, SessionId, SessionState, TaskId, ToolCall, ToolKind, ToolResult, check_conversation_id,
 };
 
 use super::{
@@ -48,6 +48,9 @@ const AGENT_EXITED: &str = "agent exited";
 /// | `QuestionAsked` | `QuestionAsked` with a new [`ApprovalId`], linked to its call, cut to the limits; kept and cancelled as an approval |
 /// | `ApprovalCancelled` | `ApprovalCancelled` (if still pending) |
 /// | `TurnUsage` | `TurnUsage`, as is (only in an open turn, and not empty) |
+/// | `ContextLimit` | `ContextLimitChanged`, in a turn or outside one |
+/// | `CompactionStarted` / `CompactionEnded` | `ContextCompactionStarted` / `ContextCompactionEnded`, as is |
+/// | `ConversationRenamed` | `SessionRenamed`, normalised, `by` the device of the message the open turn took up last ([`EventMapper::message_from`]), only when it changes the session's name; nothing outside such a turn or for an empty title |
 /// | `TurnEnded(Completed \| Interrupted)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Idle)` |
 /// | `TurnEnded(Failed)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Errored)` |
 /// | `ResumeHandle` | stored in `contexts.agent_state` for the mapper's context; `AgentConversation` when the id it names is new |
@@ -177,6 +180,10 @@ pub struct EventMapper {
     live: HashSet<AgentCallId>,
     /// A `TurnStarted` has been seen and its `TurnEnded` not yet.
     turn_open: bool,
+    /// The device whose message the open turn took up last
+    /// ([`EventMapper::message_from`]); `None` outside a turn and in a turn
+    /// the agent started on its own until it takes a message up.
+    sender: Option<DeviceId>,
     /// The session's mode, model and effort as the log has them.
     settings: AgentSettings,
     /// The session's background tasks and schedules as the log has them.
@@ -258,6 +265,7 @@ impl EventMapper {
             roots: HashSet::new(),
             live: HashSet::new(),
             turn_open: false,
+            sender: None,
             settings,
             work,
             asked_modes: VecDeque::new(),
@@ -276,6 +284,13 @@ impl EventMapper {
     ) -> EventMapper {
         self.conversation = conversation;
         self
+    }
+
+    /// The `TurnStarted { message: true }` applied next is the turn of a
+    /// message `device` sent: a rename the agent reports in that turn is
+    /// that device's.
+    pub fn message_from(&mut self, device: DeviceId) {
+        self.sender = Some(device);
     }
 
     /// The agent was asked to run in `mode`, for `command` if one asked.
@@ -507,8 +522,42 @@ impl EventMapper {
                     seqs.push(self.append(log, storage, kind)?);
                 }
             }
+            AdapterEvent::ContextLimit(limit) => {
+                let kind = EventKind::ContextLimitChanged { limit };
+                seqs.push(self.append(log, storage, kind)?);
+            }
+            AdapterEvent::CompactionStarted => {
+                seqs.push(self.append(log, storage, EventKind::ContextCompactionStarted)?);
+            }
+            AdapterEvent::CompactionEnded(outcome) => {
+                let kind = EventKind::ContextCompactionEnded { outcome };
+                seqs.push(self.append(log, storage, kind)?);
+            }
+            AdapterEvent::ConversationRenamed(title) => {
+                let name = proto::normalise_session_name(&title);
+                match (self.turn_open.then_some(self.sender).flatten(), name) {
+                    (Some(by), Some(name)) => {
+                        if log.session_name(&storage.db, self.session_id)?.as_ref() != Some(&name) {
+                            let kind = EventKind::SessionRenamed {
+                                name: Some(name),
+                                by,
+                            };
+                            seqs.push(self.append(log, storage, kind)?);
+                        }
+                    }
+                    // A title the agent repeats as it starts: no device
+                    // asked for it, and none is guessed.
+                    (None, _) => {
+                        tracing::debug!("dropping a conversation title outside a message's turn");
+                    }
+                    // The agent names a conversation it is asked to rename
+                    // with no name, so it never sends an empty one.
+                    (Some(_), None) => tracing::debug!("dropping an empty conversation title"),
+                }
+            }
             AdapterEvent::TurnEnded(outcome) => {
                 self.turn_open = false;
+                self.sender = None;
                 let (reason, state) = match outcome {
                     TurnOutcome::Completed => (TURN_ENDED, SessionState::Idle),
                     TurnOutcome::Interrupted => (TURN_INTERRUPTED, SessionState::Idle),
@@ -684,6 +733,7 @@ impl EventMapper {
                 seqs.push(self.append(log, storage, kind)?);
             }
             AdapterEvent::Exited { error, unsent } => {
+                self.sender = None;
                 self.cancel_pending(log, storage, AGENT_EXITED, |_| true, &mut seqs)?;
                 self.refuse_asked(log, storage, &mut seqs)?;
                 // The empty set logged below settles them.

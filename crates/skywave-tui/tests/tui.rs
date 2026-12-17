@@ -2816,6 +2816,43 @@ fn approval_prompt_answer_and_resolutions() {
 }
 
 #[test]
+fn a_compaction_shows_as_the_agent_state_then_as_a_divider() {
+    let (mut h, id, _) = open_session();
+    pull(
+        &mut h,
+        vec![
+            event(
+                id,
+                1,
+                EventKind::SessionStateChanged(LogState::AgentWorking),
+            ),
+            event(id, 2, EventKind::ContextCompactionStarted),
+        ],
+    );
+    assert_contains(
+        &h.screen(),
+        "agent compacting the context · Ctrl-X interrupts",
+    );
+    pull(
+        &mut h,
+        vec![event(
+            id,
+            3,
+            EventKind::ContextCompactionEnded {
+                outcome: skywave_proto::CompactionOutcome::Compacted {
+                    trigger: skywave_proto::CompactionTrigger::Manual,
+                    tokens_before: Some(20_935),
+                    tokens_after: Some(3_886),
+                },
+            },
+        )],
+    );
+    let screen = h.screen();
+    assert_contains(&screen, "agent working · Ctrl-X interrupts");
+    assert_contains(&screen, "── Context compacted · 21k → 3.9k tokens ──");
+}
+
+#[test]
 fn interrupt_key_and_its_delivery_state() {
     let (mut h, id, _) = open_session();
     pull(

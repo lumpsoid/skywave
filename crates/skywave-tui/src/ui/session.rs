@@ -15,12 +15,12 @@ use skywave_core::{
     RuleSuggestion, RunWhen, SessionState, SessionUsage, SessionView, TimelineItem, ToolView,
 };
 use skywave_present::format::{
-    AMBIENT_WORD, BackgroundRow, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER, StopAction,
-    TRAIL_SEPARATOR, agent_effort_label, agent_mode_label, agent_model_label, agent_refusal,
-    answer_words, approval_origin, background_rows, blob_size, bytes, context_moved_label,
-    context_row, delivery_label, effort_label, mode_detail, mode_label, offered_modes,
-    outgoing_label, repeat_word, session_usage_fields, shell_prompt, stop_heading, stop_warning,
-    subagent_status, task_kind_word, trail, viewing_hint, work_summary,
+    AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
+    StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_mode_label, agent_model_label,
+    agent_refusal, answer_words, approval_origin, background_rows, blob_size, bytes,
+    context_moved_label, context_row, delivery_label, effort_label, mode_detail, mode_label,
+    offered_modes, outgoing_label, repeat_word, session_usage_fields, shell_prompt, stop_heading,
+    stop_warning, subagent_status, task_kind_word, trail, viewing_hint, work_summary,
 };
 use skywave_present::question::{QuestionDraft, question_label, reply_text};
 use skywave_present::sections::{
@@ -170,6 +170,12 @@ fn status_line(session: &SessionView, ui: &SessionUi, width: usize) -> Line<'sta
     spans.push(match &session.state {
         SessionState::Idle => Span::raw("agent idle").green(),
         // Ctrl-X stops a shell run in shell mode.
+        SessionState::AgentWorking if session.compacting && ui.shell() => {
+            Span::raw(COMPACTING_LABEL).cyan()
+        }
+        SessionState::AgentWorking if session.compacting => {
+            Span::raw(format!("{COMPACTING_LABEL} · Ctrl-X interrupts")).cyan()
+        }
         SessionState::AgentWorking if ui.shell() => Span::raw("agent working").cyan(),
         SessionState::AgentWorking => Span::raw("agent working · Ctrl-X interrupts").cyan(),
         SessionState::BackgroundWork => Span::raw("background work running").cyan(),

@@ -4101,6 +4101,7 @@ impl Model {
             timeline,
             pending_approval,
             pending_question,
+            compacting: compacting(events),
             rules,
             usage: summary.usage.clone(),
             agent: self.agent_view(&summary),
@@ -5300,6 +5301,11 @@ impl Model {
                 EventKind::TurnUsage(usage) => Some(Entry::TurnUsage(usage.clone())),
                 // Folded into its call's subagent status (`Tools::step`).
                 EventKind::SubagentUsage(_) => None,
+                // Folded into the session's usage: the context fill's limit.
+                EventKind::ContextLimitChanged { .. } => None,
+                // Shown as the session's state while it lasts (`compacting`).
+                EventKind::ContextCompactionStarted => None,
+                EventKind::ContextCompactionEnded { outcome } => Some(Entry::Compaction(*outcome)),
                 // Folded into the session summary; nothing in the timeline.
                 EventKind::BackgroundTasksChanged { .. } | EventKind::SchedulesChanged { .. } => {
                     None
@@ -6335,6 +6341,24 @@ fn interrupt_matters(outgoing: Outgoing, state: &SessionState) -> bool {
         ),
         _ => true,
     }
+}
+
+/// The agent is compacting a context, as the session's `events` (log order)
+/// show it: the newest of a compaction's start, its end and a state change
+/// is the start. A turn's end ends a compaction whose end never came, and so
+/// does the agent's exit (it logs `Errored`).
+fn compacting(events: &[(Seq, Event)]) -> bool {
+    events
+        .iter()
+        .rev()
+        .find_map(|(_, event)| match event.kind {
+            EventKind::ContextCompactionStarted => Some(true),
+            EventKind::ContextCompactionEnded { .. } | EventKind::SessionStateChanged(_) => {
+                Some(false)
+            }
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 fn session_state(summary: &SessionSummary) -> SessionState {
@@ -13474,6 +13498,51 @@ mod tests {
                 confirmed: "2.1.310".into(),
             }
         );
+    }
+
+    #[test]
+    fn a_compaction_is_a_state_until_it_or_its_turn_ends_then_an_entry() {
+        let mut f = Fixture::paired();
+        let sid = f.session("/srv/a");
+        f.log(sid, vec![message("hi"), working()]);
+        f.open(sid);
+        assert!(!f.session_view().compacting);
+        // The list row is read with the session closed: open, it is not shown.
+        let before = f
+            .list_view_after_back()
+            .sessions
+            .into_iter()
+            .find(|row| row.id == sid)
+            .unwrap();
+        f.log(sid, vec![EventKind::ContextCompactionStarted]);
+        let after = row(&f, sid);
+        assert_eq!(
+            (after.last_activity, after.unread),
+            (before.last_activity, before.unread)
+        );
+        f.open(sid);
+        let view = f.session_view();
+        assert!(view.compacting);
+        assert_eq!(view.state, SessionState::AgentWorking);
+
+        // Another event in between does not end it.
+        f.log(sid, vec![EventKind::ContextLimitChanged { limit: 400_000 }]);
+        assert!(f.session_view().compacting);
+
+        let outcome = skywave_proto::CompactionOutcome::Compacted {
+            trigger: skywave_proto::CompactionTrigger::Auto,
+            tokens_before: Some(390_000),
+            tokens_after: Some(7_100),
+        };
+        f.log(sid, vec![EventKind::ContextCompactionEnded { outcome }]);
+        assert!(!f.session_view().compacting);
+        assert_eq!(entries(&f).last(), Some(&Entry::Compaction(outcome)));
+
+        // A compaction whose end never comes ends with its turn.
+        f.log(sid, vec![EventKind::ContextCompactionStarted]);
+        assert!(f.session_view().compacting);
+        f.log(sid, vec![EventKind::SessionStateChanged(LogState::Idle)]);
+        assert!(!f.session_view().compacting);
     }
 
     fn tools(f: &Fixture) -> Vec<ToolView> {

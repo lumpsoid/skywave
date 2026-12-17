@@ -553,7 +553,12 @@ the daemon's appends, which would otherwise stop `serve` (below).
   message queued behind it stays owed. The agent may instead take that
   message up inside its own turn (`TurnStarted { message: true }` while the
   turn is open): no `AgentWorking` follows, so the message is settled as
-  that is read. Each settling event is tied to its
+  that is read. The message a turn settles also names who the turn acts
+  for: a rename the user typed to the agent (`ConversationRenamed`, a
+  `/rename` for Claude Code) is logged as `SessionRenamed` by that
+  message's device, only inside such a turn and only when the name
+  changes; one outside a message's turn (a resumed CLI repeating its
+  title) is dropped. Each settling event is tied to its
   message by position: the message is stored as *starting* (or
   *settling*, for an `Errored`) just before the event is logged, and a
   restart counts only such an event, logged after the stored rows, as
@@ -632,6 +637,28 @@ the daemon's appends, which would otherwise stop `serve` (below).
   one for each context that holds a handle, once, at startup
   (`Supervisor::backfill_conversations`, from `recover`), through the
   adapter's `conversation`. Heads show it on the session info page.
+- **Context limit**: an adapter whose agent compacts below its model's
+  window reports where (`AdapterEvent::ContextLimit`), and the mapper logs
+  each report as `ContextLimitChanged` in its context, neither notable nor
+  activity. The adapter reports only changes within one process, so a new
+  process reports its limit once more after its first turn with a fill.
+  The Claude Code adapter reads it with `get_context_usage` after every
+  turn that reported a fill (docs/agents/claude-code.md §2.6).
+- **Compaction**: an adapter reports its agent starting to compact a
+  context (`AdapterEvent::CompactionStarted`) and how it ended
+  (`CompactionEnded`: compacted, with its trigger, manual or auto, and the
+  tokens before and after; or failed), from the agent's own signals, never
+  from timing. The mapper logs them as `ContextCompactionStarted` and
+  `ContextCompactionEnded` in its context, neither notable nor activity.
+  The core derives `SessionView::compacting` from the open session's
+  events: the newest of a compaction's start, its end and a
+  `SessionStateChanged` is the start, so a compaction whose end never
+  comes ends with its turn or the agent's exit. The session state stays
+  `AgentWorking`; heads show the fixed label
+  `skywave_present::format::COMPACTING_LABEL` instead of "agent working"
+  (the GUI's Now strip drops its step meanwhile), and each end as a
+  divider line in the timeline (`compaction_line`). `TurnUsage::context_compacted`
+  still marks a `/compact`'s turn for the context fill.
 - **Storage report** (`GET /v1/storage`, `crates/skywaved/src/storage.rs`):
   sizes, never content, for an operator deciding what to remove. The
   file sizes come from the file system (database and WAL, `shell/`, the
@@ -1620,9 +1647,14 @@ no longer decodes rather than failing.
   list.
 - **Context fill and subagent figures** (D46): two separate numbers, never
   added. The session's `SessionUsage::context` is the newest `TurnUsage`'s
-  `context_tokens` of `context_window`, set at each turn's end; a turn that
-  reports none keeps it, and one marked `context_compacted` makes it
-  unknown. `SessionUsage::fills` keeps each context's last fill, which a
+  `context_tokens` of the context's limit, set at each turn's end; a turn
+  that reports none keeps it, and one marked `context_compacted` makes it
+  unknown. The limit is where the agent compacts: the newest
+  `ContextLimitChanged` of that context (`SessionUsage::limits`, kept
+  across turns, as the agent sends it only when it changes), capped at the
+  turn's `context_window`, or that window while the agent has sent none.
+  A `ContextLimitChanged` comes after its turn's end and re-measures the
+  known fill at once. `SessionUsage::fills` keeps each context's last fill, which a
   `ContextSwitched` restores; a `ContextStarted` context is unknown until
   its first turn reports one. Heads put it in the
   session footer as `skywave_present::format::context_label` (`ctx

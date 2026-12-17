@@ -354,6 +354,7 @@ fn texts(item: &TimelineItem) -> Vec<&str> {
         | Entry::Archived { .. }
         | Entry::WorktreeRemoved { .. }
         | Entry::TurnUsage(_)
+        | Entry::Compaction(_)
         | Entry::ImportFinished { .. }
         | Entry::Created { .. } => Vec::new(),
     }

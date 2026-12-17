@@ -120,11 +120,12 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use skywave_proto::{ContextId, Decision, ImageType, SessionId, SessionOrigin};
 pub use skywave_proto::{
-    Effort, LimitSeverity, LimitWindow, ModelChoice, PermissionMode, Question, QuestionAnswer,
-    QuestionOption, RuleScope, RuleSuggestion, TaskKind, TurnUsage, UsageLimit,
+    CompactionOutcome, CompactionTrigger, Effort, LimitSeverity, LimitWindow, ModelChoice,
+    PermissionMode, Question, QuestionAnswer, QuestionOption, RuleScope, RuleSuggestion, TaskKind,
+    TurnUsage, UsageLimit,
 };
+use skywave_proto::{ContextId, Decision, ImageType, SessionId, SessionOrigin};
 use tokio::sync::mpsc;
 
 use crate::db::Db;
@@ -403,6 +404,23 @@ pub enum AdapterEvent {
         call: AgentCallId,
         usage: SubagentFigures,
     },
+    /// The context can hold `limit` tokens before the agent compacts it: at
+    /// most its model's window. Reported after a turn that reported a fill,
+    /// first after the process's first such turn, then only when it
+    /// changes; it may come after that turn's `TurnEnded`. Optional.
+    ContextLimit(u64),
+    /// The agent started compacting the context, asked for or on its own,
+    /// in a turn (possibly in the middle of its tool loop). Optional.
+    CompactionStarted,
+    /// The compaction `CompactionStarted` reported ended. Optional; a
+    /// compaction reported without it ends with its turn.
+    CompactionEnded(CompactionOutcome),
+    /// The conversation's title is now `title`, uncut: the user renamed it
+    /// with a command of the agent's own, typed as a message. The agent may
+    /// also repeat the title it already has, as it starts; the
+    /// [`EventMapper`] logs only one that comes in the turn of a message, as
+    /// that message's device renaming the session. Optional.
+    ConversationRenamed(String),
     /// The current turn is over.
     TurnEnded(TurnOutcome),
     /// The handle to persist for resuming this context; replaces any earlier.

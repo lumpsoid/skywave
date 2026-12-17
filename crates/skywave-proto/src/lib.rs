@@ -242,7 +242,10 @@ pub use fingerprint::{Fingerprint, InvalidFingerprint};
 /// `transcribe` on `hello`.
 ///
 /// v47: `EventKind::AgentConversation`.
-pub const PROTOCOL_VERSION: u32 = 47;
+///
+/// v48: `EventKind::ContextLimitChanged`, `ContextCompactionStarted` and
+/// `ContextCompactionEnded`.
+pub const PROTOCOL_VERSION: u32 = 48;
 
 /// The oldest [`PROTOCOL_VERSION`] whose stored data (the server's database,
 /// a device's replica) this build migrates (D43). Each later version has
@@ -623,8 +626,10 @@ pub enum EventKind {
     /// A running turn is interrupted first. The session stays: the next
     /// message starts the agent again, resumed.
     SessionStopped,
-    /// The session's name was set by a `RenameSession` command; `None`
-    /// restores the default title. The last rename in log order wins.
+    /// The session's name was set by a `RenameSession` command, or by a
+    /// rename the user typed to the agent in a message (`by` that message's
+    /// device; the server logs it with no command, and never with `None`);
+    /// `None` restores the default title. The last rename in log order wins.
     /// Renaming is not activity.
     SessionRenamed {
         name: Option<String>,
@@ -660,6 +665,27 @@ pub enum EventKind {
     /// A subagent finished, and its agent reported what it ran: at most once
     /// a subagent, inside a turn or outside any. Not notable.
     SubagentUsage(SubagentUsage),
+    /// How many tokens the context of this event's context can fill before
+    /// the agent compacts it, as the agent reported it: at most the model's
+    /// window ([`TurnUsage::context_window`]), lower when the agent compacts
+    /// sooner. Logged after a turn that reported a fill, when the agent's
+    /// process first reports it and whenever it changes; a head measures the
+    /// fill against it. Not notable, not activity.
+    ContextLimitChanged {
+        limit: u64,
+    },
+    /// The agent started compacting the context of this event's context, as
+    /// the agent reported it: asked for (a `/compact`) or on its own, which
+    /// can come in the middle of a turn. Its `ContextCompactionEnded` ends it,
+    /// or else the turn's end (`SessionStateChanged`). Not notable, not
+    /// activity.
+    ContextCompactionStarted,
+    /// The agent finished compacting the context of this event's context:
+    /// it compacted it, or failed to and kept it as it was. Not notable, not
+    /// activity.
+    ContextCompactionEnded {
+        outcome: CompactionOutcome,
+    },
     /// A `SetPermissionMode` command asked the agent for `mode`. Answered
     /// by a `PermissionModeChanged` or `PermissionModeRefused` naming the
     /// command; see [`AgentSettings`].
@@ -1257,6 +1283,9 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1325,6 +1354,9 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1374,6 +1406,9 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeRequested { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
@@ -1474,6 +1509,9 @@ impl EventKind {
             | EventKind::SessionStateChanged(_)
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
+            | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeRequested { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
@@ -2304,6 +2342,32 @@ impl TurnUsage {
     pub fn is_empty(&self) -> bool {
         *self == TurnUsage::default()
     }
+}
+
+/// How a compaction of a context ended (`EventKind::ContextCompactionEnded`).
+/// Agent-agnostic (D3).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum CompactionOutcome {
+    /// The context was compacted from `tokens_before` to `tokens_after`
+    /// tokens; a figure the agent does not report is `None`.
+    Compacted {
+        trigger: CompactionTrigger,
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
+    /// The agent gave up compacting; the context is as it was.
+    Failed,
+}
+
+/// Why a context was compacted.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionTrigger {
+    /// A user asked for it (a `/compact`).
+    Manual,
+    /// The agent compacted on its own, as the context neared its limit.
+    Auto,
 }
 
 /// What a finished subagent ran, as its agent reported it when it ended.

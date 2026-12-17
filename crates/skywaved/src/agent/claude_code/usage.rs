@@ -19,9 +19,10 @@
 //! in `model_usage_since_last_result`, looked up by name: a subagent's model
 //! can be listed there too.
 //!
-//! A turn the CLI did not measure (an interrupt while text streamed) reports
-//! zero tokens and no models; those figures are left out, not logged as 0.
-//! It and `/compact`'s turn have no `iterations`, so no fill.
+//! A turn interrupted while text streamed reports zero tokens (2.1.351
+//! still bills its model in `model_usage_since_last_result`; 2.1.310 listed
+//! none); zero tokens are left out, not logged as 0. It and `/compact`'s
+//! turn have no `iterations`, so no fill.
 
 use serde_json::Value;
 

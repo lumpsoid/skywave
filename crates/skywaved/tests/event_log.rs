@@ -3428,10 +3428,6 @@ fn agent_appends_are_checked() {
             id: ApprovalId::new(),
             reason: "x".into(),
         },
-        EventKind::SessionRenamed {
-            name: Some("x".into()),
-            by: DeviceId::new(),
-        },
         EventKind::SessionArchived {
             archived: true,
             by: DeviceId::new(),

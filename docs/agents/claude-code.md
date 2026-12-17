@@ -1,9 +1,12 @@
 # Claude Code adapter: the stream-json protocol (T07 spike)
 
-**Pinned version: Claude Code CLI `2.1.310`**. The version comes from
+**Pinned version: Claude Code CLI `2.1.351`** (since 2026-12-17; 2.1.310
+before). The version comes from
 `claude --version`. It is also reported as `claude_code_version` in both the
 `initialize` response and `system/init`.
-Recorded on 2026-10-29 on Linux. The fixtures are in
+First recorded on 2026-10-29 on Linux; the fixtures were re-recorded with
+2.1.351 on 2026-12-17, but for four kept on 2.1.310 (`login`, and the three
+made by hand-written drivers; see their rows). The fixtures are in
 `crates/skywaved/tests/fixtures/claude-code/`; their `README.md` describes
 each file.
 
@@ -47,7 +50,8 @@ the fixture format. Once every scenario passes, move `PINNED_VERSION` and
 the pin above to the new version.
 
 Legend: **[C]** means confirmed, i.e. seen in a fixture or a probe run against
-2.1.310. **[U]** means unconfirmed: inferred from SDK behaviour or the help
+2.1.310 and, through the re-recorded fixtures and the passing compat run,
+2.1.351; a note naming 2.1.310 alone was a probe not repeated. **[U]** means unconfirmed: inferred from SDK behaviour or the help
 text, and not seen.
 
 ## 0. Summary for T09
@@ -206,9 +210,10 @@ the following, in order:
    The startup-failure `result` also has `errors:[...]` (§5).
 
 A second `user` message sent after the `result` starts a new turn in the same
-process, and the context is kept. **[C]** (`basic.ndjson`: "What did I just
-ask you?" was answered correctly.) T09 can therefore keep one process per
-session across turns.
+process, and the context is kept. **[C]** (`basic.ndjson`: the second turn's
+request carries the first, its fill growing from 21481 to 21542 tokens; the
+resumed process then names both bells, §5.) T09 can therefore keep one
+process per session across turns.
 
 ### 2.3 Mapping notes for T09
 
@@ -245,14 +250,14 @@ every `result` in the fixtures: `basic.ndjson` (two turns in one process,
 then a second process resuming the session), `permissions.ndjson`,
 `interrupt.ndjson`, `interrupt_pending.ndjson` and
 `interrupt_spares_tasks.ndjson` (several turns each). All runs are on one
-model. The figures below are from the 2026-11-05 recordings.
+model. The figures below are from the 2026-12-17 recordings (2.1.351).
 
 | field | scope | evidence |
 |-------|-------|----------|
 | `duration_ms` | **the turn**, wall clock, waiting for approvals included | the 2026-10-30 `permissions` recording (git history): 153312 ms with the approval held 150 s. The compat scenarios answer at once, so no current fixture holds one. |
-| `usage` | **the turn**, summed over its requests (`usage.iterations`) | `permissions` turn 1 (`num_turns: 2`): `cache_read_input_tokens` 32137 = 12799 + 19338 of its two `assistant` messages |
-| `model_usage_since_last_result` | **the turn**, per model, with `costUSD` | `basic` turn 2: `costUSD` 0.00086521 = 0.0023041 − 0.00143889 |
-| `total_cost_usd` | **the whole CLI session, across processes** | `basic`: 0.00143889, then 0.0023041; the resumed process's turn: 0.00252607 = 0.0023041 + 0.00022197 |
+| `usage` | **the turn**, summed over its requests (`usage.iterations`) | `permissions` turn 1 (`num_turns: 2`): `cache_read_input_tokens` 34946 = 13472 + 21474 of its two `assistant` messages |
+| `model_usage_since_last_result` | **the turn**, per model, with `costUSD` | `basic` turn 2: `costUSD` 0.00110942 = 0.00540692 − 0.0042975 |
+| `total_cost_usd` | **the whole CLI session, across processes** | `basic`: 0.0042975, then 0.00540692; the resumed process's turn: 0.00564673 = 0.00540692 + 0.00023981 |
 | `modelUsage` | the whole CLI session, across processes, per model | `basic`'s resumed process: `inputTokens` 6 = 2 + 2 + 2 |
 
 So `total_cost_usd` is cumulative, and **a resume does not reset it**: the
@@ -271,23 +276,25 @@ never differences totals (`usage.rs`):
 - model: the `model` of the turn's `system/init`.
 
 A turn interrupted while text streamed (`interrupt.ndjson` turn 1,
-`terminal_reason:"aborted_streaming"`) reports zero `usage`, an empty
-`model_usage_since_last_result` and `total_cost_usd: 0`, though its
-`assistant` message did consume tokens; the spend is not counted in any later
-`result` either (turn 2's `total_cost_usd` is turn 2's own cost). Only its
-time is reported for it. The same holds for `interrupt_pending`'s first turn,
+`terminal_reason:"aborted_streaming"`) reports zero `usage` and no
+`iterations`. With 2.1.351 its `model_usage_since_last_result` still bills
+the request (`costUSD` 0.00173322, `contextWindow` 1000000), and
+`total_cost_usd` counts it; 2.1.310 listed no model and reported
+`total_cost_usd: 0`, and counted the spend nowhere. So the adapter reports
+its time, cost and window, and no tokens and no fill (zero tokens are left
+out, not logged as 0). The same holds for `interrupt_pending`'s first turn,
 interrupted at an approval while the message holding the `tool_use` was still
 streaming (`aborted_streaming`, §4.2). A turn interrupted while a tool runs
 (`interrupt_spares_tasks`, `aborted_tools`) reports its figures normally.
 
 A turn on two models (`subagent_context.ndjson`, opus with a sonnet
 subagent) has one `model_usage_since_last_result` entry per model, and their
-`costUSD` add up to the turn's cost: 0.0592086 + 0.0126994 = 0.071908, the
+`costUSD` add up to the turn's cost: 0.07225 + 0.0354429 = 0.1076929, the
 first `total_cost_usd`; the next turn's two entries add up to the difference
 of the totals. A background subagent's spend lands in the `result` of the
 next turn to end, a turn the CLI starts itself included.
 
-### 2.6 How full the context is (recorded 2026-11-08)
+### 2.6 How full the context is (recorded 2026-11-08, the limit rechecked on 2.1.351 on 2026-12-17)
 
 `usage` in `result` sums the turn's requests (§2.5), so it counts the same
 context once per request and says nothing about how full the context is.
@@ -322,32 +329,68 @@ model, categories, …}`.
   (`autocompactSource: "env"`; a value of 30000 became 100000, which looks
   like a floor), but `contextWindow` does not. A `set_model` changes
   `maxTokens` at once, and `contextWindow` only in the next `result`
-  (probes, 2026-11-08). `get_context_usage` answers mid-turn too. Its first
-  call in a process took 0.6–1.1 s; later ones took ~10 ms.
-- **Compaction** sends `system/status` `"compacting"`, then
+  (probes, 2026-11-08). `get_context_usage` answers mid-turn too.
+- **The limit can change mid-process.** With 2.1.351 (`context_fill`,
+  2026-12-17) one process answered `maxTokens` 1000000
+  (`autocompactSource: "model-default"`) after its first turn and 400000
+  (`"experiment"`) after its second and fourth, while `contextWindow` stayed
+  1000000. The CLI compacts at `maxTokens`, so `contextWindow` overstates
+  the room left. It comes from a server-side experiment, not the CLI
+  version: another account may never see it, and nothing may assume either
+  value.
+- **What a read costs** (probes on 2.1.351, 2026-12-17, a fresh process
+  each, `strace -f -e trace=connect`): the first `get_context_usage` of a
+  process opens about 20 connections to the API host at once and takes
+  0.6 s after a turn (0.8 s before any); it counts tokens over the network.
+  Later reads open none and take 5–10 ms, except that before the first turn
+  each still took ~200 ms. The first read after a `set_model` took 0.47 s
+  (no new connection; `maxTokens` moved to the new model's at once). No
+  read changes any cost: `total_cost_usd` stayed the sum of the turns'
+  `costUSD`.
+- **Compaction** sends `system/status` `"compacting"`, then (2.1.351) the
+  status cleared (`status: null`) with `compact_result: "success"`, then
   `system/compact_boundary` `{compact_metadata: {trigger, pre_tokens,
   post_tokens, cumulative_dropped_tokens, duration_ms, preserved_segment,
-  preserved_messages}}` and the summary as a `user` line.
+  preserved_messages}}` and the summary as a `user` line. A failed
+  compaction has not been recorded; a clear whose `compact_result` is not
+  `"success"` is read as one.
   - `/compact`, sent as a message: `trigger: "manual"`, `pre_tokens` equal
     to the last fill, then a `result` with `num_turns: 0` and no
     `iterations`.
-  - Auto-compact: `trigger: "auto"`, **inside the turn of the message that
-    crosses the threshold**, after its `system/init` and before its first
-    request. `pre_tokens` counts the new message too (30 over the last
-    fill). The turn then goes on, and its `result` already reports the fill
-    after the compaction. Recorded with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=3`
-    (percent of the window), so not near a real 1M. Compacting in the
-    middle of a turn's tool loop was not seen.
+  - Auto-compact: `trigger: "auto"`, **inside the turn** that crosses the
+    threshold. With 2.1.310 (2026-11-08) it came after the turn's
+    `system/init` and before its first request, `pre_tokens` counting the
+    new message too. With 2.1.351 (`context_autocompact`, 2026-12-17) it
+    comes **in the middle of the tool loop**: after a `tool_result`, before
+    the next request, with no `system/init` of its own; `pre_tokens`
+    (30559) is the last fill (27305) plus the tool output. Either way the
+    turn then goes on, and its `result` already reports the fill after the
+    compaction. Recorded with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=3` (percent
+    of the window), so not near a real 1M.
   - `post_tokens` (about 3k in both) leaves out the system prompt and
     tools: the next fill was about 19k. It is not the fill.
 - **What the adapter reads** (`usage.rs`, `protocol.rs`): the fill as the
   sum above of the last `iterations` entry (`None` for an empty array) as
   `TurnUsage.context_tokens`; the `contextWindow` under the turn's
-  `system/init` model as `context_window`; and a `completed`
+  `system/init` model as `context_window`; a `completed`
   `task_notification`'s `usage` as `SubagentUsage` (`total_tokens` as
   `context_tokens`, `tool_uses`, `duration_ms`) for the call its
-  `task_started` named. Not read: `get_context_usage` (the effective limit
-  below), `compact_boundary`, `task_progress`, and the Agent result's own
+  `task_started` named; and `get_context_usage.maxTokens` as
+  `ContextLimit`; the status `"compacting"` as `CompactionStarted`, and
+  `compact_boundary` as `CompactionEnded(Compacted)` with its `trigger`,
+  `pre_tokens` and `post_tokens` (a boundary with no status before it is
+  reported too), or a clear with another `compact_result` as
+  `CompactionEnded(Failed)`. The successful clear itself reports nothing:
+  the boundary follows it. A compaction left open ends with its turn. The
+  adapter writes that read after every `result` with a
+  fill, so after its `TurnEnded`, never holding the turn; a `result` with
+  none (`/compact`, `aborted_streaming`) gets no read. It reports the limit
+  only when it differs from the last one it reported in the process. Only
+  the first read of a process (and the first after a `set_model`) reaches
+  the network, and reading only after the first turn and after a
+  `set_model` would miss an experiment that switches on later, as the one
+  above did, so it reads every turn. Not read: `get_context_usage`'s other
+  fields, `compact_boundary`'s other fields, `task_progress`, and the Agent result's own
   figures and `resolvedModel`.
 - **A subagent's own figures**, when it ends:
   - Every completed `local_agent` task's `system/task_notification` carries
@@ -356,8 +399,9 @@ model, categories, …}`.
     `stopped` one carries no `usage`, nor does a `local_bash` task's
     (every fixture).
   - `total_tokens` is the subagent's context at its end, not what it spent:
-    `subagent_foreground` made 6 tool calls and ends at 13097. It runs a few
-    tens over the Agent result's `totalTokens` (11850 vs 11832).
+    `subagent_foreground` made 6 tool calls and ends at 14738. With 2.1.351
+    it equals the Agent result's `totalTokens` (14738; 13367 in
+    `subagent_context`); 2.1.310 ran a few tens over it.
   - A foreground Agent call's `tool_use_result` also has `totalTokens` (the
     fill of its own `usage.iterations`), `totalDurationMs`,
     `totalToolUseCount`, `toolStats` and `resolvedModel`. A background
@@ -368,6 +412,41 @@ model, categories, …}`.
     launched it ended: in `subagent_context` the first of the two came
     outside any turn, then the CLI started a turn on its own, and the
     second came inside that turn.
+
+### 2.7 The conversation's title: `session_title_changed` (2.1.351, `resume.ndjson`)
+
+**[C]** (2.1.351, 2026-12-17, `skywave-claude-compat --only resume`.) A
+`/rename` sent as a message makes the CLI write, on stdout:
+
+```json
+{"type":"system","subtype":"session_title_changed","title":"Morning bake",
+ "session_id":"…","uuid":"…","written_at":"2026-12-17T09:23:22.506Z"}
+```
+
+- **Inside its turn.** It comes after the message's `command_lifecycle`
+  `started` and before the turn's `system/init`; then the local command's
+  `assistant` text ("Session renamed to: Morning bake") and a `result` with
+  `num_turns: 0`.
+- **Repeated on resume.** A `--resume` process writes the stored title once
+  right after the `initialize` request, before its answer and outside any
+  turn (`Morning bake` again, 1.4 s after the first). Not recorded for a
+  fork; the mapper drops it there all the same, as it comes outside a turn.
+- **`/rename` with no name** has the model make one up (a request, so it
+  costs tokens): `rename-conversation` in a probe. With no conversation yet
+  it answers "Couldn't generate a name: no conversation yet. Usage: /rename
+  <name>" and sends no title. So the CLI never sends an empty title.
+- Ordinary turns sent none in the whole `--full` run: `-p` writes no AI
+  titles (§6c).
+
+The adapter reports every one as `ConversationRenamed(title)`. The mapper
+logs `SessionRenamed { name, by }` only for one in the turn of a message,
+`by` that message's device (the supervisor reads it off the `UserMessage`
+whose turn started), normalised as a `RenameSession` name, and only when it
+changes the session's name. The one repeated on resume comes outside a
+turn and is dropped, so a name set from a device since is never overwritten
+by an old title. skywaved never sends `/rename` itself, so a
+`RenameSession` does not come back as a second rename; it also does not
+rename the CLI's conversation.
 
 ## 3. Permission prompts
 
@@ -412,8 +491,8 @@ not tested, so send it every time. **[U]**
 
 To grant a suggestion with the approval ("always allow"), the response also
 carries it, verbatim, as `"updatedPermissions":[<suggestion>]`; the CLI then
-keeps the rule at the suggestion's `destination`. **[C]** with 2.1.310
-(2026-11-05, `rules_granted.ndjson`, §3.5) for `addRules`, `addDirectories`
+keeps the rule at the suggestion's `destination`. **[C]** with 2.1.351
+(2026-12-17, `rules_granted.ndjson`, §3.5) for `addRules`, `addDirectories`
 and `setMode` `acceptEdits`:
 
 ```json
@@ -552,8 +631,9 @@ asks, is available from a head only when the server's operator set
 
 ### 3.7 Changing the permission mode mid-session [C]
 
-Recorded with 2.1.310 on 2026-10-31 (`permission_modes.ndjson`,
-`permission_modes_plan.ndjson`, `permission_mode_errors.ndjson`). This is
+Recorded with 2.1.351 on 2026-12-17 (`permission_modes.ndjson`,
+`permission_modes_plan.ndjson`) and 2.1.310 on 2026-10-31
+(`permission_mode_errors.ndjson`). This is
 what the interactive CLI cycles with shift+tab. skywaved sends it for a
 `SetPermissionMode` command and to reapply a session's mode on start
 (§3.9).
@@ -605,9 +685,11 @@ stays as it was.
 only these two were recorded.
 
 **Plan mode.** The model writes its plan to `~/.claude/plans/<slug>.md`
-without being asked, then calls `ExitPlanMode`. That comes as a normal
+without being asked, loads `ExitPlanMode` (a ToolSearch for
+`select:ExitPlanMode`), then calls it. That comes as a normal
 `can_use_tool` with `input.plan` (the plan as markdown) and
-`permission_suggestions: null`. Allowing it sends a `system/status` that
+`input.planFilePath`, and no `permission_suggestions` key (2.1.310 sent
+`null`); 2.1.351 adds `auto_mode_offered: true`. Allowing it sends a `system/status` that
 returns to **the mode before plan**: `default` when plan was entered from
 `default`, `acceptEdits` when entered from `acceptEdits`. The model then does
 the work under that mode. So approving a plan is an ordinary approval with a
@@ -617,7 +699,7 @@ status line, not assume one.
 **A pending approval is not settled by a mode change.** Switching to
 `acceptEdits` while a Write's `can_use_tool` waited sent no
 `control_cancel_request`. The CLI went on waiting until it got the answer
-(10 s here). The client still has to answer every approval it shows.
+(10 s in a 2.1.310 probe; about 1 s in the fixture). The client still has to answer every approval it shows.
 
 ### 3.8 Changing the model mid-session [C]
 
@@ -807,8 +889,13 @@ and `ambient?`. Notes:
 reported with `parent` = `parent_tool_use_id` (the `Agent` call) and shown in
 that subagent's own view (D34), not on the main timeline. Tool names are kept
 per subagent call across turns. Text in subagent `user` lines (including a
-foreground subagent's prompt) and thinking stay dropped. A subagent's
-`tool_result` lines carry no `tool_use_result` in any recording.
+foreground subagent's prompt) and thinking stay dropped. With 2.1.351 a
+subagent's `tool_result` lines sometimes carry a `tool_use_result`: a Bash
+call's `{stdout, stderr, interrupted}` (`subagent_message_ctl`, `_ptu`,
+`_relay`), or the text "User rejected tool use" when the subagent was
+stopped (`stop_task`, `interrupt_kills_tasks`, `subagent_foreground_stop`).
+2.1.310 sent none. The adapter reads it as it reads the main thread's
+(`on_user` does not tell them apart).
 
 **Self-started turns.** When a task ends or a cron fires, the CLI starts a
 turn with no user message: `system/init`, a whole turn, `result` (a cron's
@@ -816,8 +903,8 @@ turn is framed by `command_lifecycle`). Such a turn counts as work for the
 idle timer, so the agent is not stopped under it.
 
 **A message meets a turn of the CLI's own** (task b26ecf; probed
-2026-11-05 against 2.1.310, fixture `message_meets_own_turn`, recorded
-with `skywave-claude-compat --only message_meets_own_turn --record`). A
+2026-11-05 against 2.1.310, fixture `message_meets_own_turn`, re-recorded
+with 2.1.351 on 2026-12-17 with `skywave-claude-compat --only message_meets_own_turn --record`). A
 `user` line written just as a background shell's `task_notification`
 arrives is read (`command_lifecycle` `queued`) before the CLI's own turn
 starts. That turn's `system/init` follows, unasked, and the line is **not**
@@ -854,9 +941,10 @@ unreachable.
 `hooks.Stop[{hookCallbackIds:["skywave-stop"]}]`. The CLI then sends a
 `hook_callback` control request (`stop_hook`) with `callback_id` and
 `input`: `session_id, transcript_path, cwd, prompt_id, permission_mode,
-effort{level}, hook_event_name:"Stop", stop_hook_active,
-last_assistant_message, background_tasks[…],
-session_crons[{id,schedule,recurring,prompt}]`. It comes once per completed
+effort{level}, model, context_window{context_window_size},
+hook_event_name:"Stop", stop_hook_active, last_assistant_message,
+background_tasks[…], session_crons[{id,schedule,recurring,prompt}]`
+(`model` and `context_window` are new in 2.1.351). It comes once per completed
 turn end, self-started turns included, after the last `assistant` and
 before `result`, and never for an interrupted turn. The adapter answers
 success `{}` at once, in the same output as the request; other answers can
@@ -893,8 +981,9 @@ section records whether a stream-json consumer can do the same (probed
 2026-11-02 against 2.1.310; D33 is the decision taken from it). Fixtures:
 `subagent_message_ctl`, `subagent_message_ctl_done`, `subagent_message_ptu`,
 `subagent_message_relay`, `subagent_message_relay_midrun`, first recorded
-with a Python probe and re-recorded on 2026-11-05 through the
-`skywave-claude-compat` scenarios of the same names, with the same outcomes.
+with a Python probe, re-recorded on 2026-11-05 through the
+`skywave-claude-compat` scenarios of the same names, and again with 2.1.351
+on 2026-12-17, with the same outcomes.
 In each, a background subagent is told to reply with the code word it was
 sent while it worked, or NONE.
 
@@ -924,7 +1013,7 @@ the main agent to forward the text with `SendMessage`.
    not the delivery.
 3. Delivery has two forms:
    - **Mid-run** (`subagent_message_relay_midrun`, and
-     `subagent_message_relay` as recorded on 2026-11-05, where the subagent
+     `subagent_message_relay` as recorded since 2026-11-05, where the subagent
      was still in its sleeps): the subagent reads the message at its next
      tool round. Nothing on stdout shows it: no line of the subagent's
      carries the text (searched for it); only the subagent's later
@@ -942,9 +1031,11 @@ the main agent to forward the text with `SendMessage`.
 
 **One `Agent` call, several runs.** A background subagent is resumed not
 only by a message: when one of its own background shells ends, it gets a
-fresh `task_started` (same `task_id` and `tool_use_id`, new `run_id`) whose
-`prompt` is a `<task-notification>` block, works, and sends another
-`task_notification` (`completed`). Each run ends with its own
+fresh `task_started` (same `task_id` and `tool_use_id`, new `run_id`),
+works, and sends another
+`task_notification` (`completed`). With 2.1.310 that `task_started` carried
+a `prompt` (the `<task-notification>` block); with 2.1.351 it has no
+`prompt` (`subagent_background_bash`). Each run ends with its own
 notification, and the main agent runs a turn after each. The level set
 drops and re-adds the task, so D31's fold needs nothing new.
 
@@ -1027,7 +1118,8 @@ it ends. The model chooses: asked to wait ("I'll wait for its answer") it
 picked foreground, asked for a chore with "no rush" it picked background,
 and the same ask went either way across runs (Python probes, 2026-11-02).
 Fixtures: `subagent_foreground`, `subagent_foreground_backgrounded`,
-`subagent_foreground_stop`, recorded 2026-11-05 through the
+`subagent_foreground_stop`, recorded 2026-11-05 (again with 2.1.351 on
+2026-12-17) through the
 `skywave-claude-compat` scenarios of the same names over a small folder of
 recipes. To make the recordings repeatable, the asks now name
 `run_in_background false`. The `subagent_foreground` helper writes its
@@ -1069,9 +1161,9 @@ use]", and the main turn ends normally (`result/success`).
 
 ### 3.14 AskUserQuestion: a question with options [C]
 
-Probed and recorded with 2.1.310 on 2026-11-08 (`ask_user_question.ndjson`,
-recorded by `skywave-claude-compat --only ask_user_question --record`; the
-probes in `default`, `acceptEdits` and `dontAsk` mode used a script of the
+Probed and recorded with 2.1.310 on 2026-11-08, recorded again with 2.1.351
+on 2026-12-17 (`ask_user_question.ndjson`, by `skywave-claude-compat --only
+ask_user_question --record`; the probes in `default`, `acceptEdits` and `dontAsk` mode used a script of the
 same shape). The model asks the user to pick through the `AskUserQuestion`
 tool. Over stdio it comes as a plain `can_use_tool`, after the `assistant`
 `tool_use` as every request does, with `requires_user_interaction: true` and
@@ -1080,9 +1172,9 @@ no `permission_suggestions`:
 ```json
 {"type":"control_request","request_id":"…","request":{"subtype":"can_use_tool",
  "tool_name":"AskUserQuestion","display_name":"AskUserQuestion",
- "input":{"questions":[{"question":"Which bread should we bake for tomorrow?","header":"Bread",
-   "options":[{"label":"Rye","description":"Dense, earthy rye loaf"},
-              {"label":"Sourdough","description":"Tangy, open-crumb sourdough loaf"}],
+ "input":{"questions":[{"question":"Which bread do you want for tomorrow?","header":"Bread",
+   "options":[{"label":"Rye","description":"Dense, earthy rye bread."},
+              {"label":"Sourdough","description":"Tangy, open-crumbed sourdough loaf."}],
    "multiSelect":false}]},
  "tool_use_id":"toolu_…","requires_user_interaction":true}}
 ```
@@ -1101,7 +1193,7 @@ no `permission_suggestions`:
 ```json
 {"type":"control_response","response":{"subtype":"success","request_id":"…",
  "response":{"behavior":"allow","updatedInput":{"questions":[…],
-  "answers":{"Which toppings should go on tomorrow's bread?":"Seeds, Oats"}}}}}
+  "answers":{"Which toppings do you want on tomorrow's bread?":"Seeds, Oats"}}}}}
 ```
 
 | answer | `answers` value | `tool_result` content |
@@ -1129,9 +1221,11 @@ answer byte for byte.
 
 ### 3.15 Usage limits: `get_usage` [C]
 
-Probed and recorded with 2.1.310 on 2026-11-08 (`get_usage.ndjson`,
-recorded by `skywave-claude-compat --only get_usage --record`, which checks
-it). The SDK calls it `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET()`,
+Probed and recorded with 2.1.310 on 2026-11-08, recorded again with 2.1.351
+on 2026-12-17 (`get_usage.ndjson`, by `skywave-claude-compat --only
+get_usage --record`, which checks it; the recorder keeps only
+`rate_limits_available`, `rate_limits.limits` and `behaviors`, so the other
+keys below are from the 2.1.310 probe). The SDK calls it `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET()`,
 so the compat check is what tells us when it changes. A process started
 with skywaved's argv answers it **without a handshake and without a turn**,
 in under a second:
@@ -1147,9 +1241,12 @@ The success `response` holds:
 - `rate_limits.limits[]`, the list the adapter reads. Each entry:
   `{kind: session | weekly_all | weekly_scoped, group: session | weekly,
   percent: 0-100, severity: normal | warning, resets_at: RFC 3339,
-  is_active, scope: null | {model: {id, display_name}, surface}}`. Seen:
-  `session` at 75–80% with `severity: "warning"`, `weekly_all` at 22%,
-  and a `weekly_scoped` limit of one model (`display_name: "Fable"`).
+  is_active, scope: null | {model: {id, display_name}, surface}}`; 2.1.351
+  adds `percent_precise` (one decimal) and, on a scoped entry, `scope_key`
+  (`"fable"`). Seen with 2.1.310: `session` at 75–80% with
+  `severity: "warning"`, `weekly_all` at 22%, and a `weekly_scoped` limit of
+  one model (`display_name: "Fable"`). With 2.1.351: `session` 32%,
+  `weekly_all` 39%, `weekly_scoped` (Fable, `id: null`) 0%, all `normal`.
 - `rate_limits.five_hour` / `seven_day`: `{utilization, resets_at,
   *_dollars, locked_reason}`, the same figures again. `utilization` is a
   percent (0–100), **not** the 0–1 fraction `rate_limit_event` carries.
@@ -1345,10 +1442,15 @@ The CLI emits, in order:
 
 1. the control_response
 2. a partial `assistant` message (the text so far)
-3. `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`
-4. `stream_event` `message_stop` (with partial messages on)
+3. `stream_event`s `content_block_stop`, `message_delta`, `message_stop`
+   (with partial messages on)
+4. `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`
 5. `result` with `subtype:"error_during_execution"`, `is_error:true`,
    `terminal_reason:"aborted_streaming"`, `result:null`
+
+With 2.1.310 the user line came before the `message_stop`; with 2.1.351
+(2026-12-17) the stream events come first. The adapter keys on neither
+order.
 
 ### 4.2 While an approval is pending [C] (`interrupt_pending.ndjson`)
 
@@ -1359,13 +1461,14 @@ The CLI emits, in order:
 2. the interrupt's control_response
 3. a `tool_result` with `is_error:true`: "The user doesn't want to proceed with this tool use..."
 4. a user message: `[Request interrupted by user for tool use]` in the
-   2026-10-29 recording, `[Request interrupted by user]` in the 2026-11-05 one
+   2026-10-29 recording, `[Request interrupted by user]` in the 2026-11-05
+   and 2026-12-17 (2.1.351) ones
 5. `result` with `error_during_execution` and the tool listed in
    `permission_denials`. `terminal_reason` was `"aborted_tools"` in the
-   2026-10-29 recording. In the 2026-11-05 one the `can_use_tool` came while
-   the message holding the `tool_use` was still streaming, and it was
-   `"aborted_streaming"`, with zero `usage` (§2.5). Treat both as an
-   interrupted turn.
+   2026-10-29 recording. In the 2026-11-05 and 2026-12-17 ones the
+   `can_use_tool` came while the message holding the `tool_use` was still
+   streaming, and it was `"aborted_streaming"`, with zero `usage` tokens
+   (§2.5; 2.1.351 still reports a cost). Treat both as an interrupted turn.
 
 A **late** `control_response` for the cancelled request, sent 3 s later, was
 silently ignored. There was no error, and the file was not written. **[C]**
@@ -1421,7 +1524,8 @@ waiting on stays pending.
   session id. **[C]**
 - `--resume <A> --fork-session --session-id <B>` in a new process copies A's
   history into a new transcript under the id **B we chose**: `system/init`
-  and every message carry B. **[C]** (`fork_turns.ndjson`, 2026-11-05). Without
+  and every message carry B. **[C]** (`fork_turns.ndjson`, 2026-11-05,
+  re-recorded with 2.1.351 on 2026-12-17). Without
   `--session-id` the CLI picks the new id (seen in a probe, not recorded).
   A is untouched: a later `--resume <A>` does not know the fork's turns, and
   `--resume <B>` restores A's history plus the fork's. **[C]** Nothing in the
@@ -1524,7 +1628,8 @@ waiting on stays pending.
   `current_permission_mode`, `session_state:"idle"` and `capabilities`.
   T09 should send it, read `claude_code_version` from it, and not log
   `account`.
-- **Is the handshake required? [U].** All recordings sent it, and `system/init`
+- **Is the handshake required? [U].** Every recording but `get_usage` and
+  `login` sent it, and `system/init`
   only appeared after the first user message. Sending it costs nothing.
 - **stdin EOF while idle [C].** The CLI exits 0 about 1 s later.
 - **stdin EOF during a turn [C].** A pending permission fails right away
@@ -1541,8 +1646,9 @@ waiting on stays pending.
   an unknown resume id, a session id already in use) are printed as one line,
   `Error: ...` or `No conversation found ...`, and exit 1. T09 should capture
   stderr into the daemon log.
-- **No CLI timeout while idle [C].** In the interrupt run the process sat idle
-  for about 240 s between turns with no output, and then served the next turn.
+- **No CLI timeout while idle [C].** In an early 2.1.310 interrupt run the
+  process sat idle for about 240 s between turns with no output, and then
+  served the next turn.
 - **Signals [C].** Probed 2026-11-01 on 2.1.310 with skywaved's default argv
   (§1 flags, `--session-id`, no `agent.args`) and its `initialize`; the
   signal went to the CLI's process group, then the session was resumed.
@@ -1622,7 +1728,7 @@ notes above:
 - **Other CLI control requests** (hooks, MCP) get an `error`
   control_response so the CLI does not wait on them.
 - The deny message is `The user denied this action.`; the version check
-  warns when `claude_code_version` is not `2.1.310`.
+  warns when `claude_code_version` is not `PINNED_VERSION` (2.1.351).
 - **Killing is SIGTERM, then SIGKILL.** Each CLI leads its own process
   group; a kill sends SIGTERM to the group, then SIGKILL to whatever is
   left after 5 s (the term grace). The SIGTERM is what stops the CLI's

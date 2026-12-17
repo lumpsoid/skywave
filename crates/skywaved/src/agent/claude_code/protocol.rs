@@ -108,6 +108,13 @@
 //! top-level assistant message with `error: "authentication_failed"`,
 //! reported as `LoggedIn` from a turn, before its text; its `result` fails
 //! the turn as any error does.
+//!
+//! **Title** (docs/agents/claude-code.md §2.7). Every `system/session_title_changed`
+//! is reported as `ConversationRenamed` with its `title`: a `/rename`'s
+//! comes inside its turn, between the `command_lifecycle` `started` and the
+//! `system/init`; a resumed or forked process also repeats the stored title
+//! right after the initialize request, outside any turn. The mapper tells
+//! them apart.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -120,15 +127,16 @@ use uuid::Uuid;
 use super::{display, rules, usage};
 use crate::agent::mapper::cut_line;
 use crate::agent::{
-    AdapterEvent, AgentCallId, AgentRequestId, AgentSchedule, AgentTask, Effort, Image,
-    LoginSource, ModelChoice, PermissionMode, Question, QuestionAnswer, QuestionOption, ReadInput,
-    ResumeHandle, SubagentFigures, TaskKind, TurnOutcome,
+    AdapterEvent, AgentCallId, AgentRequestId, AgentSchedule, AgentTask, CompactionOutcome,
+    CompactionTrigger, Effort, Image, LoginSource, ModelChoice, PermissionMode, Question,
+    QuestionAnswer, QuestionOption, ReadInput, ResumeHandle, SubagentFigures, TaskKind,
+    TurnOutcome,
 };
 
 /// The CLI version the protocol was confirmed against (T07). Another version
 /// is reported as `VersionUnconfirmed` (devices show it) and logged as a
 /// warning, not refused.
-pub const PINNED_VERSION: &str = "2.1.310";
+pub const PINNED_VERSION: &str = "2.1.351";
 
 /// The message sent with a denial; the CLI hands it to the model.
 pub const DENY_MESSAGE: &str = "The user denied this action.";
@@ -269,6 +277,16 @@ pub fn get_settings_request(request_id: &str) -> Value {
         "type": "control_request",
         "request_id": request_id,
         "request": { "subtype": "get_settings" },
+    })
+}
+
+/// The request that reads how full the context is and where the CLI
+/// compacts it (docs/agents/claude-code.md §2.6): what `/context` shows.
+pub fn context_usage_request(request_id: &str) -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "get_context_usage" },
     })
 }
 
@@ -626,6 +644,12 @@ pub struct Protocol {
     /// The mode the process was started in with `--permission-mode`, until
     /// the initialize answer says whether it runs in it.
     start_mode: Option<PermissionMode>,
+    /// The context limit last reported as `ContextLimit`: an answer that
+    /// repeats it reports nothing.
+    context_limit: Option<u64>,
+    /// A `system/status` said `"compacting"` and neither the status clearing
+    /// with a failure nor a `compact_boundary` has ended it this turn.
+    compacting: bool,
 }
 
 /// A control request waiting for its `control_response`.
@@ -642,6 +666,8 @@ enum Asked {
     },
     /// A `stop_task` for the task with this id.
     StopTask(String),
+    /// A `get_context_usage` after a turn that reported a fill.
+    ContextUsage,
 }
 
 impl Protocol {
@@ -677,6 +703,8 @@ impl Protocol {
             effort_unread: false,
             echoes: VecDeque::new(),
             start_mode: None,
+            context_limit: None,
+            compacting: false,
         }
     }
 
@@ -970,6 +998,15 @@ impl Protocol {
             "system" if str_field(message, "subtype") == "init" => self.on_init(message, &mut out),
             "system" if str_field(message, "subtype") == "status" => {
                 self.on_status(message, &mut out);
+            }
+            "system" if str_field(message, "subtype") == "compact_boundary" => {
+                self.on_compact_boundary(message, &mut out);
+            }
+            "system" if str_field(message, "subtype") == "session_title_changed" => {
+                if let Some(title) = message.get("title").and_then(Value::as_str) {
+                    out.events
+                        .push(AdapterEvent::ConversationRenamed(title.to_owned()));
+                }
             }
             "system" if str_field(message, "subtype") == "background_tasks_changed" => {
                 self.on_background_tasks(message, &mut out);
@@ -1479,9 +1516,10 @@ impl Protocol {
         }
     }
 
-    /// A `system/status`: the mode now, unless it echoes a switch the
-    /// adapter asked for.
+    /// A `system/status`: a compaction starting or failing (§2.6), and the
+    /// mode now, unless it echoes a switch the adapter asked for.
     fn on_status(&mut self, message: &Value, out: &mut Output) {
+        self.on_compaction_status(message, out);
         let Some(mode) = message
             .get("permissionMode")
             .and_then(Value::as_str)
@@ -1495,6 +1533,50 @@ impl Protocol {
             return;
         }
         out.events.push(AdapterEvent::PermissionMode(mode));
+    }
+
+    /// The compaction a `system/status` reports: `status: "compacting"`
+    /// starts one; the status clearing with a `compact_result` other than
+    /// `"success"` ends it failed. A successful one ends at its
+    /// `compact_boundary`, which comes after the clear.
+    fn on_compaction_status(&mut self, message: &Value, out: &mut Output) {
+        if message.get("status").and_then(Value::as_str) == Some("compacting") {
+            if !self.compacting {
+                self.compacting = true;
+                out.events.push(AdapterEvent::CompactionStarted);
+            }
+            return;
+        }
+        let Some(result) = message.get("compact_result").and_then(Value::as_str) else {
+            return;
+        };
+        if result != "success" && self.compacting {
+            tracing::warn!("agent failed to compact the context: {result}");
+            self.compacting = false;
+            out.events
+                .push(AdapterEvent::CompactionEnded(CompactionOutcome::Failed));
+        }
+    }
+
+    /// `system/compact_boundary`: the context was compacted, by a
+    /// `/compact` (`trigger: "manual"`) or on the CLI's own (`"auto"`),
+    /// from `pre_tokens` to `post_tokens` (§2.6). Reported whether or not a
+    /// status announced it: the boundary alone proves it happened.
+    fn on_compact_boundary(&mut self, message: &Value, out: &mut Output) {
+        self.compacting = false;
+        let meta = message.get("compact_metadata");
+        let figure = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_u64);
+        let trigger = match meta.map(|m| str_field(m, "trigger")) {
+            Some("manual") => CompactionTrigger::Manual,
+            _ => CompactionTrigger::Auto,
+        };
+        out.events.push(AdapterEvent::CompactionEnded(
+            CompactionOutcome::Compacted {
+                trigger,
+                tokens_before: figure("pre_tokens"),
+                tokens_after: figure("post_tokens"),
+            },
+        ));
     }
 
     /// The answer to a mode, model or effort request, an effort read or a
@@ -1556,6 +1638,23 @@ impl Protocol {
                 task,
                 reason: reason(),
             }),
+            Asked::ContextUsage => {
+                // The body also lists what fills the context (files, tools,
+                // memory): only `maxTokens` is read.
+                let limit = body
+                    .get("maxTokens")
+                    .and_then(Value::as_u64)
+                    .filter(|&limit| limit > 0);
+                match limit {
+                    Some(limit) if self.context_limit != Some(limit) => {
+                        self.context_limit = Some(limit);
+                        out.events.push(AdapterEvent::ContextLimit(limit));
+                    }
+                    Some(_) => {}
+                    None if success => tracing::debug!("agent reports no context limit"),
+                    None => tracing::debug!("cannot read the agent's context: {}", reason()),
+                }
+            }
         }
     }
 
@@ -1727,13 +1826,26 @@ impl Protocol {
         // A background task's approvals outlive the turn.
         self.cancel_pending(|p| p.task.is_none(), reason, out);
         let usage = usage::turn_usage(message, self.model.as_deref());
+        let filled = usage.context_tokens.is_some();
         if !usage.is_empty() {
             out.events.push(AdapterEvent::TurnUsage(usage));
         }
         out.events.push(AdapterEvent::TurnEnded(outcome));
+        // Where the CLI compacts can change mid-process (a server-side
+        // experiment, a model switch): read it after every turn with a fill
+        // (§2.6). The answer comes after `TurnEnded`, which never waits on
+        // it. A turn with no fill (`/compact`, an interrupt while text
+        // streamed) measured nothing to set it against.
+        if filled {
+            let id = self.request_id();
+            out.writes.push(context_usage_request(&id));
+            self.settings.insert(id, Asked::ContextUsage);
+        }
         self.tools.clear();
         self.turn_open = false;
         self.interrupt_sent = false;
+        // A compaction the turn left unended ends with it.
+        self.compacting = false;
         // A message written and not started yet still waits in the CLI:
         // the next is written once it has started, so each is its own turn.
         if !self.shutting_down

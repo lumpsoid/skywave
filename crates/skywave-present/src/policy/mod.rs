@@ -162,6 +162,7 @@ pub(crate) mod tests {
             timeline,
             pending_approval: None,
             pending_question: None,
+            compacting: false,
             rules: Vec::new(),
             usage: None,
             agent: Default::default(),

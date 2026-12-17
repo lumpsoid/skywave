@@ -25,10 +25,10 @@ use skywave_core::{
 use skywave_present::blob_actions::pending_note;
 use skywave_present::format::{
     IMPORTED_MARK, adopted_line, agent_setting_line, agent_version_line, answer_words, asked_by,
-    blob_size, bytes, change_state_label, context_moved_line, context_started_line,
-    context_switched_line, decision_label, delivery_label, dollars, download_state, fail_reason,
-    import_finished_line, moved_from_line, outgoing_label, pending_change_line, seconds,
-    session_created_line, subagent_status, took_label, turn_time,
+    blob_size, bytes, change_state_label, compaction_line, context_moved_line,
+    context_started_line, context_switched_line, decision_label, delivery_label, dollars,
+    download_state, fail_reason, import_finished_line, moved_from_line, outgoing_label,
+    pending_change_line, seconds, session_created_line, subagent_status, took_label, turn_time,
 };
 use skywave_present::policy::in_conversation;
 use skywave_present::sections::{
@@ -589,6 +589,9 @@ impl Layout<'_> {
             }
             Entry::ContextStarted { name, by } => {
                 return context_divider(lead, &context_started_line(name, by));
+            }
+            Entry::Compaction(outcome) => {
+                return context_divider(lead, &compaction_line(outcome));
             }
             Entry::ContextSwitched { name, by } => {
                 return context_divider(lead, &context_switched_line(name, by));

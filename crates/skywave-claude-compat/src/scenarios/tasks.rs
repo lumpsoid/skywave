@@ -291,14 +291,17 @@ pub fn subagent_approval(ctx: &mut Ctx) -> Result<(), Stop> {
 /// A background subagent that starts a background shell of its own and
 /// waits for it: the set holds both, the subagent is woken when the shell
 /// ends, and the CLI starts turns of its own. Its recording is the fixture
-/// `subagent_background_bash.ndjson`.
+/// `subagent_background_bash.ndjson`. The prompt names Monitor: told only
+/// to "wait", the model sometimes polls with a blocking Bash loop, the
+/// subagent never ends its turn and nothing is left to wake (2.1.351).
 pub fn subagent_background_bash(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     s.send(
         "Use the Agent tool (subagent_type general-purpose) to launch a subagent whose task \
          is: run the shell command `sleep 60 && echo SLEPT` with the Bash tool, \
-         run_in_background set to true, wait until it finishes, then reply SLEPT. After \
+         run_in_background set to true, then wait for it with the Monitor tool (never a \
+         Bash loop, sleep or poll) and end its turn; when the shell finishes, reply SLEPT. After \
          launching it, reply only LAUNCHED and end your turn. When you learn the subagent \
          finished, reply only DONE.",
     );

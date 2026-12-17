@@ -6,10 +6,11 @@
 //! name two models. Each recording is the fixture of the same name.
 //!
 //! The CLI's own count (`get_context_usage`, the data behind `/context`) is
-//! asked after each turn, written raw: the adapter does not send it, and
-//! the scenarios use it only to check the figure the `result` gives.
+//! asked after each turn, written raw, to check the figure the `result`
+//! gives and the limit the adapter reports from its own read of it.
 
 use serde_json::{Value, json};
+use skywaved::agent::{AdapterEvent, CompactionOutcome, CompactionTrigger};
 
 use super::Ctx;
 use super::tasks::{TASK, self_started_turn, subagent_started};
@@ -154,25 +155,48 @@ pub fn context_autocompact(ctx: &mut Ctx) -> Result<(), Stop> {
         "the CLI's own compaction is trigger auto",
         ensure(boundary["trigger"] == "auto", || boundary.to_string()),
     );
+    // 2.1.310 compacted before the turn's first request; 2.1.351 does it
+    // between requests of the tool loop, after a tool result. Either way the
+    // turn goes on after it: a main-thread request follows before the result.
     let init = s.find(from, |x| x.is("system/init"));
-    let request = s.find(from, |x| {
+    let request = s.find(at, |x| {
         x.is("assistant") && x.msg["parent_tool_use_id"].is_null()
     });
     checks.contract(
-        "it comes inside the turn, after its init and before its first request",
+        "it comes inside the turn, after its init, and a request follows it",
         ensure(
-            init.is_some_and(|i| i < at) && request.is_some_and(|r| at < r && r < end),
-            || format!("init {init:?}, boundary {at}, request {request:?}, result {end}"),
+            init.is_some_and(|i| i < at) && request.is_some_and(|r| r < end),
+            || format!("init {init:?}, boundary {at}, request after {request:?}, result {end}"),
         ),
     );
-    // It counts the new message too (tens of tokens past the last fill in
-    // every recording), where /compact's equals the last fill.
+    // It counts what the turn added since the last fill: the new message
+    // and, compacting mid-loop, the tool output (thousands of tokens).
     let pre = boundary["pre_tokens"].as_u64();
+    let post = boundary["post_tokens"].as_u64();
     checks.contract(
-        "its pre_tokens is the last request's fill and the new message",
+        "its pre_tokens is at least the last result's fill, and post_tokens below it",
         ensure(
-            matches!((pre, before), (Some(p), Some(b)) if p >= b && p - b <= SLACK),
-            || format!("pre_tokens {pre:?}, the last result's {before:?}"),
+            matches!((pre, before, post), (Some(p), Some(b), Some(q)) if p >= b && q < p),
+            || format!("pre_tokens {pre:?}, post_tokens {post:?}, the last result's {before:?}"),
+        ),
+    );
+    // What the adapter makes of it (docs/agents/claude-code.md §2.6): a
+    // start, then an end naming the auto trigger, both inside the turn.
+    let started = s.find_event(from, |e| {
+        matches!(e, AdapterEvent::CompactionStarted).then_some(())
+    });
+    let ended = s.find_event(from, |e| match e {
+        AdapterEvent::CompactionEnded(CompactionOutcome::Compacted { trigger, .. }) => {
+            Some(*trigger)
+        }
+        _ => None,
+    });
+    checks.contract(
+        "the adapter reports the compaction started, then ended auto, in the turn",
+        ensure(
+            matches!((started, ended), (Some((s0, ())), Some((e0, CompactionTrigger::Auto)))
+                if s0 <= e0 && e0 <= end),
+            || format!("started {started:?}, ended {ended:?}, result {end}"),
         ),
     );
     checks.contract(
@@ -368,10 +392,29 @@ fn measured(ctx: &mut Ctx, s: &mut Session, message: &str) -> Result<(usize, u64
             format!("get_context_usage {total:?}, the result's {fill}")
         }),
     );
+    // The limit can be below the window (a server-side experiment set
+    // 400000 of opus's 1000000 on 2.1.351), so only its bound is checked.
     ctx.checks.contract(
-        "the CLI's own maximum is the result's window",
-        ensure(max.is_some() && max == window, || {
+        "the CLI's own maximum is at most the result's window",
+        ensure(max.is_some_and(|m| window.is_some_and(|w| m <= w)), || {
             format!("maxTokens {max:?}, contextWindow {window:?}")
+        }),
+    );
+    // The adapter read the same count after the turn, before this raw
+    // read was answered, and reports the limit only when it changes.
+    let reported = s
+        .seen
+        .iter()
+        .flat_map(|x| &x.events)
+        .rev()
+        .find_map(|e| match e {
+            AdapterEvent::ContextLimit(limit) => Some(*limit),
+            _ => None,
+        });
+    ctx.checks.contract(
+        "the adapter's context limit is the CLI's maximum",
+        ensure(reported.is_some() && reported == max, || {
+            format!("reported {reported:?}, maxTokens {max:?}")
         }),
     );
     Ok((end, fill))

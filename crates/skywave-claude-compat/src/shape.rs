@@ -49,6 +49,7 @@ pub fn check(msg: &Value) -> Shape {
             mode(msg, "/permissionMode", true),
         ]),
         "system/status" => mode(msg, "/permissionMode", false),
+        "system/session_title_changed" => all(&[string(msg, "/title"), uuid(msg, "/session_id")]),
         "system/background_tasks_changed" => background_tasks(msg),
         "system/task_started" => {
             let agent = msg.pointer("/task_type").and_then(Value::as_str) == Some("local_agent");
@@ -296,6 +297,20 @@ mod tests {
             matches!(&shape, Shape::Broken(why) if why.contains("/tool_use_id")),
             "{shape:?}"
         );
+    }
+
+    #[test]
+    fn a_title_change_needs_its_title() {
+        let id = "a8e85727-b42d-4d15-a5b3-411e498de210";
+        let title = json!({"type": "system", "subtype": "session_title_changed", "session_id": id});
+        assert!(
+            matches!(&check(&title), Shape::Broken(why) if why.contains("/title")),
+            "{:?}",
+            check(&title)
+        );
+        let mut named = title;
+        named["title"] = json!("Morning bake");
+        assert_eq!(check(&named), Shape::Fits);
     }
 
     #[test]
