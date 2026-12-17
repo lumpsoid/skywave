@@ -243,7 +243,8 @@ pub use fingerprint::{Fingerprint, InvalidFingerprint};
 ///
 /// v47: `EventKind::AgentConversation`.
 ///
-/// v48: `EventKind::ContextLimitChanged`.
+/// v48: `EventKind::ContextLimitChanged`, `ContextCompactionStarted` and
+/// `ContextCompactionEnded`.
 pub const PROTOCOL_VERSION: u32 = 48;
 
 /// The oldest [`PROTOCOL_VERSION`] whose stored data (the server's database,
@@ -670,6 +671,18 @@ pub enum EventKind {
     /// fill against it. Not notable, not activity.
     ContextLimitChanged {
         limit: u64,
+    },
+    /// The agent started compacting the context of this event's context, as
+    /// the agent reported it: asked for (a `/compact`) or on its own, which
+    /// can come in the middle of a turn. Its `ContextCompactionEnded` ends it,
+    /// or else the turn's end (`SessionStateChanged`). Not notable, not
+    /// activity.
+    ContextCompactionStarted,
+    /// The agent finished compacting the context of this event's context:
+    /// it compacted it, or failed to and kept it as it was. Not notable, not
+    /// activity.
+    ContextCompactionEnded {
+        outcome: CompactionOutcome,
     },
     /// A `SetPermissionMode` command asked the agent for `mode`. Answered
     /// by a `PermissionModeChanged` or `PermissionModeRefused` naming the
@@ -1269,6 +1282,8 @@ impl EventKind {
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
             | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1338,6 +1353,8 @@ impl EventKind {
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
             | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1388,6 +1405,8 @@ impl EventKind {
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
             | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeRequested { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
@@ -1489,6 +1508,8 @@ impl EventKind {
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
             | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeRequested { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
@@ -2319,6 +2340,32 @@ impl TurnUsage {
     pub fn is_empty(&self) -> bool {
         *self == TurnUsage::default()
     }
+}
+
+/// How a compaction of a context ended (`EventKind::ContextCompactionEnded`).
+/// Agent-agnostic (D3).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum CompactionOutcome {
+    /// The context was compacted from `tokens_before` to `tokens_after`
+    /// tokens; a figure the agent does not report is `None`.
+    Compacted {
+        trigger: CompactionTrigger,
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
+    /// The agent gave up compacting; the context is as it was.
+    Failed,
+}
+
+/// Why a context was compacted.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionTrigger {
+    /// A user asked for it (a `/compact`).
+    Manual,
+    /// The agent compacted on its own, as the context neared its limit.
+    Auto,
 }
 
 /// What a finished subagent ran, as its agent reported it when it ended.

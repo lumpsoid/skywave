@@ -491,6 +491,8 @@ impl EventLog {
             | EventKind::TurnUsage(_)
             | EventKind::SubagentUsage(_)
             | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::PermissionModeChanged { .. }
             | EventKind::PermissionModeRefused { .. }
             | EventKind::ModelChanged { .. }
@@ -1237,6 +1239,8 @@ pub(crate) fn append_in(
         | EventKind::TurnUsage(_)
         | EventKind::SubagentUsage(_)
         | EventKind::ContextLimitChanged { .. }
+        | EventKind::ContextCompactionStarted
+        | EventKind::ContextCompactionEnded { .. }
         | EventKind::ModelsOffered { .. }
         | EventKind::AgentVersionUnconfirmed { .. }
         | EventKind::TaskStopRequested { .. }
@@ -2239,6 +2243,8 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::TurnUsage(_) => "TurnUsage",
         EventKind::SubagentUsage(_) => "SubagentUsage",
         EventKind::ContextLimitChanged { .. } => "ContextLimitChanged",
+        EventKind::ContextCompactionStarted => "ContextCompactionStarted",
+        EventKind::ContextCompactionEnded { .. } => "ContextCompactionEnded",
         EventKind::PermissionModeRequested { .. } => "PermissionModeRequested",
         EventKind::PermissionModeChanged { .. } => "PermissionModeChanged",
         EventKind::PermissionModeRefused { .. } => "PermissionModeRefused",

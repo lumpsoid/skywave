@@ -78,6 +78,7 @@ pub fn current_step(timeline: &[TimelineItem]) -> Option<Step> {
             | Entry::FileWritten { .. }
             | Entry::AgentErrored { .. }
             | Entry::AgentVersionUnconfirmed { .. }
+            | Entry::Compaction(_)
             | Entry::TurnUsage(_)
             | Entry::AgentSetting { .. } => {}
         }

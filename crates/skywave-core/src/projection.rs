@@ -341,6 +341,8 @@ impl SessionSummary {
             | EventKind::ModelsOffered { .. }
             | EventKind::AgentVersionUnconfirmed { .. }
             | EventKind::AgentConversation { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::ContextMoved { .. }
             | EventKind::TaskStopRequested { .. }
             | EventKind::TaskStopRefused { .. }
@@ -437,6 +439,8 @@ impl SessionSummary {
             EventKind::AgentMessage { .. }
             | EventKind::SubagentUsage(_)
             | EventKind::ContextLimitChanged { .. }
+            | EventKind::ContextCompactionStarted
+            | EventKind::ContextCompactionEnded { .. }
             | EventKind::ToolCall { .. }
             | EventKind::ToolResult { .. }
             | EventKind::TurnInterrupted
@@ -556,6 +560,8 @@ pub fn is_notable(kind: &EventKind) -> bool {
         | EventKind::TurnUsage(_)
         | EventKind::SubagentUsage(_)
         | EventKind::ContextLimitChanged { .. }
+        | EventKind::ContextCompactionStarted
+        | EventKind::ContextCompactionEnded { .. }
         | EventKind::PermissionModeRequested { .. }
         | EventKind::PermissionModeChanged { .. }
         | EventKind::PermissionModeRefused { .. }

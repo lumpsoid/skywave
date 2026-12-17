@@ -31,10 +31,11 @@ use skywaved::agent::claude_code::{
 };
 use skywaved::agent::{
     AdapterEvent, AdapterEvents, AgentAdapter, AgentCallId, AgentError, AgentRequestId,
-    AgentSchedule, AgentSession, AgentTask, BodyFormat, CONVERSATION_GONE, Conversation,
-    DisplayBody, Effort, Grants, INTERRUPT_UNANSWERED, Image, LoginSource, ModelChoice,
-    PermissionMode, QuestionAnswer, ReadInput, ResultDisplay, ResumeHandle, RuleScope,
-    RuleSuggestion, StartSpec, SubagentFigures, ToolDisplay, ToolKind, TurnOutcome, TurnUsage,
+    AgentSchedule, AgentSession, AgentTask, BodyFormat, CONVERSATION_GONE, CompactionOutcome,
+    CompactionTrigger, Conversation, DisplayBody, Effort, Grants, INTERRUPT_UNANSWERED, Image,
+    LoginSource, ModelChoice, PermissionMode, QuestionAnswer, ReadInput, ResultDisplay,
+    ResumeHandle, RuleScope, RuleSuggestion, StartSpec, SubagentFigures, ToolDisplay, ToolKind,
+    TurnOutcome, TurnUsage,
 };
 use skywaved::agent::{
     AgentLogin, LimitSeverity, LimitWindow, LimitsError, LoginAttempt, LoginError, NoAgentLogin,
@@ -487,6 +488,8 @@ fn describe(events: &[AdapterEvent]) -> Vec<String> {
             }
             AdapterEvent::TurnUsage(_) => "turn usage".to_owned(),
             AdapterEvent::ContextLimit(limit) => format!("context limit: {limit}"),
+            AdapterEvent::CompactionStarted => "compaction started".to_owned(),
+            AdapterEvent::CompactionEnded(outcome) => format!("compaction ended: {outcome:?}"),
             AdapterEvent::TurnEnded(outcome) => format!("turn ended: {outcome:?}"),
             AdapterEvent::ResumeHandle(handle) => {
                 format!(
@@ -1047,17 +1050,138 @@ fn replay_the_context_limit_is_read_after_each_filled_turn_and_sent_on_change() 
 
 #[test]
 fn replay_an_auto_compacting_turn_reports_the_fill_after_compaction() {
-    let events = replay_subagent("context_autocompact");
+    let events = replay_context("context_autocompact");
     assert_eq!(
         fills(&events),
         [
-            (Some(25_093), Some(1_000_000)),
-            (Some(32_733), Some(1_000_000)),
-            // Compacted before its first request: the fill dropped.
-            (Some(26_836), Some(1_000_000)),
-            (Some(26_947), Some(1_000_000)),
+            (Some(27_305), Some(1_000_000)),
+            // Compacted in its tool loop: the fill is taken after it.
+            (Some(29_210), Some(1_000_000)),
+            (Some(29_345), Some(1_000_000)),
         ]
     );
+}
+
+/// The compactions reported and the steps around them, in order.
+fn compaction_steps(events: &[AdapterEvent]) -> Vec<String> {
+    describe(events)
+        .into_iter()
+        .filter(|line| {
+            line.starts_with("compaction")
+                || line.starts_with("turn")
+                || line.starts_with("tool")
+                || line.starts_with("text")
+        })
+        .collect()
+}
+
+#[test]
+fn replay_an_auto_compaction_in_the_tool_loop_starts_and_ends_in_its_turn() {
+    let events = replay_context("context_autocompact");
+    // 2.1.351 compacts between the tool result and the next request:
+    // `status "compacting"`, the status cleared with `compact_result:
+    // "success"`, then `compact_boundary` (`trigger: "auto"`).
+    let compacted = CompactionOutcome::Compacted {
+        trigger: CompactionTrigger::Auto,
+        tokens_before: Some(30_559),
+        tokens_after: Some(7_116),
+    };
+    assert_eq!(
+        compaction_steps(&events),
+        [
+            "turn started",
+            "tool call: Bash",
+            "tool result ok: 1",
+            "text: COUNTED",
+            "turn usage",
+            "turn ended: Completed",
+            "turn started",
+            "tool call: Bash",
+            "tool result ok: 2501",
+            "compaction started",
+            &format!("compaction ended: {compacted:?}"),
+            "text: COUNTED",
+            "turn usage",
+            "turn ended: Completed",
+            "turn started",
+            "text: I counted 1 through 2,500 first, though that out",
+            "turn usage",
+            "turn ended: Completed",
+        ]
+    );
+}
+
+#[test]
+fn a_compaction_status_clearing_without_success_ends_it_failed() {
+    let mut protocol = Protocol::new(Uuid::new_v4(), false);
+    let status = |fields: Value| {
+        let mut line = json!({"type": "system", "subtype": "status"});
+        line.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        line
+    };
+    let compacting = status(json!({"status": "compacting"}));
+    assert_eq!(
+        protocol.on_message(&compacting).events,
+        [AdapterEvent::CompactionStarted]
+    );
+    // A repeat of the same state reports nothing new.
+    assert_eq!(protocol.on_message(&compacting).events, []);
+    // Not recorded: a clear with a result other than success.
+    let failed = status(json!({"status": null, "compact_result": "failed"}));
+    assert_eq!(
+        protocol.on_message(&failed).events,
+        [AdapterEvent::CompactionEnded(CompactionOutcome::Failed)]
+    );
+    // Control: a successful clear waits for the boundary.
+    protocol.on_message(&compacting);
+    let success = status(json!({"status": null, "compact_result": "success"}));
+    assert_eq!(protocol.on_message(&success).events, []);
+}
+
+#[test]
+fn replay_a_compact_command_ends_its_compaction_as_asked_for() {
+    let events = replay_context("context_fill");
+    let compactions: Vec<&AdapterEvent> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                AdapterEvent::CompactionStarted | AdapterEvent::CompactionEnded(_)
+            )
+        })
+        .collect();
+    assert_eq!(
+        compactions,
+        [
+            &AdapterEvent::CompactionStarted,
+            &AdapterEvent::CompactionEnded(CompactionOutcome::Compacted {
+                trigger: CompactionTrigger::Manual,
+                tokens_before: Some(20_935),
+                tokens_after: Some(3_886),
+            }),
+        ]
+    );
+    // Both inside the third turn, the `/compact`'s.
+    let at = |which: fn(&AdapterEvent) -> bool| events.iter().position(which).unwrap();
+    let third_start = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, AdapterEvent::TurnStarted { .. }))
+        .nth(2)
+        .unwrap()
+        .0;
+    let started = at(|e| matches!(e, AdapterEvent::CompactionStarted));
+    let ended = at(|e| matches!(e, AdapterEvent::CompactionEnded(_)));
+    let third_end = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, AdapterEvent::TurnEnded(_)))
+        .nth(2)
+        .unwrap()
+        .0;
+    assert!(third_start < started && started < ended && ended < third_end);
 }
 
 /// The subagent figures reported, by the call's id, in order.

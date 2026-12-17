@@ -401,6 +401,17 @@ fn all_event_kinds() -> Vec<EventKind> {
             context_tokens: Some(11_850),
         }),
         EventKind::ContextLimitChanged { limit: 400_000 },
+        EventKind::ContextCompactionStarted,
+        EventKind::ContextCompactionEnded {
+            outcome: CompactionOutcome::Compacted {
+                trigger: CompactionTrigger::Auto,
+                tokens_before: Some(390_000),
+                tokens_after: Some(7_100),
+            },
+        },
+        EventKind::ContextCompactionEnded {
+            outcome: CompactionOutcome::Failed,
+        },
         EventKind::PermissionModeRequested {
             mode: PermissionMode::Plan,
             by: device(),

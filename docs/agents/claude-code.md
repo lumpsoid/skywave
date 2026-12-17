@@ -340,20 +340,26 @@ model, categories, …}`.
   (no new connection; `maxTokens` moved to the new model's at once). No
   read changes any cost: `total_cost_usd` stayed the sum of the turns'
   `costUSD`.
-- **Compaction** sends `system/status` `"compacting"`, then
+- **Compaction** sends `system/status` `"compacting"`, then (2.1.351) the
+  status cleared (`status: null`) with `compact_result: "success"`, then
   `system/compact_boundary` `{compact_metadata: {trigger, pre_tokens,
   post_tokens, cumulative_dropped_tokens, duration_ms, preserved_segment,
-  preserved_messages}}` and the summary as a `user` line.
+  preserved_messages}}` and the summary as a `user` line. A failed
+  compaction has not been recorded; a clear whose `compact_result` is not
+  `"success"` is read as one.
   - `/compact`, sent as a message: `trigger: "manual"`, `pre_tokens` equal
     to the last fill, then a `result` with `num_turns: 0` and no
     `iterations`.
-  - Auto-compact: `trigger: "auto"`, **inside the turn of the message that
-    crosses the threshold**, after its `system/init` and before its first
-    request. `pre_tokens` counts the new message too (30 over the last
-    fill). The turn then goes on, and its `result` already reports the fill
-    after the compaction. Recorded with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=3`
-    (percent of the window), so not near a real 1M. Compacting in the
-    middle of a turn's tool loop was not seen.
+  - Auto-compact: `trigger: "auto"`, **inside the turn** that crosses the
+    threshold. With 2.1.310 (2026-11-08) it came after the turn's
+    `system/init` and before its first request, `pre_tokens` counting the
+    new message too. With 2.1.351 (`context_autocompact`, 2026-12-17) it
+    comes **in the middle of the tool loop**: after a `tool_result`, before
+    the next request, with no `system/init` of its own; `pre_tokens`
+    (30559) is the last fill (27305) plus the tool output. Either way the
+    turn then goes on, and its `result` already reports the fill after the
+    compaction. Recorded with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=3` (percent
+    of the window), so not near a real 1M.
   - `post_tokens` (about 3k in both) leaves out the system prompt and
     tools: the next fill was about 19k. It is not the fill.
 - **What the adapter reads** (`usage.rs`, `protocol.rs`): the fill as the
@@ -363,7 +369,13 @@ model, categories, …}`.
   `task_notification`'s `usage` as `SubagentUsage` (`total_tokens` as
   `context_tokens`, `tool_uses`, `duration_ms`) for the call its
   `task_started` named; and `get_context_usage.maxTokens` as
-  `ContextLimit`. The adapter writes that read after every `result` with a
+  `ContextLimit`; the status `"compacting"` as `CompactionStarted`, and
+  `compact_boundary` as `CompactionEnded(Compacted)` with its `trigger`,
+  `pre_tokens` and `post_tokens` (a boundary with no status before it is
+  reported too), or a clear with another `compact_result` as
+  `CompactionEnded(Failed)`. The successful clear itself reports nothing:
+  the boundary follows it. A compaction left open ends with its turn. The
+  adapter writes that read after every `result` with a
   fill, so after its `TurnEnded`, never holding the turn; a `result` with
   none (`/compact`, `aborted_streaming`) gets no read. It reports the limit
   only when it differs from the last one it reported in the process. Only
@@ -371,7 +383,7 @@ model, categories, …}`.
   the network, and reading only after the first turn and after a
   `set_model` would miss an experiment that switches on later, as the one
   above did, so it reads every turn. Not read: `get_context_usage`'s other
-  fields, `compact_boundary`, `task_progress`, and the Agent result's own
+  fields, `compact_boundary`'s other fields, `task_progress`, and the Agent result's own
   figures and `resolvedModel`.
 - **A subagent's own figures**, when it ends:
   - Every completed `local_agent` task's `system/task_notification` carries

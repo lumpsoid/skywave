@@ -14,15 +14,16 @@ use skywave_core::{
     WorktreeSession, WorktreesView,
 };
 use skywave_present::format::{
-    AMBIENT_WORD, BackgroundRow, IMPORTING_HISTORY, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
-    StopAction, TRAIL_SEPARATOR, activity_label, adopting_note, agent_effort_label,
-    agent_effort_level, agent_mode_label, agent_model_label, answer_words, approval_origin,
-    background_rows, blob_size, bytes, context_moved_label, context_row, conversation_detail,
-    conversation_link, conversation_title, conversations_empty, conversations_status,
-    delivery_label, dir_name, dollars, effort_label, effort_refusal, fail_reason, mode_detail,
-    mode_label, mode_needs_confirmation, mode_refusal, model_refusal, move_refusal, offered_modes,
-    on_off, outgoing_label, repeat_word, safety_check_label, scope_label, stop_heading,
-    stop_warning, subagent_status, task_kind_word, trail, viewing_hint, work_summary,
+    AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, IMPORTING_HISTORY, LOOPS_NOTE, NOTHING_RUNNING,
+    SAVED_IN_FOLDER, StopAction, TRAIL_SEPARATOR, activity_label, adopting_note,
+    agent_effort_label, agent_effort_level, agent_mode_label, agent_model_label, answer_words,
+    approval_origin, background_rows, blob_size, bytes, context_moved_label, context_row,
+    conversation_detail, conversation_link, conversation_title, conversations_empty,
+    conversations_status, delivery_label, dir_name, dollars, effort_label, effort_refusal,
+    fail_reason, mode_detail, mode_label, mode_needs_confirmation, mode_refusal, model_refusal,
+    move_refusal, offered_modes, on_off, outgoing_label, repeat_word, safety_check_label,
+    scope_label, stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint,
+    work_summary,
 };
 use skywave_present::limits;
 use skywave_present::login;
@@ -643,6 +644,7 @@ fn agent_label(session: &SessionView) -> String {
             _ => "creating the session".to_owned(),
         },
         (None, SessionState::Idle) => "agent idle".to_owned(),
+        (None, SessionState::AgentWorking) if session.compacting => COMPACTING_LABEL.to_owned(),
         (None, SessionState::AgentWorking) => "agent working".to_owned(),
         (None, SessionState::BackgroundWork) => "background work running".to_owned(),
         (None, SessionState::AwaitingApproval(_)) if session.pending_question.is_some() => {
@@ -736,7 +738,8 @@ fn now_strip(session: &SessionView, link: &Link) -> NowStrip {
             NowStrip {
                 state: session_agent_state(session),
                 state_label: agent_label(session),
-                step: working.then(step).flatten(),
+                // While it compacts, its last step is not what it does.
+                step: (working && !session.compacting).then(step).flatten(),
                 usage_label: (!working)
                     .then(|| session.usage.as_ref().and_then(resting_usage))
                     .flatten(),
@@ -2265,6 +2268,7 @@ mod tests {
             timeline: Vec::new(),
             pending_approval: None,
             pending_question: None,
+            compacting: false,
             rules: Vec::new(),
             usage: None,
             agent: AgentView::default(),

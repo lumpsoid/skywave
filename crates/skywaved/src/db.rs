@@ -755,8 +755,9 @@ fn v46_to_v47(_tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// v47 to v48: `EventKind::ContextLimitChanged`, a new kind; events already
-/// stored are unchanged, so nothing stored changes.
+/// v47 to v48: `EventKind::ContextLimitChanged`, `ContextCompactionStarted`
+/// and `ContextCompactionEnded`, new kinds; events already stored are
+/// unchanged, so nothing stored changes.
 fn v47_to_v48(_tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }

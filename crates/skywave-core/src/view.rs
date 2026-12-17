@@ -18,11 +18,12 @@ use uuid::Uuid;
 
 pub use skywave_proto::{
     AgentWork, ApprovalId, BackgroundTask, BlobId, BodyFormat, CallId, ChangeSet, ChangedFile,
-    ChangesResult, CommandId, ContextId, Decision, DeviceId, DiffBody, DirEntry, Effort, EntryKind,
-    FileBody, FileChange, FileResult, ImportOutcome, LinkTarget, ListResult, LogResult,
-    ModelChoice, PermissionMode, Question, QuestionAnswer, QuestionOption, Refusal, RejectReason,
-    RuleScope, RuleSuggestion, RunWhen, SafetyJudgment, Schedule, ScheduleId, Seq, SessionId,
-    ShellEnd, SubagentUsage, TaskId, TaskKind, ToolKind, TurnUsage,
+    ChangesResult, CommandId, CompactionOutcome, CompactionTrigger, ContextId, Decision, DeviceId,
+    DiffBody, DirEntry, Effort, EntryKind, FileBody, FileChange, FileResult, ImportOutcome,
+    LinkTarget, ListResult, LogResult, ModelChoice, PermissionMode, Question, QuestionAnswer,
+    QuestionOption, Refusal, RejectReason, RuleScope, RuleSuggestion, RunWhen, SafetyJudgment,
+    Schedule, ScheduleId, Seq, SessionId, ShellEnd, SubagentUsage, TaskId, TaskKind, ToolKind,
+    TurnUsage,
 };
 pub use skywave_proto::{
     BlobStorage, BlobUse, LineSpan, SessionStorage, ShellRunStorage, StorageReport,
@@ -1407,6 +1408,11 @@ pub struct SessionView {
     /// The question the agent is blocked on, if any: an approval whose
     /// answer is a choice. At most one of the two is set.
     pub pending_question: Option<QuestionPrompt>,
+    /// The agent is compacting the session's context: its newest
+    /// compaction started and has neither ended nor outlived its turn. A
+    /// state to show as is, with [`state`](Self::state) still
+    /// `AgentWorking`.
+    pub compacting: bool,
     /// The lasting rules granted with approvals in this session, by any
     /// device, in log order. Only what was granted through Skywave: rules
     /// the agent keeps elsewhere are not seen.
@@ -2101,6 +2107,8 @@ pub enum Entry {
     /// The agent started as `version`, not `confirmed`, the version the
     /// server was checked against: a warning that its turns may misbehave.
     AgentVersionUnconfirmed { version: String, confirmed: String },
+    /// The agent finished compacting the context, or failed to.
+    Compaction(CompactionOutcome),
     /// A turn ended and its agent reported what it took. A figure the agent
     /// does not report is `None`.
     TurnUsage(TurnUsage),
@@ -2530,6 +2538,7 @@ mod tests {
             ],
             pending_approval: None,
             pending_question: None,
+            compacting: false,
             rules: Vec::new(),
             usage: None,
             agent: AgentView::default(),

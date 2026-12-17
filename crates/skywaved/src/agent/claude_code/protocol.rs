@@ -120,9 +120,10 @@ use uuid::Uuid;
 use super::{display, rules, usage};
 use crate::agent::mapper::cut_line;
 use crate::agent::{
-    AdapterEvent, AgentCallId, AgentRequestId, AgentSchedule, AgentTask, Effort, Image,
-    LoginSource, ModelChoice, PermissionMode, Question, QuestionAnswer, QuestionOption, ReadInput,
-    ResumeHandle, SubagentFigures, TaskKind, TurnOutcome,
+    AdapterEvent, AgentCallId, AgentRequestId, AgentSchedule, AgentTask, CompactionOutcome,
+    CompactionTrigger, Effort, Image, LoginSource, ModelChoice, PermissionMode, Question,
+    QuestionAnswer, QuestionOption, ReadInput, ResumeHandle, SubagentFigures, TaskKind,
+    TurnOutcome,
 };
 
 /// The CLI version the protocol was confirmed against (T07). Another version
@@ -639,6 +640,9 @@ pub struct Protocol {
     /// The context limit last reported as `ContextLimit`: an answer that
     /// repeats it reports nothing.
     context_limit: Option<u64>,
+    /// A `system/status` said `"compacting"` and neither the status clearing
+    /// with a failure nor a `compact_boundary` has ended it this turn.
+    compacting: bool,
 }
 
 /// A control request waiting for its `control_response`.
@@ -693,6 +697,7 @@ impl Protocol {
             echoes: VecDeque::new(),
             start_mode: None,
             context_limit: None,
+            compacting: false,
         }
     }
 
@@ -986,6 +991,9 @@ impl Protocol {
             "system" if str_field(message, "subtype") == "init" => self.on_init(message, &mut out),
             "system" if str_field(message, "subtype") == "status" => {
                 self.on_status(message, &mut out);
+            }
+            "system" if str_field(message, "subtype") == "compact_boundary" => {
+                self.on_compact_boundary(message, &mut out);
             }
             "system" if str_field(message, "subtype") == "background_tasks_changed" => {
                 self.on_background_tasks(message, &mut out);
@@ -1495,9 +1503,10 @@ impl Protocol {
         }
     }
 
-    /// A `system/status`: the mode now, unless it echoes a switch the
-    /// adapter asked for.
+    /// A `system/status`: a compaction starting or failing (§2.6), and the
+    /// mode now, unless it echoes a switch the adapter asked for.
     fn on_status(&mut self, message: &Value, out: &mut Output) {
+        self.on_compaction_status(message, out);
         let Some(mode) = message
             .get("permissionMode")
             .and_then(Value::as_str)
@@ -1511,6 +1520,50 @@ impl Protocol {
             return;
         }
         out.events.push(AdapterEvent::PermissionMode(mode));
+    }
+
+    /// The compaction a `system/status` reports: `status: "compacting"`
+    /// starts one; the status clearing with a `compact_result` other than
+    /// `"success"` ends it failed. A successful one ends at its
+    /// `compact_boundary`, which comes after the clear.
+    fn on_compaction_status(&mut self, message: &Value, out: &mut Output) {
+        if message.get("status").and_then(Value::as_str) == Some("compacting") {
+            if !self.compacting {
+                self.compacting = true;
+                out.events.push(AdapterEvent::CompactionStarted);
+            }
+            return;
+        }
+        let Some(result) = message.get("compact_result").and_then(Value::as_str) else {
+            return;
+        };
+        if result != "success" && self.compacting {
+            tracing::warn!("agent failed to compact the context: {result}");
+            self.compacting = false;
+            out.events
+                .push(AdapterEvent::CompactionEnded(CompactionOutcome::Failed));
+        }
+    }
+
+    /// `system/compact_boundary`: the context was compacted, by a
+    /// `/compact` (`trigger: "manual"`) or on the CLI's own (`"auto"`),
+    /// from `pre_tokens` to `post_tokens` (§2.6). Reported whether or not a
+    /// status announced it: the boundary alone proves it happened.
+    fn on_compact_boundary(&mut self, message: &Value, out: &mut Output) {
+        self.compacting = false;
+        let meta = message.get("compact_metadata");
+        let figure = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_u64);
+        let trigger = match meta.map(|m| str_field(m, "trigger")) {
+            Some("manual") => CompactionTrigger::Manual,
+            _ => CompactionTrigger::Auto,
+        };
+        out.events.push(AdapterEvent::CompactionEnded(
+            CompactionOutcome::Compacted {
+                trigger,
+                tokens_before: figure("pre_tokens"),
+                tokens_after: figure("post_tokens"),
+            },
+        ));
     }
 
     /// The answer to a mode, model or effort request, an effort read or a
@@ -1778,6 +1831,8 @@ impl Protocol {
         self.tools.clear();
         self.turn_open = false;
         self.interrupt_sent = false;
+        // A compaction the turn left unended ends with it.
+        self.compacting = false;
         // A message written and not started yet still waits in the CLI:
         // the next is written once it has started, so each is its own turn.
         if !self.shutting_down

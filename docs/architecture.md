@@ -639,6 +639,21 @@ the daemon's appends, which would otherwise stop `serve` (below).
   process reports its limit once more after its first turn with a fill.
   The Claude Code adapter reads it with `get_context_usage` after every
   turn that reported a fill (docs/agents/claude-code.md §2.6).
+- **Compaction**: an adapter reports its agent starting to compact a
+  context (`AdapterEvent::CompactionStarted`) and how it ended
+  (`CompactionEnded`: compacted, with its trigger, manual or auto, and the
+  tokens before and after; or failed), from the agent's own signals, never
+  from timing. The mapper logs them as `ContextCompactionStarted` and
+  `ContextCompactionEnded` in its context, neither notable nor activity.
+  The core derives `SessionView::compacting` from the open session's
+  events: the newest of a compaction's start, its end and a
+  `SessionStateChanged` is the start, so a compaction whose end never
+  comes ends with its turn or the agent's exit. The session state stays
+  `AgentWorking`; heads show the fixed label
+  `skywave_present::format::COMPACTING_LABEL` instead of "agent working"
+  (the GUI's Now strip drops its step meanwhile), and each end as a
+  divider line in the timeline (`compaction_line`). `TurnUsage::context_compacted`
+  still marks a `/compact`'s turn for the context fill.
 - **Storage report** (`GET /v1/storage`, `crates/skywaved/src/storage.rs`):
   sizes, never content, for an operator deciding what to remove. The
   file sizes come from the file system (database and WAL, `shell/`, the

@@ -23,10 +23,10 @@ use skywave_core::{
 use skywave_present::blob_actions::entry_target;
 use skywave_present::format::{
     IMPORTED_MARK, adopted_line, agent_setting_line, agent_version_line, answer_words, asked_by,
-    bytes, change_state_label, context_moved_line, context_started_line, context_switched_line,
-    decision_label, delivery_label, dollars, download_state, fail_reason, import_finished_line,
-    moved_from_line, outgoing_label, pending_change_line, safety_approval_label, seconds,
-    session_created_line, subagent_status, took_label, turn_time,
+    bytes, change_state_label, compaction_line, context_moved_line, context_started_line,
+    context_switched_line, decision_label, delivery_label, dollars, download_state, fail_reason,
+    import_finished_line, moved_from_line, outgoing_label, pending_change_line,
+    safety_approval_label, seconds, session_created_line, subagent_status, took_label, turn_time,
 };
 use skywave_present::markdown as md;
 use skywave_present::sections::{
@@ -374,6 +374,11 @@ pub fn row(
             &mut row,
             RowKind::Stopped,
             "stopped · the agent was shut down, a message restarts it".to_owned(),
+        ),
+        Entry::Compaction(outcome) => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&compaction_line(outcome)),
         ),
         Entry::ContextStarted { name, by } => set(
             &mut row,
@@ -1208,6 +1213,7 @@ pub(crate) mod tests {
             timeline,
             pending_approval: None,
             pending_question: None,
+            compacting: false,
             rules: Vec::new(),
             usage: None,
             agent: AgentView::default(),

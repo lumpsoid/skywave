@@ -893,7 +893,8 @@ fn v46_to_v47(_tx: &Transaction<'_>) -> Result<(), StoreError> {
 }
 
 /// v47 to v48, as the server's step of the same name. v48 added
-/// `EventKind::ContextLimitChanged`, a new kind: nothing stored changes.
+/// `EventKind::ContextLimitChanged`, `ContextCompactionStarted` and
+/// `ContextCompactionEnded`, new kinds: nothing stored changes.
 /// The session summaries' usage gained per-context limits, which read as
 /// none where a v47 build left them out.
 fn v47_to_v48(_tx: &Transaction<'_>) -> Result<(), StoreError> {

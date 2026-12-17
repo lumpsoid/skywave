@@ -49,6 +49,7 @@ const AGENT_EXITED: &str = "agent exited";
 /// | `ApprovalCancelled` | `ApprovalCancelled` (if still pending) |
 /// | `TurnUsage` | `TurnUsage`, as is (only in an open turn, and not empty) |
 /// | `ContextLimit` | `ContextLimitChanged`, in a turn or outside one |
+/// | `CompactionStarted` / `CompactionEnded` | `ContextCompactionStarted` / `ContextCompactionEnded`, as is |
 /// | `TurnEnded(Completed \| Interrupted)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Idle)` |
 /// | `TurnEnded(Failed)` | the turn's leftover approvals cancelled (not a task's), `CallsUnanswered` for the turn's open calls, `SessionStateChanged(Errored)` |
 /// | `ResumeHandle` | stored in `contexts.agent_state` for the mapper's context; `AgentConversation` when the id it names is new |
@@ -510,6 +511,13 @@ impl EventMapper {
             }
             AdapterEvent::ContextLimit(limit) => {
                 let kind = EventKind::ContextLimitChanged { limit };
+                seqs.push(self.append(log, storage, kind)?);
+            }
+            AdapterEvent::CompactionStarted => {
+                seqs.push(self.append(log, storage, EventKind::ContextCompactionStarted)?);
+            }
+            AdapterEvent::CompactionEnded(outcome) => {
+                let kind = EventKind::ContextCompactionEnded { outcome };
                 seqs.push(self.append(log, storage, kind)?);
             }
             AdapterEvent::TurnEnded(outcome) => {
