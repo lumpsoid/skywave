@@ -13507,16 +13507,23 @@ mod tests {
         f.log(sid, vec![message("hi"), working()]);
         f.open(sid);
         assert!(!f.session_view().compacting);
-        let before = row(&f, sid);
+        // The list row is read with the session closed: open, it is not shown.
+        let before = f
+            .list_view_after_back()
+            .sessions
+            .into_iter()
+            .find(|row| row.id == sid)
+            .unwrap();
         f.log(sid, vec![EventKind::ContextCompactionStarted]);
-        let view = f.session_view();
-        assert!(view.compacting);
-        assert_eq!(view.state, SessionState::AgentWorking);
         let after = row(&f, sid);
         assert_eq!(
             (after.last_activity, after.unread),
             (before.last_activity, before.unread)
         );
+        f.open(sid);
+        let view = f.session_view();
+        assert!(view.compacting);
+        assert_eq!(view.state, SessionState::AgentWorking);
 
         // Another event in between does not end it.
         f.log(sid, vec![EventKind::ContextLimitChanged { limit: 400_000 }]);
