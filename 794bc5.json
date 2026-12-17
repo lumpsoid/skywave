@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-17T10:28:05.000238+00:00",
+      "body": "2026-12-17T10:28:59.873980+00:00",
       "status": "2026-12-17T10:28:05.000238+00:00",
       "title": "2026-12-17T10:28:05.000238+00:00"
     },
@@ -26,7 +26,7 @@
     },
     "v": 2
   },
-  "body": "",
+  "body": "**Context:** A first-time-user walkthrough of the GUI on 2026-12-17 (four screenshots: session page with its panel, the workdir page on Changes, on Files, and viewing `Cargo.toml`) found that Changes, Commits and Files are buried. The only entry is a small \"Open\" beside the path in the session panel, and it lands on Changes. Inside, file actions, the viewer's \"downloaded\" status and the \"taken\" snapshot line are unclear. This track brings the workdir into the session's tab row and fixes what the walkthrough found inside it. Each finding is tied to a Nielsen heuristic in its task.\n\nIndex only. Each task holds its own detail (`git task show <id>`).\nOnly decisions that cross tasks are kept here.\n\n## References\n- Session-page track (done), whose rule this follows: `917de4`\n- Workdir page today: `gui/lib/workdir/workdir_page.dart`, `gui/native/hub/src/workdir.rs`; route `ScreenViewWorkdir` in `gui/lib/screen/screen_navigator.dart:200`\n- View tabs today: `_ViewTabs` in `gui/lib/session/session_page.dart:751`, tabs listed by the hub (`SessionScreen::tabs`)\n- Related open tasks: `c7f2b7` (doing: open a workdir file in one tap), `d0f438` (breadcrumbs in the file browser), `8328ba` (open a commit's diff), `3becc5` (push/download on a phone)\n\n## Cross-task decisions\n- **The workdir is a session view tab**, beside Chat, Shell and Screen, not a page reached from the session panel. It follows the session-page rule \"what you look at \u2192 tabs\", which the panel placement broke. (user agreed, 2026-12-17)\n- Changes / Commits / Files stay as one tab with a sub-row; the top row gets one new tab.\n- Static display only (no timers, no animation) for snapshot state - project rule.\n- Order: 01 first: 02, 03 and 04 build on the tab. 04 waits for `c7f2b7` to land. 05 is independent.\n\n## Tasks\n1. `9772c6` `workdir-ux-01-session-tab`: open\n   Open it for: label, width and per-workdir snapshot questions\n2. `26e259` `workdir-ux-02-open-from-chat`: open\n   Open it for: which tool paths link and where\n3. `131123` `workdir-ux-03-row-actions`: open\n   Open it for: the unlabeled \u2197 \u2b07 and Push placement\n4. `fd8fc2` `workdir-ux-04-viewer-status-and-path`: open\n   Open it for: \"downloaded\", the duplicate Open, path and back target\n5. `ff98b8` `workdir-ux-05-snapshot-freshness`: open\n   Open it for: \"taken\" wording, Refresh placement\n\n## Not planned yet\n- The walkthrough's #8: Shell (a `cat` workaround) and Search compete with the files view for a first-time user. Recheck after 01 lands; it may disappear on its own.\n- The TUI's equivalent, if any of these decisions should carry over.\n\n## Follow-ups",
   "created": "2026-12-17T10:28:05.000238+00:00",
   "id": "794bc5",
   "status": "open",
@@ -37,5 +37,5 @@
     "workdir-ux"
   ],
   "title": "workdir-ux: meta",
-  "updated": "2026-12-17T10:28:05.000238+00:00"
+  "updated": "2026-12-17T10:28:59.873980+00:00"
 }
