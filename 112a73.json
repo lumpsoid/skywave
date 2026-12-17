@@ -2,7 +2,7 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-17T17:13:12.506645+00:00",
+      "body": "2026-12-17T17:37:53.021796+00:00",
       "status": "2026-12-17T17:13:12.506645+00:00",
       "title": "2026-12-17T17:13:12.506645+00:00"
     },
@@ -14,7 +14,7 @@
     },
     "v": 2
   },
-  "body": "effort_switch, model_switch and permission_mode_errors stay recorded with 2.1.310 by a hand-written Python driver (user, 2026-12-17, task 79236d): the compat scenarios of the same names record far fewer steps (no queued or pipelined effort requests, no level outlasting a model, one initialize). Re-record them with an equivalent driver against the pinned CLI, drop them from DRIVER_FIXTURES in crates/skywaved/tests/claude_code.rs, and recompute replay_effort_switches_settle_from_get_settings, replay_refused_modes_and_models_keep_what_the_agent_had, recorded_rejected_permission_modes_keep_the_mode, the_initialize_answer_offers_its_models and a_strict_replay_fails_on_a_read_the_recording_lacks. Docs \u00a73.7-\u00a73.9 cite them as 2.1.310.",
+  "body": "effort_switch, model_switch and permission_mode_errors stay recorded with 2.1.310 by a hand-written Python driver (user, 2026-12-17, task 79236d): the compat scenarios of the same names record far fewer steps (no queued or pipelined effort requests, no level outlasting a model, one initialize). Re-record them with an equivalent driver against the pinned CLI, drop them from DRIVER_FIXTURES in crates/skywaved/tests/claude_code.rs, and recompute replay_effort_switches_settle_from_get_settings, replay_refused_modes_and_models_keep_what_the_agent_had, recorded_rejected_permission_modes_keep_the_mode, the_initialize_answer_offers_its_models and a_strict_replay_fails_on_a_read_the_recording_lacks. Docs \u00a73.7-\u00a73.9 cite them as 2.1.310.\n\nAlso (moved from claude-351-01 `bf2fad`, user 2026-12-17): the new\n`model_switch` recording should read `get_context_usage` after each turn,\nso a replay test can prove that a `set_model` changing the CLI's context\nlimit is reported (`ContextLimitChanged`) after its next turn.",
   "created": "2026-12-17T17:13:12.506645+00:00",
   "id": "112a73",
   "status": "open",
@@ -22,5 +22,5 @@
     "followup"
   ],
   "title": "claude-351: re-record the three driver fixtures on 2.1.351",
-  "updated": "2026-12-17T17:13:12.506645+00:00"
+  "updated": "2026-12-17T17:37:53.021796+00:00"
 }
