@@ -21,10 +21,8 @@ pub enum Shape {
     Broken(String),
 }
 
-/// Kinds the adapter knows and ignores: progress signals only,
-/// `compact_boundary`, as the next `result` gives the fill after a
-/// compaction (docs/agents/claude-code.md §2.6), and `commands_changed`,
-/// as the adapter reads no slash-command list (§3.17).
+/// Kinds the adapter knows and ignores: progress signals only, and
+/// `commands_changed`, as the adapter reads no slash-command list (§3.17).
 const IGNORED: &[&str] = &[
     "rate_limit_event",
     "stream_event",
@@ -34,7 +32,6 @@ const IGNORED: &[&str] = &[
     "system/task_updated",
     "system/task_notification",
     "system/permission_denied",
-    "system/compact_boundary",
     "system/commands_changed",
 ];
 
@@ -50,6 +47,7 @@ pub fn check(msg: &Value) -> Shape {
         ]),
         "system/status" => mode(msg, "/permissionMode", false),
         "system/session_title_changed" => all(&[string(msg, "/title"), uuid(msg, "/session_id")]),
+        "system/compact_boundary" => compact_boundary(msg),
         "system/background_tasks_changed" => background_tasks(msg),
         "system/task_started" => {
             let agent = msg.pointer("/task_type").and_then(Value::as_str) == Some("local_agent");
@@ -132,6 +130,29 @@ fn mode(msg: &Value, pointer: &str, required: bool) -> Shape {
         Some(Value::String(name)) => Shape::New(format!("permission mode {name}")),
         _ => broken(msg, pointer, "a permission mode"),
     }
+}
+
+fn count(msg: &Value, pointer: &str) -> Shape {
+    match msg.pointer(pointer) {
+        Some(v) if v.is_u64() => Shape::Fits,
+        _ => broken(msg, pointer, "a count"),
+    }
+}
+
+/// The adapter reports a compaction from `trigger` and both token counts
+/// (docs/agents/claude-code.md §2.6); a trigger it does not know would be
+/// reported as automatic.
+fn compact_boundary(msg: &Value) -> Shape {
+    let trigger = match msg.pointer("/compact_metadata/trigger") {
+        Some(Value::String(name)) if matches!(name.as_str(), "manual" | "auto") => Shape::Fits,
+        Some(Value::String(name)) => Shape::New(format!("compaction trigger {name}")),
+        _ => broken(msg, "/compact_metadata/trigger", "a string"),
+    };
+    all(&[
+        trigger,
+        count(msg, "/compact_metadata/pre_tokens"),
+        count(msg, "/compact_metadata/post_tokens"),
+    ])
 }
 
 fn background_tasks(msg: &Value) -> Shape {
@@ -311,6 +332,28 @@ mod tests {
         let mut named = title;
         named["title"] = json!("Morning bake");
         assert_eq!(check(&named), Shape::Fits);
+    }
+
+    #[test]
+    fn a_compaction_needs_its_trigger_and_counts() {
+        let boundary = |meta: Value| {
+            check(
+                &json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": meta}),
+            )
+        };
+        assert_eq!(
+            boundary(json!({"trigger": "auto", "pre_tokens": 30559, "post_tokens": 7116})),
+            Shape::Fits
+        );
+        let missing = boundary(json!({"trigger": "manual", "pre_tokens": 30559}));
+        assert!(
+            matches!(&missing, Shape::Broken(why) if why.contains("/post_tokens")),
+            "{missing:?}"
+        );
+        assert_eq!(
+            boundary(json!({"trigger": "scheduled", "pre_tokens": 1, "post_tokens": 1})),
+            Shape::New("compaction trigger scheduled".to_owned())
+        );
     }
 
     #[test]
