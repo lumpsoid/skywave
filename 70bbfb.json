@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-17T10:12:34.705281+00:00",
-      "status": "2026-12-17T10:12:34.705281+00:00",
+      "status": "2026-12-17T11:36:08.052717+00:00",
       "title": "2026-12-17T10:12:34.705281+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Meta: `7b4ab9` \u00b7 Commits:\n\n## Why\nCLI 2.1.351 sends `system/session_title_changed` on every `/rename`:\n\n```json\n{\"type\":\"system\",\"subtype\":\"session_title_changed\",\"title\":\"Morning bake\",\n \"session_id\":\"\u2026\",\"uuid\":\"\u2026\",\"written_at\":\"2026-12-17T09:23:22.506Z\"}\n```\n\nToday a `/rename` typed as a message renames the CLI's conversation, but\nthe skywave session keeps its old name: only a `RenameSession` command\nchanges it (`EventKind::SessionRenamed { name, by: DeviceId }`). In the\n2.1.351 full run only `/rename` sent it; ordinary turns did not, so the CLI\ndoes not seem to send AI-generated titles under stream-json.\n\nNote: this does not replace reading `custom-title`/`ai-title` from\ntranscripts (`transcripts.rs:423`). That code lists conversations started\noutside skywave, which have no live process.\n\n## Goal\nA `/rename <name>` sent from any head renames the skywave session, as if\nthat device had sent `RenameSession`.\n\n## Decided\n- Credited to the device that sent the message whose turn carries the\n  title change. No new rename origin, so no wire change. (user, 2026-12-17)\n- The adapter reports it as an agent-agnostic event (D3), e.g. \"the agent\n  renamed the conversation\"; the server maps it to `SessionRenamed`.\n- Add `system/session_title_changed` to what `shape.rs` knows (not IGNORED:\n  the adapter now reads `title`).\n\n## Open (decide first)\n- Find the sending device: the turn's user message is in the log; confirm\n  the title change always comes inside that turn (the compat `local()`\n  waits for the `/rename` turn). If one ever comes outside a turn, drop it\n  and log it, never guess the device.\n- Title length: cut to the same limit `RenameSession` enforces, the same\n  way.\n- An empty title: does the CLI allow `/rename` with no name, and should\n  that map to `name: None` (restore the default)?\n- Echo: does skywaved ever send `/rename` to the CLI for a `RenameSession`?\n  If it does (or will), its own rename must not come back as a second\n  `SessionRenamed`.\n- The CLI sent the same title twice in a row in `resume`\n  (`Morning bake` at 09:23:22.506 and 09:23:23.898, once per process).\n  Skip a rename to the name the session already has.\n\n## Acceptance criteria\n- [ ] A fixture with `/rename` (re-record `resume` or `transcript` with\n  2.1.351) drives a test: one `SessionRenamed` with the title, `by` the\n  sending device.\n- [ ] A repeated identical title logs nothing new.\n- [ ] `shape.rs` checks the new kind's `title` and `session_id`; the compat\n  \"new output kind\" note is gone.\n- [ ] `docs/agents/claude-code.md` gains the message (new subsection or\n  \u00a72.2), in the same commit.\n- [ ] `agent-ci` on the work branch: CI PASSED.\n\n## Non-goals\nTitles of conversations outside skywave (already read from transcripts).\n\n## Log",
   "created": "2026-12-17T10:12:34.705281+00:00",
   "id": "70bbfb",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "claude-351"
   ],
   "title": "claude-351-03-live-rename",
-  "updated": "2026-12-17T10:12:34.705281+00:00"
+  "updated": "2026-12-17T11:36:08.052717+00:00"
 }
