@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-17T10:28:42.326485+00:00",
+      "status": "2026-12-17T10:28:42.326485+00:00",
+      "title": "2026-12-17T10:28:42.326485+00:00"
+    },
+    "tags": {
+      "workdir-ux": [
+        "2026-12-17T10:28:42.326485+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `794bc5` \u00b7 Commits: none yet\n\n## Why\nFirst-time-user walkthrough of the GUI, 2026-12-17 (screenshots of the session page and the workdir page). A user who wants to check a file looks at the Chat \u00b7 Shell tab row first, expects a Files view there, and finds none. The only way in is a small \"\ud83d\udcc1 Open\" next to the path in the session panel. It has no heading and reads as session metadata, and on a phone the panel is a sheet you have to open first. \"Open\" with a folder icon promises \"open this folder in the OS\"; it opens an in-app page on **Changes**, not Files. That page is a separate route whose header layout differs from the session page's (back arrow and actions at the window edges, content in a centred column), and it hides the Now strip and the composer.\n\nHeuristics: #6 Recognition rather than recall, #4 Consistency and standards, #2 Match between system and the real world. The walkthrough ranked this first: every new user hits it on their first attempt, and phone users every time.\n\nThis also contradicts the session-page track's own rule (`917de4`, Cross-task decisions): \"what you look at \u2192 tabs\". Its task 01 moved the header Workdir icon into the session panel.\n\n## Goal\nThe workdir (Changes, Commits, Files) is a view tab of the session, beside Chat, Shell and Screen, reachable in one tap at every width, with the Now strip and the composer still under it.\n\n## Decided\n- One tab, not three: Changes / Commits / Files stay as a second row inside it - keeps the top row short (user agreed the direction, 2026-12-17)\n- Opens on Changes, the most frequent question about an agent's work; remembers the last sub-tab per session.\n- The session panel's \"Open\" goes away in this task - session-page rule: never two homes for one control.\n\n## Open (decide first)\n- Tab label: \"Code\" (my proposal, so the name doesn't promise one sub-tab and open another) vs \"Files\" vs \"Workdir\".\n- Width: Chat \u00b7 Shell \u00b7 Screen \u00b7 Code with icon + label at ~360 dp. Measure; drop to icons only below a width if it doesn't fit.\n- The workdir route is per workdir, not per session (`ScreenViewWorkdir { workdir }`, `gui/lib/screen/screen_navigator.dart:200`). Does the tab share one snapshot across sessions on the same workdir? It probably should.\n- What the composer does in this tab: plain chat composer (ask about the file you see) is the proposal.\n- Does `ScreenViewWorkdir` stay as a route (TUI parity, deep links) or go?\n\n## Acceptance criteria\n- [ ] The session page's tab row shows the workdir tab whenever the session has a workdir, on phone and desktop widths\n- [ ] Selecting it shows Changes / Commits / Files with the Now strip and the composer below\n- [ ] The last sub-tab is remembered per session\n- [ ] The session panel has no workdir \"Open\" row\n- [ ] `docs/architecture.md` updated if it describes the workdir route\n- [ ] agent-ci CI PASSED on the work branch\n\n## Non-goals\nOpening a file from the chat (`02`), file-row actions (`03`), the file viewer's status and path (`04`), snapshot wording (`05`).\n\n## Log",
+  "created": "2026-12-17T10:28:42.326485+00:00",
+  "id": "9772c6",
+  "status": "open",
+  "tags": [
+    "workdir-ux"
+  ],
+  "title": "workdir-ux-01-session-tab",
+  "updated": "2026-12-17T10:28:42.326485+00:00"
+}
