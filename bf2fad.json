@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-17T10:12:32.047750+00:00",
-      "status": "2026-12-17T10:12:32.047750+00:00",
+      "status": "2026-12-17T10:19:04.993191+00:00",
       "title": "2026-12-17T10:12:32.047750+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Meta: `7b4ab9` \u00b7 Commits:\n\n## Why\nWith CLI 2.1.351, `get_context_usage.maxTokens` (where the CLI compacts)\ncan be 400000 while the `result`'s `contextWindow`, the only figure the\nadapter reads (`usage.rs:43`), says 1000000. It is a server-side experiment\n(`autocompactSource: \"experiment\"`) that came on after the first turn of a\nprocess. The footer then reads `ctx 390k/1M \u00b7 39%` just before the CLI\ncompacts. Compat scenarios `context_fill` and `subagent_context` fail on\n\"the CLI's own maximum is the result's window\".\n\n## Goal\nEvery head shows how full the context is against the limit where the CLI\nactually compacts, and that limit follows the CLI when it changes mid-process,\nwithout spending model tokens or blocking a turn.\n\n## Decided\n- Step one is a measurement, before any code: what the first\n  `get_context_usage` of a process costs and whether it reaches the network.\n  (user, 2026-12-17)\n- If it stays local: ask once after each turn's `result`, take `maxTokens`,\n  and send an event only when the value changes. (user, 2026-12-17)\n- If it reaches the network (e.g. a token-count call): ask only after the\n  first turn of a process and after each `set_model`, and write down that\n  an experiment flip later in the process is missed.\n- Skip the ask after turns with no fill (`/compact`, `aborted_streaming`).\n- Never hold `TurnEnded` for the answer.\n\n## Open (decide first)\n- Measure, on 2.1.351, against a fresh process: wall time of the 1st, 2nd\n  and 10th `get_context_usage`; whether the 1st opens a connection\n  (`strace -f -e trace=connect` on the CLI, or watch its sockets) and to\n  where; whether it changes `total_cost_usd` or any usage figure. Record\n  the CLI version and the numbers in this task's Log.\n- Wire shape: a new limit field next to `context_window` in `TurnUsage`\n  (filled only on the next turn), or its own event (e.g.\n  `ContextLimitChanged`) sent once the answer comes? An event fits \"send\n  only changes\" and does not wait on the turn.\n- Keep `context_window` alongside the limit, or replace it? Heads only need\n  the denominator; D3 naming (agent-agnostic) applies to whatever replaces it.\n- How a head treats a limit it has not been told yet (a fresh session): the\n  model window as today, or no percentage?\n\n## Acceptance criteria\n- [ ] The measurement is in the Log, with the CLI version.\n- [ ] On a process where the experiment applies, the footer's denominator\n  reads 400k after the turn that first reports it, with no extra model call.\n- [ ] A limit that does not change sends no new event.\n- [ ] A `set_model` that changes the limit is reflected after its next turn.\n- [ ] A fixture-based test in `crates/skywaved/tests/claude_code.rs` covers\n  the limit read and the change-only event.\n- [ ] `docs/agents/claude-code.md` \u00a72.6 (\"What the adapter reads\", \"Not\n  read\") and `docs/architecture.md` if the wire changes, in the same commit.\n- [ ] `agent-ci` on the work branch: CI PASSED.\n\n## Non-goals\nChanging the compat contract and re-recording fixtures: 04. Showing\ncompaction: 02.\n\n## Log",
   "created": "2026-12-17T10:12:32.047750+00:00",
   "id": "bf2fad",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "claude-351"
   ],
   "title": "claude-351-01-context-limit",
-  "updated": "2026-12-17T10:12:32.047750+00:00"
+  "updated": "2026-12-17T10:19:04.993191+00:00"
 }
