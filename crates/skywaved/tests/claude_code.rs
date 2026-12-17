@@ -1015,7 +1015,11 @@ fn replay_a_rename_is_reported_in_its_turn_and_repeated_on_resume() {
     let turns_and_titles = |events: &[AdapterEvent]| -> Vec<String> {
         describe(events)
             .into_iter()
-            .filter(|line| line.starts_with("turn ") || line.starts_with("renamed: "))
+            .filter(|line| {
+                line == "turn started"
+                    || line.starts_with("turn ended")
+                    || line.starts_with("renamed: ")
+            })
             .collect()
     };
     let mut seen = Vec::new();
