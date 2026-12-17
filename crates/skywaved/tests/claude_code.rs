@@ -97,14 +97,36 @@ fn normalized(message: &Value) -> Value {
 /// ours instead.
 fn replay(name: &str, session_id: Uuid, resumed: bool, dropped: &[usize]) -> Vec<AdapterEvent> {
     let (events, version) = replay_any_version(name, session_id, resumed, dropped, false);
-    assert_eq!(version.as_deref(), Some(recorded_with(name)));
-    events
+    of_its_version(name, events, version)
 }
 
 /// [`replay`] of a recording that has every line the protocol writes.
 fn replay_strict(name: &str, session_id: Uuid, dropped: &[usize]) -> Vec<AdapterEvent> {
     let (events, version) = replay_any_version(name, session_id, false, dropped, true);
-    assert_eq!(version.as_deref(), Some(recorded_with(name)));
+    of_its_version(name, events, version)
+}
+
+/// `events`, checked to come from the CLI fixture `name` was recorded with
+/// (`version`, as the replay reported it). A fixture older than
+/// [`PINNED_VERSION`] reports that once, as `VersionUnconfirmed`; it is
+/// checked and left out, so the tests read the events the recording is about.
+fn of_its_version(
+    name: &str,
+    mut events: Vec<AdapterEvent>,
+    version: Option<String>,
+) -> Vec<AdapterEvent> {
+    let recorded = recorded_with(name);
+    assert_eq!(version.as_deref(), Some(recorded));
+    if recorded != PINNED_VERSION {
+        let unconfirmed = AdapterEvent::VersionUnconfirmed {
+            version: recorded.to_owned(),
+            confirmed: PINNED_VERSION.to_owned(),
+        };
+        let at = events.iter().position(|e| *e == unconfirmed);
+        let at = at.unwrap_or_else(|| panic!("{name}: expected {unconfirmed:?} in {events:?}"));
+        events.remove(at);
+        assert!(!events.contains(&unconfirmed), "{name}: reported twice");
+    }
     events
 }
 
