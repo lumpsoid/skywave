@@ -389,7 +389,10 @@ model, categories, …}`.
   the first read of a process (and the first after a `set_model`) reaches
   the network, and reading only after the first turn and after a
   `set_model` would miss an experiment that switches on later, as the one
-  above did, so it reads every turn. Not read: `get_context_usage`'s other
+  above did, so it reads every turn. A `set_model` is reported by the read
+  after its next turn: in `model_switch` (2.1.351, 2026-12-17) a switch
+  from opus (400000, `"experiment"`) to `claude-haiku-4-5-20251001`
+  reported 200000 (`"auto"`) after the turn on haiku 4.5. Not read: `get_context_usage`'s other
   fields, `compact_boundary`'s other fields, `task_progress`, and the Agent result's own
   figures and `resolvedModel`.
 - **A subagent's own figures**, when it ends:
@@ -632,8 +635,7 @@ asks, is available from a head only when the server's operator set
 ### 3.7 Changing the permission mode mid-session [C]
 
 Recorded with 2.1.351 on 2026-12-17 (`permission_modes.ndjson`,
-`permission_modes_plan.ndjson`) and 2.1.310 on 2026-10-31
-(`permission_mode_errors.ndjson`). This is
+`permission_modes_plan.ndjson`, `permission_mode_errors.ndjson`). This is
 what the interactive CLI cycles with shift+tab. skywaved sends it for a
 `SetPermissionMode` command and to reapply a session's mode on start
 (§3.9).
@@ -703,10 +705,11 @@ status line, not assume one.
 
 ### 3.8 Changing the model mid-session [C]
 
-Recorded with 2.1.310 on 2026-10-31 (`model_switch.ndjson`): control
-requests only, no user message, so no model call. A turn after a switch
-confirmed it takes effect: `system/init.model` and the `result`'s
-`model_usage_since_last_result` named the new model.
+Recorded with 2.1.351 on 2026-12-17 (`model_switch.ndjson`): a turn on
+haiku, the switches below, a turn on the default model, then a switch to
+`claude-haiku-4-5-20251001` and a turn on it. Each turn after a switch
+takes it: `system/init.model` and the `result`'s
+`model_usage_since_last_result` name the new model.
 
 **Request (stdin → CLI)**, at any time, like `set_permission_mode`:
 
@@ -726,6 +729,14 @@ model (only `system/init` at the next turn does):
 ```json
 {"type":"control_response","response":{"subtype":"success","request_id":"…","response":{"model":"claude-sonnet-5-5"}}}
 ```
+
+2.1.351 also echoes the switch as a `user` line, just before the answer,
+outside any turn: `isReplay: true`, `local_command_run: {"command":
+"model", "args": "sonnet"}`, and as its content the local command's
+output, "Set model to sonnet (claude-sonnet-5-5)" in backticks inside
+`<local-command-stdout>`. The adapter
+reads only tool results from `user` lines, so it ignores it. A `set_model`
+with no `model`, or a refused one, sends none.
 
 **Rejection**: the model stays as it was.
 
@@ -785,8 +796,9 @@ thinking capabilities are not used.
 
 ### 3.10 Changing effort mid-session [C]
 
-Recorded with 2.1.310 on 2026-10-31 (`effort_switch.ndjson`): control
-requests only, no user message, so no model call.
+Recorded with 2.1.351 on 2026-12-17 (`effort_switch.ndjson`): control
+requests only, no user message, so no model call. It reads the same as the
+2.1.310 recording of 2026-10-31.
 
 **Request (stdin → CLI)**: the flag-settings layer, at any time:
 
