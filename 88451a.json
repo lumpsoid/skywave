@@ -3,7 +3,7 @@
     "deleted": null,
     "fields": {
       "body": "2026-12-17T10:12:33.385768+00:00",
-      "status": "2026-12-17T10:12:33.385768+00:00",
+      "status": "2026-12-17T11:05:42.403087+00:00",
       "title": "2026-12-17T10:12:33.385768+00:00"
     },
     "tags": {
@@ -17,10 +17,10 @@
   "body": "Meta: `7b4ab9` \u00b7 Commits:\n\n## Why\nOnly a `/compact` turn is marked today (`TurnUsage.context_compacted`, from\n`local_command == \"compact\"`). When the CLI compacts on its own, nothing\ntells the user: the turn looks stuck while it compacts, then the context is\nsmaller. With a 400k limit (01) this happens far more often. With 2.1.351 it\ncan also happen in the middle of a turn's tool loop, which\n`docs/agents/claude-code.md` \u00a72.6 says was never seen.\n\nRecorded with 2.1.351 (`context_autocompact`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=3`):\n\n```\nsystem/init\nassistant tool_use          first request\nuser tool_result\nsystem/status \"compacting\"\nsystem/status (cleared)\nsystem/compact_boundary     trigger auto, pre_tokens 30559 (last fill 27305 + the tool output)\nuser text                   the summary\nassistant text\nresult                      fill 29210\n```\n\n## Goal\nWhile the CLI compacts, every head shows a fixed \"compacting\" state for the\nsession. Once it has compacted, the timeline shows a line saying so, for\n`/compact` and automatic compactions alike.\n\n## Decided\n- Signals only: `system/status` `\"compacting\"` starts the state; the status\n  clearing or `compact_boundary` ends it. No timeouts. (meta)\n- The state is static: the agent-state icon and a short text, no spinner,\n  timer or count. (meta)\n- The adapter already reads `system/status` (for `permissionMode`); extend\n  that read rather than adding a second parser.\n\n## Open (decide first)\n- Event shape: one event at `compact_boundary` with `trigger` (manual/auto)\n  and `pre_tokens`, plus a state for \"compacting\"? Or a started/ended pair?\n  Agent-agnostic names (D3).\n- Does the new event replace `TurnUsage.context_compacted`, or does that\n  stay? Removing it is a wire change plus a `PROTOCOL_STEPS` step.\n- Which heads show the state: the GUI's Now strip (`skywave-present/src/now.rs`)\n  and the TUI's equivalent line? Wording lives in `skywave-present`.\n- What the timeline line says: \"Context compacted\" alone, or with\n  `pre_tokens` (\"at 390k\")?\n- Does a status that never clears (process dies mid-compaction) end the\n  state at process exit? It must end on a definitive signal.\n\n## Acceptance criteria\n- [ ] A fixture with a mid-turn auto-compaction (re-record\n  `context_autocompact` with 2.1.351) drives a test: the compacting state\n  starts at the status, ends at the boundary, and one compaction event is\n  logged.\n- [ ] `/compact` (`context_fill`) gives the same event with trigger manual.\n- [ ] The GUI and TUI show the state and the timeline line; nothing in them\n  animates.\n- [ ] One `PROTOCOL_VERSION` bump with its `PROTOCOL_STEPS` step in\n  `skywaved/src/db.rs` and `skywave-core/src/store.rs`, tested on data the\n  previous version wrote (shared with 01 when they land together).\n- [ ] `docs/agents/claude-code.md` \u00a72.6 (compaction can come mid-loop; what\n  the adapter now reads) and `docs/architecture.md`, in the same commit.\n- [ ] `agent-ci` on the work branch: CI PASSED.\n\n## Non-goals\nThe compat scenario's ordering contract: 04. The context limit: 01.\n\n## Log",
   "created": "2026-12-17T10:12:33.385768+00:00",
   "id": "88451a",
-  "status": "open",
+  "status": "doing",
   "tags": [
     "claude-351"
   ],
   "title": "claude-351-02-compaction",
-  "updated": "2026-12-17T10:12:33.385768+00:00"
+  "updated": "2026-12-17T11:05:42.403087+00:00"
 }
