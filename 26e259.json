@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-17T10:28:43.685028+00:00",
+      "status": "2026-12-17T10:28:43.685028+00:00",
+      "title": "2026-12-17T10:28:43.685028+00:00"
+    },
+    "tags": {
+      "workdir-ux": [
+        "2026-12-17T10:28:43.685028+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `794bc5` \u00b7 Commits: none yet\n\n## Why\nFirst-time-user walkthrough, 2026-12-17. Users notice a file at the moment the chat shows the agent reading or editing it, not while browsing a tree. Today a file path in a tool step leads nowhere. You have to find the workdir page (see `01`), switch to Files and walk the folders down to the file.\n\nHeuristics: #7 Flexibility and efficiency of use, #6 Recognition rather than recall.\n\n## Goal\nA file path the chat shows in a tool step (Read, Edit, Write and similar) opens that file in the workdir tab in one tap. An edit opens its diff in Changes when the file has one.\n\n## Decided\n- Lands in the workdir tab from `01`, not in a separate page.\n\n## Open (decide first)\n- Which tool kinds carry a path the hub can trust, and in which item field (agent-agnostic naming, D3).\n- Edit: open the file or its diff? The proposal is the diff while the file is in Changes, else the file.\n- A path outside the workdir: no link, or a link that explains why it can't open.\n\n## Acceptance criteria\n- [ ] Tapping a Read/Edit/Write path in Chat opens that file in the workdir tab\n- [ ] An Edit on a changed file opens its diff\n- [ ] Paths outside the workdir behave as decided\n- [ ] agent-ci CI PASSED on the work branch\n\n## Non-goals\nThe tab itself (`01`).\n\n## Log",
+  "created": "2026-12-17T10:28:43.685028+00:00",
+  "id": "26e259",
+  "status": "open",
+  "tags": [
+    "workdir-ux"
+  ],
+  "title": "workdir-ux-02-open-from-chat",
+  "updated": "2026-12-17T10:28:43.685028+00:00"
+}
