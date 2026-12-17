@@ -82,8 +82,8 @@ fn normalized(message: &Value) -> Value {
 /// line (0-based) must be what the protocol writes for the matching request,
 /// except those listed in `dropped`, for which it must write nothing. A
 /// recorded allow that grants a rule is answered by granting the offered
-/// rule that is its `updatedPermissions`. The CLI must be the version the
-/// fixture was recorded with ([`recorded_with`]).
+/// rule that is its `updatedPermissions`. The CLI must be
+/// [`PINNED_VERSION`].
 ///
 /// A `get_settings` the protocol writes where the recording has none (the
 /// fixtures made before effort reads) is dropped: the recorded CLI never saw
@@ -97,52 +97,15 @@ fn normalized(message: &Value) -> Value {
 /// ours instead.
 fn replay(name: &str, session_id: Uuid, resumed: bool, dropped: &[usize]) -> Vec<AdapterEvent> {
     let (events, version) = replay_any_version(name, session_id, resumed, dropped, false);
-    of_its_version(name, events, version)
+    assert_eq!(version.as_deref(), Some(PINNED_VERSION), "{name}");
+    events
 }
 
 /// [`replay`] of a recording that has every line the protocol writes.
 fn replay_strict(name: &str, session_id: Uuid, dropped: &[usize]) -> Vec<AdapterEvent> {
     let (events, version) = replay_any_version(name, session_id, false, dropped, true);
-    of_its_version(name, events, version)
-}
-
-/// `events`, checked to come from the CLI fixture `name` was recorded with
-/// (`version`, as the replay reported it). A fixture older than
-/// [`PINNED_VERSION`] reports that once, as `VersionUnconfirmed`; it is
-/// checked and left out, so the tests read the events the recording is about.
-fn of_its_version(
-    name: &str,
-    mut events: Vec<AdapterEvent>,
-    version: Option<String>,
-) -> Vec<AdapterEvent> {
-    let recorded = recorded_with(name);
-    assert_eq!(version.as_deref(), Some(recorded));
-    if recorded != PINNED_VERSION {
-        let unconfirmed = AdapterEvent::VersionUnconfirmed {
-            version: recorded.to_owned(),
-            confirmed: PINNED_VERSION.to_owned(),
-        };
-        let at = events.iter().position(|e| *e == unconfirmed);
-        let at = at.unwrap_or_else(|| panic!("{name}: expected {unconfirmed:?} in {events:?}"));
-        events.remove(at);
-        assert!(!events.contains(&unconfirmed), "{name}: reported twice");
-    }
+    assert_eq!(version.as_deref(), Some(PINNED_VERSION), "{name}");
     events
-}
-
-/// The fixtures a hand-written driver recorded: the compat scenarios of the
-/// same name take fewer steps, so these stayed on the CLI they were made
-/// with when the others were re-recorded for [`PINNED_VERSION`] (the
-/// fixtures' README).
-const DRIVER_FIXTURES: [&str; 3] = ["effort_switch", "model_switch", "permission_mode_errors"];
-
-/// The CLI version fixture `name` was recorded with.
-fn recorded_with(name: &str) -> &'static str {
-    if DRIVER_FIXTURES.contains(&name) {
-        "2.1.310"
-    } else {
-        PINNED_VERSION
-    }
 }
 
 fn is_get_settings(message: &Value) -> bool {
@@ -2097,42 +2060,85 @@ fn replay_an_approved_plan_reports_the_mode_before_it() {
 
 #[test]
 fn replay_refused_modes_and_models_keep_what_the_agent_had() {
-    let events = replay(
-        "permission_mode_errors",
-        Uuid::new_v4(),
-        false,
-        &[2, 4, 5, 6],
-    );
+    // Dropped: the initializes that read the mode back, and `bogus`, a
+    // mode the adapter has no name for.
+    let events = replay_strict("permission_mode_errors", Uuid::new_v4(), &[3, 5, 6, 7]);
     assert_eq!(
         settings(&events),
         strings(&[
             "mode: Ask",
-            "models offered: 13",
+            "models offered: 14",
             "logged in: true",
+            "effort: Some(Medium)",
             "mode set: Plan",
             "mode refused Bypass: Cannot set permission mode to bypassPermissions ",
         ])
     );
 
-    let events = replay("model_switch", Uuid::new_v4(), false, &[2, 6, 7]);
+    let events = replay_strict("model_switch", Uuid::new_v4(), MODEL_SWITCH_DROPPED);
+    let haiku = "claude-haiku-4-5-20251001";
     assert_eq!(
         settings(&events),
         strings(&[
             "mode: Ask",
-            "models offered: 13",
+            "models offered: 14",
             "logged in: true",
-            // Set answers with the model the CLI resolved.
+            "effort: Some(Medium)",
+            // 1: a turn on the launch model.
+            "model: claude-haiku-5-5",
+            "mode: Ask",
+            // 2-3: set answers with the model the CLI resolved, and each
+            // is followed by a look at the effort it runs at.
             "model set: claude-sonnet-5-5",
+            "effort: Some(Medium)",
             "model set: claude-opus-4-7",
+            "effort: Some(XHigh)",
             "model refused bogus-model: Model 'bogus-model' not found",
             "model set: claude-opus-5-5",
+            "effort: Some(Medium)",
+            // 5: the next turn runs on it.
+            "model: claude-opus-5-5",
+            "mode: Ask",
+            // 6: a model that takes no effort, and a turn on it.
+            &format!("model set: {haiku}"),
+            "effort: None",
+            &format!("model: {haiku}"),
+            "mode: Ask",
         ])
     );
 }
 
+/// The stdin lines of `model_switch` the adapter never writes: the
+/// initializes that read the state back, and a `set_model` with no model.
+const MODEL_SWITCH_DROPPED: &[usize] = &[7, 13, 14];
+
+#[test]
+fn replay_a_model_switch_reports_its_context_limit_after_the_next_turn() {
+    let events = replay_strict("model_switch", Uuid::new_v4(), MODEL_SWITCH_DROPPED);
+    // `maxTokens` after each turn: 1000000 on haiku (`model-default`),
+    // 400000 on opus (`experiment`), 200000 once on haiku 4.5, whose window
+    // is 200k (`auto`).
+    assert_eq!(limits(&events), [1_000_000, 400_000, 200_000]);
+    let haiku = "claude-haiku-4-5-20251001";
+    let switched = events
+        .iter()
+        .position(|e| *e == AdapterEvent::ModelSet(haiku.to_owned()))
+        .unwrap();
+    let ended: Vec<usize> = (events.iter().enumerate())
+        .filter(|(_, e)| matches!(e, AdapterEvent::TurnEnded(_)))
+        .map(|(at, _)| at)
+        .collect();
+    let smaller = (events.iter())
+        .position(|e| *e == AdapterEvent::ContextLimit(200_000))
+        .unwrap();
+    // The switch reports no limit itself: the read after its next turn does.
+    assert_eq!(ended.len(), 3);
+    assert!(ended[1] < switched && switched < ended[2] && ended[2] < smaller);
+}
+
 #[test]
 fn the_initialize_answer_offers_its_models() {
-    let events = replay("model_switch", Uuid::new_v4(), false, &[2, 6, 7]);
+    let events = replay_strict("model_switch", Uuid::new_v4(), MODEL_SWITCH_DROPPED);
     let Some(AdapterEvent::ModelsOffered(models)) = events
         .iter()
         .find(|e| matches!(e, AdapterEvent::ModelsOffered(_)))
@@ -2144,7 +2150,7 @@ fn the_initialize_answer_offers_its_models() {
         ModelChoice {
             id: "default".into(),
             label: "Default (recommended)".into(),
-            detail: Some("Opus 5.5 · Best for everyday, complex tasks".into()),
+            detail: Some("Opus 5.5 · For complex work and everyday tasks".into()),
             resolved: Some("claude-opus-5-5".into()),
             efforts: Effort::ALL.to_vec(),
         }
@@ -4755,8 +4761,13 @@ fn replay_effort_switches_settle_from_get_settings() {
 #[test]
 #[should_panic(expected = "model_switch: stdin #1")]
 fn a_strict_replay_fails_on_a_read_the_recording_lacks() {
-    // Replayed leniently in `replay_refused_modes_and_models_keep_what_the_agent_had`.
-    replay_strict("model_switch", Uuid::new_v4(), &[2, 6, 7]);
+    // `model_switch` as a recording made before effort reads would have it:
+    // the protocol's `get_settings` after the handshake meets the message.
+    let records: Vec<Value> = fixture("model_switch")
+        .into_iter()
+        .filter(|r| !(r["dir"] == "in" && is_get_settings(&r["msg"])))
+        .collect();
+    replay_records("model_switch", records, Uuid::new_v4(), false, &[], true);
 }
 
 #[tokio::test]
