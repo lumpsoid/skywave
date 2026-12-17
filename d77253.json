@@ -2,8 +2,8 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-08T11:49:51.296086+00:00",
-      "status": "2026-11-08T11:49:51.296086+00:00",
+      "body": "2026-12-17T18:43:20.240117+00:00",
+      "status": "2026-12-17T18:43:20.240117+00:00",
       "title": "2026-11-08T11:49:51.296086+00:00"
     },
     "tags": {
@@ -14,13 +14,13 @@
     },
     "v": 2
   },
-  "body": "The footer's window is contextWindow from result, the model's own. CLAUDE_CODE_AUTO_COMPACT_WINDOW / autoCompactWindow lower the point where the CLI compacts; get_context_usage.maxTokens follows it (\u00a72.6), contextWindow does not. Would need one control request after each result (first call 0.6-1.1 s).",
+  "body": "The footer's window is contextWindow from result, the model's own. CLAUDE_CODE_AUTO_COMPACT_WINDOW / autoCompactWindow lower the point where the CLI compacts; get_context_usage.maxTokens follows it (\u00a72.6), contextWindow does not. Would need one control request after each result (first call 0.6-1.1 s).\n\nClosed 2026-12-17: done by claude-351-01 (`bf2fad`, `0806a92b`): the adapter reads `get_context_usage` after every turn with a fill and logs `ContextLimitChanged` on change; the core measures the fill against it (capped at the window). `112a73` (`73dc7df7`) proves a `set_model` limit change.",
   "created": "2026-11-08T11:49:51.296086+00:00",
   "id": "d77253",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Show the effective context limit from get_context_usage",
-  "updated": "2026-11-08T11:49:51.296086+00:00"
+  "updated": "2026-12-17T18:43:20.240117+00:00"
 }
