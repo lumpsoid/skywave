@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-17T10:28:45.121521+00:00",
+      "status": "2026-12-17T10:28:45.121521+00:00",
+      "title": "2026-12-17T10:28:45.121521+00:00"
+    },
+    "tags": {
+      "workdir-ux": [
+        "2026-12-17T10:28:45.121521+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `794bc5` \u00b7 Commits: none yet\n\n## Why\nFirst-time-user walkthrough, 2026-12-17. In Files, each file row has two icons, \u2197 and \u2b07, and nothing on screen says what they do or how they differ. Clicking the name previews, but nothing tells you that before you try it. The directory's push icon (file with \u2191) sits at the far right of the window, away from the list it acts on.\n\nCorrection to the walkthrough: tooltips exist (\"Open\", \"Download\", \"Push a file here\", `gui/lib/workdir/workdir_page.dart:84-107,262-274`). They only show on hover or long-press, so a phone user doesn't see them and a desktop user has to hover each icon.\n\nHeuristics: #6 Recognition rather than recall. Hit on every file interaction until learned; the push icon only by users who upload.\n\n## Goal\nA first-time user can tell from the row alone what tapping the name, \u2197 and \u2b07 will do, and where Push will put a file.\n\n## Open (decide first)\n- How much labelling the row can take on a phone (the size, two icons and the name already share it).\n- Whether \u2197 and \u2b07 both need to be on the row, or one moves into the viewer.\n- Where Push goes: near the list or its path header, not the app bar's far edge.\n\n## Acceptance criteria\n- [ ] On a phone width, the row's actions say what they do without long-press\n- [ ] Push sits next to the directory it targets\n- [ ] agent-ci CI PASSED on the work branch\n\n## Non-goals\nThe viewer's own actions (`04`). Open's behaviour itself (`c7f2b7`).\n\n## Log",
+  "created": "2026-12-17T10:28:45.121521+00:00",
+  "id": "131123",
+  "status": "open",
+  "tags": [
+    "workdir-ux"
+  ],
+  "title": "workdir-ux-03-row-actions",
+  "updated": "2026-12-17T10:28:45.121521+00:00"
+}
