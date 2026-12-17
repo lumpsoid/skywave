@@ -2,8 +2,8 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-11-04T22:42:20.386861+00:00",
-      "status": "2026-11-04T22:42:20.386861+00:00",
+      "body": "2026-12-17T18:43:18.749355+00:00",
+      "status": "2026-12-17T18:43:18.749355+00:00",
       "title": "2026-11-04T22:42:20.386861+00:00"
     },
     "tags": {
@@ -14,13 +14,13 @@
     },
     "v": 2
   },
-  "body": "From 7d4fe2: CLI 2.1.310 emits system/session_title_changed on resume/fork/transcript (compat run reports it as a new output kind the adapter ignores). Handling it in protocol.rs would update a session's title live after /rename.",
+  "body": "From 7d4fe2: CLI 2.1.310 emits system/session_title_changed on resume/fork/transcript (compat run reports it as a new output kind the adapter ignores). Handling it in protocol.rs would update a session's title live after /rename.\n\nClosed 2026-12-17: done by claude-351-03 (`70bbfb`, `d105b165`): the adapter reports `session_title_changed` as `ConversationRenamed`; a title inside a message's turn renames the session, credited to that message's device; one outside a turn (a resumed CLI repeating it) is dropped.",
   "created": "2026-11-04T22:42:20.386861+00:00",
   "id": "b8eb67",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "Show a live title change from system/session_title_changed",
-  "updated": "2026-11-04T22:42:20.386861+00:00"
+  "updated": "2026-12-17T18:43:18.749355+00:00"
 }
