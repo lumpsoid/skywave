@@ -82,7 +82,8 @@ fn normalized(message: &Value) -> Value {
 /// line (0-based) must be what the protocol writes for the matching request,
 /// except those listed in `dropped`, for which it must write nothing. A
 /// recorded allow that grants a rule is answered by granting the offered
-/// rule that is its `updatedPermissions`. The CLI must be the pinned version.
+/// rule that is its `updatedPermissions`. The CLI must be the version the
+/// fixture was recorded with ([`recorded_with`]).
 ///
 /// A `get_settings` the protocol writes where the recording has none (the
 /// fixtures made before effort reads) is dropped: the recorded CLI never saw
@@ -96,15 +97,30 @@ fn normalized(message: &Value) -> Value {
 /// ours instead.
 fn replay(name: &str, session_id: Uuid, resumed: bool, dropped: &[usize]) -> Vec<AdapterEvent> {
     let (events, version) = replay_any_version(name, session_id, resumed, dropped, false);
-    assert_eq!(version.as_deref(), Some(PINNED_VERSION));
+    assert_eq!(version.as_deref(), Some(recorded_with(name)));
     events
 }
 
 /// [`replay`] of a recording that has every line the protocol writes.
 fn replay_strict(name: &str, session_id: Uuid, dropped: &[usize]) -> Vec<AdapterEvent> {
     let (events, version) = replay_any_version(name, session_id, false, dropped, true);
-    assert_eq!(version.as_deref(), Some(PINNED_VERSION));
+    assert_eq!(version.as_deref(), Some(recorded_with(name)));
     events
+}
+
+/// The fixtures a hand-written driver recorded: the compat scenarios of the
+/// same name take fewer steps, so these stayed on the CLI they were made
+/// with when the others were re-recorded for [`PINNED_VERSION`] (the
+/// fixtures' README).
+const DRIVER_FIXTURES: [&str; 3] = ["effort_switch", "model_switch", "permission_mode_errors"];
+
+/// The CLI version fixture `name` was recorded with.
+fn recorded_with(name: &str) -> &'static str {
+    if DRIVER_FIXTURES.contains(&name) {
+        "2.1.310"
+    } else {
+        PINNED_VERSION
+    }
 }
 
 fn is_get_settings(message: &Value) -> bool {
@@ -753,7 +769,7 @@ fn replay_resume_reports_no_new_handle() {
         describe(&events),
         [
             "turn started",
-            "text: Shop bell (PONG) and back-door bell (PING).",
+            "text: The shop bell and the back-door bell.",
             "turn usage",
             "turn ended: Completed",
         ]
@@ -822,7 +838,7 @@ fn replay_usage_is_per_turn_across_turns_and_a_resume() {
     // The CLI's `total_cost_usd` runs over the session: within a process,
     // and on into a resumed one.
     let totals = recorded_totals("basic");
-    let (first, second, third) = (0.00143889, 0.00086521, 0.00022197);
+    let (first, second, third) = (0.0042975, 0.00110942, 0.00023981);
     assert_costs(
         &totals.iter().copied().map(Some).collect::<Vec<_>>(),
         &[first, first + second, first + second + third],
@@ -833,14 +849,14 @@ fn replay_usage_is_per_turn_across_turns_and_a_resume() {
     assert_eq!(
         basic,
         [
-            haiku_turn(1479, 2 + 12_799 + 6_541, 5, 19_347),
-            haiku_turn(1489, 2 + 15_881 + 3_521, 4, 19_408),
+            haiku_turn(1020, 2 + 21_474, 5, 21_481),
+            haiku_turn(950, 2 + 16_842 + 4_694, 4, 21_542),
         ]
     );
     assert_costs(&costs, &[first, second]);
 
     let (resume, costs) = usages(&replay_process("basic", 1));
-    assert_eq!(resume, [haiku_turn(1294, 2 + 19_377 + 85, 22, 19_486)]);
+    assert_eq!(resume, [haiku_turn(849, 2 + 21_511 + 85, 15, 21_613)]);
     assert_costs(&costs, &[third]);
 }
 
@@ -927,32 +943,34 @@ fn replay_a_fork_runs_as_its_new_session_id_and_reports_it() {
 
     // The CLI's total carries the parent's spend; the turn's cost is the
     // fork's own.
-    assert_costs(&[totals.first().copied()], &[0.00230339]);
+    assert_costs(&[totals.first().copied()], &[0.00284836]);
     let (_, costs) = usages(&events);
-    assert_costs(&costs, &[0.00230339 - 0.00143329]);
+    assert_costs(&costs, &[0.00284836 - 0.00173342]);
 }
 
 #[test]
-fn replay_an_unmeasured_interrupted_turn_reports_only_its_time() {
-    // stdin #6 is an interrupt sent while idle: the adapter writes nothing.
+fn replay_an_interrupted_turn_reports_its_cost_but_no_tokens() {
+    // stdin #7 is an interrupt sent while idle: the adapter writes nothing.
     let (usages, costs) = usages(&replay(
         "interrupt",
         first_session("interrupt"),
         false,
-        &[6],
+        &[7],
     ));
-    // Interrupted while text streamed, the CLI counts nothing for the turn
-    // (zero tokens, `total_cost_usd: 0`): only its time is reported.
+    // Interrupted while text streamed, the CLI counts no tokens for the
+    // turn (zero `usage`, no `iterations`), but 2.1.351 bills its request in
+    // `model_usage_since_last_result`: time, cost and window are reported,
+    // tokens and fill are not.
     assert_eq!(
         usages[0],
         TurnUsage {
-            duration_ms: Some(1284),
+            duration_ms: Some(5862),
             model: Some(HAIKU.to_owned()),
+            context_window: Some(1_000_000),
             ..TurnUsage::default()
         }
     );
-    assert_eq!(costs[0], None);
-    assert_costs(&costs[1..], &[0.00114902, 0.00136454 - 0.00114902]);
+    assert_costs(&costs, &[0.00173322, 0.00139959, 0.00023087]);
 }
 
 const OPUS: &str = "claude-opus-5-5";
@@ -965,10 +983,6 @@ fn fills(events: &[AdapterEvent]) -> Vec<(Option<u64>, Option<u64>)> {
         .map(|u| (u.context_tokens, u.context_window))
         .collect()
 }
-
-/// The CLI version the context recordings (and `resume`) were made with,
-/// ahead of [`PINNED_VERSION`] until the pin moves to it.
-const CONTEXT_RECORDED_WITH: &str = "2.1.351";
 
 /// Each `/rename` is reported inside its turn, between its start and the
 /// CLI's answer; the resumed process also repeats the stored title as it
@@ -987,7 +1001,7 @@ fn replay_a_rename_is_reported_in_its_turn_and_repeated_on_resume() {
         let resumed = argv.contains(" --resume ");
         let id = flag_id(&argv, if resumed { "--resume" } else { "--session-id" });
         let (events, version) = replay_records(NAME, records, id, resumed, &[], false);
-        assert_eq!(version.as_deref(), Some(CONTEXT_RECORDED_WITH));
+        assert_eq!(version.as_deref(), Some(PINNED_VERSION));
         seen.push(turns_and_titles(&events));
     }
     assert_eq!(
@@ -1008,15 +1022,6 @@ fn replay_a_rename_is_reported_in_its_turn_and_repeated_on_resume() {
     );
 }
 
-/// [`replay`] of a context recording, whose driver read the context itself
-/// after some turns: the protocol's reads match those, and the rest are
-/// dropped or skipped.
-fn replay_context(name: &str) -> Vec<AdapterEvent> {
-    let (events, version) = replay_records(name, fixture(name), Uuid::new_v4(), false, &[], false);
-    assert_eq!(version.as_deref(), Some(CONTEXT_RECORDED_WITH));
-    events
-}
-
 /// The context limits reported, in order.
 fn limits(events: &[AdapterEvent]) -> Vec<u64> {
     events
@@ -1030,7 +1035,7 @@ fn limits(events: &[AdapterEvent]) -> Vec<u64> {
 
 #[test]
 fn replay_the_fill_is_the_last_request_and_none_after_compact() {
-    let events = replay_context("context_fill");
+    let events = replay("context_fill", Uuid::new_v4(), false, &[]);
     let (usages, _) = usages(&events);
     assert!(usages.iter().all(|u| u.model.as_deref() == Some(OPUS)));
     assert_eq!(
@@ -1061,7 +1066,7 @@ fn replay_the_fill_is_the_last_request_and_none_after_compact() {
 
 #[test]
 fn replay_the_context_limit_is_read_after_each_filled_turn_and_sent_on_change() {
-    let events = replay_context("context_fill");
+    let events = replay("context_fill", Uuid::new_v4(), false, &[]);
     // `maxTokens` was 1000000 after the first turn and 400000 (a
     // server-side experiment) after the second and the fourth, while
     // `contextWindow` stayed 1000000. The `/compact` turn has no fill and
@@ -1089,7 +1094,7 @@ fn replay_the_context_limit_is_read_after_each_filled_turn_and_sent_on_change() 
 
 #[test]
 fn replay_an_auto_compacting_turn_reports_the_fill_after_compaction() {
-    let events = replay_context("context_autocompact");
+    let events = replay("context_autocompact", Uuid::new_v4(), false, &[]);
     assert_eq!(
         fills(&events),
         [
@@ -1116,7 +1121,7 @@ fn compaction_steps(events: &[AdapterEvent]) -> Vec<String> {
 
 #[test]
 fn replay_an_auto_compaction_in_the_tool_loop_starts_and_ends_in_its_turn() {
-    let events = replay_context("context_autocompact");
+    let events = replay("context_autocompact", Uuid::new_v4(), false, &[]);
     // 2.1.351 compacts between the tool result and the next request:
     // `status "compacting"`, the status cleared with `compact_result:
     // "success"`, then `compact_boundary` (`trigger: "auto"`).
@@ -1181,7 +1186,7 @@ fn a_compaction_status_clearing_without_success_ends_it_failed() {
 
 #[test]
 fn replay_a_compact_command_ends_its_compaction_as_asked_for() {
-    let events = replay_context("context_fill");
+    let events = replay("context_fill", Uuid::new_v4(), false, &[]);
     let compactions: Vec<&AdapterEvent> = events
         .iter()
         .filter(|e| {
@@ -1249,16 +1254,16 @@ fn replay_each_finished_subagent_reports_its_own_figures() {
         subagent_figures(&events),
         [
             (
-                "toolu_01Jb9gDoiqWXkAa4Mec9NHQT".to_owned(),
-                figures(4_284, 1, 11_850)
+                "toolu_01RxK4JZMpQ9JhuTGLXt8nJD".to_owned(),
+                figures(2_087, 1, 13_367)
             ),
             (
-                "toolu_01BTY5m6DaBJ594mRBjFVRsY".to_owned(),
-                figures(2_770, 1, 10_592)
+                "toolu_01D3r7Qz4eA2EVM7GqiB8Gq3".to_owned(),
+                figures(2_195, 1, 11_788)
             ),
             (
-                "toolu_013XKpYmvXcoDkYcVPDwo5Co".to_owned(),
-                figures(2_631, 1, 10_567)
+                "toolu_01UhYuP9CSeCHyt7KtwjsEiM".to_owned(),
+                figures(2_021, 1, 11_762)
             ),
         ]
     );
@@ -1266,7 +1271,7 @@ fn replay_each_finished_subagent_reports_its_own_figures() {
     // The background ones' come after the turn that launched them ended:
     // the first outside any turn, the second inside the turn the CLI then
     // started on its own.
-    const FOREGROUND: &str = "toolu_01Jb9gDoiqWXkAa4Mec9NHQT";
+    const FOREGROUND: &str = "toolu_01RxK4JZMpQ9JhuTGLXt8nJD";
     let figures_of = |id: &str| {
         events
             .iter()
@@ -1287,12 +1292,12 @@ fn replay_each_finished_subagent_reports_its_own_figures() {
         .collect::<Vec<_>>()[0];
     assert!(figures_of(FOREGROUND) < result && result < ends[0]);
     let (left, right) = (
-        figures_of("toolu_01BTY5m6DaBJ594mRBjFVRsY"),
-        figures_of("toolu_013XKpYmvXcoDkYcVPDwo5Co"),
+        figures_of("toolu_01D3r7Qz4eA2EVM7GqiB8Gq3"),
+        figures_of("toolu_01UhYuP9CSeCHyt7KtwjsEiM"),
     );
     assert!(ends[1] < left && left < own_turn && own_turn < right && right < ends[2]);
     // The main fill is the main thread's alone, whatever the subagents read.
-    assert_eq!(fills(&events)[0], (Some(18_976), Some(1_000_000)));
+    assert_eq!(fills(&events)[0], (Some(21_207), Some(1_000_000)));
 }
 
 #[test]
@@ -1315,16 +1320,16 @@ fn replay_permissions_allow_then_deny() {
             format!("resume handle: {id}"),
             "turn started".to_owned(),
             "tool call: Write".to_owned(),
-            "approval 4e6fec26-3126-4395-a36a-d4e6ebd37be8: Write".to_owned(),
+            "approval 638d4bef-a01e-460d-beb5-3c55da0063a4: Write".to_owned(),
             "tool result ok: File created successfully at: /tmp/skywave-baker".to_owned(),
             "text: I created `fridge-note.txt` in `/tmp/skywave-bak".to_owned(),
             "turn usage".to_owned(),
             "turn ended: Completed".to_owned(),
             "turn started".to_owned(),
             "tool call: Bash".to_owned(),
-            "approval 39b23c86-5a44-44fd-a2d2-cf2e2615c7e5: Bash".to_owned(),
+            "approval 8ae7c4cd-3f7a-4a59-8db3-57aa1e3510e0: Bash".to_owned(),
             "tool result error: The user denied this action.".to_owned(),
-            "text: The `rm fridge-note.txt` was denied, so the file".to_owned(),
+            "text: The `rm fridge-note.txt` command was denied, so ".to_owned(),
             "turn usage".to_owned(),
             "turn ended: Completed".to_owned(),
         ]
@@ -1350,7 +1355,8 @@ fn replay_permissions_allow_then_deny() {
         [
             format!(r#"FileWrite "{cwd}/fridge-note.txt" detail=None body=Some((Text, 1))"#),
             r#"error=false status=Some("created") preview="""#.to_owned(),
-            r#"Shell "$ rm fridge-note.txt" detail=Some("Delete fridge-note.txt from the working directory") body=None"#.to_owned(),
+            r#"Shell "$ rm fridge-note.txt" detail=Some("Delete fridge-note.txt") body=None"#
+                .to_owned(),
             r#"error=true status=Some("denied") preview="The user denied this action.""#.to_owned(),
         ]
     );
@@ -1405,7 +1411,7 @@ fn replay_questions_are_asked_and_answered() {
     assert_eq!(
         shown,
         [
-            "resume handle: 493f5a52-3286-42e3-8779-d6824304e63d",
+            "resume handle: da05e9f5-8f1a-47c4-9a3e-9923a484bd05",
             "turn started",
             "tool call: AskUserQuestion",
             "question: Bread [one of Rye/Sourdough]",
@@ -1419,7 +1425,7 @@ fn replay_questions_are_asked_and_answered() {
             "turn started",
             "tool call: AskUserQuestion",
             "question: Jam [one of Apricot/Plum]",
-            "tool result ok: The user answered: \"Which jam should go on the c",
+            "tool result ok: The user answered: \"Which jam do you want for th",
             "turn ended: Completed",
             "turn started",
             "tool call: AskUserQuestion",
@@ -1459,13 +1465,10 @@ fn replay_questions_are_asked_and_answered() {
     else {
         panic!("no question");
     };
-    assert_eq!(
-        questions[0].text,
-        "Which bread should we bake for tomorrow?"
-    );
+    assert_eq!(questions[0].text, "Which bread do you want for tomorrow?");
     assert_eq!(
         questions[0].options[0].description,
-        "Dense, earthy rye loaf"
+        "Dense, earthy rye bread."
     );
     assert_eq!(questions[0].options[0].preview, None);
     // The call shows its question, the result what was answered.
@@ -1473,13 +1476,13 @@ fn replay_questions_are_asked_and_answered() {
     assert_eq!(
         shown[..2],
         [
-            r#"Other "Which bread should we bake for tomorrow?" detail=None body=None"#,
-            r#"error=false status=Some("answered") preview="Which bread should we bake for tomorrow? → Rye""#,
+            r#"Other "Which bread do you want for tomorrow?" detail=None body=None"#,
+            r#"error=false status=Some("answered") preview="Which bread do you want for tomorrow? → Rye""#,
         ]
     );
     assert_eq!(
         shown[3],
-        r#"error=false status=Some("answered") preview="Which toppings should go on tomorrow's bread? → Seeds, Oats""#
+        r#"error=false status=Some("answered") preview="Which toppings do you want on tomorrow's bread? → Seeds, Oats""#
     );
     assert_eq!(
         shown[7],
@@ -2008,7 +2011,7 @@ fn replay_mode_switches_answer_requests_and_report_the_mode() {
         settings(&events),
         strings(&[
             "mode: Ask",
-            "models offered: 13",
+            "models offered: 14",
             "logged in: true",
             "effort: Some(Medium)",
             // default: Write
@@ -2053,7 +2056,7 @@ fn replay_an_approved_plan_reports_the_mode_before_it() {
         settings(&events),
         strings(&[
             "mode: Ask",
-            "models offered: 13",
+            "models offered: 14",
             "logged in: true",
             "effort: Some(Medium)",
             "mode set: Plan",
@@ -2205,20 +2208,20 @@ fn offered_efforts_skip_unknown_levels_and_need_supports_effort() {
 #[test]
 fn replay_interrupt_while_streaming_and_while_idle() {
     let ours = first_session("interrupt");
-    // stdin #6 is an interrupt sent while idle: the adapter writes nothing.
-    let events = replay("interrupt", ours, false, &[6]);
+    // stdin #7 is an interrupt sent while idle: the adapter writes nothing.
+    let events = replay("interrupt", ours, false, &[7]);
     assert_eq!(
         describe(&events),
         [
             format!("resume handle: {ours}"),
             "turn started".to_owned(),
-            "text: 1,".to_owned(),
+            "text: 1".to_owned(),
             "turn usage".to_owned(),
             "turn ended: Interrupted".to_owned(),
             "turn started".to_owned(),
             "tool call: Bash".to_owned(),
             "tool result ok: flour-arrived".to_owned(),
-            "text: The delivery arrived. The command printed `flour".to_owned(),
+            "text: The command printed `flour-arrived`. The deliver".to_owned(),
             "turn usage".to_owned(),
             "turn ended: Completed".to_owned(),
             "turn started".to_owned(),
@@ -2246,8 +2249,8 @@ fn replay_interrupt_with_a_pending_approval() {
             format!("resume handle: {cli}"),
             "turn started".to_owned(),
             "tool call: Write".to_owned(),
-            "approval c7312ab2-f41d-44b9-a113-bb2b83861345: Write".to_owned(),
-            format!("cancelled c7312ab2-f41d-44b9-a113-bb2b83861345: {INTERRUPT_REASON}"),
+            "approval 56466344-dbf0-48c8-beb5-d4d02df6ca20: Write".to_owned(),
+            format!("cancelled 56466344-dbf0-48c8-beb5-d4d02df6ca20: {INTERRUPT_REASON}"),
             "tool result error: The user doesn't want to proceed with this tool ".to_owned(),
             "turn usage".to_owned(),
             "turn ended: Interrupted".to_owned(),
@@ -2260,14 +2263,14 @@ fn replay_interrupt_with_a_pending_approval() {
             // the approval itself and carries on.
             "turn started".to_owned(),
             "tool call: Write".to_owned(),
-            "approval fd1e7905-e691-4d5f-99ae-fd72f6526350: Write".to_owned(),
-            "cancelled fd1e7905-e691-4d5f-99ae-fd72f6526350: Tool permission request failed: AbortError: Tool"
+            "approval 479ca53a-3c70-4bc1-bde8-03a476007bf9: Write".to_owned(),
+            "cancelled 479ca53a-3c70-4bc1-bde8-03a476007bf9: Tool permission request failed: AbortError: Tool"
                 .to_owned(),
             "tool result error: Tool permission request failed: AbortError: Tool".to_owned(),
-            "text: The write didn't go through because the permissi".to_owned(),
+            "text: The write didn't go through: the permission prom".to_owned(),
             "tool call: Write".to_owned(),
             "tool result error: Tool permission request failed: AbortError: Stre".to_owned(),
-            "text: The diary file hasn't been created. Both Write a".to_owned(),
+            "text: I couldn't create `starter-diary.txt`. The permi".to_owned(),
             "turn usage".to_owned(),
             "turn ended: Completed".to_owned(),
         ]
@@ -4814,7 +4817,7 @@ fn replay_background_bash_reports_the_shell_and_its_end() {
         [
             "tasks: []",
             "turn started",
-            "tasks: [bxc923464:Shell]",
+            "tasks: [b0h1bausr:Shell]",
             "text: STARTED",
             "schedules: []",
             "turn ended",
@@ -4839,7 +4842,7 @@ fn replay_a_message_taken_up_inside_a_turn_the_cli_started_joins_it() {
         [
             "tasks: []",
             "turn started",
-            "tasks: [bd18ss2dh:Shell]",
+            "tasks: [bxesjs05b:Shell]",
             "text: STARTED",
             "schedules: []",
             "turn ended",
@@ -4899,18 +4902,18 @@ fn replay_stop_task_answers_each_stop_after_the_task_leaves() {
         lines,
         [
             "tasks: []",
-            "tasks: [bhmdfgkim]",
-            "tasks: [bhmdfgkim, a22983dfb61c64aa2]",
+            "tasks: [b21itltjq]",
+            "tasks: [b21itltjq, aee2b5200f1e73a2c]",
             // The subagent's call, from its `task_started`.
-            "tasks: [bhmdfgkim, a22983dfb61c64aa2@r6ZrMw]",
+            "tasks: [b21itltjq, aee2b5200f1e73a2c@zRytFk]",
             // The CLI drops the task from its set before it acks the stop.
-            "tasks: [a22983dfb61c64aa2@r6ZrMw]",
-            "stop answered: bhmdfgkim",
+            "tasks: [aee2b5200f1e73a2c@zRytFk]",
+            "stop answered: b21itltjq",
             "tasks: []",
-            "stop answered: a22983dfb61c64aa2",
+            "stop answered: aee2b5200f1e73a2c",
             // An unknown id, and one already stopped, are acked as success.
             "stop answered: bnosuchtask",
-            "stop answered: bhmdfgkim",
+            "stop answered: b21itltjq",
         ]
     );
 }
@@ -5064,14 +5067,14 @@ fn replay_subagent_reports_its_text_under_its_agent_call() {
         steps(&events),
         [
             "turn started",
-            "call nAJyxF Agent",
-            "result nAJyxF ok",
+            "call gzuf4h Agent",
+            "result gzuf4h ok",
             "text: LAUNCHED",
             "turn ended",
             // After the main turn, outside any.
-            "call 7XoMCF Write @nAJyxF",
-            "result 7XoMCF ok",
-            "text: WRITTEN @nAJyxF",
+            "call mRowYG Write @gzuf4h",
+            "result mRowYG ok",
+            "text: WRITTEN @gzuf4h",
             "turn started on its own",
             // The main agent's own text has no parent.
             "text: NOTED",
@@ -5080,13 +5083,13 @@ fn replay_subagent_reports_its_text_under_its_agent_call() {
     );
     // The set listing the task comes before `task_started`, so before its
     // call is known; the set is reported again once it is.
-    let sub = "a9a97ccaec0577696";
+    let sub = "a266f28a50568448b";
     assert_eq!(
         task_sets(&events),
         [
             "tasks: []".to_owned(),
             format!("tasks: [{sub}:Subagent]"),
-            format!("tasks: [{sub}:Subagent@nAJyxF]"),
+            format!("tasks: [{sub}:Subagent@gzuf4h]"),
             "tasks: []".to_owned(),
         ]
     );
@@ -5095,24 +5098,24 @@ fn replay_subagent_reports_its_text_under_its_agent_call() {
 #[test]
 fn replay_subagent_background_bash_nests_shells_under_the_subagent() {
     let events = replay("subagent_background_bash", Uuid::new_v4(), false, &[]);
-    let sub = "ad4a1fecf8c202d0f";
+    let sub = "a786be7123afc1d38";
     let sets = task_sets(&events);
     assert_eq!(
         sets,
         [
             "tasks: []".to_owned(),
             format!("tasks: [{sub}:Subagent]"),
-            format!("tasks: [{sub}:Subagent@VMcgso]"),
-            format!("tasks: [{sub}:Subagent@VMcgso, b81g3vkgt:Shell<{sub}]"),
-            format!("tasks: [{sub}:Subagent@VMcgso, b81g3vkgt:Shell<{sub}, b40ig17h3:Shell<{sub}]"),
-            format!("tasks: [b81g3vkgt:Shell<{sub}, b40ig17h3:Shell<{sub}]"),
-            format!("tasks: [b40ig17h3:Shell<{sub}]"),
+            format!("tasks: [{sub}:Subagent@dy6Xi3]"),
+            format!("tasks: [{sub}:Subagent@dy6Xi3, b144dbvkg:Shell<{sub}]"),
+            format!("tasks: [{sub}:Subagent@dy6Xi3, b144dbvkg:Shell<{sub}, b5k14dcpb:Shell<{sub}]"),
+            format!("tasks: [b144dbvkg:Shell<{sub}, b5k14dcpb:Shell<{sub}]"),
+            format!("tasks: [b5k14dcpb:Shell<{sub}]"),
             // The re-woken subagent comes first, though it started first
             // only by luck of the list: the CLI's order is kept. Its call is
             // known from the first `task_started`, so no set is reported
             // again for the wake's.
-            format!("tasks: [{sub}:Subagent@VMcgso, b40ig17h3:Shell<{sub}]"),
-            format!("tasks: [{sub}:Subagent@VMcgso]"),
+            format!("tasks: [{sub}:Subagent@dy6Xi3, b5k14dcpb:Shell<{sub}]"),
+            format!("tasks: [{sub}:Subagent@dy6Xi3]"),
             "tasks: []".to_owned(),
         ]
     );
@@ -5131,24 +5134,24 @@ fn replay_subagent_background_bash_nests_shells_under_the_subagent() {
         steps(&events),
         [
             "turn started",
-            "call VMcgso Agent",
-            "result VMcgso ok",
+            "call dy6Xi3 Agent",
+            "result dy6Xi3 ok",
             "text: LAUNCHED",
             "turn ended",
-            "call WrP1Tp Bash @VMcgso",
-            "result WrP1Tp ok",
-            "text: The sleep is running in the back @VMcgso",
-            "call YU9QSL ToolSearch @VMcgso",
-            "result YU9QSL ok",
-            "call ZCndQo Monitor @VMcgso",
-            "result ZCndQo ok",
-            "text: The background sleep is still ru @VMcgso",
+            "call 9xSq5K Bash @dy6Xi3",
+            "result 9xSq5K ok",
+            "call 2pxpWj ToolSearch @dy6Xi3",
+            "result 2pxpWj ok",
+            "text: The background sleep is running  @dy6Xi3",
+            "call jzczUq Monitor @dy6Xi3",
+            "result jzczUq ok",
+            "text: I've started the Monitor watch o @dy6Xi3",
             // The subagent's first run ended; the CLI reports it.
             "turn started on its own",
-            "text: Still running. The subagent's ba",
+            "text: The subagent is still running: i",
             "turn ended",
             // Woken by its shell's end.
-            "text: SLEPT @VMcgso",
+            "text: SLEPT @dy6Xi3",
             "turn started on its own",
             "text: DONE",
             "turn ended",
@@ -5231,16 +5234,16 @@ fn replay_subagent_message_ctl_pairs_each_call_after_the_turn_with_its_result() 
         steps(&events),
         [
             "turn started",
-            "call ynE9zK Agent",
-            "result ynE9zK ok",
+            "call Mc3qua Agent",
+            "result Mc3qua ok",
             "text: STARTED",
+            // Called before the main turn's `result`, answered after it.
+            "call WvGr4B Bash @Mc3qua",
+            "call dzXdcR Bash @Mc3qua",
             "turn ended",
-            // All after the main turn's `result`.
-            "call eK1wCL Bash @ynE9zK",
-            "result eK1wCL ok",
-            "call aazP1D Bash @ynE9zK",
-            "result aazP1D ok",
-            "text: NONE @ynE9zK",
+            "result WvGr4B ok",
+            "result dzXdcR ok",
+            "text: NONE @Mc3qua",
             "turn started on its own",
             "text: The background agent finished. I",
             "turn ended",
@@ -5333,7 +5336,7 @@ fn replay_subagent_approval_is_for_the_subagents_own_call() {
             _ => None,
         })
         .expect("the subagent's Write call");
-    assert_eq!(short(&write.1.0), "SK1QLq");
+    assert_eq!(short(&write.1.0), "SHFGv3");
     let (asked, task) = subagent_approval();
     let approval = events
         .iter()
@@ -5352,7 +5355,7 @@ fn replay_subagent_approval_is_for_the_subagents_own_call() {
 
 #[test]
 fn replay_subagent_foreground_runs_its_steps_inside_the_turn() {
-    let task = "aa9d9fb72136edf3e";
+    let task = "ab7d70152b928326d";
     let mut records = without_probe_writes("subagent_foreground");
     // Positive control: the prompt is a subagent `user` text line.
     assert!(records.iter().any(|r| {
@@ -5377,22 +5380,24 @@ fn replay_subagent_foreground_runs_its_steps_inside_the_turn() {
         steps(&events),
         [
             "turn started",
-            "call wraMNa Agent",
+            "call iKT14b Agent",
             // No text: the prompt shows in the Agent call.
-            "call vHrsgV Bash @wraMNa",
-            "result vHrsgV ok",
-            "call nw9Mo6 Read @wraMNa",
-            "result nw9Mo6 ok",
-            "call Wt9Q34 Read @wraMNa",
-            "result Wt9Q34 ok",
-            "call VuEA77 Read @wraMNa",
-            "result VuEA77 ok",
-            "call QWgfsj Read @wraMNa",
-            "result QWgfsj ok",
-            "call d7MeSq Write @wraMNa",
-            "result d7MeSq ok",
-            "result wraMNa ok",
-            "text: The helper found two garlic reci",
+            "call yF1MXR Bash @iKT14b",
+            "result yF1MXR ok",
+            "call 6ipJUd Read @iKT14b",
+            "result 6ipJUd ok",
+            "call 67bd1e Read @iKT14b",
+            "call EUNKQq Read @iKT14b",
+            "call oVR3fc Read @iKT14b",
+            "result 67bd1e ok",
+            "result oVR3fc ok",
+            "result EUNKQq ok",
+            "call oNLw1X Write @iKT14b",
+            "result oNLw1X ok",
+            "result iKT14b ok",
+            "call rTNX5Y Bash",
+            "result rTNX5Y ok",
+            "text: Two recipes use garlic: **Tomato",
             "turn ended",
         ]
     );
@@ -5401,7 +5406,7 @@ fn replay_subagent_foreground_runs_its_steps_inside_the_turn() {
         task_sets(&events),
         [
             "tasks: []".to_owned(),
-            format!("tasks: [{task}:Subagent@wraMNa]")
+            format!("tasks: [{task}:Subagent@iKT14b]")
         ]
     );
     // Asked under the task's id, but no set listed it: the turn's.
@@ -5414,20 +5419,20 @@ fn replay_subagent_foreground_runs_its_steps_inside_the_turn() {
             _ => None,
         })
         .expect("the approval");
-    assert_eq!(short(&approval.0.unwrap().0), "d7MeSq");
+    assert_eq!(short(&approval.0.unwrap().0), "oNLw1X");
     assert_eq!(approval.1, None);
 }
 
 #[test]
 fn replay_subagent_foreground_backgrounded_enters_the_set_with_its_call() {
     let events = replay_subagent("subagent_foreground_backgrounded");
-    let task = "a03748b5d5785f3e1";
+    let task = "a5c965cc6ce9998de";
     assert_eq!(
         task_sets(&events),
         [
             "tasks: []".to_owned(),
             // Its `task_started` came long before.
-            format!("tasks: [{task}:Subagent@fRmZso]"),
+            format!("tasks: [{task}:Subagent@bZHzb1]"),
             "tasks: []".to_owned(),
         ]
     );
@@ -5435,26 +5440,24 @@ fn replay_subagent_foreground_backgrounded_enters_the_set_with_its_call() {
         steps(&events),
         [
             "turn started",
-            "call fRmZso Agent",
-            "call pYG1M9 Bash @fRmZso",
-            "result pYG1M9 ok",
-            "call 1M5j9k Bash @fRmZso",
+            "call bZHzb1 Agent",
+            "call ArEd23 Bash @bZHzb1",
+            "result ArEd23 ok",
+            "call 3eZE1B Read @bZHzb1",
             // Backgrounded: the Agent call returns.
-            "result fRmZso ok",
-            "result 1M5j9k ok",
-            "call BDYYXK Read @fRmZso",
-            "result BDYYXK ok",
+            "result bZHzb1 ok",
+            "result 3eZE1B ok",
             "text: I started the helper agent, but ",
             "turn ended",
-            "call 43LvMn Read @fRmZso",
-            "result 43LvMn ok",
-            "call E25Lgw Read @fRmZso",
-            "result E25Lgw ok",
-            "call MH5UZG Read @fRmZso",
-            "result MH5UZG ok",
-            "text: **Garlic bread** @fRmZso",
+            "call TF7Lyx Read @bZHzb1",
+            "result TF7Lyx ok",
+            "call Bdemm6 Read @bZHzb1",
+            "result Bdemm6 ok",
+            "call cuKbvi Read @bZHzb1",
+            "result cuKbvi ok",
+            "text: Found four recipes in `/tmp/skyw @bZHzb1",
             "turn started on its own",
-            "text: The helper finished and read all",
+            "text: The helper found four recipes in",
             "turn ended",
         ]
     );
@@ -5469,13 +5472,13 @@ fn replay_subagent_foreground_stop_fails_the_agent_call() {
         steps(&events),
         [
             "turn started",
-            "call prGkTr Agent",
-            "call XKeBmJ Bash @prGkTr",
-            "result XKeBmJ ok",
-            "call fGicmC Read @prGkTr",
-            "result fGicmC error",
-            "result prGkTr error",
-            "text: The helper agent was interrupted",
+            "call iQ2Yvx Agent",
+            "call Uj5NMN Bash @iQ2Yvx",
+            "result Uj5NMN ok",
+            "call KGMfeg Read @iQ2Yvx",
+            "result KGMfeg error",
+            "result iQ2Yvx error",
+            "text: The helper agent call was interr",
             "turn ended",
         ]
     );
@@ -5542,9 +5545,9 @@ fn replay_an_interrupt_spares_the_background_agent() {
         task_sets_and_interrupts(&events),
         [
             "tasks: []",
-            "tasks: [ab4e694ec72a0663c]",
+            "tasks: [a3d9720ea797ef5ec]",
             // Again, once `task_started` names its call.
-            "tasks: [ab4e694ec72a0663c@YF5LA9]",
+            "tasks: [a3d9720ea797ef5ec@rJ4Hxe]",
             // The interrupt ends the turn; the agent stays in the set.
             "interrupted",
             // It leaves only when it completes.
@@ -5563,8 +5566,8 @@ fn replay_an_interrupt_without_the_flag_kills_the_background_agent() {
         task_sets_and_interrupts(&events),
         [
             "tasks: []",
-            "tasks: [a8c2a90f2faeb0311]",
-            "tasks: [a8c2a90f2faeb0311@3ysXZp]",
+            "tasks: [ad5bed692dd597c13]",
+            "tasks: [ad5bed692dd597c13@aNepGM]",
             // The task is gone before the interrupt's turn ends.
             "tasks: []",
             "interrupted",
@@ -5647,13 +5650,13 @@ fn the_stop_hook_is_answered_with_its_schedules_and_others_are_refused() {
 fn replay_stop_hook_reports_the_schedules_at_each_turn_end() {
     let events = replay("stop_hook", Uuid::new_v4(), false, &[]);
     let tick = schedule(
-        "a812db08",
+        "f65a4569",
         "*/1 * * * *",
         "peek at the oven and say only TICK",
         Some(false),
     );
     // Asked for durable, the CLI made it not durable all the same.
-    let daily = schedule("8df5d40c", "0 4 * * *", "reply only DURABLE", Some(false));
+    let daily = schedule("73f97728", "0 4 * * *", "reply only DURABLE", Some(false));
     assert_eq!(
         schedule_sets(&events),
         [
@@ -5681,7 +5684,7 @@ fn replay_stop_hook_reports_the_schedules_at_each_turn_end() {
 fn replay_loop_keeps_whether_its_job_outlives_the_agent() {
     let mut records = fixture("loop");
     let crons = json!([
-        { "id": "b1961ae5", "schedule": "*/1 * * * *", "recurring": true, "prompt": "peek at the oven and say only TICK" },
+        { "id": "a9fc68ba", "schedule": "*/1 * * * *", "recurring": true, "prompt": "peek at the oven and say only TICK" },
         { "id": "elsewhere", "schedule": "0 4 * * *", "recurring": false, "prompt": "x" },
     ]);
     records.push(json!({ "dir": "out", "msg": hook_call("h1", "skywave-stop", crons) }));
@@ -5691,14 +5694,14 @@ fn replay_loop_keeps_whether_its_job_outlives_the_agent() {
     }}));
     let (events, _) = replay_records("loop", records, Uuid::new_v4(), false, &[], false);
     let tick = schedule(
-        "b1961ae5",
+        "a9fc68ba",
         "*/1 * * * *",
         "peek at the oven and say only TICK",
         Some(false),
     );
     // Asked for durable, the CLI made it not durable all the same.
     let daily = schedule(
-        "56536b7e",
+        "98054f42",
         "0 4 * * *",
         "feed the sourdough starter",
         Some(false),
@@ -6047,13 +6050,13 @@ fn replay_get_usage() {
             (
                 LimitWindow::Session,
                 None,
-                Some(80),
-                Some(LimitSeverity::Warning)
+                Some(32),
+                Some(LimitSeverity::Normal)
             ),
             (
                 LimitWindow::Weekly,
                 None,
-                Some(22),
+                Some(39),
                 Some(LimitSeverity::Normal)
             ),
             (

@@ -136,7 +136,7 @@ use crate::agent::{
 /// The CLI version the protocol was confirmed against (T07). Another version
 /// is reported as `VersionUnconfirmed` (devices show it) and logged as a
 /// warning, not refused.
-pub const PINNED_VERSION: &str = "2.1.310";
+pub const PINNED_VERSION: &str = "2.1.351";
 
 /// The message sent with a denial; the CLI hands it to the model.
 pub const DENY_MESSAGE: &str = "The user denied this action.";

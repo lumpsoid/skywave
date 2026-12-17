@@ -316,7 +316,7 @@ pub const ALL: &[Scenario] = &[
     Scenario {
         name: "context_autocompact",
         tier: Tier::Full,
-        about: "on opus, threshold lowered: the CLI compacts inside a turn, before its first request",
+        about: "on opus, threshold lowered: the CLI compacts inside a turn, which goes on after it",
         run: context::context_autocompact,
     },
     Scenario {
