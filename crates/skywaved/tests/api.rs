@@ -2287,8 +2287,15 @@ async fn an_upload_cut_off_midway_keeps_its_partial_and_resumes() {
     let request = format!("PUT {uri} HTTP/1.1\r\nhost: localhost\r\ncontent-length: 10000\r\n\r\n");
     tls.write_all(request.as_bytes()).await.unwrap();
     tls.write_all(&bytes[..4000]).await.unwrap();
-    tls.flush().await.unwrap();
-    drop(tls);
+    // Cut the body off cleanly: close_notify and a FIN after the bytes, then
+    // read until the server closes. A plain drop with the server's session
+    // tickets still unread makes the kernel reset the connection and discard
+    // whatever of the 4000 bytes it had not sent yet.
+    tls.shutdown().await.unwrap();
+    tokio::time::timeout(SOON, tls.read_to_end(&mut Vec::new()))
+        .await
+        .expect("the server closes the connection of a cut-off body")
+        .ok();
 
     // The server reads the body as it arrives, so poll until the bytes show.
     let held = tokio::time::timeout(SOON, async {
