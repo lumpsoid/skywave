@@ -8,6 +8,45 @@ migrates the stored data (see the README).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+This release changes the wire protocol (v48): upgrade the server and every
+device together. The server and the app migrate their stored data on start.
+
+### Added
+
+- Supports Claude Code 2.1.351.
+- The context fill is measured against the point where Claude Code
+  compacts, which can be well below the model's window (400k against 1M).
+- When the agent compacts its context, the session says so while it works,
+  and the timeline marks each compaction with its tokens before and after.
+- A `/rename` sent to the agent renames the session.
+- In the app, a run of tool calls folds into one Steps row that a tap
+  unfolds. It replaces the Conversation only switch.
+- The app's session page switches between Chat, Shell and Screen from a
+  tab row, with Search and Conversation only beside them.
+- A Now strip above the app's composer shows what the agent is doing, asks
+  for approvals and questions, and shows when you are offline, with a retry.
+- The agent's settings (mode, model, effort) sit in a pill in the composer,
+  and session actions in a session panel, with its usage one figure a row.
+- A long agent message opens in a reader view from its menu; a code block
+  or table opens fullscreen. Tables fit the bubble.
+- A tap opens a workdir file with the system's handler.
+- Settings are ordered by use and say what each one does.
+- `scripts/deploy/deploy-release.sh` installs the server from a published
+  release: it needs only curl and sha256sum, no build tools.
+
+### Fixed
+
+- A drag selects a markdown message across its blocks, and a selected
+  message copies as markdown.
+- The shell prompt sits inside the composer's field, which keeps its height
+  between Chat and Shell.
+- The background work count opens that work, not the whole panel.
+- The side session panel fills the window's height.
+- A fullscreen block scrolls with the wheel and zooms a step at a time; a
+  table scrolls sideways only when its columns can't fit.
+
 ## [0.5.0] - 2026-12-09
 
 This release changes the wire protocol (v47): upgrade the server and every
