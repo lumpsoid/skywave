@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-17T10:28:47.964998+00:00",
+      "status": "2026-12-17T10:28:47.964998+00:00",
+      "title": "2026-12-17T10:28:47.964998+00:00"
+    },
+    "tags": {
+      "workdir-ux": [
+        "2026-12-17T10:28:47.964998+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `794bc5` \u00b7 Commits: none yet\n\n## Why\nFirst-time-user walkthrough, 2026-12-17. Each sub-tab's header reads \"<what> \u00b7 taken HH:MM:SS\" (`taken_label`, `gui/native/hub/src/workdir.rs:310`). \"Taken\" is snapshot jargon. Changes and Files show different times, so they are separate snapshots, and a user can't tell whether what they see is live or how stale it is. Over a bad network that is the main thing they need to know about this page.\n\nCorrection to the walkthrough: a Refresh button exists (`gui/lib/workdir/workdir_page.dart:111-115`). In the screenshots the debug build's DEBUG banner covered it. It still sits at the window's far right edge, away from the \"taken\" line it refreshes.\n\nHeuristics: #1 Visibility of system status, #2 Match between system and the real world (\"taken\"). Hit on every visit, most when the agent is editing.\n\n## Goal\nThe user can tell at a glance that the view is a snapshot, how old it is, and how to get a fresh one.\n\n## Decided\n- Static display only: no ticking ages, timers or animation - project rule for long-lived states (session-page meta `917de4`)\n\n## Open (decide first)\n- Wording to replace \"taken\" (for example \"as of 10:17\").\n- Refresh placement: next to the snapshot line vs the app bar.\n- Whether a turn that edited files should mark the snapshot as outdated (from a definitive signal such as a log position, not a timer).\n\n## Acceptance criteria\n- [ ] The snapshot line uses the decided wording in the GUI (and the TUI if it shares `taken_label`)\n- [ ] Refresh sits where the decision puts it\n- [ ] agent-ci CI PASSED on the work branch\n\n## Non-goals\nLive updating of the workdir.\n\n## Log",
+  "created": "2026-12-17T10:28:47.964998+00:00",
+  "id": "ff98b8",
+  "status": "open",
+  "tags": [
+    "workdir-ux"
+  ],
+  "title": "workdir-ux-05-snapshot-freshness",
+  "updated": "2026-12-17T10:28:47.964998+00:00"
+}
