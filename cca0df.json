@@ -2,8 +2,8 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-06T18:17:34.263954+00:00",
-      "status": "2026-12-06T18:17:34.263954+00:00",
+      "body": "2026-12-17T18:43:21.778854+00:00",
+      "status": "2026-12-17T18:43:21.778854+00:00",
       "title": "2026-12-06T18:17:34.263954+00:00"
     },
     "tags": {
@@ -14,13 +14,13 @@
     },
     "v": 2
   },
-  "body": "Found while checking CLI 2.1.337 (skywave-claude-compat --full, 2026-12-06): context_fill and subagent_context BROKEN on 'the CLI's own maximum is the result's window' (maxTokens 400000, contextWindow 1000000).\n\nSeen so far (probe .scratch/probe/context-limit.sh, compat flags, one trivial turn on opus):\n- before the first turn: get_context_usage maxTokens/rawMaxTokens 1000000, autocompactSource \"model-default\"\n- after the first result: maxTokens/rawMaxTokens 400000, autocompactSource \"experiment\"\n- result.model_usage_since_last_result.<model>.contextWindow stays 1000000 throughout\n- no stream line announces the switch; 2.1.311 on the build machine showed no experiment (account/time-dependent, not version-tied)\n\nHow it affects us: the adapter sends contextWindow as TurnUsage.context_window (usage.rs:43), so heads show fill out of 1M while the CLI compacts near 400k: the bar reads ~40% when compaction happens. Nothing breaks otherwise.\n\nProbe, with the real CLI in a scratch dir, trivial prompts, CLI version written down:\n1. Does the experiment land exactly with the first API response? Ask get_context_usage mid-turn, after the first assistant line.\n2. Does the value ever change later in a long-lived process (flag refresh on a timer)? Ask after many turns / after a long idle.\n3. Does it survive set_model, resume and fork? Does set_model reset it to the model default?\n4. Where does the CLI actually compact under it: at maxTokens, or at a buffer below (compare with get_context_usage.percentage and a CLAUDE_AUTOCOMPACT_PCT_OVERRIDE run)?\n5. Does it apply to subagents' contexts too?\n\nThen decide (new docs/decisions.md entry), options:\n- ask get_context_usage after every main-thread result, hold TurnUsage until the matching request_id reply, warm-up call at handshake, fall back to contextWindow; send maxTokens as context_window (same proto field, new meaning, no PROTOCOL_VERSION bump)\n- or ask only at handshake, after the first result and after each set_model, if probe 2 shows no later change\n\nAlso: update docs/agents/claude-code.md section 2.6 (effective limit, 'Not read: get_context_usage'), and make the compat check report \"experiment\" as NEWLY AVAILABLE instead of BROKEN.",
+  "body": "Found while checking CLI 2.1.337 (skywave-claude-compat --full, 2026-12-06): context_fill and subagent_context BROKEN on 'the CLI's own maximum is the result's window' (maxTokens 400000, contextWindow 1000000).\n\nClosed 2026-12-17: answered and handled by the claude-351 track (meta `7b4ab9`). claude-351-01 (`bf2fad`, `0806a92b`) measured it: the 400k comes from a server-side experiment (`autocompactSource: \"experiment\"`), not the CLI version; only the first `get_context_usage` of a process reaches the network and reads bill nothing, so the adapter reads it after every turn with a fill and reports the limit on change. `112a73` (`73dc7df7`) recorded a `set_model` moving it (1M model-default \u2192 400k experiment \u2192 200k auto on haiku 4.5). claude-351-04 (`79236d`) changed the compat contracts; docs \u00a72.6 updated. Measurements live in `bf2fad`.",
   "created": "2026-12-06T18:17:34.263954+00:00",
   "id": "cca0df",
-  "status": "open",
+  "status": "done",
   "tags": [
     "followup"
   ],
   "title": "claude-code: probe the 400k autocompact experiment and its effect on context_window",
-  "updated": "2026-12-06T18:17:34.263954+00:00"
+  "updated": "2026-12-17T18:43:21.778854+00:00"
 }
