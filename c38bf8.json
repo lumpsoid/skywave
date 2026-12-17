@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-17T19:25:51.210753+00:00",
+      "status": "2026-12-17T19:25:51.210753+00:00",
+      "title": "2026-12-17T19:25:51.210753+00:00"
+    },
+    "tags": {
+      "followup": [
+        "2026-12-17T19:25:51.210753+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "an_upload_cut_off_midway_keeps_its_partial_and_resumes (crates/skywaved/tests/api.rs:2304) times out on CI waiting for HEAD to report offset 4000: failed on main run 49750794627 (2026-12-16), dependabot run 50134293496 and the v0.6.0 release run 50134539677 (2026-12-17), passed on the same commits otherwise. The test drops the TLS stream and polls under SOON; find the definitive signal the server has written the partial instead of a timeout.",
+  "created": "2026-12-17T19:25:51.210753+00:00",
+  "id": "c38bf8",
+  "status": "open",
+  "tags": [
+    "followup"
+  ],
+  "title": "skywaved-flaky-upload-resume-test",
+  "updated": "2026-12-17T19:25:51.210753+00:00"
+}
