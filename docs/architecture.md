@@ -1787,8 +1787,11 @@ no longer decodes rather than failing.
   the login from a device as `login` (`AgentLoginView`: `can_log_in`
   whenever offered, so a login can be renewed early, the flow's state,
   its URL, `login::flow_lines` and what each login intent would do).
-  The `agent_login` tile shows `Log in` (`Start again` once a login
-  ended other than logged in) whenever `can_log_in`, and below it the
+  The `agent_login` tile shows a button whenever `can_log_in`, worded by
+  `login::start_label` as `start_label`: `Renew` while the login is good,
+  so a logged-in agent never reads as logged out, `Log in` once it is out
+  or expired, `Start again` once a login ended other than logged in.
+  Below it the
   GUI's `AgentLoginPanel` shows the flow on the Settings screen itself,
   so the core stays on Settings, the only place it acts on the login
   intents: the lines as Rust words them, the URL with copy and open in

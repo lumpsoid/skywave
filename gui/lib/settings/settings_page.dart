@@ -8,20 +8,22 @@ import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/settings/agent_login_panel.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// Settings: the blob policy, Stay connected where offered (Android), and
-/// the server and device this one is
-/// paired as, the link to it with its round trip, the fingerprint to
-/// compare with what `skywaved` prints, when the agent's login on the
-/// server expires, with Log in where the server offers a login from a
-/// device ([AgentLoginPanel] below it), and Re-pair. Also the
-/// Notifications tile, which opens its page ([NotificationsPage]); below
-/// Re-pair, the Usage and Storage tiles, which open those pages (back
-/// returns here); the New sessions defaults, the permission mode and safety
-/// check a new session starts with; and the safety rules the person trusts,
-/// each with a remove button (D61). A paired
-/// server's tile opens its addresses ([ServerAddressesPage]), to reach it at
-/// another without
-/// re-pairing.
+/// Settings, the most visited first:
+/// - New sessions: the permission mode and safety check a new session
+///   starts with, each saying what it does.
+/// - Trusted commands: the safety rules the person trusts, each with a
+///   remove button, and where to add one (D61).
+/// - Alerts: the Notifications tile, which opens its page
+///   ([NotificationsPage]), and Stay connected where offered (Android).
+/// - Usage and data: the Usage and Storage tiles, which open those pages
+///   (back returns here), and when tool details download (the blob policy).
+/// - Server: its address, whose tile opens its addresses
+///   ([ServerAddressesPage]) to reach it at another without re-pairing; the
+///   link to it with its round trip; when the agent's login on it expires,
+///   with Renew or Log in where the server offers a login from a device
+///   ([AgentLoginPanel] below it); this device's id and the fingerprint,
+///   each saying what to compare it with; and Re-pair.
+/// - About: the version and the licenses.
 class SettingsPage extends StatelessWidget {
   const SettingsPage({
     required this.screen,
@@ -66,186 +68,6 @@ class SettingsPage extends StatelessWidget {
       body: ReadableWidth(
         child: ListView(
           children: [
-            const _Section('Blobs'),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Blobs hold full tool inputs and outputs. Sessions sync '
-                    'without them; workdir diffs and files always download '
-                    'when opened.',
-                    style: muted,
-                  ),
-                  const SizedBox(height: 12),
-                  SegmentedButton<BlobPolicyView>(
-                    key: const Key('blob-policy'),
-                    segments: const [
-                      ButtonSegment(
-                        value: BlobPolicyView.onDemand,
-                        icon: Icon(Icons.download_for_offline_outlined),
-                        label: Text('On demand'),
-                      ),
-                      ButtonSegment(
-                        value: BlobPolicyView.eager,
-                        icon: Icon(Icons.downloading),
-                        label: Text('Eager'),
-                      ),
-                    ],
-                    selected: {screen.blobPolicy},
-                    onSelectionChanged: (selected) => send.act(
-                      ActionIntentSetBlobPolicy(
-                        policy: switch (selected.first) {
-                          BlobPolicyView.onDemand => BlobPolicyChoice.onDemand,
-                          BlobPolicyView.eager => BlobPolicyChoice.eager,
-                        },
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  // Always two lines tall, so switching modes doesn't move
-                  // the page when one description wraps and the other not.
-                  Stack(
-                    children: [
-                      const Text('\n'),
-                      Text(
-                        screen.blobPolicyLabel,
-                        key: const Key('blob-policy-label'),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            if (screen.stayConnected case final on?) ...[
-              const _Section('Background'),
-              SwitchListTile(
-                key: const Key('stay-connected'),
-                secondary: const Icon(Icons.sync),
-                title: const Text('Stay connected'),
-                subtitle: const Text(
-                  'Keeps the link open with the app in the background, for '
-                  'approval alerts. Shows an ongoing notification.',
-                ),
-                value: on,
-                onChanged: (value) =>
-                    send(GuiIntentSetStayConnected(on: value)),
-              ),
-            ],
-            const _Section('Notifications'),
-            ListTile(
-              key: const Key('notifications'),
-              leading: const Icon(Icons.notifications_outlined),
-              title: const Text('Notifications'),
-              subtitle: Text(_notificationsLabel(screen.notifications)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: onNotifications,
-            ),
-            const _Section('This device'),
-            switch (screen.serverAddresses) {
-              final addresses? => ListTile(
-                key: const Key('server-addresses'),
-                leading: const Icon(Icons.dns),
-                title: const Text('Server'),
-                subtitle: Text('${screen.server}\n$addresses'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => send.act(
-                  const ActionIntentNavigate(route: RouteView.serverAddresses),
-                ),
-              ),
-              null => ListTile(
-                leading: const Icon(Icons.dns),
-                title: const Text('Server'),
-                subtitle: Text(screen.server),
-              ),
-            },
-            ConnectionTile(holder: link),
-            ListTile(
-              leading: const Icon(Icons.devices),
-              title: const Text('Device'),
-              subtitle: SelectableText(screen.device),
-            ),
-            if (screen.fingerprint case final fingerprint?)
-              ListTile(
-                leading: const Icon(Icons.fingerprint),
-                title: const Text('Server fingerprint'),
-                subtitle: SelectableText(fingerprint, style: monoText),
-              ),
-            if (screen.agentLogin case final expiry?)
-              ListTile(
-                key: const Key('agent-login'),
-                leading: const Icon(Icons.key),
-                title: const Text('Agent login'),
-                subtitle: Text(expiry),
-                trailing: switch (screen.login) {
-                  final login? when login.canLogIn => OutlinedButton(
-                    key: const Key('agent-log-in'),
-                    onPressed: login.canStart
-                        ? () => send.act(const ActionIntentStartAgentLogin())
-                        : null,
-                    child: Text(
-                      login.state == LoginFlowState.failed
-                          ? 'Start again'
-                          : 'Log in',
-                    ),
-                  ),
-                  _ => null,
-                },
-              ),
-            if (screen.login case final login?)
-              AgentLoginPanel(
-                key: const Key('agent-login-panel'),
-                login: login,
-                send: send,
-              ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.qr_code),
-                  onPressed: () async {
-                    final yes = await confirmIrreversible(
-                      context,
-                      question:
-                          'Re-pair this device? Pairing with another server '
-                          "drops this device's sessions, drafts and messages "
-                          'not sent yet.',
-                      action: 'Re-pair',
-                    );
-                    if (yes) {
-                      send.act(
-                        const ActionIntentNavigate(route: RouteView.pairing),
-                      );
-                    }
-                  },
-                  label: const Text('Re-pair'),
-                ),
-              ),
-            ),
-            const _Section('Usage and storage'),
-            ListTile(
-              key: const Key('usage'),
-              leading: const Icon(Icons.bar_chart),
-              title: const Text('Usage'),
-              subtitle: const Text('Cost and tokens across sessions'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () =>
-                  send.act(const ActionIntentNavigate(route: RouteView.usage)),
-            ),
-            ListTile(
-              key: const Key('storage'),
-              leading: const Icon(Icons.storage),
-              title: const Text('Storage'),
-              subtitle: const Text("What the server's data takes on its disk"),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => send.act(
-                const ActionIntentNavigate(route: RouteView.storage),
-              ),
-            ),
             const _Section('New sessions'),
             ListTile(
               key: const Key('default-mode'),
@@ -257,24 +79,31 @@ class SettingsPage extends StatelessWidget {
             ),
             SwitchListTile(
               key: const Key('default-safety-check'),
+              secondary: const Icon(Icons.fact_check_outlined),
               title: const Text('Safety check'),
               subtitle: const Text(
-                'Approve provably read-only shell commands in new sessions',
+                "Shell commands that only read files in the session's "
+                'folder, and the trusted commands below, run without asking',
               ),
               value: screen.defaultSafetyCheck,
               onChanged: (on) =>
                   send.act(ActionIntentSetDefaultSafetyCheck(on: on)),
             ),
-            const _Section('Safety rules'),
-            if (screen.safetyRules.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  'Commands you trust run without asking. Add one from a shell '
-                  'row\'s menu.',
-                  style: muted,
-                ),
+            const _Section('Trusted commands'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                screen.safetyRules.isEmpty
+                    ? 'None yet. In every session with the safety check on, '
+                          'a trusted command runs without asking. To trust '
+                          'one, pick "Trust command…" in a shell command\'s '
+                          'menu, or "Trust…" on its approval.'
+                    : 'In every session with the safety check on, these run '
+                          'without asking.',
+                key: const Key('safety-rules-note'),
+                style: muted,
               ),
+            ),
             // Keyed by position: two rules can share a label.
             for (final (index, rule) in screen.safetyRules.indexed)
               ListTile(
@@ -310,6 +139,148 @@ class SettingsPage extends StatelessWidget {
                   ),
                 },
               ),
+            const _Section('Alerts'),
+            ListTile(
+              key: const Key('notifications'),
+              leading: const Icon(Icons.notifications_outlined),
+              title: const Text('Notifications'),
+              subtitle: Text(_notificationsLabel(screen.notifications)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onNotifications,
+            ),
+            if (screen.stayConnected case final on?)
+              SwitchListTile(
+                key: const Key('stay-connected'),
+                secondary: const Icon(Icons.sync),
+                title: const Text('Stay connected'),
+                subtitle: const Text(
+                  'Keeps the connection open while the app is in the '
+                  'background, so approval alerts arrive. Shows an ongoing '
+                  'notification.',
+                ),
+                value: on,
+                onChanged: (value) =>
+                    send(GuiIntentSetStayConnected(on: value)),
+              ),
+            const _Section('Usage and data'),
+            ListTile(
+              key: const Key('usage'),
+              leading: const Icon(Icons.bar_chart),
+              title: const Text('Usage'),
+              subtitle: const Text('Cost and tokens across sessions'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  send.act(const ActionIntentNavigate(route: RouteView.usage)),
+            ),
+            ListTile(
+              key: const Key('storage'),
+              leading: const Icon(Icons.storage),
+              title: const Text('Server storage'),
+              subtitle: const Text("Space the server's data takes on its disk"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => send.act(
+                const ActionIntentNavigate(route: RouteView.storage),
+              ),
+            ),
+            ListTile(
+              key: const Key('blob-policy'),
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Download tool details'),
+              subtitle: Text(
+                screen.blobPolicyLabel,
+                key: const Key('blob-policy-label'),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _pickBlobPolicy(context, screen, send),
+            ),
+            const _Section('Server'),
+            switch (screen.serverAddresses) {
+              final addresses? => ListTile(
+                key: const Key('server-addresses'),
+                leading: const Icon(Icons.dns),
+                title: const Text('Server'),
+                subtitle: Text('${screen.server}\n$addresses'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => send.act(
+                  const ActionIntentNavigate(route: RouteView.serverAddresses),
+                ),
+              ),
+              null => ListTile(
+                leading: const Icon(Icons.dns),
+                title: const Text('Server'),
+                subtitle: Text(screen.server),
+              ),
+            },
+            ConnectionTile(holder: link),
+            if (screen.agentLogin case final expiry?)
+              ListTile(
+                key: const Key('agent-login'),
+                leading: const Icon(Icons.key),
+                title: const Text('Agent login'),
+                subtitle: Text(expiry),
+                trailing: switch (screen.login) {
+                  final login? when login.canLogIn => OutlinedButton(
+                    key: const Key('agent-log-in'),
+                    onPressed: login.canStart
+                        ? () => send.act(const ActionIntentStartAgentLogin())
+                        : null,
+                    child: Text(login.startLabel),
+                  ),
+                  _ => null,
+                },
+              ),
+            if (screen.login case final login?)
+              AgentLoginPanel(
+                key: const Key('agent-login-panel'),
+                login: login,
+                send: send,
+              ),
+            ListTile(
+              leading: const Icon(Icons.devices),
+              title: const Text('This device'),
+              subtitle: _Detail(
+                value: SelectableText(screen.device),
+                note: 'Its id, as `skywaved devices list` shows it',
+                style: muted,
+              ),
+            ),
+            if (screen.fingerprint case final fingerprint?)
+              ListTile(
+                leading: const Icon(Icons.fingerprint),
+                title: const Text('Server fingerprint'),
+                subtitle: _Detail(
+                  value: SelectableText(fingerprint, style: monoText),
+                  note: 'Matches the CA fingerprint `skywaved pair` prints',
+                  style: muted,
+                ),
+              ),
+            ListTile(
+              key: const Key('re-pair'),
+              leading: Icon(Icons.qr_code, color: theme.colorScheme.error),
+              title: Text(
+                'Re-pair',
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+              subtitle: const Text(
+                "Pair with another server. Drops this device's sessions, "
+                'drafts and unsent messages.',
+              ),
+              onTap: () async {
+                final yes = await confirmIrreversible(
+                  context,
+                  question:
+                      'Re-pair this device? Pairing with another server '
+                      "drops this device's sessions, drafts and messages "
+                      'not sent yet.',
+                  action: 'Re-pair',
+                );
+                if (yes) {
+                  send.act(
+                    const ActionIntentNavigate(route: RouteView.pairing),
+                  );
+                }
+              },
+            ),
             const _Section('About'),
             ListTile(
               key: const Key('version'),
@@ -332,6 +303,25 @@ class SettingsPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A value to read or copy, with a muted line under it saying what to
+/// compare it with.
+class _Detail extends StatelessWidget {
+  const _Detail({required this.value, required this.note, this.style});
+
+  final Widget value;
+  final String note;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      value,
+      Text(note, style: style),
+    ],
+  );
 }
 
 /// The link to the server as Rust says it, `Connected · 12 ms` while
@@ -357,6 +347,66 @@ class ConnectionTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Picks when tool details (blobs) download, each choice saying what it
+/// costs. A dismissed dialog (`null`) sends nothing.
+Future<void> _pickBlobPolicy(
+  BuildContext context,
+  ScreenViewSettings screen,
+  SendIntent send,
+) async {
+  final picked = await showDialog<BlobPolicyChoice>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Download tool details'),
+      contentPadding: const EdgeInsets.fromLTRB(0, 16, 0, 0),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                "A tool's details are its full input and output, such as a "
+                "command's whole output. Sessions show without them; changes "
+                'and files always download when you open them.',
+              ),
+            ),
+            _defaultChoice(
+              context,
+              key: const Key('blob-policy-on-demand'),
+              label: 'When opened',
+              detail:
+                  'Saves data and space; opening one needs a connection '
+                  'the first time',
+              current: screen.blobPolicy == BlobPolicyView.onDemand,
+              warn: false,
+              onTap: () => Navigator.of(context).pop(BlobPolicyChoice.onDemand),
+            ),
+            _defaultChoice(
+              context,
+              key: const Key('blob-policy-eager'),
+              label: 'Right away',
+              detail: 'Ready offline; uses more data and disk',
+              current: screen.blobPolicy == BlobPolicyView.eager,
+              warn: false,
+              onTap: () => Navigator.of(context).pop(BlobPolicyChoice.eager),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+  if (picked == null) return;
+  send.act(ActionIntentSetBlobPolicy(policy: picked));
 }
 
 /// Lists the modes a new session can start in, the agent's own first; a
@@ -418,9 +468,9 @@ Future<void> _pickDefaultMode(
   send.act(ActionIntentSetDefaultMode(mode: option?.mode));
 }
 
-/// One choice in the default picker, the current one checked. A mode that
-/// lets every tool run unasked is shown in the error colour, as the session
-/// picker shows it.
+/// One choice in a picker, the current one checked. A mode that lets every
+/// tool run unasked is shown in the error colour, as the session picker
+/// shows it.
 ListTile _defaultChoice(
   BuildContext context, {
   required Key key,

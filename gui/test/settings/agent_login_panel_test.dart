@@ -8,7 +8,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 const url = 'https://claude.ai/oauth/authorize?code=true&state=abc';
 
 /// The login as the hub maps it (`agent_login_view`): the flags follow the
-/// state, the lines are `flow_lines`' words.
+/// state, the lines are `flow_lines`' words, the button `start_label`'s.
 AgentLoginView login(
   LoginFlowState state,
   List<String> lines, {
@@ -17,6 +17,11 @@ AgentLoginView login(
   String? url,
 }) => AgentLoginView(
   canLogIn: offered,
+  startLabel: switch (state) {
+    LoginFlowState.failed => 'Start again',
+    _ when loggedOut => 'Log in',
+    _ => 'Renew',
+  },
   loggedOut: loggedOut,
   state: state,
   url: url,
@@ -68,10 +73,10 @@ void main() {
   setUp(() => sent = []);
 
   Future<void> show(WidgetTester tester, AgentLoginView? login) async {
-    // Tall enough that the whole page, the login under the blob wording,
+    // Tall enough that the whole page, the login in the Server section,
     // is built.
     tester.view
-      ..physicalSize = const Size(800, 1400)
+      ..physicalSize = const Size(800, 2000)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(settings(login, sent));
@@ -92,7 +97,7 @@ void main() {
     expect(logIn, findsNothing);
 
     await show(tester, login(LoginFlowState.idle, []));
-    expect(find.text('Log in'), findsOneWidget);
+    expect(find.text('Renew'), findsOneWidget, reason: 'logged in');
     expect(find.text('Close'), findsNothing);
     await tester.tap(logIn);
     expect(sent, [const GuiIntentAct(action: ActionIntentStartAgentLogin())]);
@@ -104,6 +109,7 @@ void main() {
       login(LoginFlowState.idle, ['agent not logged in'], loggedOut: true),
     );
     expect(find.text('agent not logged in'), findsOneWidget);
+    expect(find.text('Log in'), findsOneWidget);
     expect(enabled(tester, logIn), isTrue);
   });
 
@@ -247,7 +253,7 @@ void main() {
     expect(find.text('agent logged in'), findsOneWidget);
     expect(find.text('expires in 365 days · 2027-11-09'), findsOneWidget);
     expect(code, findsNothing);
-    expect(find.text('Log in'), findsOneWidget, reason: 'renew early');
+    expect(find.text('Renew'), findsOneWidget, reason: 'renew early');
     await tester.tap(find.text('Close'));
     expect(sent, [const GuiIntentAct(action: ActionIntentDismissAgentLogin())]);
   });

@@ -1222,11 +1222,11 @@ fn settings_view(
     let (blob_policy, blob_policy_label) = match settings.blob_policy {
         BlobPolicy::Eager => (
             BlobPolicyView::Eager,
-            "Every tool blob downloads as it syncs. Uses more data and disk.",
+            "Right away · ready offline; uses more data and disk",
         ),
         BlobPolicy::OnDemand => (
             BlobPolicyView::OnDemand,
-            "A tool's blob downloads when you expand it.",
+            "When opened · saves data and space; opening one needs a connection the first time",
         ),
     };
     ScreenView::Settings {
@@ -1260,14 +1260,14 @@ fn settings_view(
         default_modes,
         default_mode: settings.default_mode.map(mode_view),
         default_mode_label: match settings.default_mode {
-            None => "the agent's own".to_owned(),
+            None => "the agent's own · whatever mode the agent starts in".to_owned(),
             // The stored default stays bypass, but a new session starts in
             // the agent's own mode while the server disallows it.
             Some(PermissionMode::Bypass) if !settings.bypass_allowed => format!(
                 "{} (not allowed by this server: the agent's own)",
                 mode_label(PermissionMode::Bypass)
             ),
-            Some(mode) => mode_label(mode).to_owned(),
+            Some(mode) => format!("{} · {}", mode_label(mode), mode_detail(mode)),
         },
         default_safety_check: settings.default_safety_check,
         version: skywave_version::VERSION.to_owned(),
@@ -1313,6 +1313,7 @@ fn agent_login_view(login: &LoginView, now: DateTime<Utc>) -> AgentLoginView {
     };
     AgentLoginView {
         can_log_in: login.offered,
+        start_label: login::start_label(login, now).to_owned(),
         logged_out: login.logged_out,
         state,
         url: url.map(|url| clean_line(url)),
@@ -1911,7 +1912,10 @@ mod tests {
                 ..
             } => {
                 assert_eq!(default_mode, Some(PermissionModeView::Plan));
-                assert_eq!(default_mode_label, mode_label(PermissionMode::Plan));
+                assert_eq!(
+                    default_mode_label,
+                    "plan · plans only, asks to leave with the plan"
+                );
                 assert!(default_safety_check);
                 assert!(
                     default_modes
@@ -1937,7 +1941,10 @@ mod tests {
                 ..
             } => {
                 assert_eq!(default_mode, None);
-                assert_eq!(default_mode_label, "the agent's own");
+                assert_eq!(
+                    default_mode_label,
+                    "the agent's own · whatever mode the agent starts in"
+                );
                 assert!(default_modes.iter().all(|option| !option.current));
                 assert!(
                     default_modes
@@ -2014,7 +2021,7 @@ mod tests {
                 default_mode_label,
                 ..
             } => {
-                assert_eq!(default_mode_label, mode_label(PermissionMode::Bypass));
+                assert_eq!(default_mode_label, "bypass · never asks; everything runs");
                 let current: Vec<PermissionModeView> = default_modes
                     .iter()
                     .filter(|option| option.current)
@@ -2088,7 +2095,10 @@ mod tests {
             logged_out: false,
             ..idle(true)
         };
-        assert!(login_tile(logged_in, true).unwrap().can_log_in);
+        let logged_in = login_tile(logged_in, true).unwrap();
+        assert!(logged_in.can_log_in);
+        assert_eq!(logged_in.start_label, "Renew");
+        assert_eq!(offered.start_label, "Log in");
         assert_eq!(login_tile(idle(true), false), None, "unpaired");
     }
 

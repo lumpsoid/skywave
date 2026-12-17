@@ -81,7 +81,8 @@ pub enum ScreenView {
     },
     Settings {
         blob_policy: BlobPolicyView,
-        /// What the selected policy does, shown under the toggle.
+        /// The selected policy and what it costs, under the tile that picks
+        /// it: `When opened · saves data and space; …`.
         blob_policy_label: String,
         /// The server address, or `not paired`.
         server: String,
@@ -119,7 +120,9 @@ pub enum ScreenView {
         default_modes: Vec<ModeOption>,
         /// This device's default, `None`: the agent's own.
         default_mode: Option<PermissionModeView>,
-        /// "the agent's own", or the default's label. A bypass default the
+        /// The default and what it lets the agent do: "the agent's own ·
+        /// whatever mode the agent starts in", "auto · the agent decides
+        /// what to ask about". A bypass default the
         /// server disallows reads "bypass (not allowed by this server: the
         /// agent's own)", since new sessions start in the agent's own mode;
         /// `default_mode` still says bypass.
@@ -273,6 +276,10 @@ pub struct AgentLoginView {
     /// The server offers a login from a device: the tile shows `Log in`
     /// (`StartAgentLogin`), always, so the login can be renewed early.
     pub can_log_in: bool,
+    /// What that button says: `Renew` while the login is good, `Log in`
+    /// once it is out or expired, `Start again` after one that failed
+    /// (`skywave_present::login::start_label`).
+    pub start_label: String,
     /// The server says its agent is logged out.
     pub logged_out: bool,
     pub state: LoginFlowState,
