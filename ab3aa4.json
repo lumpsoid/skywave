@@ -2,8 +2,8 @@
   "_meta": {
     "deleted": null,
     "fields": {
-      "body": "2026-12-17T18:44:26.210107+00:00",
-      "status": "2026-12-17T18:44:28.780951+00:00",
+      "body": "2026-12-17T18:47:59.954785+00:00",
+      "status": "2026-12-17T18:47:59.954785+00:00",
       "title": "2026-12-17T18:44:26.210107+00:00"
     },
     "tags": {
@@ -14,13 +14,13 @@
     },
     "v": 2
   },
-  "body": "Meta: `7b4ab9` \u00b7 Commits: e1591a4d\n\n## Why\nMeta follow-up (03): `shape.rs`'s `IGNORED` still listed\n`system/compact_boundary`, and its doc said the adapter ignores it; since\nclaude-351-02 the adapter reads `compact_metadata.trigger`, `pre_tokens`,\n`post_tokens`.\n\n## Goal\n`skywave-claude-compat` reports a `compact_boundary` whose fields the\nadapter reads no longer decode.\n\n## Decided\n- Counts must be unsigned integers, `trigger` a string (Broken otherwise);\n  a trigger other than `manual`/`auto` is New, not Broken - the adapter\n  still reports it (as auto), and it may be a kind worth handling.\n- `system/status`'s `compact_result` stays unchecked: only `\"success\"`\n  has been recorded, and any other value already reads as a failure.\n\n## Acceptance criteria\n- [x] `compact_boundary` removed from `IGNORED`, doc fixed.\n- [x] `a_compaction_needs_its_trigger_and_counts`; every recorded line\n  still fits (`every_recorded_line_fits`).\n- [ ] agent-ci on `test/compat-compact-boundary-shape`: CI PASSED.\n\n## Log\n- 2026-12-17: e1591a4d test(skywave-claude-compat): check compact_boundary's shape; clippy clean, tests not run locally.",
+  "body": "Meta: `7b4ab9` \u00b7 Commits: e1591a4d\n\n## Why\nMeta follow-up (03): `shape.rs`'s `IGNORED` still listed\n`system/compact_boundary`, and its doc said the adapter ignores it; since\nclaude-351-02 the adapter reads `compact_metadata.trigger`, `pre_tokens`,\n`post_tokens`.\n\n## Goal\n`skywave-claude-compat` reports a `compact_boundary` whose fields the\nadapter reads no longer decode.\n\n## Decided\n- Counts must be unsigned integers, `trigger` a string (Broken otherwise);\n  a trigger other than `manual`/`auto` is New, not Broken - the adapter\n  still reports it (as auto), and it may be a kind worth handling.\n- `system/status`'s `compact_result` stays unchecked: only `\"success\"`\n  has been recorded, and any other value already reads as a failure.\n\n## Acceptance criteria\n- [x] `compact_boundary` removed from `IGNORED`, doc fixed.\n- [x] `a_compaction_needs_its_trigger_and_counts`; every recorded line\n  still fits (`every_recorded_line_fits`).\n- [x] agent-ci on `test/compat-compact-boundary-shape`: CI PASSED (run\n  50129626773 on `e1591a4d`).\n\n## Log\n- 2026-12-17: e1591a4d test(skywave-claude-compat): check compact_boundary's shape; clippy clean, tests not run locally.\n- 2026-12-17: agent-ci on e1591a4d: CI PASSED (run 50129626773). Landed on local `main` as merge `0596e514` (not pushed).",
   "created": "2026-12-17T18:44:26.210107+00:00",
   "id": "ab3aa4",
-  "status": "doing",
+  "status": "done",
   "tags": [
     "claude-351"
   ],
   "title": "claude-351-06-compact-boundary-shape",
-  "updated": "2026-12-17T18:44:28.780951+00:00"
+  "updated": "2026-12-17T18:47:59.954785+00:00"
 }
