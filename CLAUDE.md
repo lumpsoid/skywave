@@ -5,10 +5,6 @@ runs the agent on the server; heads (TUI, Flutter GUI) keep a full local
 replica through `skywave-core`. Read `README.md` for the product and the docs
 below before designing anything.
 
-## Repo overrides
-
-- Scratch: keep scratch files in `$WORKTREE/.scratch/` (git-ignored), not in `$(agent-store --scratch)`; replaces the kit's **Scratch** rule. Worktree-isolated agents get a command refused when it touches a path outside the worktree (see "Working as an agent here").
-
 <!-- agent-kit:rules begin. Written by /repo-rules from agent-kit/conventions/agent-rules.md; edit it there, not here. Put repo-specific exceptions under "## Repo overrides" outside this block. -->
 ## Agent rules
 
@@ -17,8 +13,11 @@ These rules apply to every agent working in this repo. A rule under
 
 ### Code
 
-Follow @CODE-PRINCIPLES.md. Project-specific rules (stack, layout, gates)
-live in this file, outside this block.
+Follow @CODE-PRINCIPLES.md.
+This repo's architecture: @ARCH-RUST-WORKSPACE.md.
+Design its interface by @DESIGN-PRINCIPLES.md.
+Project-specific rules (stack, layout, gates, the reference feature) live in
+this file, outside this block.
 
 ### Commits
 
@@ -55,10 +54,12 @@ live in this file, outside this block.
 
 ### Scratch
 
-Logs, drafts, commit-message files and throwaway scripts go in
-`$(agent-store --scratch)`: a directory per worktree, outside the repo.
-Never in the repo (no `.scratch/`) and never in `/tmp`. It is swept daily,
-so anything worth keeping belongs in a commit, a task or this file.
+Logs, drafts, commit-message files and throwaway scripts go in `.scratch/`
+at the top of the worktree you are in: git ignores it, and a
+worktree-isolated agent is refused any path outside its worktree. Never in
+`/tmp`, never in another worktree's `.scratch/`. Old files are swept daily
+and the whole directory goes with its worktree, so anything worth keeping
+belongs in a commit, a task or this file.
 
 ### Tasks
 
@@ -78,8 +79,8 @@ machine-local and swept, so nothing that has to last goes there.
   body. `git task list -s doing -t <track>` is the active task.
 - A body is one field, and the last write wins when two machines edit it
   between syncs. To change it, write the whole new body to a file in
-  scratch, then `git task edit <id> -F <file>` (`git task add` takes `-F`
-  too). One writer per task at a time.
+  scratch, then `git task edit <id> -F <file>`. One writer per
+  task at a time.
 - **Starting a task:** `git task start <id>`.
 - **Finishing a task:** tick its acceptance criteria and add a Log line with
   the commit shas, then `git task done <id>`. In the meta, give its entry a
