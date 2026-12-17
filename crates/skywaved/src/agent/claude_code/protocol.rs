@@ -108,6 +108,13 @@
 //! top-level assistant message with `error: "authentication_failed"`,
 //! reported as `LoggedIn` from a turn, before its text; its `result` fails
 //! the turn as any error does.
+//!
+//! **Title** (docs/agents/claude-code.md §2.7). Every `system/session_title_changed`
+//! is reported as `ConversationRenamed` with its `title`: a `/rename`'s
+//! comes inside its turn, between the `command_lifecycle` `started` and the
+//! `system/init`; a resumed or forked process also repeats the stored title
+//! right after the initialize request, outside any turn. The mapper tells
+//! them apart.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -994,6 +1001,12 @@ impl Protocol {
             }
             "system" if str_field(message, "subtype") == "compact_boundary" => {
                 self.on_compact_boundary(message, &mut out);
+            }
+            "system" if str_field(message, "subtype") == "session_title_changed" => {
+                if let Some(title) = message.get("title").and_then(Value::as_str) {
+                    out.events
+                        .push(AdapterEvent::ConversationRenamed(title.to_owned()));
+                }
             }
             "system" if str_field(message, "subtype") == "background_tasks_changed" => {
                 self.on_background_tasks(message, &mut out);

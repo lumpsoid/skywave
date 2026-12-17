@@ -532,6 +532,7 @@ fn describe(events: &[AdapterEvent]) -> Vec<String> {
             AdapterEvent::TaskStopRefused { task, reason } => {
                 format!("stop refused {task}: {}", cut(reason))
             }
+            AdapterEvent::ConversationRenamed(title) => format!("renamed: {}", cut(title)),
         })
         .collect()
 }
@@ -965,9 +966,47 @@ fn fills(events: &[AdapterEvent]) -> Vec<(Option<u64>, Option<u64>)> {
         .collect()
 }
 
-/// The CLI version the context recordings were made with, ahead of
-/// [`PINNED_VERSION`] until the pin moves to it.
+/// The CLI version the context recordings (and `resume`) were made with,
+/// ahead of [`PINNED_VERSION`] until the pin moves to it.
 const CONTEXT_RECORDED_WITH: &str = "2.1.351";
+
+/// Each `/rename` is reported inside its turn, between its start and the
+/// CLI's answer; the resumed process also repeats the stored title as it
+/// starts, outside any turn, which the mapper drops.
+#[test]
+fn replay_a_rename_is_reported_in_its_turn_and_repeated_on_resume() {
+    const NAME: &str = "resume";
+    let turns_and_titles = |events: &[AdapterEvent]| -> Vec<String> {
+        describe(events)
+            .into_iter()
+            .filter(|line| line.starts_with("turn ") || line.starts_with("renamed: "))
+            .collect()
+    };
+    let mut seen = Vec::new();
+    for (argv, records) in processes(NAME) {
+        let resumed = argv.contains(" --resume ");
+        let id = flag_id(&argv, if resumed { "--resume" } else { "--session-id" });
+        let (events, version) = replay_records(NAME, records, id, resumed, &[], false);
+        assert_eq!(version.as_deref(), Some(CONTEXT_RECORDED_WITH));
+        seen.push(turns_and_titles(&events));
+    }
+    assert_eq!(
+        seen,
+        [
+            strings(&[
+                "turn started",
+                "renamed: Morning bake",
+                "turn ended: Completed"
+            ]),
+            strings(&[
+                "renamed: Morning bake",
+                "turn started",
+                "renamed: Second batch",
+                "turn ended: Completed",
+            ]),
+        ]
+    );
+}
 
 /// [`replay`] of a context recording, whose driver read the context itself
 /// after some turns: the protocol's reads match those, and the rest are

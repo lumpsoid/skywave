@@ -626,8 +626,10 @@ pub enum EventKind {
     /// A running turn is interrupted first. The session stays: the next
     /// message starts the agent again, resumed.
     SessionStopped,
-    /// The session's name was set by a `RenameSession` command; `None`
-    /// restores the default title. The last rename in log order wins.
+    /// The session's name was set by a `RenameSession` command, or by a
+    /// rename the user typed to the agent in a message (`by` that message's
+    /// device; the server logs it with no command, and never with `None`);
+    /// `None` restores the default title. The last rename in log order wins.
     /// Renaming is not activity.
     SessionRenamed {
         name: Option<String>,

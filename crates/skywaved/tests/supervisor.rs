@@ -210,9 +210,14 @@ impl Fixture {
 
     /// Sends `text` in the session's current context.
     fn send(&mut self, text: &str) -> Seq {
+        self.send_from(DeviceId::new(), text)
+    }
+
+    /// Sends `text` from `device` in the session's current context.
+    fn send_from(&mut self, device: DeviceId, text: &str) -> Seq {
         let context = self.current();
         accepted(self.handle(
-            DeviceId::new(),
+            device,
             CommandKind::SendMessage {
                 session_id: self.session_id,
                 context,
@@ -813,6 +818,58 @@ async fn first_of_two_devices_answering_wins() {
     assert_eq!(
         answers,
         [FakeInput::Answer("req-1".into(), Decision::Deny, None)]
+    );
+    supervisor.shutdown().await.unwrap();
+}
+
+fn renamed(title: &str) -> AdapterEvent {
+    AdapterEvent::ConversationRenamed(title.into())
+}
+
+fn is_renamed(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::SessionRenamed { .. })
+}
+
+/// A rename typed to the agent renames the session as the device whose
+/// message's turn it came in, normalised like a `RenameSession`. A title
+/// the agent repeats outside a message's turn (as a resumed CLI does) and
+/// one the session already has log nothing.
+#[tokio::test]
+async fn a_rename_typed_to_the_agent_is_the_sending_devices() {
+    let mut f = Fixture::new();
+    let agent = FakeAgent::new(
+        FakeScript::new()
+            .turn([
+                Step::later(Duration::ZERO, [renamed("Outside")]),
+                Step::Emit(renamed("Morning bake")),
+            ])
+            .turn([
+                Step::Emit(renamed("Morning bake")),
+                Step::Emit(renamed("  Second batch  ")),
+            ]),
+    );
+    let supervisor = f.start(&agent).await;
+    let (phone, laptop) = (DeviceId::new(), DeviceId::new());
+
+    f.send_from(phone, "/rename Morning bake");
+    f.wait_count("idle", 1, is_idle).await;
+    // The `Later` runs as the first turn ends, before this message.
+    f.send_from(laptop, "/rename Second batch");
+    let kinds = f.wait_count("idle", 2, is_idle).await;
+
+    let renames: Vec<_> = kinds.iter().filter(|k| is_renamed(k)).collect();
+    assert_eq!(
+        renames,
+        [
+            &EventKind::SessionRenamed {
+                name: Some("Morning bake".into()),
+                by: phone,
+            },
+            &EventKind::SessionRenamed {
+                name: Some("Second batch".into()),
+                by: laptop,
+            },
+        ]
     );
     supervisor.shutdown().await.unwrap();
 }

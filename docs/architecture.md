@@ -553,7 +553,12 @@ the daemon's appends, which would otherwise stop `serve` (below).
   message queued behind it stays owed. The agent may instead take that
   message up inside its own turn (`TurnStarted { message: true }` while the
   turn is open): no `AgentWorking` follows, so the message is settled as
-  that is read. Each settling event is tied to its
+  that is read. The message a turn settles also names who the turn acts
+  for: a rename the user typed to the agent (`ConversationRenamed`, a
+  `/rename` for Claude Code) is logged as `SessionRenamed` by that
+  message's device, only inside such a turn and only when the name
+  changes; one outside a message's turn (a resumed CLI repeating its
+  title) is dropped. Each settling event is tied to its
   message by position: the message is stored as *starting* (or
   *settling*, for an `Errored`) just before the event is logged, and a
   restart counts only such an event, logged after the stored rows, as

@@ -415,6 +415,12 @@ pub enum AdapterEvent {
     /// The compaction `CompactionStarted` reported ended. Optional; a
     /// compaction reported without it ends with its turn.
     CompactionEnded(CompactionOutcome),
+    /// The conversation's title is now `title`, uncut: the user renamed it
+    /// with a command of the agent's own, typed as a message. The agent may
+    /// also repeat the title it already has, as it starts; the
+    /// [`EventMapper`] logs only one that comes in the turn of a message, as
+    /// that message's device renaming the session. Optional.
+    ConversationRenamed(String),
     /// The current turn is over.
     TurnEnded(TurnOutcome),
     /// The handle to persist for resuming this context; replaces any earlier.

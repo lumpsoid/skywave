@@ -405,6 +405,41 @@ model, categories, …}`.
     outside any turn, then the CLI started a turn on its own, and the
     second came inside that turn.
 
+### 2.7 The conversation's title: `session_title_changed` (2.1.351, `resume.ndjson`)
+
+**[C]** (2.1.351, 2026-12-17, `skywave-claude-compat --only resume`.) A
+`/rename` sent as a message makes the CLI write, on stdout:
+
+```json
+{"type":"system","subtype":"session_title_changed","title":"Morning bake",
+ "session_id":"…","uuid":"…","written_at":"2026-12-17T09:23:22.506Z"}
+```
+
+- **Inside its turn.** It comes after the message's `command_lifecycle`
+  `started` and before the turn's `system/init`; then the local command's
+  `assistant` text ("Session renamed to: Morning bake") and a `result` with
+  `num_turns: 0`.
+- **Repeated on resume.** A `--resume` process writes the stored title once
+  right after the `initialize` request, before its answer and outside any
+  turn (`Morning bake` again, 1.4 s after the first). Not recorded for a
+  fork; the mapper drops it there all the same, as it comes outside a turn.
+- **`/rename` with no name** has the model make one up (a request, so it
+  costs tokens): `rename-conversation` in a probe. With no conversation yet
+  it answers "Couldn't generate a name: no conversation yet. Usage: /rename
+  <name>" and sends no title. So the CLI never sends an empty title.
+- Ordinary turns sent none in the whole `--full` run: `-p` writes no AI
+  titles (§6c).
+
+The adapter reports every one as `ConversationRenamed(title)`. The mapper
+logs `SessionRenamed { name, by }` only for one in the turn of a message,
+`by` that message's device (the supervisor reads it off the `UserMessage`
+whose turn started), normalised as a `RenameSession` name, and only when it
+changes the session's name. The one repeated on resume comes outside a
+turn and is dropped, so a name set from a device since is never overwritten
+by an old title. skywaved never sends `/rename` itself, so a
+`RenameSession` does not come back as a second rename; it also does not
+rename the CLI's conversation.
+
 ## 3. Permission prompts
 
 ### 3.1 The request (CLI → stdout) [C]

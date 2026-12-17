@@ -464,7 +464,8 @@ impl EventLog {
     /// Accepts the kinds the agent supervisor owns: `AgentMessage`,
     /// `ToolCall`, `ToolResult`, `ApprovalRequested` (with a new id),
     /// `SessionStateChanged`, `TurnUsage`, the agent's answers about its
-    /// mode, model and effort, and `ModelsOffered`. Kinds that only
+    /// mode, model and effort, `ModelsOffered`, and a `SessionRenamed` the
+    /// user typed to the agent. Kinds that only
     /// commands produce, the shell events (use [`EventLog::shell_event`]),
     /// and `ApprovalCancelled` (use [`EventLog::cancel_approval`]), are
     /// refused with
@@ -508,7 +509,10 @@ impl EventLog {
             | EventKind::CallsUnanswered { .. }
             // The supervisor logs it through the agent's mapper when the
             // safety check answers a request.
-            | EventKind::SafetyCheckApproved { .. } => {}
+            | EventKind::SafetyCheckApproved { .. }
+            // A rename typed to the agent as a message, credited to the
+            // message's device; `RenameSession` logs the others.
+            | EventKind::SessionRenamed { .. } => {}
             EventKind::SessionCreated { .. }
             | EventKind::UserMessage { .. }
             | EventKind::ApprovalResolved { .. }
@@ -516,7 +520,6 @@ impl EventLog {
             | EventKind::ApprovalCancelled { .. }
             | EventKind::TurnInterrupted
             | EventKind::SessionStopped
-            | EventKind::SessionRenamed { .. }
             | EventKind::SessionArchived { .. }
             | EventKind::SessionDeleted { .. }
             | EventKind::Erased
@@ -956,6 +959,40 @@ impl EventLog {
         };
         let kind: EventKind = serde_json::from_str(&kind)?;
         Ok(matches!(kind, EventKind::SafetyCheckSet { on: true, .. }))
+    }
+
+    /// Session `id`'s name as its newest `SessionRenamed` set it; `None` for
+    /// the default title (no rename, or one that restored it).
+    pub fn session_name(&self, db: &Db, id: SessionId) -> Result<Option<String>> {
+        let kind: Option<String> = db
+            .conn()
+            .prepare_cached(LAST_RENAME_SQL)?
+            .query_row([id.0.to_string()], |r| r.get(0))
+            .optional()?;
+        let Some(kind) = kind else {
+            return Ok(None);
+        };
+        match serde_json::from_str(&kind)? {
+            EventKind::SessionRenamed { name, .. } => Ok(name),
+            _ => Err(Error::Corrupt("a rename query read another kind".into())),
+        }
+    }
+
+    /// The device that sent the `UserMessage` at `seq`; `None` when the
+    /// event there is not a message.
+    pub fn message_device(&self, db: &Db, seq: Seq) -> Result<Option<DeviceId>> {
+        let kind: Option<String> = db
+            .conn()
+            .prepare_cached("SELECT kind FROM events WHERE seq = ?1")?
+            .query_row([seq_to_sql(seq)], |r| r.get(0))
+            .optional()?;
+        let Some(kind) = kind else {
+            return Ok(None);
+        };
+        Ok(match serde_json::from_str(&kind)? {
+            EventKind::UserMessage { device_id, .. } => Some(device_id),
+            _ => None,
+        })
     }
 
     /// The safety rules that are on, as every session's log has them: the
@@ -1437,6 +1474,11 @@ const LAST_WORK_CONTEXT_SQL: &str = "SELECT context FROM events WHERE seq = MAX(
 const LAST_SAFETY_CHECK_SQL: &str = "SELECT kind FROM events WHERE seq = (
      SELECT MAX(seq) FROM events WHERE session_id = ?1
        AND json_extract(kind, '$.type') = 'safety_check_set')";
+
+/// [`EventLog::session_name`]: the session's newest `SessionRenamed`.
+const LAST_RENAME_SQL: &str = "SELECT kind FROM events WHERE seq = (
+     SELECT MAX(seq) FROM events WHERE session_id = ?1
+       AND json_extract(kind, '$.type') = 'session_renamed')";
 
 /// [`safety_rules_in`]: every `safety_rule_set` event in log order, through
 /// `events_type`. Crate-visible so a test checks its plan.

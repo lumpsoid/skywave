@@ -331,7 +331,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use skywave_proto::{
-    Attachment, CommandId, ContextId, Decision, Effort, Event, EventKind, ModelChoice,
+    Attachment, CommandId, ContextId, Decision, DeviceId, Effort, Event, EventKind, ModelChoice,
     PermissionMode, Seq, SessionId, SessionOrigin, SessionState, TaskId, check_conversation_id,
 };
 use skywave_safety::Verdict;
@@ -1703,36 +1703,43 @@ impl<A: AgentAdapter> Supervisor<A> {
     /// into its `unsent` when the agent counted fewer (an event stream that
     /// ended without `Exited` counts none), so the exit's one `Errored`
     /// names them all.
+    ///
+    /// Also returns, for a message's turn, the device that sent the message
+    /// it settles, which the caller hands the mapper
+    /// ([`EventMapper::message_from`]) before the event.
     fn before_mapping(
         &mut self,
         id: SessionId,
         event: AdapterEvent,
         turn_open: bool,
-    ) -> Result<AdapterEvent> {
+    ) -> Result<(AdapterEvent, Option<DeviceId>)> {
         match event {
             AdapterEvent::TurnStarted { message: true } => {
+                let mut sender = None;
                 if let Some(owed) = self.owed.get_mut(&id)
                     && let Some(first) =
                         (owed.iter_mut()).find(|owed| owed.state == OwedState::Waiting)
                 {
+                    let seq = first.seq;
                     if turn_open {
-                        let seq = first.seq;
                         self.forget_owed(id, |owed| owed.seq == seq);
                     } else {
                         first.state = OwedState::Starting;
                     }
                     self.store_progress()?;
+                    sender = self.log.message_device(&self.storage.db, seq)?;
                 }
-                Ok(event)
+                Ok((event, sender))
             }
             AdapterEvent::Exited { error, unsent } => {
                 let owed = self.settling(id, |_| true)?;
-                Ok(AdapterEvent::Exited {
+                let event = AdapterEvent::Exited {
                     error,
                     unsent: unsent.max(owed),
-                })
+                };
+                Ok((event, None))
             }
-            event => Ok(event),
+            event => Ok((event, None)),
         }
     }
 
@@ -2060,11 +2067,14 @@ impl<A: AgentAdapter> Supervisor<A> {
             return Ok(None);
         }
         let turn_open = (self.running.get(&id)).is_some_and(|r| r.mapper.turn_open());
-        let event = self.before_mapping(id, event, turn_open)?;
+        let (event, sender) = self.before_mapping(id, event, turn_open)?;
         let safe_reason = self.safe_shell(id, &event)?;
         let Some(running) = self.running.get_mut(&id) else {
             return Ok(None);
         };
+        if let Some(sender) = sender {
+            running.mapper.message_from(sender);
+        }
         let started = matches!(event, AdapterEvent::TurnStarted { .. });
         let message_turn = matches!(event, AdapterEvent::TurnStarted { message: true });
         let exited = matches!(event, AdapterEvent::Exited { .. });
@@ -2203,7 +2213,10 @@ impl<A: AgentAdapter> Supervisor<A> {
                     models,
                 )?;
             } else {
-                let event = self.before_mapping(id, event, mapper.turn_open())?;
+                let (event, sender) = self.before_mapping(id, event, mapper.turn_open())?;
+                if let Some(sender) = sender {
+                    mapper.message_from(sender);
+                }
                 let message_turn = matches!(event, AdapterEvent::TurnStarted { message: true });
                 let exited = matches!(event, AdapterEvent::Exited { .. });
                 let seqs = mapper.apply(&self.log, &mut self.storage, event)?;
