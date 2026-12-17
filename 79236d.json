@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-17T10:12:36.177534+00:00",
+      "status": "2026-12-17T10:12:36.177534+00:00",
+      "title": "2026-12-17T10:12:36.177534+00:00"
+    },
+    "tags": {
+      "claude-351": [
+        "2026-12-17T10:12:36.177534+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `7b4ab9` \u00b7 Commits:\n\n## Why\nThe adapter is pinned to 2.1.310 and the installed CLI is 2.1.351, so every\nsession logs `AgentVersionUnconfirmed`. The docs' rule: move\n`PINNED_VERSION` once every compat scenario passes. Two scenarios' contracts\ndescribe 2.1.310 behaviour that 2.1.351 changed on purpose:\n\n- `measured` in `scenarios/context.rs`: \"the CLI's own maximum is the\n  result's window\" (`maxTokens == contextWindow`). After 01 the contract is\n  that the adapter's limit equals `maxTokens`.\n- `context_autocompact`: \"it comes inside the turn, after its init and\n  before its first request\", and \"its pre_tokens is the last request's fill\n  and the new message\" (within `SLACK`). With 2.1.351 the boundary can\n  come after a tool result, and `pre_tokens` then includes the tool output.\n\n## Goal\n`skywave-claude-compat --full` passes 44/44 on 2.1.351, the fixtures and\ndocs describe 2.1.351, and `PINNED_VERSION` is 2.1.351.\n\n## Decided\n- Comes after 01, 02 and 03: their changes are what the new contracts check.\n\n## Open (decide first)\n- `crates/skywaved/tests/claude_code.rs` asserts each fixture's version\n  equals `PINNED_VERSION` (lines 95, 102, 671, 886). Re-record every fixture\n  with 2.1.351, or only the ones whose behaviour changed and relax the\n  others? Re-recording all costs a full run of real turns.\n- `context_autocompact`'s new contract: the boundary comes inside the turn,\n  after its init and before its result, and `pre_tokens` is at least the\n  last fill. Is anything tighter still true?\n\n## Acceptance criteria\n- [ ] `cargo run -p skywave-claude-compat -- --full` on 2.1.351: 44 pass,\n  0 broken (output in the Log).\n- [ ] `PINNED_VERSION` and the pin at the top of\n  `docs/agents/claude-code.md` say 2.1.351; the [C] legend names it.\n- [ ] Fixtures re-recorded as decided above; their `README.md` updated.\n- [ ] `agent-ci` on the work branch: CI PASSED.\n\n## Non-goals\nBehaviour changes in skywaved: 01, 02, 03.\n\n## Log",
+  "created": "2026-12-17T10:12:36.177534+00:00",
+  "id": "79236d",
+  "status": "open",
+  "tags": [
+    "claude-351"
+  ],
+  "title": "claude-351-04-pin",
+  "updated": "2026-12-17T10:12:36.177534+00:00"
+}
