@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:57.408444+00:00",
+      "status": "2026-12-22T17:59:57.408444+00:00",
+      "title": "2026-12-22T17:59:57.408444+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:57.408444+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 01's TUI answer; runs when the old `Core` facade goes (25).\n\n## Why\nThe TUI (`crates/skywave-tui`) uses `Core::subscribe`, `ViewState` and\n`skywave-present`. GUI is primary, the TUI is maintenance only.\n\n## Goal\nThe TUI builds against the new core as 01 decided; anything beyond\ncompiling is filed as a follow-up.\n\n## Acceptance criteria\n- [ ] `cargo clippy --workspace --all-targets -- -D warnings` clean with\n      the TUI in.\n- [ ] Lost TUI behaviour listed as `followup` tasks.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:57.408444+00:00",
+  "id": "bb2546",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-26-tui",
+  "updated": "2026-12-22T17:59:57.408444+00:00"
+}
