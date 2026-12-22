@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:38.764088+00:00",
+      "status": "2026-12-22T17:59:38.764088+00:00",
+      "title": "2026-12-22T17:59:38.764088+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:38.764088+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: nothing. Every other task waits on this one.\n\n## Why\nThe audit of 2026-12-22 found the GUI stack built on a different design\n(D2, D23, D24), not drifting from this one:\n- C2: one `GuiIntent` (~90 variants) + `ActionIntent` (~60), one\n  `ScreenUpdate` whose `ScreenView` holds 14 pages, 7 side channels; no\n  per-page `Open`/`Close`.\n- C3/C11: one app-wide `ViewState` (`skywave-core/src/view.rs:45`); Dart\n  `Holders` is an app-wide holder per signal.\n- C4: in-flight tags in the hub (`sending: Option<Tag>`, `create_tag`,\n  `app_screen_text_seq`) instead of intents naming the screen.\n- C5: the core runs tokio (rt-multi-thread, hyper) and spawns its sync\n  engine; HTTP is behind `Transport` (fine).\n- C6: `Head` (`hub/src/head.rs:405`) holds ~30 fields of page state, runs\n  the policies, decides notifications (`head.rs:531`), stores\n  `prefs.rs`; wording in `hub/src/link.rs`.\n- C10: `PlatformEffect::Error` becomes a global SnackBar\n  (`gui/lib/effects/effects.dart` `_show`) from `head.rs:720` and `:784`.\n- C11: navigation is the core's (`Action::Navigate`, `Back`,\n  `can_go_back`).\n- C1 in Dart: `shellTailLines`, `approvalPreviewLines`,\n  `appScreenRequestRows`; `ask_strip.dart` `_oneTap`/`_complete`;\n  `composer.dart:242` `_nothingToSend`; `reader_page.dart:64` filter.\n- Types: ~37 `_ =>` arms outside tests in the hub (12 `screen.rs`, 10\n  `workdir.rs`).\n\nThree places where `ARCH-CORE-HEAD.md` itself clashes with the project\nmust be settled before code moves, and the file amended where it loses.\n\n## Goal\nThe adoption is recorded and every question the later tasks depend on is\nanswered, so each page task only follows the answers.\n\n## Decided\n- (none yet)\n\n## Open (decide first)\n- **Ordering across channels.** D24 chose one `GuiIntent` because rinf\n  orders signals within a type only (a draft edit before the `Back` that\n  saves it). With per-page channels and navigation in Dart, is every\n  order that matters within one page's channel (edit, then `Close` on the\n  same `SessionIntent`)? List the cross-page orders that exist today\n  (`head.rs` `intent`) and show each one is either inside one channel or\n  harmless. If one isn't, amend C2/C7.\n- **The sync engine.** C5 says the core has no async runtime and spawns\n  nothing; C9 covers jobs that end. The engine (pairing, pull, outbox,\n  reconnect, blob downloads, server requests) runs for the app's life\n  and writes the replica. Proposal: it stays a long-lived process off the\n  worker, owned by the hub's composition root, and every write it would\n  make reaches the worker as a `Request` (C9 shape), so the worker stays\n  the only writer. Alternatives: it keeps writing the store and the\n  worker reloads concepts on a `Request::Synced`. Amend C5/C9 with the\n  answer.\n- **Timeline diffs.** C2 says whole screens only; D24 sends the timeline\n  as `Snapshot` + `Upserted`/`Removed` so a long timeline isn't resent per\n  keystroke. Keep diffs for the timeline as a named exception, or measure\n  whole screens first (a keystroke no longer touches the timeline once\n  the composer is its own part of the screen).\n- **`skywave-present`.** Its rules move into core concepts and page\n  controllers (C1: the core decides), or it stays as a pure crate the\n  pages call. One owner per rule either way.\n- **The TUI.** It uses `Core::subscribe`, `ViewState` and\n  `skywave-present`. Keep the old `Core` facade until 25 and port the TUI\n  only to compile (memory: GUI primary, TUI maintenance), or port it page\n  by page.\n- **Migration strategy.** Proposal: page by page, the app working at every\n  merge: the new worker runs beside `Head`, each page task moves one page\n  off `ScreenView`/`GuiIntent` and deletes what it replaced.\n- **What ARCH-CORE-HEAD asks the project to name:** the reference page\n  (proposal: worktrees, task 05), whether pages stay open for the app's\n  lifetime (C8), the language of problem text (proposal: English\n  `Display`), crates beyond the list (hyper, rustls, tokio-rustls, chrono,\n  image, ... each with its reason).\n- Where system notifications live (task 23) and the link banner (task 07).\n\n## Acceptance criteria\n- [ ] Every Open item above is in Decided, with the user's call where it\n      was theirs.\n- [ ] `ARCH-CORE-HEAD.md` committed, amended where a clash went against\n      it.\n- [ ] A new D-number in `docs/decisions.md` adopts it and marks D2, D16,\n      D23, D24 as replaced or amended.\n- [ ] `CLAUDE.md` names `ARCH-CORE-HEAD.md` as the GUI's architecture.\n- [ ] Meta's Cross-task decisions hold every answer later tasks rely on.\n\n## Non-goals\nAny code change.\n\n## Log\n",
+  "created": "2026-12-22T17:59:38.764088+00:00",
+  "id": "ffb8f9",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-01-decide",
+  "updated": "2026-12-22T17:59:38.764088+00:00"
+}
