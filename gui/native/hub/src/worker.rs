@@ -2,6 +2,10 @@
 //! answers one [`Request`] at a time (`ARCH-CORE-HEAD.md` C6-C8). It runs
 //! beside the head, over the same core, until no page is left there.
 //!
+//! It is also the replica's one writer of what the link, the outbox and page
+//! answers bring: the engine's reports arrive as [`Request::Sync`] and go to
+//! the [`SyncInbox`] it owns.
+//!
 //! - [`Worker::answer`]: a request in, the signals it sends out.
 //! - `worker/<page>.rs`: one page's mapping.
 //! - [`follow`]: which other pages a request changes.
@@ -17,9 +21,9 @@ mod thread;
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use skywave_replica::Db;
+use skywave_replica::{Db, SyncInbox, SyncReport};
 
-pub(crate) use thread::WorkerThread;
+pub(crate) use thread::{WorkerThread, sync_reports};
 
 /// One thing the worker is asked to do. Each page that moves adds its
 /// intents.
@@ -27,7 +31,10 @@ pub(crate) use thread::WorkerThread;
 pub(crate) enum Request {
     /// The app came on screen, or left it.
     OnScreen(bool),
-    /// The hub is closing: save what must be saved. The last request.
+    /// The sync engine brings something, or asks what to do next.
+    Sync(SyncReport),
+    /// The hub is closing: save what must be saved. The last request, but
+    /// for what sync may still report.
     Stop,
     #[cfg(test)]
     Probe(probe::ProbeIntent),
@@ -71,11 +78,13 @@ pub(crate) struct Pages {
     echo: probe::EchoPage,
 }
 
-/// Owns every shared concept and every page.
+/// Owns every shared concept, every page and the replica's side of sync.
 #[derive(Debug)]
 pub(crate) struct Worker {
     shared: Shared,
     pages: Pages,
+    /// Writes what sync brings. No page is lent it.
+    inbox: SyncInbox,
     clock: Clock,
     /// Whether the app is on screen. Off it the system may kill the app at
     /// any time, so nothing may wait to be saved.
@@ -84,10 +93,12 @@ pub(crate) struct Worker {
 
 impl Worker {
     /// A worker with every page closed, over `db`, the app on screen.
-    pub(crate) fn new(db: Db, clock: Clock) -> Worker {
+    /// `inbox` writes to the same core's replica.
+    pub(crate) fn new(db: Db, inbox: SyncInbox, clock: Clock) -> Worker {
         Worker {
             shared: Shared { db },
             pages: Pages::default(),
+            inbox,
             clock,
             on_screen: true,
         }
@@ -102,6 +113,10 @@ impl Worker {
         let mut outs = match request {
             Request::OnScreen(on_screen) => {
                 self.on_screen = on_screen;
+                Vec::new()
+            }
+            Request::Sync(report) => {
+                self.inbox.take(report);
                 Vec::new()
             }
             Request::Stop => Vec::new(),
@@ -153,8 +168,19 @@ impl Clock {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
+    use std::sync::mpsc::Receiver;
+
+    use skywave_proto::{
+        CommandResult, Event, EventBatch, EventKind, HelloResponse, LogId, LogRun, RunId,
+        RunsSince, ServerId,
+    };
+    use skywave_replica::{
+        Action, ConnectionId, ContextId, Core, DeviceId, LinkOrder, LinkReport, OutboxStatus,
+        PROTOCOL_VERSION, PageAnswer, PairedCredentials, PairedLink, Request as CoreRequest, Route,
+        SendOutcome, Seq, SessionId, TransportError,
+    };
 
     use super::probe::{EchoIntent, EchoShown, ProbeIntent, ProbeShown};
     use super::*;
@@ -173,9 +199,29 @@ mod tests {
 
     const BROKEN: Clock = Clock(|| Err(ClockError));
 
+    /// The core a worker is tested over: no engine serves it.
+    pub(crate) struct Replica {
+        _dir: tempfile::TempDir,
+        pub(crate) core: Core,
+    }
+
+    impl Replica {
+        pub(crate) fn new() -> Replica {
+            let dir = tempfile::tempdir().unwrap();
+            let core = Core::open_detached(dir.path()).unwrap();
+            Replica { _dir: dir, core }
+        }
+
+        pub(crate) fn worker(&self, clock: Clock) -> Worker {
+            Worker::new(self.core.db(), SyncInbox::new(self.core.seam()), clock)
+        }
+    }
+
+    /// A worker for tests of its pages, whose tables are the connection's
+    /// own: the replica's directory may go.
     fn worker(clock: Clock) -> Worker {
         READS.set(0);
-        Worker::new(Db::open_in_memory().unwrap(), clock)
+        Replica::new().worker(clock)
     }
 
     fn open_probe(worker: &mut Worker) -> Vec<Out> {
@@ -246,6 +292,147 @@ mod tests {
         assert!(!worker.on_screen);
         worker.answer(Request::OnScreen(true));
         assert!(worker.on_screen);
+    }
+
+    /// A worker over a paired core, and what it asks of the engine.
+    struct Synced {
+        replica: Replica,
+        requests: Receiver<CoreRequest>,
+        worker: Worker,
+    }
+
+    impl Synced {
+        fn new() -> Synced {
+            let replica = Replica::new();
+            let seam = replica.core.seam();
+            let credentials = PairedCredentials {
+                device_id: DeviceId::new(),
+                device_key_pem: "KEY".into(),
+                device_cert_pem: "CERT".into(),
+                ca_cert_pem: "CA".into(),
+            };
+            seam.pairing_succeeded(&"srv:7443".parse().unwrap(), credentials)
+                .unwrap();
+            Synced {
+                requests: seam.take_requests().unwrap(),
+                worker: replica.worker(COUNTING),
+                replica,
+            }
+        }
+
+        /// The engine's one connection reports.
+        fn report(&mut self, report: LinkReport) {
+            // The core paired once, which began replica 1.
+            let connection = ConnectionId {
+                replica: 1,
+                number: 1,
+            };
+            let report = SyncReport::Link { connection, report };
+            assert_eq!(self.worker.answer(Request::Sync(report)), []);
+        }
+
+        fn orders(&self) -> Vec<LinkOrder> {
+            self.requests
+                .try_iter()
+                .filter_map(|request| match request {
+                    CoreRequest::Link { order, .. } => Some(order),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    fn hello() -> HelloResponse {
+        HelloResponse {
+            protocol_version: PROTOCOL_VERSION,
+            server_id: ServerId::new(),
+            device_id: DeviceId::new(),
+            head: Seq::ZERO,
+            log: LogRun {
+                log: LogId(uuid::Uuid::from_u128(1)),
+                run: RunId(uuid::Uuid::from_u128(2)),
+                since: Some(RunsSince::Known { next_start: None }),
+            },
+            devices: Vec::new(),
+            shell: false,
+            screen: false,
+            bypass: false,
+            login_expires: None,
+            agent_login_offered: false,
+            agent_logged_out: false,
+            transcribe: false,
+        }
+    }
+
+    #[test]
+    fn what_the_link_and_the_outbox_bring_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        let seam = synced.replica.core.seam();
+        synced.report(LinkReport::Hello(hello()));
+        assert_eq!(synced.orders(), [LinkOrder::Start { after: Seq::ZERO }]);
+
+        let create = Action::CreateSession {
+            workdir: "/srv/a".into(),
+            conversation: None,
+            worktree: None,
+        };
+        synced.replica.core.dispatch(create).unwrap();
+        let outbox_changed = Request::Sync(SyncReport::OutboxChanged);
+        assert_eq!(synced.worker.answer(outbox_changed), []);
+        let claimed = seam.pending_outbox().unwrap().remove(0);
+        assert_eq!((claimed.status, claimed.tries), (OutboxStatus::Sending, 1));
+        let id = claimed.command.id;
+        let send = LinkOrder::Send {
+            command: Box::new(claimed.command),
+            files: Vec::new(),
+        };
+        assert_eq!(synced.orders(), [send]);
+
+        let outcome = SendOutcome::Answered(CommandResult::Accepted { seq: Seq(1) });
+        synced.report(LinkReport::Sent { id, outcome });
+        assert!(seam.pending_outbox().unwrap().is_empty());
+
+        let session_id = SessionId::new();
+        let created = Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session_id),
+            kind: EventKind::SessionCreated {
+                workdir: "/srv/b".into(),
+                context_name: "start".into(),
+                from: None,
+                worktree: None,
+            },
+        };
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(1),
+            events: vec![created],
+        }));
+        assert_eq!(synced.orders(), [LinkOrder::Stored { ask_devices: false }]);
+        assert_eq!(seam.cursor().unwrap(), Seq(1));
+    }
+
+    #[test]
+    fn a_page_answer_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+        let core = synced.replica.core.clone();
+        core.dispatch(Action::Navigate(Route::UsageLimits)).unwrap();
+        let asked = synced
+            .requests
+            .try_iter()
+            .find_map(|request| match request {
+                CoreRequest::UsageLimits { req } => Some(req),
+                _ => None,
+            });
+        let waiting = core.view();
+        let report = SyncReport::Answer {
+            req: asked.unwrap(),
+            answer: PageAnswer::UsageLimits(Err(TransportError::BadStatus(503))),
+        };
+        assert_eq!(synced.worker.answer(Request::Sync(report)), []);
+        assert!(core.view() != waiting, "the page shows the answer");
     }
 
     #[test]

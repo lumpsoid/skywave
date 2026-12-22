@@ -4,6 +4,7 @@
 //! [`sync_messages`]: crate::sync_messages
 
 use std::collections::HashSet;
+use std::fmt;
 
 use skywave_proto::{EventBatch, HelloResponse};
 
@@ -17,8 +18,9 @@ use crate::sync_messages::{
 use crate::view::{CommandId, DeviceId, PairedLink};
 
 /// The one writer of what sync brings. Its orders go out as
-/// [`Request::Link`], on the core's request channel.
-pub(crate) struct SyncInbox {
+/// [`Request::Link`], on the core's request channel. It holds a handle to the
+/// core, so it must go before [`Core::shutdown`](crate::Core::shutdown).
+pub struct SyncInbox {
     seam: Seam,
     /// The highest connection number heard of: reports of a lower one are
     /// from a connection that ended.
@@ -28,7 +30,12 @@ pub(crate) struct SyncInbox {
 }
 
 impl SyncInbox {
-    pub(crate) fn new(seam: Seam) -> SyncInbox {
+    /// The owner of `seam`'s replica, with no connection open. An engine core
+    /// has one already: from [`Core::open_with_reports`], or on a task of its
+    /// own.
+    ///
+    /// [`Core::open_with_reports`]: crate::Core::open_with_reports
+    pub fn new(seam: Seam) -> SyncInbox {
         SyncInbox {
             seam,
             newest: 0,
@@ -40,7 +47,7 @@ impl SyncInbox {
     /// A report of a connection older than one already heard of changes
     /// nothing. When the replica can't be read or written, the connection
     /// gets [`LinkOrder::Failed`] and is over.
-    pub(crate) fn take(&mut self, report: SyncReport) {
+    pub fn take(&mut self, report: SyncReport) {
         match report {
             SyncReport::Link { connection, report } => {
                 if !self.hear(connection.number) {
@@ -176,6 +183,15 @@ impl SyncInbox {
         self.open = None;
         let message = error.to_string();
         order(&self.seam, connection, LinkOrder::Failed { message });
+    }
+}
+
+impl fmt::Debug for SyncInbox {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncInbox")
+            .field("newest", &self.newest)
+            .field("open", &self.open.as_ref().map(|open| open.id))
+            .finish()
     }
 }
 

@@ -5,7 +5,9 @@
 //! depend on this crate only, never on `skywave-proto`. `Core::open` also
 //! starts the sync engine ([`EngineConfig`]), which pairs, pulls the log,
 //! drains the outbox and reconnects; heads that background call
-//! [`Core::suspend`] and [`Core::resume`].
+//! [`Core::suspend`] and [`Core::resume`]. A head with a thread that owns
+//! the replica opens the core with [`Core::open_with_reports`] and runs the
+//! [`SyncInbox`] there.
 //!
 //! - [`view`]: the snapshot types heads render.
 //! - [`action`]: the user intents heads dispatch.
@@ -95,7 +97,8 @@ pub use sync::{
     RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT, WallClock,
     default_device_name,
 };
-pub use sync_messages::{ConnectionId, LinkOrder};
+pub use sync_inbox::SyncInbox;
+pub use sync_messages::{ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport};
 pub use transport::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
     UploadFile,

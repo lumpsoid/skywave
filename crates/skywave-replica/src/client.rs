@@ -30,7 +30,7 @@ use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
 use crate::sync::{Engine, EngineConfig};
 use crate::sync_inbox::SyncInbox;
-use crate::sync_messages::SyncReports;
+use crate::sync_messages::{SyncReport, SyncReports};
 use crate::view::{BlobId, SessionId, ViewState};
 
 #[derive(Debug, thiserror::Error)]
@@ -265,13 +265,42 @@ impl Core {
         Core::open_with(data_dir, EngineConfig::default())
     }
 
-    /// [`open`](Core::open) with an engine tuned by `config`.
+    /// [`open`](Core::open) with an engine tuned by `config`. A task of the
+    /// core writes what sync brings.
     pub fn open_with(data_dir: &Path, config: EngineConfig) -> Result<Core, CoreError> {
         Core::open_running(
             data_dir,
             |seam, requests, suspended| sync(seam, config, requests, suspended),
             Shared::deliver_until_stopped,
         )
+    }
+
+    /// [`open_with`](Core::open_with), but the caller writes what sync
+    /// brings: the engine hands each report to `reports`, in order, and the
+    /// caller passes it to the returned [`SyncInbox`]. Until it does, the
+    /// link waits and no page is answered.
+    ///
+    /// `reports` is called on the engine's threads, also before this returns,
+    /// and must not block. The inbox is a handle to the core: drop it before
+    /// [`shutdown`](Core::shutdown).
+    pub fn open_with_reports(
+        data_dir: &Path,
+        config: EngineConfig,
+        reports: impl Fn(SyncReport) + Send + Sync + 'static,
+    ) -> Result<(Core, SyncInbox), CoreError> {
+        let core = Core::open_running(
+            data_dir,
+            |seam, requests, suspended| {
+                let sink = SyncReports::new(reports);
+                Engine::new(seam, sink, config, requests, suspended).run()
+            },
+            Shared::deliver_until_stopped,
+        )?;
+        let inbox = SyncInbox::new(Seam::new(Core {
+            shared: core.shared.clone(),
+            engine: None,
+        }));
+        Ok((core, inbox))
     }
 
     /// [`open_with`](Core::open_with) with the engine `engine` builds and
@@ -1167,6 +1196,26 @@ mod tests {
             assert!(shared.upgrade().is_none());
             assert!(!wal_exists(dir.path()));
         }
+    }
+
+    /// The inbox is a handle to the core like any other: the store closes
+    /// once it is gone.
+    #[test]
+    fn reports_go_to_the_caller_whose_inbox_must_go_before_the_core_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (reported, reports) = mpsc::channel();
+        let sink = move |report| drop(reported.send(report));
+        let (core, inbox) =
+            Core::open_with_reports(dir.path(), EngineConfig::default(), sink).unwrap();
+        core.shared.request(Request::OutboxChanged);
+        assert!(
+            std::iter::from_fn(|| reports.recv_timeout(TIMEOUT).ok())
+                .any(|report| report == SyncReport::OutboxChanged)
+        );
+        assert_eq!(core.shutdown(TIMEOUT), Err(ShutdownError::InUse));
+        drop(inbox);
+        let again = Core::open(dir.path()).unwrap();
+        assert_eq!(again.shutdown(TIMEOUT), Ok(()));
     }
 
     #[test]

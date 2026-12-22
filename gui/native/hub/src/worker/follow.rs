@@ -13,11 +13,12 @@ pub(crate) struct Followers {
 }
 
 /// The pages `request` changes besides its own. The app coming or going and
-/// the hub closing change none. No `_` arm: a new request says here what it
+/// the hub closing change none. What sync brings changes no page that moved:
+/// those still in the head get it with the next snapshot. No `_` arm: a new request says here what it
 /// moves.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
-        Request::OnScreen(_) | Request::Stop => Followers::default(),
+        Request::OnScreen(_) | Request::Sync(_) | Request::Stop => Followers::default(),
         // The echo page shows the tally an add raises.
         #[cfg(test)]
         Request::Probe(ProbeIntent::Add) => Followers { echo: true },

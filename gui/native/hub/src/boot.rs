@@ -16,7 +16,7 @@ use tokio::sync::{Mutex, MutexGuard, oneshot};
 use crate::dispatcher::{Dispatcher, Report};
 use crate::prefs::{self, Prefs};
 use crate::signals::{Boot, BootFailed};
-use crate::worker::{Clock, Out, Worker, WorkerThread};
+use crate::worker::{Clock, Out, Worker, WorkerThread, sync_reports};
 
 /// The core's data dir under the directory Dart sends.
 pub const DATA_DIR: &str = "skywave";
@@ -31,7 +31,7 @@ static CORE_SLOT: Mutex<()> = Mutex::const_new(());
 /// actions go through `dispatcher`, their outcomes arrive on `results`, and
 /// the core's own failure ([`Core::on_failure`]) on `failed`. The pages that
 /// left the head run on `worker`, over the core's one database connection;
-/// its panic arrives on `worker_failed`.
+/// it also writes what sync brings. Its panic arrives on `worker_failed`.
 pub struct Running {
     pub core: Core,
     pub dispatcher: Dispatcher,
@@ -75,13 +75,17 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     };
     let reset = boot.reset_replica;
     tracing::info!(dir = %dir.display(), reset, "opening the core");
+    // The worker's queue comes first: the engine reports to it from the
+    // moment the core opens, and the worker finds those reports waiting.
+    let (queue, requests) = unbounded_channel();
+    let reports = sync_reports(&queue);
     // Opening reads SQLite and builds the engine's runtime, which must not
     // be dropped (on failure) on a runtime thread.
     let opened = tokio::task::spawn_blocking(move || {
         if reset {
             Core::reset_replica(&dir)?;
         }
-        Core::open_with(&dir, config)
+        Core::open_with_reports(&dir, config, reports)
     })
     .await;
     let opened = match opened {
@@ -91,8 +95,8 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
         Err(err) => return Err(failed(format!("Opening the data failed: {err}"))),
     };
-    let core = match opened {
-        Ok(core) => core,
+    let (core, inbox) = match opened {
+        Ok(opened) => opened,
         Err(err @ CoreError::ReplicaUnreadable { .. }) => {
             return Err(BootFailed {
                 message: format!("Cannot open the data: {err}"),
@@ -110,8 +114,8 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         .map_err(|err| failed(format!("Cannot start the dispatcher: {err}")))?;
     opening.dispatcher = Some(dispatcher);
     let (worker_failed_tx, worker_failed) = oneshot::channel();
-    let worker = Worker::new(core.db(), Clock::WALL);
-    let worker = WorkerThread::start(worker, Out::send, worker_failed_tx)
+    let worker = Worker::new(core.db(), inbox, Clock::WALL);
+    let worker = WorkerThread::start(worker, queue, requests, Out::send, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
     opening.worker = Some(worker);
     let (views_tx, views) = unbounded_channel();
@@ -217,8 +221,8 @@ impl Running {
     }
 }
 
-/// Stops `worker`, whose pages hold the core's database connection, and
-/// `subscription`'s snapshots, lets `dispatcher` apply what is still
+/// Stops `worker`, which holds the core's database connection and a handle to
+/// the core, and `subscription`'s snapshots, lets `dispatcher` apply what is still
 /// queued, then shuts `core` down, on a plain thread: `Core::shutdown`
 /// refuses runtime threads. Blocks until done.
 fn close_core(
@@ -288,6 +292,8 @@ fn on_plain_thread<T: Send + 'static>(
 pub(crate) mod tests {
     use std::cell::Cell;
 
+    use skywave_replica::SyncReport;
+
     use super::*;
     use crate::worker::Request;
     use crate::worker::probe::{self, ProbeIntent};
@@ -340,6 +346,23 @@ pub(crate) mod tests {
         assert_eq!(probe::tally(&db).unwrap(), 1);
         drop(db);
         open(boot_in(dir.path(), false)).await.unwrap().close();
+    }
+
+    /// The worker writes what sync brings through a handle to the core, which
+    /// is gone before the core closes: `Core::shutdown` would refuse.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_worker_lets_go_of_the_core_before_it_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let Running {
+            core,
+            dispatcher,
+            worker,
+            subscription,
+            ..
+        } = running;
+        worker.send(Request::Sync(SyncReport::OutboxChanged));
+        close_core(core, Some(worker), Some(dispatcher), Some(subscription)).unwrap();
     }
 
     /// The preferences sit beside the data dir, so a replica reset keeps

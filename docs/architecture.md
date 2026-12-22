@@ -1065,8 +1065,8 @@ D9. The server owns a CA; every device holds a certificate it signed.
 `subscribe(ViewState)` and `search(text, scope)` (blocking, see **Search page**
 below), on its own tokio runtime. The state machine
 (`Model`) does no I/O: the network tasks receive `Request`s and report
-results, the link, the outbox and what a page asked for to `SyncInbox` (see
-**Sync engine**), the others (pairing, blob downloads, workdir pushes,
+results, the link, the outbox and what a page asked for as `SyncReport`s to
+the replica's owner, `SyncInbox` (see **Sync engine**), the others (pairing, blob downloads, workdir pushes,
 transcriptions) through `core.seam()`, and every report is persisted, then pushed as
 a new `ViewState`.
 
@@ -1195,9 +1195,11 @@ no longer decodes rather than failing.
   connection ends (wait, or stop), `engine::outbox` when a send fails (send
   again, give up, or let the log settle it). The link and the outbox sender
   never touch the replica (D72): they exchange messages (`sync_messages`)
-  with its owner, `SyncInbox`, which a task of the core runs beside the
-  engine. The engine reports what it brings (a `hello`, an event batch, what
-  became of a command); the inbox writes it and answers with orders, as
+  with its owner, `SyncInbox`. How the core is opened decides who runs it:
+  after `Core::open_with` (the TUI) a task of the core does, beside the
+  engine; `Core::open_with_reports` returns it to the caller, and the GUI
+  hub's worker runs it (see **The worker**). The engine reports what it brings
+  (a `hello`, an event batch, what became of a command); the inbox writes it and answers with orders, as
   `Request::Link` on the core's request channel (start at this cursor, the
   batch is stored, send this command, it was taken back). Reports and orders
   name their connection by a number that only goes up, so those of an ended
@@ -2283,10 +2285,14 @@ skywave-replica              all logic, sync, replica
   as they leave `Head`: one plain thread, `skywave-hub-worker`, that owns
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
-  (`worker/follow.rs`). No page has moved yet. It runs beside `Head` over the
-  same core, on the core's one database connection (`Core::db`), and stops
-  before the core closes, since the connection must be let go of first. The
-  hub task tells it when the app comes on screen or leaves it. Its panic is
+  (`worker/follow.rs`). No page has moved yet, but the worker already writes
+  what the link, the outbox and page answers bring: it owns the core's
+  `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
+  Its queue is made before the core opens, so early reports wait in it; the
+  engine holds the queue weakly, as it outlives the worker. It runs beside `Head`
+  over the same core, on the core's one database connection (`Core::db`), and stops
+  before the core closes, since the connection and the inbox's handle to the
+  core must be let go of first. The hub task tells it when the app comes on screen or leaves it. Its panic is
   caught on its thread and fails the hub like the dispatch thread's. Each
   moved page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`

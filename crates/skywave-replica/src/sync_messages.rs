@@ -40,7 +40,7 @@ pub struct ConnectionId {
 
 /// What the engine tells the replica's owner.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SyncReport {
+pub enum SyncReport {
     Link {
         connection: ConnectionId,
         report: LinkReport,
@@ -60,7 +60,7 @@ pub(crate) enum SyncReport {
 /// What the engine read for a page, or why it could not. A failure to read
 /// this device's own disk is text.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum PageAnswer {
+pub enum PageAnswer {
     /// To [`Request::ListDirs`](crate::Request::ListDirs).
     Dirs(Result<DirsResult, TransportError>),
     /// To [`Request::ListConversations`](crate::Request::ListConversations).
@@ -114,7 +114,7 @@ impl fmt::Debug for SyncReports {
 
 /// What one connection of the link brings or asks.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum LinkReport {
+pub enum LinkReport {
     /// The link's state changed.
     Shown(PairedLink),
     /// About to say `hello`: which run to ask about?
@@ -133,7 +133,7 @@ pub(crate) enum LinkReport {
 
 /// What became of a command handed to the engine.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SendOutcome {
+pub enum SendOutcome {
     Answered(CommandResult),
     /// Never posted: an image or file of it could not be staged.
     AttachmentRefused(AttachmentRefusal),
