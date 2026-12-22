@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:48.255477+00:00",
+      "status": "2026-12-22T17:59:48.255477+00:00",
+      "title": "2026-12-22T17:59:48.255477+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:48.255477+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 05, 06.\n\n## Why\nThe workdir page splits across `ScreenView::Workdir`, the\n`WorkdirTextUpdate` side channel, `Head` (`workdir_text`, `workdir_open:\nOpenWish`), and 10 `_ =>` arms in `hub/src/workdir.rs`. Downloads and\npushes are long work (C9).\n\n## Goal\nOne workdir controller and channel pair; downloads and pushes follow C9\n(owned job, id, cancel, stale reports dropped).\n\n## Acceptance criteria\n- [ ] `WorkdirTextUpdate` and `WorkdirTextHolder` gone.\n- [ ] No `_ =>` arm on workspace enums in its mapping.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:48.255477+00:00",
+  "id": "ff18ec",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-14-workdir",
+  "updated": "2026-12-22T17:59:48.255477+00:00"
+}
