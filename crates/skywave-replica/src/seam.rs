@@ -211,6 +211,15 @@ pub struct Seam {
     epoch: Option<u64>,
 }
 
+/// What [`Seam::bind`] read of the pairing.
+pub(crate) struct Bound {
+    /// Writes only while the device stays paired with this server.
+    pub(crate) seam: Seam,
+    /// The server epoch `seam` is bound to.
+    pub(crate) replica: u64,
+    pub(crate) pairing: Arc<Pairing>,
+}
+
 impl Seam {
     pub(crate) fn new(core: Core) -> Seam {
         Seam { core, epoch: None }
@@ -221,14 +230,15 @@ impl Seam {
     /// server, every write through the bound handle fails with
     /// [`CoreError::Superseded`] and its link changes are ignored, so work
     /// still running for the old server cannot reach the new replica.
-    pub(crate) fn bind(&self) -> Option<(Seam, Arc<Pairing>)> {
+    pub(crate) fn bind(&self) -> Option<Bound> {
         self.with_state(|state| {
             let pairing = state.pairing.clone()?;
-            let bound = Seam {
-                core: self.core.clone(),
-                epoch: Some(state.server_epoch),
-            };
-            Some((bound, pairing))
+            let replica = state.server_epoch;
+            Some(Bound {
+                seam: self.bound_to(replica),
+                replica,
+                pairing,
+            })
         })
     }
 

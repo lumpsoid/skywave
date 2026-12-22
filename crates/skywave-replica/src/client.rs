@@ -29,6 +29,8 @@ use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound,
 use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
 use crate::sync::{Engine, EngineConfig};
+use crate::sync_inbox::SyncInbox;
+use crate::sync_messages::SyncReports;
 use crate::view::{BlobId, SessionId, ViewState};
 
 #[derive(Debug, thiserror::Error)]
@@ -267,7 +269,7 @@ impl Core {
     pub fn open_with(data_dir: &Path, config: EngineConfig) -> Result<Core, CoreError> {
         Core::open_running(
             data_dir,
-            |seam, requests, suspended| Engine::new(seam, config, requests, suspended).run(),
+            |seam, requests, suspended| sync(seam, config, requests, suspended),
             Shared::deliver_until_stopped,
         )
     }
@@ -1066,6 +1068,28 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The sync engine, with the replica's owner ([`SyncInbox`]) on a task of its
+/// own beside it, until the core goes away.
+fn sync(
+    seam: Seam,
+    config: EngineConfig,
+    requests: async_mpsc::UnboundedReceiver<Request>,
+    suspended: watch::Receiver<bool>,
+) -> impl Future<Output = ()> + Send + 'static {
+    let (reported, mut reports) = async_mpsc::unbounded_channel();
+    let sink = SyncReports::new(move |report| drop(reported.send(report)));
+    let mut inbox = SyncInbox::new(seam.clone());
+    let engine = Engine::new(seam.clone(), sink, config, requests, suspended);
+    async move {
+        seam.spawn("the sync inbox", async move {
+            while let Some(report) = reports.recv().await {
+                inbox.take(report);
+            }
+        });
+        engine.run().await;
+    }
+}
+
 /// Runs blocking work (the store, the disk) from engine code. On the
 /// core's multi-thread runtime it runs in `block_in_place`, so the
 /// worker's other tasks (the link, downloads) move to another thread
@@ -1565,7 +1589,7 @@ mod tests {
         requests: async_mpsc::UnboundedReceiver<Request>,
         suspended: watch::Receiver<bool>,
     ) -> impl Future<Output = ()> + Send + 'static {
-        Engine::new(seam, EngineConfig::default(), requests, suspended).run()
+        sync(seam, EngineConfig::default(), requests, suspended)
     }
 
     #[test]

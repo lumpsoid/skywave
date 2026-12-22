@@ -52,15 +52,7 @@ mod state_machine;
 mod storage;
 pub mod store;
 mod sync;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the link does not run over the messages yet")
-)]
 mod sync_inbox;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the link does not run over the messages yet")
-)]
 mod sync_messages;
 mod tls;
 pub mod transcription;

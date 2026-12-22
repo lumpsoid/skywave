@@ -9,7 +9,9 @@
 //!   success asks for `Connect` itself.
 //! - `Connect` (re)starts the link with the stored identity and address,
 //!   also after `Rejected`.
-//! - `OutboxChanged` wakes the outbox sender.
+//! - `OutboxChanged` is passed on to the replica's owner, which decides what
+//!   to send ([`SyncReport::OutboxChanged`]).
+//! - `Link` is an order of the replica's owner; it goes to the running link.
 //! - `RetryNow` cuts short the link's backoff wait, if it is waiting, to
 //!   [`Backoff::RETRY_NOW_MIN`] after the failure.
 //! - `DownloadBlob` and `BlobPolicyChanged` go to the blob queue; the blob
@@ -36,25 +38,31 @@
 //!   [`WORKDIR_TIMEOUT`], and answers with [`Seam::workdir_answered`].
 //!
 //! **The link** runs while the device is paired, not rejected and not
-//! suspended. Each connection starts with `hello`, then runs three loops side
-//! by side until one fails:
-//! - the *pull loop* long-polls `GET /v1/events` from the store's cursor and
-//!   applies every batch in one transaction ([`Seam::apply_events`]);
-//! - the *outbox sender* sends the oldest pending command, marking it
-//!   `Sending` first, and waits for its `CommandResult` before the next, so
+//! suspended. It never touches the replica: it reports what it brings to the
+//! replica's owner ([`SyncInbox`](crate::sync_inbox::SyncInbox)), which writes
+//! it and answers with orders ([`crate::sync_messages`]). Each connection
+//! starts with `hello`, then runs three loops side by side until one fails,
+//! with [`route`] handing each order to the loop it is for:
+//! - the *pull loop* long-polls `GET /v1/events` from the cursor it was
+//!   started at and reports every batch, which the owner applies in one
+//!   transaction ([`Seam::apply_events`]) before the next is asked for;
+//! - the *outbox sender* sends the command it is handed, which the owner
+//!   claimed on disk first, and reports what became of it. The owner hands
+//!   over one at a time, oldest first, so
 //!   the server sees commands in the order they were made. A failed send is
 //!   repeated with the same command id; the server dedups (D7). A refusal
 //!   (4xx), an unreadable reply or a server error (5xx) is an answer about
 //!   one command, so it keeps the connection and the pull going
-//!   ([`send_entry`]); after
+//!   ([`send_command`]); after
 //!   [`MAX_SERVER_ERRORS`](crate::MAX_SERVER_ERRORS) server errors in a row
 //!   the command is settled from the log instead of sent again. A failure
 //!   of the command's request alone (a timeout, a broken connection, a
 //!   408: [`TransportError::failed_request`]) is no answer, but it keeps
-//!   the connection too, and the command is resent after a backoff: the
-//!   request has a connection of its own, so the pull's tells whether the
-//!   link is down. Taking a command back (`OutboxChanged`) ends the wait to
-//!   resend it, and the next command goes.
+//!   the connection too, and the command is handed over again after a
+//!   backoff: the request has a connection of its own, so the pull's tells
+//!   whether the link is down. Taking a command back
+//!   ([`LinkOrder::TakeBack`]) ends the wait to resend it, and the next
+//!   command goes.
 //! - the *draft stager* uploads the images of a draft as soon as they are
 //!   attached ([`Request::DraftImagesChanged`]), so a message finds them
 //!   staged; a transport error makes it wait a backoff instead of ending the
@@ -106,22 +114,23 @@
 //!
 //! Pairing with another server resets the replica
 //! ([`Seam::pairing_succeeded`]) while a link to the old one may still be
-//! running; the link and downloader write through a [`Seam`] bound to the
-//! server they started for, which refuses their writes from then on, until
-//! the `Connect` that follows restarts them.
+//! running. The downloader writes through a [`Seam`] bound to the server it
+//! started for, and the link's reports name that server
+//! ([`ConnectionId::replica`]): both have their writes refused from then on,
+//! until the `Connect` that follows restarts them.
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
-    Command, CommandKind, CommandResult, ContentHash, EventsQuery, Seq, SessionId, UploadResult,
+    Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, UploadResult,
     WriteFileRequest, WriteFileResult,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -129,17 +138,18 @@ use tokio::task::JoinHandle;
 
 use crate::attachment::attachment_path;
 use crate::blobs::{BlobCtx, BlobQueue, run_downloader};
-use crate::client::CoreError;
 use crate::engine::backoff::Backoff;
 use crate::engine::link::{Ended, LinkError, Next, Reconnect, synced};
 use crate::engine::outbox::{AfterFailure, Resends};
 use crate::https::{HttpsTransport, TransportConfig};
 use crate::identity::Identity;
 use crate::jitter::Jitter;
-use crate::model::{AttachedFile, AttachmentRefusal, OutboxEntry, ServerAddress};
+use crate::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
 use crate::pairing::pair_and_report;
-use crate::seam::{Request, Seam};
-use crate::store::{LogCheck, StoreError};
+use crate::seam::{Bound, Request, Seam};
+use crate::sync_messages::{
+    ConnectionId, LinkOrder, LinkReport, SendOutcome, SyncReport, SyncReports,
+};
 use crate::transport::{ExpectedRun, StagedUpload, Transport, TransportError, UploadFile};
 use crate::view::{CommandId, LinkRejection, PairedLink};
 use crate::workdir::{
@@ -323,17 +333,17 @@ pub fn default_device_name() -> String {
 /// The engine's state between requests. Runs on the core's runtime.
 pub(crate) struct Engine {
     seam: Seam,
+    reports: SyncReports,
     config: Arc<EngineConfig>,
     device_name: String,
     requests: mpsc::UnboundedReceiver<Request>,
     suspended: watch::Receiver<bool>,
-    /// Wakes the outbox sender; outlives each link so no wake-up is lost.
-    outbox: Arc<Notify>,
     /// Wakes the draft image stager; outlives each link so no wake-up is lost.
     drafts: Arc<Notify>,
     /// Ends the link's backoff wait; outlives each link.
     retry_now: Arc<Notify>,
-    link: Option<JoinHandle<()>>,
+    link: Option<RunningLink>,
+    numbers: ConnectionNumbers,
     /// The blob downloader, running while the link does.
     downloader: Option<JoinHandle<()>>,
     /// The server refused the device; no link until the next `Connect`.
@@ -355,6 +365,23 @@ pub(crate) struct Engine {
     transcriptions: HashMap<u64, Transcribing>,
 }
 
+/// The link's task and the way to it.
+struct RunningLink {
+    task: JoinHandle<()>,
+    orders: mpsc::UnboundedSender<(ConnectionId, LinkOrder)>,
+}
+
+/// Numbers the connections of every link of one engine
+/// ([`ConnectionId::number`]): each is higher than the one before.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ConnectionNumbers(Arc<AtomicU64>);
+
+impl ConnectionNumbers {
+    fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
 /// A transcription the engine sends.
 struct Transcribing {
     recording: PathBuf,
@@ -366,6 +393,7 @@ struct Transcribing {
 impl Engine {
     pub(crate) fn new(
         seam: Seam,
+        reports: SyncReports,
         config: EngineConfig,
         requests: mpsc::UnboundedReceiver<Request>,
         suspended: watch::Receiver<bool>,
@@ -376,14 +404,15 @@ impl Engine {
             .unwrap_or_else(default_device_name);
         Engine {
             seam: seam.clone(),
+            reports,
             config: Arc::new(config),
             device_name,
             requests,
             suspended,
-            outbox: Arc::new(Notify::new()),
             drafts: Arc::new(Notify::new()),
             retry_now: Arc::new(Notify::new()),
             link: None,
+            numbers: ConnectionNumbers::default(),
             downloader: None,
             rejected: watch::Sender::new(false),
             blobs: Arc::new(BlobQueue::restore(&seam)),
@@ -439,7 +468,7 @@ impl Engine {
                 self.rejected.send_replace(false);
                 self.start_link();
             }
-            Request::OutboxChanged => self.outbox.notify_one(),
+            Request::OutboxChanged => self.reports.send(SyncReport::OutboxChanged),
             Request::DraftImagesChanged => self.drafts.notify_one(),
             // Only a link already waiting is woken: no permit is stored, so
             // a press that lands mid-connect cannot skip the next wait.
@@ -451,9 +480,12 @@ impl Engine {
                 self.blobs.local_crops(&crops);
                 self.blobs.registered(&ids);
             }
-            // The link still reads and writes the replica itself, so nothing
-            // sends these yet.
-            Request::Link { .. } => {}
+            // Without a link the order is for one that was stopped.
+            Request::Link { connection, order } => {
+                if let Some(link) = &self.link {
+                    let _ = link.orders.send((connection, order));
+                }
+            }
             Request::BlobPolicyChanged(policy) => {
                 let blobs = self.seam.blobs().unwrap_or_else(|error| {
                     tracing::warn!(%error, "cannot read blobs; queueing none");
@@ -759,15 +791,20 @@ impl Engine {
         if *self.suspended.borrow() || *self.rejected.borrow() {
             return;
         }
-        // Bound: if the device pairs with another server, this link and
-        // downloader can no longer write to the replica.
-        let Some((seam, pairing)) = self.seam.bind() else {
+        // Bound: if the device pairs with another server, what this link and
+        // downloader bring is no longer written to the replica.
+        let Some(Bound {
+            seam,
+            replica,
+            pairing,
+        }) = self.seam.bind()
+        else {
             return;
         };
         let address = pairing.addresses.current().clone();
         let identity: Arc<dyn Identity> = pairing;
         let blobs = BlobCtx {
-            seam: seam.clone(),
+            seam,
             config: self.config.clone(),
             address: address.clone(),
             identity: identity.clone(),
@@ -780,23 +817,26 @@ impl Engine {
         let stop_downloader = downloader.abort_handle();
         self.downloader = Some(downloader);
         let ctx = LinkCtx {
-            seam,
+            reports: self.reports.clone(),
+            replica,
+            numbers: self.numbers.clone(),
+            data_dir: self.seam.data_dir(),
             config: self.config.clone(),
-            outbox: self.outbox.clone(),
             drafts: self.drafts.clone(),
             retry_now: self.retry_now.clone(),
-            blobs: self.blobs.clone(),
             address,
             identity,
             run: self.run.clone(),
         };
         let rejected = self.rejected.clone();
-        self.link = Some(self.seam.spawn("the link", async move {
-            let rejection = run_link(ctx).await;
+        let (orders, ordered) = mpsc::unbounded_channel();
+        let task = self.seam.spawn("the link", async move {
+            let rejection = run_link(ctx, ordered).await;
             tracing::warn!(?rejection, "the server refused this device; sync stopped");
             stop_downloader.abort();
             rejected.send_replace(true);
-        }));
+        });
+        self.link = Some(RunningLink { task, orders });
         // Their transport names the old link's run, which no longer
         // follows the server: each goes on with the new link's.
         let transcribing: Vec<u64> = self.transcriptions.keys().copied().collect();
@@ -807,7 +847,9 @@ impl Engine {
 
     fn stop_link(&mut self) {
         if let Some(link) = self.link.take() {
-            link.abort();
+            link.task.abort();
+            let number = self.numbers.next();
+            self.reports.send(SyncReport::LinkStopped { number });
         }
         if let Some(downloader) = self.downloader.take() {
             downloader.abort();
@@ -887,56 +929,75 @@ fn answer_login_finish(
 
 /// What one link needs.
 pub(crate) struct LinkCtx {
-    pub(crate) seam: Seam,
+    pub(crate) reports: SyncReports,
+    /// The server epoch the link started for ([`ConnectionId::replica`]).
+    pub(crate) replica: u64,
+    pub(crate) numbers: ConnectionNumbers,
+    /// Where the images and files of messages are.
+    pub(crate) data_dir: PathBuf,
     pub(crate) config: Arc<EngineConfig>,
-    pub(crate) outbox: Arc<Notify>,
     /// Wakes the draft image stager.
     pub(crate) drafts: Arc<Notify>,
     /// Ends a backoff wait early.
     pub(crate) retry_now: Arc<Notify>,
-    /// Where an `Eager` policy queues the blobs a batch registers.
-    pub(crate) blobs: Arc<BlobQueue>,
     pub(crate) address: ServerAddress,
     pub(crate) identity: Arc<dyn Identity>,
     /// Set once a connection's `hello` passes the log check.
     pub(crate) run: ExpectedRun,
 }
 
-impl From<CoreError> for LinkError {
-    fn from(error: CoreError) -> LinkError {
-        LinkError::Replica(error.to_string())
+impl LinkCtx {
+    /// The id of the link's next connection attempt.
+    fn next_connection(&self) -> ConnectionId {
+        ConnectionId {
+            replica: self.replica,
+            number: self.numbers.next(),
+        }
+    }
+
+    fn report(&self, connection: ConnectionId, report: LinkReport) {
+        self.reports.send(SyncReport::Link { connection, report });
     }
 }
 
+/// The orders for a link, each with the connection it is for.
+type Orders = mpsc::UnboundedReceiver<(ConnectionId, LinkOrder)>;
+
 /// Reports `Link` changes, skipping repeats.
+#[derive(Default)]
 struct LinkReporter {
-    seam: Seam,
     last: Option<PairedLink>,
 }
 
 impl LinkReporter {
-    fn set(&mut self, link: PairedLink) {
+    /// `connection` is the one the change is about.
+    fn set(&mut self, ctx: &LinkCtx, connection: ConnectionId, link: PairedLink) {
         if self.last.as_ref() != Some(&link) {
-            self.seam.set_link(link.clone());
+            ctx.report(connection, LinkReport::Shown(link.clone()));
             self.last = Some(link);
         }
     }
 }
 
 /// Keeps the link up until the server rejects the device, and returns why.
-pub(crate) async fn run_link(ctx: LinkCtx) -> LinkRejection {
-    let mut reporter = LinkReporter {
-        seam: ctx.seam.clone(),
-        last: None,
-    };
-    reporter.set(PairedLink::Connecting);
+pub(crate) async fn run_link(ctx: LinkCtx, mut orders: Orders) -> LinkRejection {
+    let mut reporter = LinkReporter::default();
+    let mut id = ctx.next_connection();
+    reporter.set(&ctx, id, PairedLink::Connecting);
     let mut reconnect = Reconnect::default();
     let mut resends = Resends::default();
     let mut transport: Option<Arc<dyn Transport>> = None;
     loop {
         let ended = match &transport {
             Some(transport) => {
-                connection(&ctx, transport.as_ref(), &mut reporter, &mut resends).await
+                let connection = Connection {
+                    ctx: &ctx,
+                    id,
+                    transport: transport.as_ref(),
+                };
+                connection
+                    .run(&mut orders, &mut reporter, &mut resends)
+                    .await
             }
             None => {
                 match ctx.config.connector.connect(
@@ -963,12 +1024,12 @@ pub(crate) async fn run_link(ctx: LinkCtx) -> LinkRejection {
             Next::Wait(wait) => wait,
             Next::Stop(rejection) => {
                 tracing::warn!(%error, "link stopped");
-                reporter.set(PairedLink::Rejected(rejection));
+                reporter.set(&ctx, id, PairedLink::Rejected(rejection));
                 return rejection;
             }
         };
         tracing::debug!(%error, ?wait, "link down");
-        reporter.set(wait.link());
+        reporter.set(&ctx, id, wait.link());
         let retry_now = ctx.retry_now.notified();
         tokio::pin!(retry_now);
         let mut pressed = false;
@@ -980,88 +1041,233 @@ pub(crate) async fn run_link(ctx: LinkCtx) -> LinkRejection {
                     pressed = true;
                     wait.retry_now();
                     tracing::debug!(?wait, "retrying now");
-                    reporter.set(wait.link());
+                    reporter.set(&ctx, id, wait.link());
                 }
             }
         }
+        id = ctx.next_connection();
     }
 }
 
-/// One connection: `hello`, then pull, send and stage drafts until one fails.
-/// A server error for one command, or a failure of its request alone, is not
-/// a failure of the sender ([`send_entry`]), so it never cuts the pull
-/// short; the pull is what finds the link down. A transport error in the
-/// draft stager waits instead ([`stage_drafts`]).
-async fn connection(
-    ctx: &LinkCtx,
-    transport: &dyn Transport,
-    reporter: &mut LinkReporter,
-    resends: &mut Resends,
-) -> Ended {
-    let since = match ctx.seam.server_run() {
-        Ok(since) => since,
-        Err(error) => return LinkError::from(error).into(),
-    };
-    let started = tokio::time::Instant::now();
-    let hello = match transport.hello(since).await {
-        Ok(hello) => hello,
-        Err(error) => return LinkError::from(error).into(),
-    };
-    let latency_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
-    // Before anything is pulled or sent: a pull would wait past a head
-    // below the cursor, or stack another history's events onto this one.
-    match ctx.seam.log_checked(&hello) {
-        Ok(LogCheck::Continues) => {}
-        Ok(LogCheck::Lost { seen }) => {
-            tracing::warn!(?seen, head = ?hello.head, log = ?hello.log, "the server's log lost events this device holds");
-            return LinkError::HistoryLost {
-                have: seen,
-                server: hello.head,
-            }
-            .into();
+/// How far a connection got ([`Ended`]).
+#[derive(Default)]
+struct Reached {
+    up: AtomicBool,
+    progressed: AtomicBool,
+}
+
+/// One connection attempt of a link.
+#[derive(Clone, Copy)]
+struct Connection<'a> {
+    ctx: &'a LinkCtx,
+    id: ConnectionId,
+    transport: &'a dyn Transport,
+}
+
+impl Connection<'_> {
+    fn report(&self, report: LinkReport) {
+        self.ctx.report(self.id, report);
+    }
+
+    /// Runs the connection until it fails or the replica's owner ends it
+    /// ([`LinkOrder::Failed`]).
+    async fn run(
+        self,
+        orders: &mut Orders,
+        reporter: &mut LinkReporter,
+        resends: &mut Resends,
+    ) -> Ended {
+        let (routes, inlets) = inlets();
+        let reached = Reached::default();
+        // Biased, so an order already given is heard before a loop acts.
+        let error = tokio::select! {
+            biased;
+            error = route(self.id, orders, routes) => error,
+            Err(error) = self.sync(inlets, reporter, &reached, resends) => error,
+        };
+        Ended {
+            error,
+            up: reached.up.load(Ordering::Relaxed),
+            progressed: reached.progressed.load(Ordering::Relaxed),
         }
-        Err(error) => return LinkError::from(error).into(),
     }
-    // Every request from here on, on whatever connection the pool opens and
-    // from whichever of this link's transports, reaches this run or is
-    // refused: one rolled back under a connection that never closed cannot
-    // take a command or serve a batch, a blob or a listing, and the next
-    // connection's `hello` says what became of this run.
-    ctx.run.expect(hello.log.run);
-    if let Err(error) = ctx.seam.hello_received(&hello) {
-        return LinkError::from(error).into();
-    }
-    let progress = AtomicBool::new(false);
-    let ended = tokio::select! {
-        ended = pull(ctx, transport, reporter, &progress, hello.head, latency_ms) => ended,
-        ended = send(ctx, transport, &progress, resends) => ended,
-        ended = stage_drafts(ctx, transport) => ended,
-    };
-    let Err(error) = ended;
-    Ended {
-        error,
-        up: true,
-        progressed: progress.load(Ordering::Relaxed),
+
+    /// `hello`, then pull, send and stage drafts until one fails. A server
+    /// error for one command, or a failure of its request alone, is not a
+    /// failure of the sender ([`send_command`]), so it never cuts the pull
+    /// short; the pull is what finds the link down. A transport error in the
+    /// draft stager waits instead ([`stage_drafts`]).
+    async fn sync(
+        self,
+        mut inlets: Inlets,
+        reporter: &mut LinkReporter,
+        reached: &Reached,
+        resends: &mut Resends,
+    ) -> Result<Infallible, LinkError> {
+        self.report(LinkReport::Opening);
+        let since = next(&mut inlets.greet).await;
+        let started = tokio::time::Instant::now();
+        let hello = self.transport.hello(since).await?;
+        let latency_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let (head, run) = (hello.head, hello.log.run);
+        // Before anything is pulled or sent: a pull would wait past a head
+        // below the cursor, or stack another history's events onto this one.
+        self.report(LinkReport::Hello(hello));
+        let after = match next(&mut inlets.greeted).await {
+            Greeted::Start { after } => after,
+            Greeted::HistoryLost { seen } => {
+                return Err(LinkError::HistoryLost {
+                    have: seen,
+                    server: head,
+                });
+            }
+        };
+        // Every request from here on, on whatever connection the pool opens
+        // and from whichever of this link's transports, reaches this run or
+        // is refused: one rolled back under a connection that never closed
+        // cannot take a command or serve a batch, a blob or a listing, and
+        // the next connection's `hello` says what became of this run.
+        self.ctx.run.expect(run);
+        reached.up.store(true, Ordering::Relaxed);
+        let progress = &reached.progressed;
+        tokio::select! {
+            ended = pull(self, &mut inlets.stored, reporter, progress, after, head, latency_ms) => ended,
+            ended = send(self, &mut inlets.commands, &inlets.taken_back, progress, resends) => ended,
+            ended = stage_drafts(self, &mut inlets.draft_images) => ended,
+        }
     }
 }
 
-/// The pull loop: long-polls from the store's cursor and applies batches.
-/// Sets `progress` once a pull returns.
+/// What the owner made of a `hello`.
+enum Greeted {
+    Start { after: Seq },
+    HistoryLost { seen: Seq },
+}
+
+/// Where [`route`] puts the orders of a connection, by who waits for them.
+struct Routes {
+    greet: mpsc::UnboundedSender<Option<RunId>>,
+    greeted: mpsc::UnboundedSender<Greeted>,
+    stored: mpsc::UnboundedSender<bool>,
+    draft_images: mpsc::UnboundedSender<Vec<ContentHash>>,
+    commands: mpsc::UnboundedSender<HandedOver>,
+    taken_back: watch::Sender<Option<CommandId>>,
+}
+
+/// The other ends of [`Routes`].
+struct Inlets {
+    /// [`LinkOrder::Greet`].
+    greet: mpsc::UnboundedReceiver<Option<RunId>>,
+    greeted: mpsc::UnboundedReceiver<Greeted>,
+    /// [`LinkOrder::Stored`]: whether to ask for the devices.
+    stored: mpsc::UnboundedReceiver<bool>,
+    /// [`LinkOrder::DraftImages`].
+    draft_images: mpsc::UnboundedReceiver<Vec<ContentHash>>,
+    /// [`LinkOrder::Send`].
+    commands: mpsc::UnboundedReceiver<HandedOver>,
+    taken_back: TakenBack,
+}
+
+/// A command to send, claimed on disk, and the files it carries.
+struct HandedOver {
+    command: Box<Command>,
+    files: Vec<OutboxFile>,
+}
+
+/// The last command taken back ([`LinkOrder::TakeBack`]). A command is never
+/// sent again once it is, so the id alone tells whether it is about the one
+/// being sent.
+struct TakenBack(watch::Receiver<Option<CommandId>>);
+
+impl TakenBack {
+    fn has(&self, id: CommandId) -> bool {
+        *self.0.borrow() == Some(id)
+    }
+
+    /// Waits until `id` is taken back.
+    async fn wait(&self, id: CommandId) {
+        let _ = self.0.clone().wait_for(|last| *last == Some(id)).await;
+    }
+}
+
+fn inlets() -> (Routes, Inlets) {
+    let (greet, greet_rx) = mpsc::unbounded_channel();
+    let (greeted, greeted_rx) = mpsc::unbounded_channel();
+    let (stored, stored_rx) = mpsc::unbounded_channel();
+    let (draft_images, draft_images_rx) = mpsc::unbounded_channel();
+    let (commands, commands_rx) = mpsc::unbounded_channel();
+    let (taken_back, taken_back_rx) = watch::channel(None);
+    let routes = Routes {
+        greet,
+        greeted,
+        stored,
+        draft_images,
+        commands,
+        taken_back,
+    };
+    let inlets = Inlets {
+        greet: greet_rx,
+        greeted: greeted_rx,
+        stored: stored_rx,
+        draft_images: draft_images_rx,
+        commands: commands_rx,
+        taken_back: TakenBack(taken_back_rx),
+    };
+    (routes, inlets)
+}
+
+/// Hands each order for connection `id` to whoever waits for it, dropping
+/// those for another, until one ends the connection.
+async fn route(id: ConnectionId, orders: &mut Orders, routes: Routes) -> LinkError {
+    // The receivers live as long as the connection, so no send fails.
+    loop {
+        let (connection, order) = next(orders).await;
+        if connection != id {
+            tracing::debug!(?connection, "dropping an order for an ended connection");
+            continue;
+        }
+        match order {
+            LinkOrder::Greet { since } => drop(routes.greet.send(since)),
+            LinkOrder::HistoryLost { seen } => {
+                drop(routes.greeted.send(Greeted::HistoryLost { seen }));
+            }
+            LinkOrder::Start { after } => drop(routes.greeted.send(Greeted::Start { after })),
+            LinkOrder::Stored { ask_devices } => drop(routes.stored.send(ask_devices)),
+            LinkOrder::DraftImages(hashes) => drop(routes.draft_images.send(hashes)),
+            LinkOrder::Send { command, files } => {
+                drop(routes.commands.send(HandedOver { command, files }));
+            }
+            LinkOrder::TakeBack(id) => drop(routes.taken_back.send_replace(Some(id))),
+            LinkOrder::Failed { message } => return LinkError::Replica(message),
+        }
+    }
+}
+
+/// The next value of `queue`. A closed one means that its connection or link
+/// is being stopped, so there is nothing left to do but wait for that.
+async fn next<T>(queue: &mut mpsc::UnboundedReceiver<T>) -> T {
+    match queue.recv().await {
+        Some(value) => value,
+        None => std::future::pending().await,
+    }
+}
+
+/// The pull loop: long-polls from `after` on and reports each batch, asking
+/// for the next once it is stored. Sets `progress` once a pull returns.
 async fn pull(
-    ctx: &LinkCtx,
-    transport: &dyn Transport,
+    connection: Connection<'_>,
+    stored: &mut mpsc::UnboundedReceiver<bool>,
     reporter: &mut LinkReporter,
     progress: &AtomicBool,
+    after: Seq,
     mut head: Seq,
     latency_ms: u32,
 ) -> Result<Infallible, LinkError> {
+    let Connection { ctx, id, transport } = connection;
     let wait = ctx.config.wait_secs;
-    // Devices asked the server about on this connection, so one it does
-    // not list costs one more `hello`, not one per batch.
-    let mut asked = HashSet::new();
+    let mut cursor = after;
     loop {
-        let cursor = ctx.seam.cursor()?;
-        reporter.set(synced(cursor, head, latency_ms));
+        reporter.set(ctx, id, synced(cursor, head, latency_ms));
         let batch = transport
             .events(EventsQuery {
                 after: cursor,
@@ -1070,59 +1276,57 @@ async fn pull(
             })
             .await?;
         progress.store(true, Ordering::Relaxed);
-        if batch.events.is_empty() {
+        let Some(last) = batch.last() else {
             continue;
-        }
-        match ctx.seam.apply_events(&batch) {
-            Ok(applied) => {
-                head = head.max(applied.cursor);
-                ctx.blobs.local_crops(&applied.local_crops);
-                ctx.blobs.registered(&applied.blobs);
-                // A command the log settled, or the log applied through a
-                // head, may be what the sender waits on ([`settled_by_log`]).
-                ctx.outbox.notify_one();
-                // A device paired since this connection's `hello`: ask
-                // again, so its name shows without waiting for a reconnect.
-                let unnamed = ctx.seam.unnamed_devices(&batch);
-                if unnamed.into_iter().filter(|id| asked.insert(*id)).count() > 0 {
-                    ctx.seam.hello_received(&transport.hello(None).await?)?;
-                }
-            }
-            Err(CoreError::Store(StoreError::Gap { cursor, from })) => {
-                // The log is contiguous, so the server misbehaved; the next
-                // connection pulls again from the store's cursor.
-                tracing::warn!(?cursor, ?from, "pulled batch leaves a gap; re-pulling");
-                return Err(CoreError::Store(StoreError::Gap { cursor, from }).into());
-            }
-            Err(error) => return Err(error.into()),
+        };
+        connection.report(LinkReport::Batch(batch));
+        let ask_devices = next(stored).await;
+        // A replayed batch may end below the cursor.
+        cursor = cursor.max(last);
+        head = head.max(cursor);
+        // A device paired since this connection's `hello`: ask again, so its
+        // name shows without waiting for a reconnect.
+        if ask_devices {
+            connection.report(LinkReport::Devices(transport.hello(None).await?));
         }
     }
 }
 
-/// The outbox sender: one command at a time, oldest first, each until it
-/// has a result.
-///
-/// Every command is claimed ([`Seam::command_sending`]) and the claim is
-/// on disk before the request leaves, so the server never sees a command
-/// with `tries == 0`. Any future batched send must claim every row of the
-/// batch before the request leaves.
+/// The outbox sender: sends each command it is handed and reports what became
+/// of it. The owner hands over one at a time, and claims it on disk first
+/// ([`Seam::command_sending`]), so the server never sees a command with
+/// `tries == 0`.
 ///
 /// Sets `progress` once the server settles a command.
 async fn send(
-    ctx: &LinkCtx,
-    transport: &dyn Transport,
+    connection: Connection<'_>,
+    commands: &mut mpsc::UnboundedReceiver<HandedOver>,
+    taken_back: &TakenBack,
     progress: &AtomicBool,
     resends: &mut Resends,
 ) -> Result<Infallible, LinkError> {
     resends.connected();
     loop {
-        let Some(entry) = ctx.seam.pending_outbox()?.into_iter().next() else {
-            ctx.outbox.notified().await;
-            continue;
-        };
-        if send_entry(ctx, transport, &entry, resends).await? {
+        let handed_over = next(commands).await;
+        let id = handed_over.command.id;
+        let outcome = send_command(connection, &handed_over, taken_back, resends).await?;
+        if settles(&outcome) {
             progress.store(true, Ordering::Relaxed);
         }
+        connection.report(LinkReport::Sent { id, outcome });
+    }
+}
+
+/// Whether the command is over by what the server or the device said of it.
+/// One the log is to settle is not: the pull that settles it is progress of
+/// its own.
+fn settles(outcome: &SendOutcome) -> bool {
+    match outcome {
+        SendOutcome::Answered(_)
+        | SendOutcome::AttachmentRefused(_)
+        | SendOutcome::FileExists { .. }
+        | SendOutcome::Undeliverable => true,
+        SendOutcome::ReplyLost { .. } | SendOutcome::Unsent => false,
     }
 }
 
@@ -1157,38 +1361,29 @@ enum Staged {
 /// uploads and posts the message anyway: the server then refuses it with a
 /// stored `DiskLow` rejection like any message on a low disk. Waiting here
 /// would hold up the one outbox, interrupts and approvals included. A
-/// transport error is returned for [`send_entry`] to handle, as its
+/// transport error is returned for [`send_command`] to handle, as its
 /// request's error would be.
 ///
-/// A message the user takes back while its images upload is not posted:
-/// it is checked to be still pending before each image's HEAD and once more
-/// after the last upload, and [`Staged::Withdrawn`] stops everything. A PUT
-/// already in flight may still finish; nothing after it is sent. A message
-/// without images is not checked.
+/// Whether the user took the message back is looked at before each image's
+/// HEAD, and [`Staged::Withdrawn`] stops everything. A PUT already in flight
+/// may still finish; nothing after it is sent.
 async fn stage_attachments(
-    ctx: &LinkCtx,
-    transport: &dyn Transport,
+    connection: Connection<'_>,
     command: &Command,
-) -> Result<Staged, LinkError> {
+    taken_back: &TakenBack,
+) -> Result<Staged, TransportError> {
     let CommandKind::SendMessage { attachments, .. } = &command.kind else {
         return Ok(Staged::Post);
     };
-    if attachments.is_empty() {
-        return Ok(Staged::Post);
-    }
-    let data_dir = ctx.seam.data_dir();
     for &sha in attachments {
-        if !still_pending(ctx, command.id)? {
+        if taken_back.has(command.id) {
             return Ok(Staged::Withdrawn);
         }
-        match stage_one(transport, &data_dir, sha).await? {
+        match stage_one(connection.transport, &connection.ctx.data_dir, sha).await? {
             ImageStaging::Staged => {}
             ImageStaging::DiskLow => break,
             ImageStaging::Refused(reason) => return Ok(Staged::Refused(reason)),
         }
-    }
-    if !still_pending(ctx, command.id)? {
-        return Ok(Staged::Withdrawn);
     }
     Ok(Staged::Post)
 }
@@ -1251,31 +1446,25 @@ async fn stage_one(
 /// with other content stops the message as [`Staged::Exists`], and a file
 /// that cannot be written as [`Staged::Refused`]. The user taking the message
 /// back is checked as [`stage_attachments`] checks it. A transport error is
-/// returned for [`send_entry`] to handle.
+/// returned for [`send_command`] to handle.
 async fn write_files(
-    ctx: &LinkCtx,
-    transport: &dyn Transport,
-    entry: &OutboxEntry,
-) -> Result<Staged, LinkError> {
-    let CommandKind::SendMessage { session_id, .. } = &entry.command.kind else {
+    connection: Connection<'_>,
+    HandedOver { command, files }: &HandedOver,
+    taken_back: &TakenBack,
+) -> Result<Staged, TransportError> {
+    let CommandKind::SendMessage { session_id, .. } = &command.kind else {
         return Ok(Staged::Post);
     };
-    if entry.files.is_empty() {
-        return Ok(Staged::Post);
-    }
-    let data_dir = ctx.seam.data_dir();
-    for (position, file) in entry.files.iter().enumerate() {
-        if !still_pending(ctx, entry.command.id)? {
+    let Connection { ctx, transport, .. } = connection;
+    for (position, file) in files.iter().enumerate() {
+        if taken_back.has(command.id) {
             return Ok(Staged::Withdrawn);
         }
-        match write_one(transport, &data_dir, *session_id, &file.file).await? {
+        match write_one(transport, &ctx.data_dir, *session_id, &file.file).await? {
             FileWrite::Written => {}
             FileWrite::Exists(existing) => return Ok(Staged::Exists { position, existing }),
             FileWrite::Refused(reason) => return Ok(Staged::Refused(reason)),
         }
-    }
-    if !still_pending(ctx, entry.command.id)? {
-        return Ok(Staged::Withdrawn);
     }
     Ok(Staged::Post)
 }
@@ -1535,14 +1724,17 @@ pub(crate) async fn push_workdir_file(
 /// is marked done and left for the outbox to report when its message is
 /// sent. A transport error waits a backoff and tries again: it never ends
 /// the connection, as the pull is what notices a dead link.
-async fn stage_drafts(ctx: &LinkCtx, transport: &dyn Transport) -> Result<Infallible, LinkError> {
-    let data_dir = ctx.seam.data_dir();
+async fn stage_drafts(
+    connection: Connection<'_>,
+    draft_images: &mut mpsc::UnboundedReceiver<Vec<ContentHash>>,
+) -> Result<Infallible, LinkError> {
+    let Connection { ctx, transport, .. } = connection;
     let mut done: HashSet<ContentHash> = HashSet::new();
     let mut failures = 0u32;
     loop {
-        let wanted: Vec<ContentHash> = ctx
-            .seam
-            .draft_image_hashes()?
+        connection.report(LinkReport::DraftImages);
+        let wanted: Vec<ContentHash> = next(draft_images)
+            .await
             .into_iter()
             .filter(|sha| !done.contains(sha))
             .collect();
@@ -1552,7 +1744,7 @@ async fn stage_drafts(ctx: &LinkCtx, transport: &dyn Transport) -> Result<Infall
         }
         let mut failed = false;
         for sha in wanted {
-            match stage_one(transport, &data_dir, sha).await {
+            match stage_one(transport, &ctx.data_dir, sha).await {
                 Ok(ImageStaging::Staged) => {}
                 Ok(ImageStaging::DiskLow) => {
                     tracing::debug!(sha256 = %sha.to_hex(), "disk low; left for the outbox");
@@ -1585,156 +1777,88 @@ async fn stage_drafts(ctx: &LinkCtx, transport: &dyn Transport) -> Result<Infall
     }
 }
 
-/// Claims and sends one outbox entry read earlier, and says whether the
-/// server settled it: answered it or refused it for good. An entry that can no
-/// longer be claimed (gone from the outbox, or answered meanwhile) is
-/// skipped.
+/// Sends one command, claimed on disk already, and says what became of it.
 ///
-/// What a failure means for the entry is [`Resends::after`]'s to say. All but
-/// an error about the link itself keep the link up, so the pull on this
-/// connection goes on meanwhile, and the later entries wait (D7). An entry
-/// the log settles ([`settled_by_log`]) does not count as settled by the
-/// server here: the pull that settles it is progress of its own. The server
-/// may have taken an entry that is sent again; then the pull settles it and
-/// the resend cannot claim it, or the server answers from its dedup. The
-/// user may take it back while it waits ([`resend_after`]); an answer to a
-/// request still out then settles nothing.
+/// What a failure means for the command is [`Resends::after`]'s to say. All
+/// but an error about the link itself keep the link up, so the pull on this
+/// connection goes on meanwhile, and the later commands wait (D7). A command
+/// to be sent again is [`SendOutcome::Unsent`] once its backoff is over: the
+/// owner claims it again and hands it over anew. The server may have taken it
+/// already; then the pull settles it and it can't be claimed, or the server
+/// answers from its dedup. The user may take it back while it waits, which
+/// ends the wait; an answer to a request still out then settles nothing.
+///
+/// A command whose reply told nothing is for the log to settle. The head is
+/// read after the reply came back, so it covers any event the command logged.
 ///
 /// Before the request, a message's images are staged ([`stage_attachments`]),
 /// then its files are written into the workdir ([`write_files`]). An image or
 /// file that cannot be staged or written settles the message as
 /// `AttachmentRefused`, final and never posted, and the link stays up. A
 /// transport error while staging is handled as the same error from the
-/// request itself, and the staging runs again on the resend. A message the
-/// user takes back while its images upload is not posted, and the sender
-/// moves on to the next entry ([`stage_attachments`]).
-async fn send_entry(
-    ctx: &LinkCtx,
-    transport: &dyn Transport,
-    entry: &OutboxEntry,
+/// request itself, and the staging runs again on the resend. A command taken
+/// back before its request leaves is not posted.
+async fn send_command(
+    connection: Connection<'_>,
+    handed_over: &HandedOver,
+    taken_back: &TakenBack,
     resends: &mut Resends,
-) -> Result<bool, LinkError> {
-    let id = entry.command.id;
-    if !ctx.seam.command_sending(id)? {
-        return Ok(false);
-    }
-    let staged = match stage_attachments(ctx, transport, &entry.command).await {
-        Ok(Staged::Post) => write_files(ctx, transport, entry).await,
+) -> Result<SendOutcome, LinkError> {
+    let Connection { ctx, transport, .. } = connection;
+    let command = &*handed_over.command;
+    let id = command.id;
+    let staged = match stage_attachments(connection, command, taken_back).await {
+        Ok(Staged::Post) => write_files(connection, handed_over, taken_back).await,
         other => other,
     };
-    let sent: Result<Result<CommandResult, AttachmentRefusal>, LinkError> = match staged {
-        Ok(Staged::Post) => transport
-            .send_command(&entry.command)
-            .await
-            .map(Ok)
-            .map_err(LinkError::Transport),
-        Ok(Staged::Refused(reason)) => Ok(Err(reason)),
+    let answered = match staged {
+        Ok(Staged::Post) if !taken_back.has(id) => transport.send_command(command).await,
+        Ok(Staged::Post | Staged::Withdrawn) => {
+            tracing::debug!(?id, "taken back before it was posted; not posting it");
+            return Ok(SendOutcome::Unsent);
+        }
+        Ok(Staged::Refused(reason)) => {
+            tracing::warn!(
+                ?reason,
+                ?id,
+                "the outbox could not stage an attachment; giving up on the message"
+            );
+            return Ok(SendOutcome::AttachmentRefused(reason));
+        }
         Ok(Staged::Exists { position, existing }) => {
             tracing::warn!(
                 ?id,
                 position,
                 "a message file is in the workdir with other content; giving up on the message"
             );
-            ctx.seam.command_file_exists(id, position, existing)?;
-            return Ok(true);
-        }
-        Ok(Staged::Withdrawn) => {
-            tracing::debug!(
-                ?id,
-                "withdrawn while its attachments uploaded; not posting it"
-            );
-            return Ok(false);
+            return Ok(SendOutcome::FileExists { position, existing });
         }
         Err(error) => Err(error),
     };
-    match sent {
-        Ok(Ok(result)) => {
-            ctx.seam.command_result(id, &result)?;
-            Ok(true)
+    let error = match answered {
+        Ok(result) => return Ok(SendOutcome::Answered(result)),
+        Err(error) => error,
+    };
+    let unit = ctx.config.jitter.sample();
+    match resends.after(id, &error, &ctx.config.backoff, unit) {
+        AfterFailure::GiveUp => {
+            tracing::warn!(%error, ?id, "server refused the command; giving up on it");
+            Ok(SendOutcome::Undeliverable)
         }
-        Ok(Err(reason)) => {
-            tracing::warn!(
-                ?reason,
-                ?id,
-                "the outbox could not stage an attachment; giving up on the message"
-            );
-            ctx.seam.command_attachment_refused(id, reason)?;
-            Ok(true)
+        AfterFailure::AskLog => {
+            tracing::warn!(%error, ?id, "leaving it to the log to settle the command");
+            let head = transport.hello(None).await?.head;
+            Ok(SendOutcome::ReplyLost { head })
         }
-        Err(LinkError::Transport(error)) => {
-            let unit = ctx.config.jitter.sample();
-            match resends.after(id, &error, &ctx.config.backoff, unit) {
-                AfterFailure::GiveUp => {
-                    tracing::warn!(%error, ?id, "server refused the command; giving up on it");
-                    ctx.seam.command_undeliverable(id)?;
-                    Ok(true)
-                }
-                AfterFailure::AskLog => {
-                    tracing::warn!(%error, ?id, "waiting for the log to settle the command");
-                    settled_by_log(ctx, transport, id).await?;
-                    Ok(false)
-                }
-                AfterFailure::Resend(after) => {
-                    tracing::debug!(%error, ?id, ?after, "command not answered; sending again");
-                    resend_after(ctx, id, after).await?;
-                    Ok(false)
-                }
-                AfterFailure::EndConnection => Err(error.into()),
+        AfterFailure::Resend(after) => {
+            tracing::debug!(%error, ?id, ?after, "command not answered; sending again");
+            tokio::select! {
+                () = tokio::time::sleep(after) => {}
+                () = taken_back.wait(id) => {}
             }
+            Ok(SendOutcome::Unsent)
         }
-        Err(error) => Err(error),
-    }
-}
-
-/// Whether the outbox still holds command `id` unanswered: the user has not
-/// taken it back (`Store::withdraw`), and the server has not answered it.
-fn still_pending(ctx: &LinkCtx, id: CommandId) -> Result<bool, LinkError> {
-    Ok(ctx
-        .seam
-        .pending_outbox()?
-        .iter()
-        .any(|e| e.command.id == id))
-}
-
-/// Waits `after` before the outbox command `id` is sent again, or less once
-/// it is no longer pending: the user took it back ([`Store::withdraw`]), so
-/// the next command goes at once, or the log settled it.
-///
-/// [`Store::withdraw`]: crate::Store::withdraw
-async fn resend_after(ctx: &LinkCtx, id: CommandId, after: Duration) -> Result<(), LinkError> {
-    let resend = tokio::time::sleep(after);
-    tokio::pin!(resend);
-    loop {
-        // Asked for before the look, so a change in between still wakes it.
-        let changed = ctx.outbox.notified();
-        if !still_pending(ctx, id)? {
-            return Ok(());
-        }
-        tokio::select! {
-            () = &mut resend => return Ok(()),
-            () = changed => {}
-        }
-    }
-}
-
-/// Waits until the log settles the outbox command `id`, whose reply was
-/// unreadable: its event settles it as accepted, or, once the pull has
-/// applied the log through the head read here without one, it fails as
-/// never applied ([`Seam::command_unlogged`]). The head is read after the
-/// reply came back, so it covers any event the command logged.
-async fn settled_by_log(
-    ctx: &LinkCtx,
-    transport: &dyn Transport,
-    id: CommandId,
-) -> Result<(), LinkError> {
-    let head = transport.hello(None).await?.head;
-    loop {
-        // Asked for before the look, so a batch in between still wakes it.
-        let changed = ctx.outbox.notified();
-        if ctx.seam.command_unlogged(id, head)? {
-            return Ok(());
-        }
-        changed.await;
+        AfterFailure::EndConnection => Err(error.into()),
     }
 }
 
@@ -1757,12 +1881,14 @@ mod tests {
     use crate::Core;
     use crate::attachment::attachment_dir;
     use crate::blobs::blob_dir;
+    use crate::client::CoreError;
     use crate::engine::link::WALL_CHECK;
     use crate::engine::outbox::MAX_SERVER_ERRORS;
     use crate::identity::PairedCredentials;
-    use crate::model::{AttachedImage, BlobStatus, OutboxStatus};
+    use crate::model::{AttachedImage, BlobStatus, OutboxEntry, OutboxStatus};
     use crate::store::Store;
     use crate::store::schema::*;
+    use crate::sync_inbox::SyncInbox;
     use crate::transport::{BlobDownload, BoxFuture};
     use crate::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
 
@@ -1889,13 +2015,202 @@ mod tests {
         seam
     }
 
+    /// The replica's owner over a detached core. It takes each report at once,
+    /// where the core's own task would, and serves what the core asks, as the
+    /// engine would.
+    struct Owner {
+        seam: Seam,
+        inbox: Mutex<SyncInbox>,
+        /// Where its orders go.
+        orders: Box<dyn Fn(ConnectionId, LinkOrder) + Send + Sync>,
+    }
+
+    impl Owner {
+        fn new(
+            seam: &Seam,
+            orders: impl Fn(ConnectionId, LinkOrder) + Send + Sync + 'static,
+        ) -> Arc<Owner> {
+            Arc::new(Owner {
+                seam: seam.clone(),
+                inbox: Mutex::new(SyncInbox::new(seam.clone())),
+                orders: Box::new(orders),
+            })
+        }
+
+        fn reports(self: &Arc<Owner>) -> SyncReports {
+            let owner = self.clone();
+            SyncReports::new(move |report| {
+                owner.inbox.lock().unwrap().take(report);
+                owner.serve();
+            })
+        }
+
+        /// Passes on the orders and outbox changes the core asked for since
+        /// the last call; other requests need an engine and are dropped.
+        fn serve(&self) {
+            loop {
+                let next = crate::client::lock(&self.seam.core.shared.request_rx)
+                    .as_ref()
+                    .and_then(|requests| requests.try_recv().ok());
+                match next {
+                    Some(Request::Link { connection, order }) => (self.orders)(connection, order),
+                    Some(Request::OutboxChanged) => {
+                        let mut inbox = self.inbox.lock().unwrap();
+                        inbox.take(SyncReport::OutboxChanged);
+                    }
+                    Some(_) => {}
+                    None => return,
+                }
+            }
+        }
+    }
+
+    /// A link over a detached core, with the replica's owner beside it.
+    struct TestLink {
+        owner: Arc<Owner>,
+        ctx: LinkCtx,
+        orders: Orders,
+    }
+
+    impl TestLink {
+        fn new(seam: &Seam, config: EngineConfig) -> TestLink {
+            let (orders_tx, orders) = mpsc::unbounded_channel();
+            let owner = Owner::new(seam, move |connection, order| {
+                let _ = orders_tx.send((connection, order));
+            });
+            let bound = seam.bind().unwrap();
+            let ctx = LinkCtx {
+                reports: owner.reports(),
+                replica: bound.replica,
+                numbers: ConnectionNumbers::default(),
+                data_dir: seam.data_dir(),
+                config: Arc::new(config),
+                drafts: Arc::new(Notify::new()),
+                retry_now: Arc::new(Notify::new()),
+                address: "srv:7443".parse().unwrap(),
+                identity: bound.pairing,
+                run: ExpectedRun::default(),
+            };
+            TestLink { owner, ctx, orders }
+        }
+
+        /// The whole link, on a task of its own.
+        fn spawn(self) -> JoinHandle<LinkRejection> {
+            tokio::spawn(run_link(self.ctx, self.orders))
+        }
+
+        /// Runs the outbox sender alone, on a connection whose `hello` went
+        /// well, for at most `limit`: how it ended, if it did, and whether
+        /// the server settled a command.
+        async fn send_for(
+            &mut self,
+            transport: &dyn Transport,
+            limit: Duration,
+        ) -> (Option<LinkError>, bool) {
+            let connection = Connection {
+                ctx: &self.ctx,
+                id: self.ctx.next_connection(),
+                transport,
+            };
+            connection.report(LinkReport::Hello(HelloResponse {
+                protocol_version: PROTOCOL_VERSION,
+                server_id: ServerId::new(),
+                device_id: DeviceId::new(),
+                head: self.owner.seam.cursor().unwrap(),
+                log: one_run(),
+                devices: Vec::new(),
+                shell: false,
+                screen: false,
+                bypass: false,
+                login_expires: None,
+                agent_login_offered: false,
+                agent_logged_out: false,
+                transcribe: false,
+            }));
+            let (routes, mut inlets) = inlets();
+            let progress = AtomicBool::new(false);
+            let mut resends = Resends::default();
+            let owner = &self.owner;
+            let running = async {
+                tokio::select! {
+                    biased;
+                    // What a change made while a request is out asks for.
+                    error = std::future::poll_fn(|_| {
+                        owner.serve();
+                        std::task::Poll::Pending
+                    }) => error,
+                    error = route(connection.id, &mut self.orders, routes) => error,
+                    Err(error) = send(
+                        connection,
+                        &mut inlets.commands,
+                        &inlets.taken_back,
+                        &progress,
+                        &mut resends,
+                    ) => error,
+                }
+            };
+            let ended = tokio::time::timeout(limit, running).await.ok();
+            (ended, progress.load(Ordering::Relaxed))
+        }
+
+        /// Runs the draft stager alone for a minute of paused time. It only
+        /// ends on an error, so the timeout is what ends it.
+        async fn stage_for_a_minute(&mut self, transport: &dyn Transport) {
+            let connection = Connection {
+                ctx: &self.ctx,
+                id: self.ctx.next_connection(),
+                transport,
+            };
+            let (routes, mut inlets) = inlets();
+            let running = async {
+                tokio::select! {
+                    biased;
+                    error = route(connection.id, &mut self.orders, routes) => error,
+                    Err(error) = stage_drafts(connection, &mut inlets.draft_images) => error,
+                }
+            };
+            let staged = tokio::time::timeout(Duration::from_secs(60), running).await;
+            assert!(staged.is_err(), "the stager only ends on an error");
+        }
+    }
+
+    /// An engine over a detached core, with the replica's owner beside it.
+    struct TestEngine {
+        task: JoinHandle<()>,
+        requests: mpsc::UnboundedSender<Request>,
+        suspended: watch::Sender<bool>,
+    }
+
+    impl TestEngine {
+        fn spawn(seam: &Seam, config: EngineConfig) -> TestEngine {
+            let (requests, requests_rx) = mpsc::unbounded_channel();
+            let (suspended, suspended_rx) = watch::channel(false);
+            let orders = requests.clone();
+            let owner = Owner::new(seam, move |connection, order| {
+                let _ = orders.send(Request::Link { connection, order });
+            });
+            let engine = Engine::new(
+                seam.clone(),
+                owner.reports(),
+                config,
+                requests_rx,
+                suspended_rx,
+            );
+            TestEngine {
+                task: tokio::spawn(engine.run()),
+                requests,
+                suspended,
+            }
+        }
+    }
+
     /// A link still running for the old server cannot write once the
     /// device pairs with another one.
     #[test]
     fn a_link_bound_to_the_old_server_cannot_write_after_pairing_elsewhere() {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let (bound, _) = seam.bind().unwrap();
+        let bound = seam.bind().unwrap().seam;
         let session_id = SessionId::new();
         let batch = |from| EventBatch {
             from: Seq(from),
@@ -1932,7 +2247,7 @@ mod tests {
         assert_eq!(seam.cursor().unwrap(), Seq::ZERO);
         assert_eq!(seam.core.view().link, Link::Connecting);
 
-        let (fresh, _) = seam.bind().unwrap();
+        let fresh = seam.bind().unwrap().seam;
         fresh.apply_events(&batch(1)).unwrap();
         assert_eq!(seam.cursor().unwrap(), Seq(1));
     }
@@ -1965,18 +2280,7 @@ mod tests {
             wall_clock,
             ..EngineConfig::default()
         };
-        let ctx = LinkCtx {
-            seam: seam.clone(),
-            config: Arc::new(config),
-            outbox: Arc::new(Notify::new()),
-            drafts: Arc::new(Notify::new()),
-            retry_now: Arc::new(Notify::new()),
-            blobs: Arc::new(BlobQueue::default()),
-            address: "srv:7443".parse().unwrap(),
-            identity: seam.pairing().unwrap(),
-            run: ExpectedRun::default(),
-        };
-        let link = tokio::spawn(run_link(ctx));
+        let link = TestLink::new(&seam, config).spawn();
 
         // The wall clock moves with the paused one and a failing `hello`
         // takes no time, so each failure lands on the previous `retry_at`:
@@ -2096,19 +2400,9 @@ mod tests {
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             ..EngineConfig::default()
         };
-        let retry_now = Arc::new(Notify::new());
-        let ctx = LinkCtx {
-            seam: seam.clone(),
-            config: Arc::new(config),
-            outbox: Arc::new(Notify::new()),
-            drafts: Arc::new(Notify::new()),
-            retry_now: retry_now.clone(),
-            blobs: Arc::new(BlobQueue::default()),
-            address: "srv:7443".parse().unwrap(),
-            identity: seam.pairing().unwrap(),
-            run: ExpectedRun::default(),
-        };
-        let link = tokio::spawn(run_link(ctx));
+        let link = TestLink::new(&seam, config);
+        let retry_now = link.ctx.retry_now.clone();
+        let link = link.spawn();
 
         let reconnecting = |links: &[Link]| -> Vec<(u32, DateTime<Utc>)> {
             links
@@ -2307,7 +2601,7 @@ mod tests {
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = tokio::spawn(run_link(link_ctx(&seam, config, Arc::new(Notify::new()))));
+        let link = TestLink::new(&seam, config).spawn();
 
         // `retry_at - offline_since` is the delay when the stretch started
         // at this very failure. Snapshots for outbox changes repeat the
@@ -2367,20 +2661,6 @@ mod tests {
         (server, slept, config)
     }
 
-    fn link_ctx(seam: &Seam, config: EngineConfig, retry_now: Arc<Notify>) -> LinkCtx {
-        LinkCtx {
-            seam: seam.clone(),
-            config: Arc::new(config),
-            outbox: Arc::new(Notify::new()),
-            drafts: Arc::new(Notify::new()),
-            retry_now,
-            blobs: Arc::new(BlobQueue::default()),
-            address: "srv:7443".parse().unwrap(),
-            identity: seam.pairing().unwrap(),
-            run: ExpectedRun::default(),
-        }
-    }
-
     /// Without a sleep the full delay is waited out, `WALL_CHECK` ticks and
     /// all; after a sleep that stopped the monotonic clock but not the wall
     /// clock, the attempt comes within `WALL_CHECK` of waking, not after the
@@ -2392,7 +2672,7 @@ mod tests {
         let (server, slept, config) = long_waits();
         // The first `hello` fails at once, on the paused clock.
         let failed = tokio::time::Instant::now();
-        let link = tokio::spawn(run_link(link_ctx(&seam, config, Arc::new(Notify::new()))));
+        let link = TestLink::new(&seam, config).spawn();
 
         tokio::time::sleep_until(failed + Backoff::MAX - Duration::from_millis(1)).await;
         assert_eq!(server.hellos.load(Ordering::SeqCst), 1, "full wait kept");
@@ -2420,8 +2700,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
         let (server, slept, config) = long_waits();
-        let retry_now = Arc::new(Notify::new());
-        let link = tokio::spawn(run_link(link_ctx(&seam, config, retry_now.clone())));
+        let link = TestLink::new(&seam, config);
+        let retry_now = link.ctx.retry_now.clone();
+        let link = link.spawn();
 
         hellos(&server, 1).await;
         // Let the link reach its wait before pressing.
@@ -2449,21 +2730,18 @@ mod tests {
         seam.core
             .subscribe(move |view| sink.lock().unwrap().push(view.link));
         let (server, slept, config) = long_waits();
-        let (_requests, requests_rx) = mpsc::unbounded_channel();
-        let (suspended, suspended_rx) = watch::channel(false);
-        let engine =
-            tokio::spawn(Engine::new(seam.clone(), config, requests_rx, suspended_rx).run());
+        let engine = TestEngine::spawn(&seam, config);
 
         hellos(&server, 1).await;
         while attempts(&links.lock().unwrap()) != [1] {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        suspended.send_replace(true);
+        engine.suspended.send_replace(true);
         *slept.lock().unwrap() += TimeDelta::from_std(Backoff::MAX).unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
         links.lock().unwrap().clear();
         let woke = tokio::time::Instant::now();
-        suspended.send_replace(false);
+        engine.suspended.send_replace(false);
         hellos(&server, 2).await;
         let waited = woke.elapsed();
         assert!(
@@ -2471,7 +2749,7 @@ mod tests {
             "connected {waited:?} after resume"
         );
         assert_eq!(links.lock().unwrap().first(), Some(&Link::Connecting));
-        engine.abort();
+        engine.task.abort();
     }
 
     /// An identity whose stored server address does not parse (the
@@ -2527,14 +2805,11 @@ mod tests {
             }),
             ..EngineConfig::default()
         };
-        let (requests, requests_rx) = mpsc::unbounded_channel();
-        let (_suspended, suspended_rx) = watch::channel(false);
-        let engine =
-            tokio::spawn(Engine::new(seam.clone(), config, requests_rx, suspended_rx).run());
-        requests.send(Request::Connect).unwrap();
+        let engine = TestEngine::spawn(&seam, config);
+        engine.requests.send(Request::Connect).unwrap();
         tokio::time::sleep(Duration::from_secs(600)).await;
         assert_eq!(connects.load(Ordering::SeqCst), 0, "never tried");
-        engine.abort();
+        engine.task.abort();
     }
 
     /// A server whose link stays up, that opens a login on `flow` and
@@ -2629,7 +2904,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
         let core = seam.core.clone();
-        let asked = seam.take_requests().unwrap();
         let flow = skywave_proto::LoginFlowId::random();
         let server = Arc::new(LoginServer {
             link: FlakyServer::default(),
@@ -2649,19 +2923,21 @@ mod tests {
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             ..EngineConfig::default()
         };
-        let (requests, requests_rx) = mpsc::unbounded_channel();
-        let (_suspended, suspended_rx) = watch::channel(false);
-        let engine =
-            tokio::spawn(Engine::new(seam.clone(), config, requests_rx, suspended_rx).run());
+        let engine = TestEngine::spawn(&seam, config);
         // What the core asks of the login goes to this engine.
         let dispatch = |action: Action| {
             core.dispatch(action).unwrap();
-            for request in asked.try_iter() {
+            let asked: Vec<Request> = crate::client::lock(&core.shared.request_rx)
+                .as_ref()
+                .unwrap()
+                .try_iter()
+                .collect();
+            for request in asked {
                 if matches!(
                     request,
                     Request::LoginStart { .. } | Request::LoginFinish { .. }
                 ) {
-                    requests.send(request).unwrap();
+                    engine.requests.send(request).unwrap();
                 }
             }
         };
@@ -2702,7 +2978,7 @@ mod tests {
             code: "code#state".into(),
         };
         assert_eq!(finishes, vec![first.clone(), first.clone(), first]);
-        engine.abort();
+        engine.task.abort();
     }
 
     /// Answers every command, first noting the `tries` its outbox row has
@@ -2726,7 +3002,23 @@ mod tests {
             &self,
             _since: Option<skywave_proto::RunId>,
         ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+            Box::pin(async {
+                Ok(HelloResponse {
+                    protocol_version: PROTOCOL_VERSION,
+                    server_id: ServerId::new(),
+                    device_id: DeviceId::new(),
+                    head: Seq::ZERO,
+                    log: one_run(),
+                    devices: Vec::new(),
+                    shell: false,
+                    screen: false,
+                    bypass: false,
+                    login_expires: None,
+                    agent_login_offered: false,
+                    agent_logged_out: false,
+                    transcribe: false,
+                })
+            })
         }
 
         fn send_command<'a>(
@@ -2751,7 +3043,7 @@ mod tests {
         }
 
         fn events(&self, _query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+            Box::pin(std::future::pending())
         }
 
         fn blob(
@@ -2760,20 +3052,6 @@ mod tests {
             _from: u64,
         ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
             Box::pin(async { Err(TransportError::NotFound) })
-        }
-    }
-
-    fn sender_ctx(seam: &Seam) -> LinkCtx {
-        LinkCtx {
-            seam: seam.clone(),
-            config: Arc::new(EngineConfig::default()),
-            outbox: Arc::new(Notify::new()),
-            drafts: Arc::new(Notify::new()),
-            retry_now: Arc::new(Notify::new()),
-            blobs: Arc::new(BlobQueue::default()),
-            address: "srv:7443".parse().unwrap(),
-            identity: seam.pairing().unwrap(),
-            run: ExpectedRun::default(),
         }
     }
 
@@ -2814,19 +3092,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
         let commands = [enqueue(&seam, "one"), enqueue(&seam, "two")];
-        let server = RecordingServer::new(dir.path());
-        let ctx = sender_ctx(&seam);
-        let progress = AtomicBool::new(false);
+        let server = Arc::new(RecordingServer::new(dir.path()));
+        let fake = server.clone();
+        let config = EngineConfig {
+            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            ..EngineConfig::default()
+        };
 
-        // The sender drains the outbox, then waits for more forever.
-        let resends = &mut Resends::default();
-        let drained = tokio::time::timeout(
-            Duration::from_secs(1),
-            send(&ctx, &server, &progress, resends),
-        )
-        .await;
-        assert!(drained.is_err(), "the sender only ends on an error");
-        assert!(progress.load(Ordering::Relaxed), "answers are progress");
+        let link = TestLink::new(&seam, config).spawn();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!link.is_finished(), "the link stays up");
+        link.abort();
         assert_eq!(
             *server.seen.lock().unwrap(),
             vec![(commands[0].id, 1), (commands[1].id, 1)]
@@ -2834,41 +3110,29 @@ mod tests {
         assert!(seam.pending_outbox().unwrap().is_empty());
     }
 
-    /// A row read as pending but gone (or answered) by the time of the
-    /// claim is not sent.
-    #[tokio::test]
-    async fn send_skips_row_that_cannot_be_claimed() {
+    /// A row gone from the outbox, or answered, cannot be claimed, so it is
+    /// never handed over.
+    #[test]
+    fn a_row_gone_or_answered_cannot_be_claimed() {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let server = RecordingServer::new(dir.path());
-        let ctx = sender_ctx(&seam);
 
         let deleted = enqueue(&seam, "deleted");
-        let entry = seam.pending_outbox().unwrap().remove(0);
-        rusqlite::Connection::open(&server.db)
+        rusqlite::Connection::open(dir.path().join(crate::store::DB_FILE))
             .unwrap()
             .execute(
                 &format!("DELETE FROM {OUTBOX} WHERE {COMMAND_ID} = ?1"),
                 [deleted.id.0.to_string()],
             )
             .unwrap();
-        let resends = &mut Resends::default();
-        assert!(!send_entry(&ctx, &server, &entry, resends).await.unwrap());
+        assert!(!seam.command_sending(deleted.id).unwrap());
 
         let answered = enqueue(&seam, "answered");
-        let entry = seam.pending_outbox().unwrap().remove(0);
         seam.command_result(answered.id, &CommandResult::Accepted { seq: Seq(1) })
             .unwrap();
-        assert!(
-            !send_entry(&ctx, &server, &entry, resends).await.unwrap(),
-            "a skipped row is no progress"
-        );
+        assert!(!seam.command_sending(answered.id).unwrap());
 
-        assert!(server.seen.lock().unwrap().is_empty());
-        let outbox = crate::client::lock(&seam.core.shared.state)
-            .store
-            .outbox()
-            .unwrap();
+        let outbox = outbox(&seam);
         assert_eq!(outbox.len(), 1);
         assert_eq!(outbox[0].tries, 0, "a refused claim counts nothing");
     }
@@ -2944,16 +3208,9 @@ mod tests {
             error: TransportError::BadStatus(400),
             seen: Mutex::new(Vec::new()),
         };
-        let ctx = sender_ctx(&seam);
-        let progress = AtomicBool::new(false);
-
-        let resends = &mut Resends::default();
-        let drained = tokio::time::timeout(
-            Duration::from_secs(1),
-            send(&ctx, &server, &progress, resends),
-        )
-        .await;
-        assert!(drained.is_err(), "the refusal does not end the sender");
+        let mut link = TestLink::new(&seam, EngineConfig::default());
+        let (ended, _) = link.send_for(&server, Duration::from_secs(1)).await;
+        assert!(ended.is_none(), "the refusal does not end the sender");
         assert_eq!(*server.seen.lock().unwrap(), ["/bad", "/good"]);
         assert!(seam.pending_outbox().unwrap().is_empty());
 
@@ -2979,7 +3236,7 @@ mod tests {
         assert!(list.creating[0].discardable, "a refused creation can go");
 
         // Settled on disk too: a restart neither resends nor forgets it.
-        drop(ctx);
+        drop(link);
         drop(seam);
         let reopened = Core::open_detached(dir.path()).unwrap();
         let outbox = crate::client::lock(&reopened.shared.state)
@@ -3006,23 +3263,17 @@ mod tests {
             error: TransportError::BadStatus(503),
             seen: Mutex::new(Vec::new()),
         };
-        let ctx = sender_ctx(&seam);
-        let progress = AtomicBool::new(false);
-        let resends = &mut Resends::default();
+        let mut link = TestLink::new(&seam, EngineConfig::default());
 
-        let ended = tokio::time::timeout(
-            Duration::from_secs(120),
-            send(&ctx, &server, &progress, resends),
-        )
-        .await;
+        let (ended, progress) = link.send_for(&server, Duration::from_secs(120)).await;
         assert!(
             matches!(
                 ended,
-                Ok(Err(LinkError::Transport(TransportError::Io(ref unused)))) if unused == "unused"
+                Some(LinkError::Transport(TransportError::Io(ref unused))) if unused == "unused"
             ),
             "{ended:?}"
         );
-        assert!(!progress.load(Ordering::Relaxed), "a 5xx is no progress");
+        assert!(!progress, "a 5xx is no progress");
         assert_eq!(
             *server.seen.lock().unwrap(),
             ["/busy"; MAX_SERVER_ERRORS as usize]
@@ -3149,7 +3400,7 @@ mod tests {
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = tokio::spawn(run_link(link_ctx(&seam, config, Arc::new(Notify::new()))));
+        let link = TestLink::new(&seam, config).spawn();
 
         while !seam.pending_outbox().unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -3348,6 +3599,8 @@ mod tests {
                 self.put_froms.lock().unwrap().push(from);
                 if let Some(on_put) = &self.on_put {
                     on_put();
+                    // An upload takes a while: the link hears its orders.
+                    tokio::task::yield_now().await;
                 }
                 {
                     let mut failures = self.put_failures.lock().unwrap();
@@ -3477,15 +3730,12 @@ mod tests {
     /// Runs the sender until the outbox is drained. The sender only ends on
     /// an error, so the timeout is what ends it.
     async fn drain(seam: &Seam, server: &StagingServer) {
-        let ctx = sender_ctx(seam);
-        let progress = AtomicBool::new(false);
-        let resends = &mut Resends::default();
-        let drained = tokio::time::timeout(
-            Duration::from_secs(60),
-            send(&ctx, server, &progress, resends),
-        )
-        .await;
-        assert!(drained.is_err(), "the sender only ends on an error");
+        let mut link = TestLink::new(seam, EngineConfig::default());
+        let (ended, _) = link.send_for(server, Duration::from_secs(60)).await;
+        assert!(
+            ended.is_none(),
+            "the sender only ends on an error: {ended:?}"
+        );
     }
 
     fn outbox(seam: &Seam) -> Vec<OutboxEntry> {
@@ -3520,6 +3770,34 @@ mod tests {
             statuses(&seam),
             [OutboxStatus::Done(CommandResult::Accepted { seq: Seq(1) })]
         );
+    }
+
+    /// A command taken back before its request leaves is not posted, images or
+    /// not.
+    #[tokio::test]
+    async fn a_command_taken_back_before_it_is_posted_stays_unsent() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let command = enqueue(&seam, "one");
+        let id = command.id;
+        let server = StagingServer::new();
+        let link = TestLink::new(&seam, EngineConfig::default());
+        let connection = Connection {
+            ctx: &link.ctx,
+            id: link.ctx.next_connection(),
+            transport: &server,
+        };
+        let handed_over = HandedOver {
+            command: Box::new(command),
+            files: Vec::new(),
+        };
+        let (routes, inlets) = inlets();
+        routes.taken_back.send_replace(Some(id));
+
+        let resends = &mut Resends::default();
+        let outcome = send_command(connection, &handed_over, &inlets.taken_back, resends).await;
+        assert!(matches!(outcome, Ok(SendOutcome::Unsent)), "{outcome:?}");
+        assert!(server.calls().is_empty());
     }
 
     /// The server unlinks the images a message used, so a later message
@@ -3867,6 +4145,8 @@ mod tests {
                     .store
                     .withdraw(one, None, None, None)
                     .unwrap();
+                // As the dispatch that takes it back does.
+                taker.core.shared.request(Request::OutboxChanged);
             });
         }));
 
@@ -4422,13 +4702,6 @@ mod tests {
         assert!(!store.attachments().unwrap().contains_key(&sha256));
     }
 
-    /// Runs the stager for a minute of paused time. It only ends on an
-    /// error, so the timeout is what ends it.
-    async fn stage_for_a_minute(ctx: &LinkCtx, server: &StagingServer) {
-        let staged = tokio::time::timeout(Duration::from_secs(60), stage_drafts(ctx, server)).await;
-        assert!(staged.is_err(), "the stager only ends on an error");
-    }
-
     fn words() -> TranscribeResult {
         TranscribeResult::Text {
             text: "the words".into(),
@@ -4873,7 +5146,8 @@ mod tests {
         attach_draft_image(&seam, session, b"image a");
         attach_draft_image(&seam, session, b"image b");
 
-        stage_for_a_minute(&sender_ctx(&seam), &server).await;
+        let mut link = TestLink::new(&seam, EngineConfig::default());
+        link.stage_for_a_minute(&server).await;
         assert_eq!(server.calls(), [head_call(a), put_call(a), head_call(b)]);
     }
 
@@ -4893,19 +5167,17 @@ mod tests {
         }));
         attach_draft_image(&seam, SessionId::new(), b"image a");
         // Jitter fixed at its top, so the first retry waits exactly `base`.
-        let ctx = LinkCtx {
-            config: Arc::new(EngineConfig {
-                backoff: Backoff {
-                    base: Duration::from_secs(1),
-                    cap: Duration::from_secs(8),
-                },
-                jitter: Jitter::fixed(1.0),
-                ..EngineConfig::default()
-            }),
-            ..sender_ctx(&seam)
+        let config = EngineConfig {
+            backoff: Backoff {
+                base: Duration::from_secs(1),
+                cap: Duration::from_secs(8),
+            },
+            jitter: Jitter::fixed(1.0),
+            ..EngineConfig::default()
         };
 
-        stage_for_a_minute(&ctx, &server).await;
+        let mut link = TestLink::new(&seam, config);
+        link.stage_for_a_minute(&server).await;
         assert_eq!(
             server.calls(),
             [head_call(a), put_call(a), head_call(a), put_call(a)]
@@ -4929,7 +5201,8 @@ mod tests {
         server.put_answer = Some(UploadResult::HashMismatch);
         attach_draft_image(&seam, SessionId::new(), b"not really a picture");
 
-        stage_for_a_minute(&sender_ctx(&seam), &server).await;
+        let mut link = TestLink::new(&seam, EngineConfig::default());
+        link.stage_for_a_minute(&server).await;
         assert_eq!(server.calls(), [head_call(a), put_call(a)]);
     }
 
@@ -4940,18 +5213,16 @@ mod tests {
         let seam = paired_seam(dir.path());
         let a = put_file(dir.path(), b"image a");
         let server = StagingServer::new();
-        let ctx = sender_ctx(&seam);
+        let mut link = TestLink::new(&seam, EngineConfig::default());
+        let drafts = link.ctx.drafts.clone();
         let session = SessionId::new();
         let attach = async {
             tokio::time::sleep(Duration::from_secs(1)).await;
             attach_draft_image(&seam, session, b"image a");
-            ctx.drafts.notify_one();
+            drafts.notify_one();
         };
 
-        let ((), staged) = tokio::join!(attach, async {
-            tokio::time::timeout(Duration::from_secs(60), stage_drafts(&ctx, &server)).await
-        });
-        assert!(staged.is_err(), "the stager only ends on an error");
+        tokio::join!(attach, link.stage_for_a_minute(&server));
         assert_eq!(server.calls(), [head_call(a), put_call(a)]);
     }
 
@@ -4985,17 +5256,16 @@ mod tests {
             wall_clock,
             ..EngineConfig::default()
         };
-        let ctx = link_ctx(&seam, config, Arc::new(Notify::new()));
-        let outbox = ctx.outbox.clone();
-        let link = tokio::spawn(run_link(ctx));
+        let link = TestLink::new(&seam, config);
+        let owner = link.owner.clone();
+        let link = link.spawn();
 
         // The first try stalls out at 30 s; the resend waits until 90 s.
         tokio::time::sleep(Duration::from_secs(40)).await;
         assert_eq!(server.seen.lock().unwrap().len(), 1);
         assert!(seam.pending_outbox().unwrap()[0].tries > 0);
         seam.core.dispatch(crate::Action::Discard(stuck)).unwrap();
-        // What the engine does with the dispatch's `OutboxChanged`.
-        outbox.notify_one();
+        owner.serve();
 
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(seam.pending_outbox().unwrap().is_empty());
@@ -5151,23 +5421,21 @@ mod tests {
         }
     }
 
-    fn link_to(seam: &Seam, server: &Arc<LogServer>) -> LinkCtx {
+    fn link_to(seam: &Seam, server: &Arc<LogServer>) -> TestLink {
         let fake = server.clone();
         let (wall_clock, _) = paused_wall();
-        LinkCtx {
-            config: Arc::new(EngineConfig {
-                backoff: Backoff {
-                    base: Duration::from_secs(1),
-                    cap: Duration::from_secs(8),
-                },
-                jitter: Jitter::fixed(1.0),
-                connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
-                wait_secs: 5,
-                wall_clock,
-                ..EngineConfig::default()
-            }),
-            ..sender_ctx(seam)
-        }
+        let config = EngineConfig {
+            backoff: Backoff {
+                base: Duration::from_secs(1),
+                cap: Duration::from_secs(8),
+            },
+            jitter: Jitter::fixed(1.0),
+            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            wait_secs: 5,
+            wall_clock,
+            ..EngineConfig::default()
+        };
+        TestLink::new(seam, config)
     }
 
     fn send_message(seam: &Seam, session_id: SessionId, text: &str) -> CommandId {
@@ -5195,7 +5463,7 @@ mod tests {
         let lost = send_message(&seam, sid, "lost");
         let next = send_message(&seam, sid, "next");
 
-        let link = tokio::spawn(run_link(link_to(&seam, &server)));
+        let link = link_to(&seam, &server).spawn();
         let drained = tokio::time::timeout(Duration::from_secs(600), async {
             while !seam.pending_outbox().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -5276,7 +5544,7 @@ mod tests {
         let refused = send_message(&seam, sid, "refused");
         let next = send_message(&seam, sid, "next");
 
-        let link = tokio::spawn(run_link(link_to(&seam, &server)));
+        let link = link_to(&seam, &server).spawn();
         let drained = tokio::time::timeout(Duration::from_secs(600), async {
             while !seam.pending_outbox().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(100)).await;

@@ -8,6 +8,9 @@
 //! unless the connection ends first. `Failed` answers whatever the replica
 //! could not take, and ends the connection.
 
+use std::fmt;
+use std::sync::Arc;
+
 use skywave_proto::{Command, CommandResult, ContentHash, EventBatch, HelloResponse, RunId};
 
 use crate::model::{AttachmentRefusal, OutboxFile};
@@ -39,6 +42,29 @@ pub(crate) enum SyncReport {
     LinkStopped { number: u64 },
     /// The user queued a command or took one back.
     OutboxChanged,
+}
+
+/// Where the engine's reports go: to the replica's owner, in the order they
+/// were sent.
+#[derive(Clone)]
+pub(crate) struct SyncReports(Arc<dyn Fn(SyncReport) + Send + Sync>);
+
+impl SyncReports {
+    /// `deliver` must not wait for the owner: the engine calls it from its
+    /// tasks.
+    pub(crate) fn new(deliver: impl Fn(SyncReport) + Send + Sync + 'static) -> SyncReports {
+        SyncReports(Arc::new(deliver))
+    }
+
+    pub(crate) fn send(&self, report: SyncReport) {
+        (self.0)(report);
+    }
+}
+
+impl fmt::Debug for SyncReports {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SyncReports")
+    }
 }
 
 /// What one connection of the link brings or asks.

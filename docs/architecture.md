@@ -1064,9 +1064,10 @@ D9. The server owns a CA; every device holds a certificate it signed.
 `skywave-replica`. `Core::open(data_dir)`, `dispatch(Action)`,
 `subscribe(ViewState)` and `search(text, scope)` (blocking, see **Search page**
 below), on its own tokio runtime. The state machine
-(`Model`) does no I/O: the network tasks reach it through `core.seam()`,
-receiving `Request`s and reporting results, and every report is persisted,
-then pushed as a new `ViewState`.
+(`Model`) does no I/O: the network tasks receive `Request`s and report
+results, the link and the outbox to `SyncInbox` (see **Sync engine**), the
+others through `core.seam()`, and every report is persisted, then pushed as
+a new `ViewState`.
 
 The core runs its engine (and every task it spawns: link, blob
 downloader, listings, pairing) on its runtime, and subscriber callbacks on
@@ -1191,10 +1192,23 @@ no longer decodes rather than failing.
 - **Sync engine** (D7): it does the I/O and asks pure rules in
   `skywave-replica`'s `engine` what to do next: `engine::link` when a
   connection ends (wait, or stop), `engine::outbox` when a send fails (send
-  again, give up, or let the log settle it). The pull loop long-polls from the cursor and applies
-  each batch and the new cursor in one transaction. The outbox sends oldest
-  first, one command in flight, so the server sees commands in the order
-  they were made. A pulled event naming an unanswered command settles it as
+  again, give up, or let the log settle it). The link and the outbox sender
+  never touch the replica (D72): they exchange messages (`sync_messages`)
+  with its owner, `SyncInbox`, which a task of the core runs beside the
+  engine. The engine reports what it brings (a `hello`, an event batch, what
+  became of a command); the inbox writes it and answers with orders, as
+  `Request::Link` on the core's request channel (start at this cursor, the
+  batch is stored, send this command, it was taken back). Reports and orders
+  name their connection by a number that only goes up, so those of an ended
+  one are dropped. The pull loop long-polls from the cursor it was started
+  at, which it carries itself, and asks for the next batch once the inbox
+  has applied the last one and the new cursor in one transaction. The inbox
+  hands over the oldest command, claimed on disk first, and the next once
+  the engine is done with it (`engine::outbox::HandOver`), and nothing while
+  no connection is open: one command in flight, so the server sees commands
+  in the order they were made. A command to be sent again is claimed and
+  handed over anew. Page answers and blob downloads still write through
+  `Seam` themselves. A pulled event naming an unanswered command settles it as
   `Accepted` at its seq; a reply that stays unreadable is settled from the
   log, or failed as undeliverable once the replica has passed the log head
   read after it, so it is never resent into a duplicate. A refusal (4xx),
