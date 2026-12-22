@@ -2176,13 +2176,14 @@ replaces most of D24; each says how.
   `skywave-present`: present depends on core, so controllers inside core
   could not call it. Where the file says `core/src/pages/<page>/`, read
   `crates/skywave-pages/src/pages/<page>/`.
-- **The sync engine and the replica** (user decision). Each module owns its
-  own part. The replica is a concept behind its own lock, written by page
-  operations and by the engine; the engine stays a long-lived tokio process
-  in `skywave-core`. After each change it sends the worker `Request::Synced
-  { version }`, and the worker re-sends the open pages that moved. Server
-  answers a page asked for reach the worker as requests with their id, and
-  stale ones are dropped.
+- **The sync engine** (user decision) follows C5 and C7 as written. It is I/O,
+  so it moves out of `skywave-core` to an edge crate, `crates/skywave-sync`,
+  with the HTTPS transport, the blob transfers and the runtime. It depends on
+  the core, and the core never on it. What it brings reaches the worker as
+  requests, and the worker writes the replica. Server answers a page asked
+  for carry their request id, and stale ones are dropped.
+- **The architecture file is not changed to fit the code being refactored**
+  (user decision). Where today's code breaks a rule, a task fixes the code.
 - **The session page** (user decision) starts as one controller with one
   `SessionIntent`/`SessionShown` pair, covering the frame, composer,
   timeline, shell and app screen. It is split only once its state is big,
@@ -2202,9 +2203,8 @@ replaces most of D24; each says how.
   with or without a page open, and sends one `AlertShown`, the only signal
   that belongs to no page. Dart turns it into a notification or a dismissal.
 - **The link banner** is a page of its own, `LinkIntent`/`LinkShown`.
-- **Page lifetime.** A page opens and closes with its widget. The link
-  banner and the session list are on screen for the app's life, so they stay
-  open.
+- **Page lifetime.** A page opens and closes with its widget. The widgets of
+  the link banner and the session list live as long as the app.
 - **Navigation** is Dart's (`ARCH-CORE-HEAD.md` C11), no longer the core's.
 - **Problem text** is the core's English `Display`; the app has one language.
 - **Reference page:** none is named until the repo has a reference feature
@@ -2216,12 +2216,12 @@ replaces most of D24; each says how.
   app works at every commit.
 
 **Crates beyond the file's list:**
-- `skywave-core`: `tokio` (the engine); `hyper`, `hyper-util`,
+- `skywave-sync`: `tokio` (the engine); `hyper`, `hyper-util`,
   `http-body-util`, `bytes` (the HTTPS transport); `rustls`,
   `rustls-pki-types`, `tokio-rustls`, `rcgen` (mutual TLS with the pinned
-  CA, D9); `libc` (socket options, the data dir lock); `chrono` (wall-clock
-  times from the wire); `image` (image attachments); `zstd` (D45); `uuid`
-  (command ids).
+  CA, D9); `libc` (socket options). They leave `skywave-core` with it.
+- `skywave-core`: `libc` (the data dir lock); `chrono` (wall-clock times from
+  the wire); `image` (image attachments); `zstd` (D45); `uuid` (command ids).
 - `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`
   (durations and ages).
 - `hub`: `skywave-safety` (the simple commands of a call), `skywave-version`
@@ -2235,9 +2235,10 @@ decides notifications), no page can be followed from tap to screen, and one
 page's failure shows as a snackbar over another.
 
 **Rejected:**
-- Every replica write through the worker: the link would wait on a page's
-  long work (a VACUUM, a large search), and the engine's read-after-write
-  steps (claim a command, then send it) would each become a round trip.
+- A sync engine inside the core, or a replica it writes behind its own lock,
+  as exceptions to C5 and C7 (user decision): they describe the code before
+  the refactor. A page's long work (a VACUUM, a large search) that would hold
+  up the worker, and so the link, becomes a job (C9).
 - Keeping the timeline diffs as an exception from the start (user decision):
   one shape first, and an optimization only where it is shown to be needed.
 - Controllers inside `skywave-core`: a dependency cycle with present.
