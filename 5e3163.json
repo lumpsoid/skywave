@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:46.761771+00:00",
+      "status": "2026-12-22T17:59:46.761771+00:00",
+      "title": "2026-12-22T17:59:46.761771+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:46.761771+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 05, 06.\n\n## Why\nStorage is in `ScreenView`, grouping in `Head` (`storage`), reclaim\nactions in `ActionIntent`.\n\n## Goal\nStorage is a core page; reclaims are guarded intents; its failure shows\nin place.\n\n## Acceptance criteria\n- [ ] Its variants gone from `ScreenView`, `GuiIntent`, `ActionIntent`,\n      `Head`.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:46.761771+00:00",
+  "id": "5e3163",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-12-storage",
+  "updated": "2026-12-22T17:59:46.761771+00:00"
+}
