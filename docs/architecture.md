@@ -2009,7 +2009,8 @@ enum CropContent {
 ## Flutter head
 
 `gui/`. Decisions D23–D28. Flutter only renders and performs platform
-effects; what the head decides is Rust's.
+effects; what the head decides is Rust's. D72 replaces this design page by
+page; the section describes the code as it is now.
 
 ```
 Flutter (gui/lib)            one holder per signal; widgets send GuiIntent
