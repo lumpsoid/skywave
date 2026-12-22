@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:40.923523+00:00",
+      "status": "2026-12-22T17:59:40.923523+00:00",
+      "title": "2026-12-22T17:59:40.923523+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:40.923523+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 01, 02. Can run beside 03.\n\n## Why\nC6, C7, C8: the hub needs the worker skeleton (`Request`, `Out`,\n`Shared`, `Pages`, `Worker::answer`, `Clock`, `follow.rs`, one `forward`\nper channel, `Request::Stop`) before any page can move. Dart needs\n`PageChannel` and `PageChannels` (C11).\n\n## Goal\nA page can be added by writing its controller, its signals, its\n`worker/<page>.rs` and its Dart page, while every unmoved page still runs\nthrough `Head`.\n\n## Decided\n- (from 01's migration strategy)\n\n## Open (decide first)\n- How the worker and the old `Head` share the core while both live:\n  `Head` as one arm of `Worker::answer`, or two owners in sequence.\n- Boot: today `run.rs` has `Recovery`, `Gate`, `HubFailed` epochs; what of\n  that survives in the composition root.\n\n## Acceptance criteria\n- [ ] `gui/native/hub/src/worker.rs`, `worker/follow.rs` (no `_` arm),\n      `Clock` read once per request.\n- [ ] `gui/lib/page_channel.dart`, `gui/lib/home/page_channels.dart`,\n      `gui/test/fakes.dart` silent channels.\n- [ ] A test drives `Worker::answer` with a request and a follow.\n- [ ] The app behaves as before; `agent-ci`: CI PASSED.\n\n## Non-goals\nMoving a page (05 is first).\n\n## Log\n",
+  "created": "2026-12-22T17:59:40.923523+00:00",
+  "id": "e2e768",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-04-hub-worker",
+  "updated": "2026-12-22T17:59:40.923523+00:00"
+}
