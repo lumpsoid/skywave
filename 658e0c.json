@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:52.032937+00:00",
+      "status": "2026-12-22T17:59:52.032937+00:00",
+      "title": "2026-12-22T17:59:52.032937+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:52.032937+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 18.\n\n## Why\nThe composer is hub state: text and cursor, `DraftSaver`,\n`PromptHistory`, history search, `RunWhen`, snippets, attachments\n(`Out::Prepare`/`on_prepared`, `preparing`), transcription insertion\n(`head.rs:673`), the in-flight `sending: Option<Tag>`. Dart decides\n`_nothingToSend`/`_preparing` (`composer.dart:242`).\n\n## Goal\nThe composer is part of the session page in the core; the draft save\ndebounce is the core's, with `now` passed in; send is guarded by the\ndraft on screen, not an in-flight tag.\n\n## Open (decide first)\n- Per-keystroke `DraftEdited` and the 250 ms rule (DESIGN rule 6): the\n  answer must not resend the timeline (see 01, diffs).\n\n## Acceptance criteria\n- [ ] No `sending` tag; a double submit sends once (core test).\n- [ ] No send rule in `composer.dart`.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:52.032937+00:00",
+  "id": "658e0c",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-19-composer",
+  "updated": "2026-12-22T17:59:52.032937+00:00"
+}
