@@ -2170,16 +2170,25 @@ failures shown on the page they belong to. It amends D2, D16 and D23 and
 replaces most of D24; each says how.
 
 **Decided:**
-- **Where things live.** `skywave-present` stays the pure rules crate. Page
-  controllers, and the concepts that need its rules (`link`, `alerts`), go in
-  a new crate, `crates/skywave-pages`, above `skywave-core` and
-  `skywave-present`: present depends on core, so controllers inside core
-  could not call it. Where the file says `core/src/pages/<page>/`, read
-  `crates/skywave-pages/src/pages/<page>/`.
-- **The sync engine** (user decision) follows C5 and C7 as written. It is I/O,
-  so it moves out of `skywave-core` to an edge crate, `crates/skywave-sync`,
-  with the HTTPS transport, the blob transfers and the runtime. It depends on
-  the core, and the core never on it. What it brings reaches the worker as
+- **Crates are named for the one thing they know** (user decision), in the
+  roles of `ARCH-RUST-WORKSPACE.md`:
+  - `skywave-replica`, today's `skywave-core`: the device's copy of the log
+    and the outbox, its storage and its pure rules. One crate, because
+    applying a batch changes events, outbox and blobs in one transaction.
+  - `skywave-sync`: keeps the replica in step with the server (reconnecting,
+    pulling, sending the outbox, blob transfers).
+  - `skywave-replica-https`: the HTTPS connection to the server, an adapter.
+  - `skywave-present`: the display rules both heads share, as before.
+  - `skywave-pages`: the GUI's page controllers, and the concepts that need
+    present's rules (`link`, `alerts`). Apart from the replica because the
+    TUI needs the replica without them. Where the file says
+    `core/src/pages/<page>/`, read `crates/skywave-pages/src/pages/<page>/`.
+- **Sync** (user decision) follows C5 and C7 as written, in two parts. What to
+  do next (reconnect, wait, send again, give up, settle) is pure rules in the
+  replica crate, tested with plain values. `skywave-sync` has the runtime, so
+  it is the edge: it reports what happened and carries out the answer. It has
+  no access to the replica. The worker hands it a start position and commands
+  already claimed on disk; it sends back events, answers and failures as
   requests, and the worker writes the replica. Server answers a page asked
   for carry their request id, and stale ones are dropped.
 - **The architecture file is not changed to fit the code being refactored**
@@ -2207,8 +2216,8 @@ replaces most of D24; each says how.
   the link banner and the session list live as long as the app.
 - **Navigation** is Dart's (`ARCH-CORE-HEAD.md` C11), no longer the core's.
 - **Problem text** is the core's English `Display`; the app has one language.
-- **Reference page:** none is named until the repo has a reference feature
-  (user decision).
+- **Reference page** (user decision): worktrees moves first, and is named the
+  reference once it is finished and CI passes.
 - **The TUI** keeps `Core::subscribe` and `ViewState` until it is ported,
   last. Retiring the GUI's old stack leaves them in place.
 - **Migration** goes page by page. The new worker runs beside the old
@@ -2216,12 +2225,13 @@ replaces most of D24; each says how.
   app works at every commit.
 
 **Crates beyond the file's list:**
-- `skywave-sync`: `tokio` (the engine); `hyper`, `hyper-util`,
-  `http-body-util`, `bytes` (the HTTPS transport); `rustls`,
-  `rustls-pki-types`, `tokio-rustls`, `rcgen` (mutual TLS with the pinned
-  CA, D9); `libc` (socket options). They leave `skywave-core` with it.
-- `skywave-core`: `libc` (the data dir lock); `chrono` (wall-clock times from
-  the wire); `image` (image attachments); `zstd` (D45); `uuid` (command ids).
+- `skywave-sync`: `tokio`.
+- `skywave-replica-https`: `hyper`, `hyper-util`, `http-body-util`, `bytes`,
+  `tokio`; `rustls`, `rustls-pki-types`, `tokio-rustls`, `rcgen` (mutual TLS
+  with the pinned CA, D9); `libc` (socket options); `zstd` (D45).
+- `skywave-replica`: `libc` (the data dir lock); `chrono` (wall-clock times
+  from the wire); `image` (image attachments; it runs in a plain test, so it
+  needs no adapter); `uuid` (command ids).
 - `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`
   (durations and ages).
 - `hub`: `skywave-safety` (the simple commands of a call), `skywave-version`
@@ -2241,5 +2251,7 @@ page's failure shows as a snackbar over another.
   up the worker, and so the link, becomes a job (C9).
 - Keeping the timeline diffs as an exception from the start (user decision):
   one shape first, and an optimization only where it is shown to be needed.
-- Controllers inside `skywave-core`: a dependency cycle with present.
+- Controllers inside the replica crate: the TUI would carry the GUI's pages.
+- `app` or `client` as a crate name (user decision): too broad. One looks for
+  application logic in `app`, and both heads are clients.
 - One cut-over at the end: the app would not work in between.
