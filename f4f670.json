@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:47.508178+00:00",
+      "status": "2026-12-22T17:59:47.508178+00:00",
+      "title": "2026-12-22T17:59:47.508178+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:47.508178+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 05, 06.\n\n## Why\nSession info is in `ScreenView` and `skywave-present::session_info`.\n\n## Goal\nSession info is a core page opened with a session id.\n\n## Acceptance criteria\n- [ ] Its variants gone from `ScreenView`, `ActionIntent`.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:47.508178+00:00",
+  "id": "f4f670",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-13-session-info",
+  "updated": "2026-12-22T17:59:47.508178+00:00"
+}
