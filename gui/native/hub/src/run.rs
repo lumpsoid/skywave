@@ -4,9 +4,12 @@
 //! it owns changes one step at a time, without locks. It decides nothing:
 //! each arm hands its input to the head and carries out what comes back.
 //!
+//! The pages that left the head run beside it, on the `worker` thread; the
+//! loop only tells that thread what the head's lifecycle decided.
+//!
 //! A panic in the task (an index out of range, an overflow: clippy denies
-//! only the explicit kinds), in opening the core, on the dispatch thread or
-//! on the core's own threads ([`skywave_replica::Core::on_failure`]) is caught
+//! only the explicit kinds), in opening the core, on the dispatch thread, on
+//! the worker's or on the core's own threads ([`skywave_replica::Core::on_failure`]) is caught
 //! where it happens: the core is closed, Dart gets `HubFailed`,
 //! and the task waits for the next `Boot` to open the core again with a
 //! fresh head. Intents Dart sent before it saw `HubFailed` never reach that
@@ -37,6 +40,7 @@ use crate::prefs;
 use crate::signals::{
     Boot, Booted, GuiIntent, HubFailed, NotifyKind, PlatformEffect, ScreenUpdate, ScreenView,
 };
+use crate::worker::Request;
 
 /// Waits for `Boot` and opens the core, answering `Booted`, or
 /// `BootFailed` and waiting for the next `Boot`; then runs the loop. After
@@ -291,7 +295,8 @@ enum Served {
 }
 
 /// Runs the loop over `hub` until `stop` fires, then closes the core. A
-/// panic, in the loop, on the dispatch thread or on the core's own threads, ends the loop where it
+/// panic, in the loop, on the dispatch thread, on the worker's or on the
+/// core's own threads, ends the loop where it
 /// happens, and the core is closed all the same: actions dispatched before
 /// it are applied (on the dispatch thread, those before the one that
 /// panicked), but nothing is asked of the head, so the stop's last draft
@@ -310,7 +315,7 @@ async fn serve(
     match ran {
         Ok(Ok(())) => Served::Stopped,
         Ok(Err(message)) => {
-            tracing::error!("hub's dispatch thread or core failed: {message}");
+            tracing::error!("hub's dispatch thread, worker or core failed: {message}");
             Served::Failed(message)
         }
         Err(message) => {
@@ -336,8 +341,8 @@ fn intent_summary(intent: &GuiIntent) -> String {
     }
 }
 
-/// The loop. `Err`: the dispatch thread or the core's own threads failed,
-/// with this message.
+/// The loop. `Err`: the dispatch thread, the worker or the core's own
+/// threads failed, with this message.
 async fn run(
     hub: &mut Running,
     boot: &SignalReceiver<DartSignalPack<Boot>>,
@@ -349,6 +354,9 @@ async fn run(
     let mut head = Head::holding(hub.prefs, recovery.holders);
     head.set_data_dir(hub.data_dir.clone());
     recovery.stepped(*head.awake());
+    // The worker starts on screen; a restarted head may start away.
+    let mut on_screen = true;
+    tell_worker(hub, &mut on_screen, head.awake());
     let mut shown = None;
     // Attachments prepared off this task answer here, in the order they finish.
     let (prepared_tx, mut prepared) = unbounded_channel();
@@ -394,6 +402,9 @@ async fn run(
             // snapshots may have stopped for good. Closed only with the
             // core, so this branch then just goes quiet.
             Ok(message) = &mut hub.failed => return Err(message),
+            // The worker panicked: no page of its answers any more. Its
+            // thread ends otherwise only once the loop has.
+            Ok(message) = &mut hub.worker_failed => return Err(message),
             Some((session_id, result)) = prepared.recv() => {
                 head.on_prepared(session_id, result, Clock::read())
             }
@@ -408,6 +419,7 @@ async fn run(
         tests::panic_if_asked();
         perform(outs, hub, &mut shown, &prepared_tx, &searched_tx);
         recovery.stepped(*head.awake());
+        tell_worker(hub, &mut on_screen, head.awake());
     }
     // The one way out of the loop: the unsaved draft and read mark are
     // queued now, and closing applies everything queued before shutdown.
@@ -419,6 +431,16 @@ async fn run(
         &searched_tx,
     );
     Ok(())
+}
+
+/// Tells the worker when the app came on screen or left it, by the head's
+/// holders. `told` is what the worker knows.
+fn tell_worker(hub: &Running, told: &mut bool, awake: &Awake) {
+    let on_screen = awake.holds(Holder::Visible);
+    if on_screen != *told {
+        hub.worker.send(Request::OnScreen(on_screen));
+        *told = on_screen;
+    }
 }
 
 /// Runs `work`, turning a panic in it into the panic's message. The future
@@ -549,6 +571,7 @@ mod tests {
     use super::*;
     use crate::dispatcher::Dispatcher;
     use crate::lifecycle::{Moved, Target};
+    use crate::worker::probe::ProbeIntent;
 
     /// A phone's holders off screen, with the service holding the link or not.
     fn away(service: bool) -> Awake {
@@ -780,6 +803,39 @@ mod tests {
             .await,
             Served::Stopped
         ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_panicking_worker_fails_the_hub_and_a_reboot_opens_the_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let boot = Boot::get_dart_signal_receiver();
+        let intents = GuiIntent::get_dart_signal_receiver();
+        let (_running, never) = oneshot::channel();
+        let mut stop = Stop::new(never);
+
+        let hub = reopen(dir.path()).await;
+        hub.worker.send(Request::Probe(ProbeIntent::Panic));
+
+        let served = tokio::time::timeout(
+            Duration::from_secs(10),
+            serve(
+                hub,
+                &boot,
+                &intents,
+                &mut Gate::default(),
+                &mut Recovery::default(),
+                &mut stop,
+            ),
+        )
+        .await
+        .expect("the hub noticed the worker's panic");
+        let Served::Failed(message) = served else {
+            panic!("the hub stopped without failing");
+        };
+        assert_eq!(message, "a page blew up");
+
+        // Closed as after any panic: the core opens again at once.
+        reopen(dir.path()).await.close();
     }
 
     #[tokio::test(flavor = "current_thread")]

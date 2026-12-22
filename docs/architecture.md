@@ -2257,6 +2257,20 @@ skywave-replica              all logic, sync, replica
   held). Only once per absence: a second failure before the app is back
   on screen stops the service and posts a "Skywave stopped" notification
   (taken down by the next successful boot), and the Restart page waits.
+- **The worker** (D72, `gui/native/hub/src/worker.rs`) is where pages move
+  as they leave `Head`: one plain thread, `skywave-hub-worker`, that owns
+  every moved page and answers one `Request` at a time (`Worker::answer`),
+  then re-sends the screens of the pages the request changes
+  (`worker/follow.rs`). No page has moved yet. It runs beside `Head` over the
+  same core, on the core's one database connection (`Core::db`), and stops
+  before the core closes, since the connection must be let go of first. The
+  hub task tells it when the app comes on screen or leaves it. Its panic is
+  caught on its thread and fails the hub like the dispatch thread's. Each
+  moved page's Dart channel reaches it through `worker/forward.rs`, which
+  drops the page's intents until an `Open` with the current `HubFailed`
+  epoch: that replaces `HubFailedSeen`, which fences `GuiIntent` only. In
+  Dart, `BootHolder.epoch` holds that epoch, and `PageChannels`
+  (`gui/lib/home/`) will hold one `PageChannel` per moved page.
 - **Boot:** Dart sends its application support directory and device name;
   the hub opens the core in `<dir>/skywave`. The GUI is its own device with
   its own data (D25). A hot restart reruns Rust's `main` and reopens the

@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, MutexGuard, oneshot};
 use crate::dispatcher::{Dispatcher, Report};
 use crate::prefs::{self, Prefs};
 use crate::signals::{Boot, BootFailed};
+use crate::worker::{Clock, Out, Worker, WorkerThread};
 
 /// The core's data dir under the directory Dart sends.
 pub const DATA_DIR: &str = "skywave";
@@ -28,13 +29,17 @@ static CORE_SLOT: Mutex<()> = Mutex::const_new(());
 
 /// An open core, wired to the hub task: snapshots arrive on `views`,
 /// actions go through `dispatcher`, their outcomes arrive on `results`, and
-/// the core's own failure ([`Core::on_failure`]) on `failed`.
+/// the core's own failure ([`Core::on_failure`]) on `failed`. The pages that
+/// left the head run on `worker`, over the core's one database connection;
+/// its panic arrives on `worker_failed`.
 pub struct Running {
     pub core: Core,
     pub dispatcher: Dispatcher,
     pub views: UnboundedReceiver<ViewState>,
     pub results: UnboundedReceiver<Report>,
     pub failed: oneshot::Receiver<String>,
+    pub worker: WorkerThread,
+    pub worker_failed: oneshot::Receiver<String>,
     /// The head's preferences as read at boot.
     pub prefs: Prefs,
     /// Where they are written back: beside the core's data dir.
@@ -46,9 +51,10 @@ pub struct Running {
 }
 
 /// Opens the core in `<boot.dir>/skywave` under the device name Dart sent,
-/// first resetting its replica if Dart asked, subscribes to its snapshots
-/// and starts the dispatcher, and reads the head's preferences from
-/// `<boot.dir>/skywave-gui.json`. The error is what Dart shows.
+/// first resetting its replica if Dart asked, subscribes to its snapshots,
+/// starts the dispatcher and the pages' worker, and reads the head's
+/// preferences from `<boot.dir>/skywave-gui.json`. The error is what Dart
+/// shows.
 pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let failed = |message: String| BootFailed {
         message,
@@ -58,6 +64,7 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let mut opening = Opening {
         core: None,
         dispatcher: None,
+        worker: None,
     };
     let dir = Path::new(&boot.dir).join(DATA_DIR);
     let data_dir = dir.clone();
@@ -102,6 +109,11 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let dispatcher = Dispatcher::start(core.clone(), results_tx)
         .map_err(|err| failed(format!("Cannot start the dispatcher: {err}")))?;
     opening.dispatcher = Some(dispatcher);
+    let (worker_failed_tx, worker_failed) = oneshot::channel();
+    let worker = Worker::new(core.db(), Clock::WALL);
+    let worker = WorkerThread::start(worker, Out::send, worker_failed_tx)
+        .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
+    opening.worker = Some(worker);
     let (views_tx, views) = unbounded_channel();
     // Runs on the core's `skywave-deliver` thread: hand the snapshot on and
     // nothing else. Once the hub task is gone the send fails, harmlessly.
@@ -115,9 +127,9 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     });
     #[cfg(test)]
     tests::panic_if_asked();
-    let Some(dispatcher) = opening.disarm() else {
-        // Not reached: it was set above.
-        return Err(failed("Cannot start the dispatcher".into()));
+    let Some((dispatcher, worker)) = opening.disarm() else {
+        // Not reached: both were set above.
+        return Err(failed("Cannot start the hub's threads".into()));
     };
     tracing::info!("core open");
     Ok(Running {
@@ -126,6 +138,8 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         views,
         results,
         failed: core_failed,
+        worker,
+        worker_failed,
         prefs: prefs::load(&prefs_path),
         prefs_path,
         data_dir,
@@ -141,16 +155,19 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
 struct Opening {
     core: Option<Core>,
     dispatcher: Option<Dispatcher>,
+    worker: Option<WorkerThread>,
 }
 
 impl Opening {
-    /// Hands the dispatcher on and lets go of the core: closing both is
+    /// Hands the threads on and lets go of the core: closing them all is
     /// [`Running::close`]'s job from now on. `None`, and still armed, if
-    /// there is no dispatcher yet.
-    fn disarm(&mut self) -> Option<Dispatcher> {
+    /// one of the threads has not started yet.
+    fn disarm(&mut self) -> Option<(Dispatcher, WorkerThread)> {
+        // Started last, so taken first.
+        let worker = self.worker.take()?;
         let dispatcher = self.dispatcher.take()?;
         self.core = None;
-        Some(dispatcher)
+        Some((dispatcher, worker))
     }
 }
 
@@ -158,15 +175,21 @@ impl Drop for Opening {
     fn drop(&mut self) {
         if let Some(core) = self.core.take() {
             tracing::warn!("closing a core that did not finish opening");
-            log_closed(close_core(core, self.dispatcher.take(), None));
+            log_closed(close_core(
+                core,
+                self.worker.take(),
+                self.dispatcher.take(),
+                None,
+            ));
         }
     }
 }
 
 impl Running {
-    /// Stops snapshots, applies every action still queued, then shuts the
-    /// core down, on a plain thread: `Core::shutdown` refuses runtime
-    /// threads. Blocks the caller until done; failures are logged.
+    /// Stops the pages' worker and the snapshots, applies every action
+    /// still queued, then shuts the core down, on a plain thread:
+    /// `Core::shutdown` refuses runtime threads. Blocks the caller until
+    /// done; failures are logged.
     pub fn close(self) {
         let Running {
             core,
@@ -174,28 +197,40 @@ impl Running {
             views,
             results,
             failed,
+            worker,
+            worker_failed,
             prefs: _,
             prefs_path: _,
             data_dir: _,
             subscription,
             slot,
         } = self;
-        drop((views, results, failed));
-        log_closed(close_core(core, Some(dispatcher), Some(subscription)));
+        drop((views, results, failed, worker_failed));
+        log_closed(close_core(
+            core,
+            Some(worker),
+            Some(dispatcher),
+            Some(subscription),
+        ));
         // Only now may another runtime in this process open the core.
         drop(slot);
     }
 }
 
-/// Stops `subscription`'s snapshots, lets `dispatcher` apply what is still
+/// Stops `worker`, whose pages hold the core's database connection, and
+/// `subscription`'s snapshots, lets `dispatcher` apply what is still
 /// queued, then shuts `core` down, on a plain thread: `Core::shutdown`
 /// refuses runtime threads. Blocks until done.
 fn close_core(
     core: Core,
+    worker: Option<WorkerThread>,
     dispatcher: Option<Dispatcher>,
     subscription: Option<SubscriptionId>,
 ) -> Result<(), CloseError> {
     on_plain_thread(move || {
+        if let Some(worker) = worker {
+            worker.stop();
+        }
         if let Some(subscription) = subscription {
             core.unsubscribe(subscription);
         }
@@ -254,6 +289,8 @@ pub(crate) mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::worker::Request;
+    use crate::worker::probe::{self, ProbeIntent};
 
     thread_local! {
         /// Makes the next [`open`] on this thread panic once the core, the
@@ -273,10 +310,10 @@ pub(crate) mod tests {
         let core = Core::open(dir.path()).unwrap();
         // Called here directly, shutdown would refuse.
         assert!(tokio::runtime::Handle::try_current().is_ok());
-        close_core(core, None, None).unwrap();
+        close_core(core, None, None, None).unwrap();
         // Closed for good: the same dir opens again at once.
         let again = Core::open(dir.path()).unwrap();
-        close_core(again, None, None).unwrap();
+        close_core(again, None, None, None).unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -288,6 +325,21 @@ pub(crate) mod tests {
         // A second open (a hot restart's) gets the slot and the same data.
         let running = open(boot_in(dir.path(), false)).await.unwrap();
         running.close();
+    }
+
+    /// The worker's pages write through the core's own connection, and
+    /// closing lets go of it: the data dir opens again.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_worker_shares_the_cores_connection_until_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let db = running.core.db();
+        running.worker.send(Request::Probe(ProbeIntent::Add));
+        running.close();
+        // Temporary, so only the connection that made it sees it.
+        assert_eq!(probe::tally(&db).unwrap(), 1);
+        drop(db);
+        open(boot_in(dir.path(), false)).await.unwrap().close();
     }
 
     /// The preferences sit beside the data dir, so a replica reset keeps

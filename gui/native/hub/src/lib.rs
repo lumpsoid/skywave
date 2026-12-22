@@ -10,6 +10,8 @@
 //! - `notify`: system notification ids, one per session.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
 //!   `boot`, `dispatcher`: opening the core and dispatching to it in order.
+//! - `worker`: the thread that runs the pages that left the head, one
+//!   request at a time (`ARCH-CORE-HEAD.md`).
 //! - `lifecycle`: what the app leaving and returning to the screen does to
 //!   the core, per platform.
 //! - `prefs`: the head's own preferences, in a file beside the core's data.
@@ -38,6 +40,11 @@ mod shell;
 mod signals;
 mod timeline;
 mod workdir;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no page has moved onto the worker yet")
+)]
+mod worker;
 
 use rinf::{dart_shutdown, write_interface};
 use tokio::sync::oneshot;
