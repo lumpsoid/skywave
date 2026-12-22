@@ -134,11 +134,12 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::attachment::attachment_path;
-use crate::backoff::Backoff;
 use crate::blobs::{BlobCtx, BlobQueue, run_downloader};
 use crate::client::CoreError;
+use crate::engine::backoff::Backoff;
 use crate::https::{HttpsTransport, TransportConfig};
 use crate::identity::Identity;
+use crate::jitter::Jitter;
 use crate::model::{AttachedFile, AttachmentRefusal, OutboxEntry, ServerAddress};
 use crate::pairing::pair_and_report;
 use crate::seam::{Request, Seam};
@@ -199,6 +200,8 @@ pub struct EngineConfig {
     /// Events per pull (`limit=`); `None` leaves it to the server (500).
     pub limit: Option<u32>,
     pub backoff: Backoff,
+    /// Where the random part of each backoff is drawn.
+    pub jitter: Jitter,
     /// Name sent when pairing, shown by `skywaved devices list`; `None`
     /// uses [`default_device_name`].
     pub device_name: Option<String>,
@@ -215,10 +218,18 @@ impl Default for EngineConfig {
             wait_secs: DEFAULT_WAIT_SECS,
             limit: None,
             backoff: Backoff::default(),
+            jitter: Jitter::random(),
             device_name: None,
             connector: Connector::https(),
             wall_clock: WallClock::system(),
         }
+    }
+}
+
+impl EngineConfig {
+    /// The wait after failure number `failures` in a row, freshly jittered.
+    pub(crate) fn backoff_delay(&self, failures: u32) -> Duration {
+        self.backoff.delay(failures, self.jitter.sample())
     }
 }
 
@@ -708,12 +719,12 @@ impl Engine {
         transcribing.cancel = Some(cancel);
         let recording = transcribing.recording.clone();
         let seam = self.seam.clone();
-        let backoff = self.config.backoff.clone();
+        let config = self.config.clone();
         self.seam.spawn("a transcription", async move {
             let result = crate::transcription::transcribe_recording(
                 &*transport,
                 &recording,
-                &backoff,
+                |failures| config.backoff_delay(failures),
                 cancelled,
             )
             .await;
@@ -1058,7 +1069,7 @@ pub(crate) async fn run_link(ctx: LinkCtx) -> LinkRejection {
         let failed_at = tokio::time::Instant::now();
         let failed_wall = ctx.config.wall_clock.now();
         let offline_since = *retry.offline_since.get_or_insert(failed_wall);
-        let next_in = ctx.config.backoff.delay(retry.attempt);
+        let next_in = ctx.config.backoff_delay(retry.attempt);
         tracing::debug!(%error, attempt = retry.attempt, ?next_in, "link down");
         let mut wait = Wait {
             failed_at,
@@ -1715,7 +1726,7 @@ async fn stage_drafts(ctx: &LinkCtx, transport: &dyn Transport) -> Result<Infall
         }
         if failed {
             failures = failures.saturating_add(1);
-            let after = ctx.config.backoff.delay(failures);
+            let after = ctx.config.backoff_delay(failures);
             tokio::select! {
                 () = tokio::time::sleep(after) => {}
                 () = ctx.drafts.notified() => {}
@@ -1837,7 +1848,7 @@ async fn send_entry(
         Err(LinkError::Transport(error)) if error.is_server_error() => {
             let count = errors.note(id);
             if count < MAX_SERVER_ERRORS {
-                let after = ctx.config.backoff.delay(count);
+                let after = ctx.config.backoff_delay(count);
                 tracing::warn!(%error, ?id, count, ?after, "server error; sending again");
                 resend_after(ctx, id, after).await?;
             } else {
@@ -1848,7 +1859,7 @@ async fn send_entry(
         }
         Err(LinkError::Transport(error)) if error.failed_request() => {
             let count = failures.note(id);
-            let after = ctx.config.backoff.delay(count);
+            let after = ctx.config.backoff_delay(count);
             tracing::debug!(%error, ?id, count, ?after, "command request failed; sending again");
             resend_after(ctx, id, after).await?;
             Ok(false)
@@ -1926,7 +1937,6 @@ mod tests {
     use super::*;
     use crate::Core;
     use crate::attachment::attachment_dir;
-    use crate::backoff::Jitter;
     use crate::blobs::blob_dir;
     use crate::identity::PairedCredentials;
     use crate::model::{AttachedImage, BlobStatus, OutboxStatus};
@@ -2127,8 +2137,8 @@ mod tests {
             backoff: Backoff {
                 base: Duration::from_secs(1),
                 cap: Duration::from_secs(8),
-                jitter: Jitter::fixed(1.0),
             },
+            jitter: Jitter::fixed(1.0),
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             wait_secs: 5,
             wall_clock,
@@ -2260,8 +2270,8 @@ mod tests {
             backoff: Backoff {
                 base: Duration::from_secs(60),
                 cap: Duration::from_secs(60),
-                jitter: Jitter::fixed(1.0),
             },
+            jitter: Jitter::fixed(1.0),
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             ..EngineConfig::default()
         };
@@ -2343,9 +2353,8 @@ mod tests {
         let full = Backoff {
             base: Duration::from_secs(60),
             cap: Duration::from_secs(60),
-            jitter: Jitter::fixed(1.0),
         }
-        .delay(1);
+        .delay(1, 1.0);
         assert_eq!(seen[1].0, 1, "still the first wait");
         assert_eq!(
             retry_ats(&links.lock().unwrap())[..2],
@@ -2471,8 +2480,8 @@ mod tests {
             backoff: Backoff {
                 base: Duration::from_secs(1),
                 cap: Duration::from_secs(8),
-                jitter: Jitter::fixed(1.0),
             },
+            jitter: Jitter::fixed(1.0),
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             wall_clock,
             ..EngineConfig::default()
@@ -2528,8 +2537,8 @@ mod tests {
             backoff: Backoff {
                 base: Backoff::MAX,
                 cap: Backoff::MAX,
-                jitter: Jitter::fixed(1.0),
             },
+            jitter: Jitter::fixed(1.0),
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             wall_clock,
             ..EngineConfig::default()
@@ -3320,8 +3329,8 @@ mod tests {
             backoff: Backoff {
                 base: Duration::from_secs(1),
                 cap: Duration::from_secs(8),
-                jitter: Jitter::fixed(1.0),
             },
+            jitter: Jitter::fixed(1.0),
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             wall_clock,
             ..EngineConfig::default()
@@ -4617,8 +4626,13 @@ mod tests {
         path: &std::path::Path,
         cancelled: oneshot::Receiver<()>,
     ) -> Option<Result<TranscribeResult, TransportError>> {
-        crate::transcription::transcribe_recording(server, path, &Backoff::default(), cancelled)
-            .await
+        crate::transcription::transcribe_recording(
+            server,
+            path,
+            |failures| Backoff::default().delay(failures, 1.0),
+            cancelled,
+        )
+        .await
     }
 
     /// A recording the server lacks is asked for, staged, then asked for
@@ -5070,8 +5084,8 @@ mod tests {
                 backoff: Backoff {
                     base: Duration::from_secs(1),
                     cap: Duration::from_secs(8),
-                    jitter: Jitter::fixed(1.0),
                 },
+                jitter: Jitter::fixed(1.0),
                 ..EngineConfig::default()
             }),
             ..sender_ctx(&seam)
@@ -5151,8 +5165,8 @@ mod tests {
             backoff: Backoff {
                 base: Duration::from_secs(60),
                 cap: Duration::from_secs(60),
-                jitter: Jitter::fixed(1.0),
             },
+            jitter: Jitter::fixed(1.0),
             connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
             wall_clock,
             ..EngineConfig::default()
@@ -5331,8 +5345,8 @@ mod tests {
                 backoff: Backoff {
                     base: Duration::from_secs(1),
                     cap: Duration::from_secs(8),
-                    jitter: Jitter::fixed(1.0),
                 },
+                jitter: Jitter::fixed(1.0),
                 connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
                 wait_secs: 5,
                 wall_clock,

@@ -668,8 +668,8 @@ pub fn config() -> EngineConfig {
         backoff: Backoff {
             base: Duration::from_millis(20),
             cap: Duration::from_millis(200),
-            jitter: Jitter::random(),
         },
+        jitter: Jitter::random(),
         device_name: Some("sync test".into()),
         ..EngineConfig::default()
     }

@@ -27,7 +27,6 @@ use skywave_proto::{SessionId, TranscribeRequest, TranscribeResult, UploadResult
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::backoff::Backoff;
 use crate::seam::Request;
 use crate::transport::{StagedUpload, Transport, TransportError, UploadFile};
 
@@ -215,15 +214,15 @@ fn refusal(result: &TranscribeResult) -> &str {
 
 /// Asks for the words of the recording at `path`, staging it when the
 /// server lacks it, until the server settles it: an answer, or an error the
-/// link cannot fix (a 4xx, a revoked device). Every other failure waits a
-/// backoff and tries again from the start ([`attempt`]), so a dropped link
-/// costs a resumed upload at most; a 503 from `POST /v1/transcribe` (still
+/// link cannot fix (a 4xx, a revoked device). Every other failure waits
+/// `backoff` of the failures in a row and tries again from the start
+/// ([`attempt`]), so a dropped link costs a resumed upload at most; a 503 from `POST /v1/transcribe` (still
 /// transcribing) asks again after a short pause. A cancel
 /// sent on `cancelled` ends it with `None`; a dropped sender is no cancel.
 pub(crate) async fn transcribe_recording(
     transport: &dyn Transport,
     path: &Path,
-    backoff: &Backoff,
+    backoff: impl Fn(u32) -> Duration,
     cancelled: oneshot::Receiver<()>,
 ) -> Option<Result<TranscribeResult, TransportError>> {
     let cancel = async {
@@ -245,7 +244,7 @@ pub(crate) async fn transcribe_recording(
                 Err(Retry::Later(error)) if error.is_retryable() => {
                     failures += 1;
                     tracing::debug!(%error, "transcription will be tried again");
-                    tokio::time::sleep(backoff.delay(failures)).await;
+                    tokio::time::sleep(backoff(failures)).await;
                 }
                 Err(Retry::Later(error)) => return Err(error),
             }

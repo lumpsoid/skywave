@@ -1030,7 +1030,7 @@ async fn worker(ctx: &BlobCtx, transport: &OnceCell<Arc<dyn Transport>>, slot: S
             } else {
                 attempt.saturating_add(1)
             };
-            let next_in = ctx.config.backoff.delay(attempt);
+            let next_in = ctx.config.backoff_delay(attempt);
             tracing::debug!(?id, %error, attempt, ?next_in, "blob download interrupted");
             match slot {
                 Slot::Any => match ctx.queue.back_off(claim, next_in).await {
@@ -1640,12 +1640,12 @@ mod tests {
     };
 
     use super::*;
-    use crate::backoff::{Backoff, Jitter};
     use crate::identity::PairedCredentials;
     use crate::sync::Connector;
     use crate::transport::{BlobBody, BlobDownload, BoxFuture};
     use crate::view::{BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem};
     use crate::{Action, Core};
+    use crate::{Backoff, Jitter};
 
     /// Serves one blob's content (claiming `total` as its size), honouring
     /// `from`, in chunks of `chunk` bytes; records each request's `from`.
@@ -1853,11 +1853,8 @@ mod tests {
             BlobCtx {
                 seam: self.seam.clone(),
                 config: Arc::new(EngineConfig {
-                    backoff: Backoff {
-                        base,
-                        cap,
-                        jitter: Jitter::fixed(1.0),
-                    },
+                    backoff: Backoff { base, cap },
+                    jitter: Jitter::fixed(1.0),
                     connector: Connector::new(move |_, _, _, _| {
                         Ok(server.clone() as Arc<dyn Transport>)
                     }),

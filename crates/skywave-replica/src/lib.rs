@@ -29,7 +29,6 @@
 
 pub mod action;
 pub mod attachment;
-mod backoff;
 mod blobs;
 mod client;
 mod completion;
@@ -38,6 +37,7 @@ mod encoding;
 pub mod engine;
 mod https;
 pub mod identity;
+mod jitter;
 mod limits;
 mod lines;
 pub mod lock;
@@ -60,11 +60,12 @@ pub mod workdir;
 mod worktrees;
 
 pub use action::{Action, Route};
-pub use backoff::{Backoff, Jitter};
 pub use blobs::{blob_dir, read_head};
 pub use client::{Core, CoreError, ShutdownError, SubscriptionId};
+pub use engine::backoff::Backoff;
 pub use https::{HttpsTransport, TransportConfig};
 pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
+pub use jitter::Jitter;
 pub use lines::LineIndex;
 pub use lock::LockError;
 pub use login::LoginCode;

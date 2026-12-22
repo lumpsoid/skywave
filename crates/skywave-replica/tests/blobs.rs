@@ -536,8 +536,8 @@ impl Client {
             backoff: Backoff {
                 base: Duration::from_millis(20),
                 cap: Duration::from_millis(200),
-                jitter: Jitter::random(),
             },
+            jitter: Jitter::random(),
             device_name: Some("blob test".into()),
             connector: spy.connector(),
             ..EngineConfig::default()
