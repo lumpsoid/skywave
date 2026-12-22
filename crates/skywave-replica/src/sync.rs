@@ -447,6 +447,13 @@ impl Engine {
             Request::DownloadBlob(id) => self.blobs.want(id),
             Request::StopBlob(id) => self.blobs.cancel(id),
             Request::BlobsPurged(ids) => self.blobs.purged(&ids),
+            Request::BlobsRegistered { ids, crops } => {
+                self.blobs.local_crops(&crops);
+                self.blobs.registered(&ids);
+            }
+            // The link still reads and writes the replica itself, so nothing
+            // sends these yet.
+            Request::Link { .. } => {}
             Request::BlobPolicyChanged(policy) => {
                 let blobs = self.seam.blobs().unwrap_or_else(|error| {
                     tracing::warn!(%error, "cannot read blobs; queueing none");

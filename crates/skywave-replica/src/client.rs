@@ -663,6 +663,11 @@ impl Shared {
         outcome
     }
 
+    /// Asks the engine for `request`, behind what earlier changes asked.
+    pub(crate) fn request(&self, request: Request) {
+        self.requests.send(request);
+    }
+
     /// Marks a snapshot due and has it delivered: by the delivery thread
     /// if there is one, else right here.
     fn publish(&self) {

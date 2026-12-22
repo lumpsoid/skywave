@@ -1,5 +1,6 @@
-//! What a failed send means for the command at the head of the outbox: send
-//! it again, give up on it, or let the log settle it (D7).
+//! Which command of the outbox goes to the sync engine, and when
+//! ([`HandOver`]); and what a failed send means for it: send it again, give
+//! up on it, or let the log settle it (D7).
 //!
 //! The sender posts one command at a time and asks [`Resends::after`] what to
 //! do when no answer came back. Commands behind it wait, so nothing here may
@@ -145,9 +146,159 @@ pub fn log_says(pending: bool, cursor: Seq, head: Seq) -> LogSays {
     }
 }
 
+/// What the replica's owner does next about the outbox.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Claim this command on disk, then hand it to the engine and say so
+    /// ([`HandOver::handed_over`]). If it can't be claimed, read the outbox
+    /// again and ask again.
+    Send(CommandId),
+    /// Tell the engine that the command it has is no longer pending. Asked
+    /// for once per command.
+    TakeBack(CommandId),
+    /// Ask the log ([`log_says`]) about this command, whose reply was lost,
+    /// with the server's log `head` read after it. Once it is settled, say so
+    /// ([`HandOver::done`]); until then, wait.
+    AskLog { id: CommandId, head: Seq },
+    /// Nothing to do until the outbox changes or the engine reports.
+    Wait,
+}
+
+/// The one command the engine has, for the time of one connection. The next
+/// is handed over only once the engine is done with it, so commands reach the
+/// server one at a time, oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandOver(Held);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Held {
+    /// The engine has no command.
+    #[default]
+    Nothing,
+    /// The engine is sending it.
+    Sending(CommandId),
+    /// It was taken back; the engine is not done with it yet.
+    LettingGo(CommandId),
+    /// Its reply was lost: the log settles it.
+    AskingLog { id: CommandId, head: Seq },
+}
+
+impl HandOver {
+    /// What to do now, with the unsettled commands `pending`, oldest first.
+    pub fn next(&mut self, pending: &[CommandId]) -> Step {
+        match self.0 {
+            Held::Nothing => pending.first().map_or(Step::Wait, |id| Step::Send(*id)),
+            Held::Sending(id) if !pending.contains(&id) => {
+                self.0 = Held::LettingGo(id);
+                Step::TakeBack(id)
+            }
+            Held::Sending(_) | Held::LettingGo(_) => Step::Wait,
+            Held::AskingLog { id, head } => Step::AskLog { id, head },
+        }
+    }
+
+    /// The engine was handed `id`, claimed.
+    pub fn handed_over(&mut self, id: CommandId) {
+        self.0 = Held::Sending(id);
+    }
+
+    /// The engine, or the log, is done with `id`. One still pending goes out
+    /// again. Changes nothing for a command other than the one held.
+    pub fn done(&mut self, id: CommandId) {
+        if self.held() == Some(id) {
+            self.0 = Held::Nothing;
+        }
+    }
+
+    /// The engine is done with `id`, whose reply was lost; `head` is the
+    /// server's log head read after it. Changes nothing for a command other
+    /// than the one held.
+    pub fn reply_lost(&mut self, id: CommandId, head: Seq) {
+        if self.held() == Some(id) {
+            self.0 = Held::AskingLog { id, head };
+        }
+    }
+
+    fn held(&self) -> Option<CommandId> {
+        match self.0 {
+            Held::Nothing => None,
+            Held::Sending(id) | Held::LettingGo(id) | Held::AskingLog { id, .. } => Some(id),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hand-over whose engine has the first of two commands.
+    fn sending() -> (HandOver, CommandId, CommandId) {
+        let (first, second) = (CommandId::new(), CommandId::new());
+        let mut hand_over = HandOver::default();
+        assert_eq!(hand_over.next(&[first, second]), Step::Send(first));
+        hand_over.handed_over(first);
+        (hand_over, first, second)
+    }
+
+    #[test]
+    fn commands_go_one_at_a_time_oldest_first() {
+        let (mut hand_over, first, second) = sending();
+        assert_eq!(hand_over.next(&[first, second]), Step::Wait);
+        hand_over.done(first);
+        assert_eq!(hand_over.next(&[second]), Step::Send(second));
+        hand_over.handed_over(second);
+        hand_over.done(second);
+        assert_eq!(hand_over.next(&[]), Step::Wait);
+    }
+
+    #[test]
+    fn a_command_that_could_not_be_claimed_leaves_nothing_held() {
+        let (gone, next) = (CommandId::new(), CommandId::new());
+        let mut hand_over = HandOver::default();
+        assert_eq!(hand_over.next(&[gone, next]), Step::Send(gone));
+        assert_eq!(hand_over.next(&[next]), Step::Send(next));
+    }
+
+    #[test]
+    fn an_unsent_command_goes_out_again() {
+        let (mut hand_over, first, second) = sending();
+        hand_over.done(first);
+        assert_eq!(hand_over.next(&[first, second]), Step::Send(first));
+    }
+
+    #[test]
+    fn a_command_taken_back_holds_the_next_until_the_engine_lets_go() {
+        let (mut hand_over, first, second) = sending();
+        assert_eq!(hand_over.next(&[second]), Step::TakeBack(first));
+        assert_eq!(hand_over.next(&[second]), Step::Wait, "asked once");
+        hand_over.done(first);
+        assert_eq!(hand_over.next(&[second]), Step::Send(second));
+    }
+
+    #[test]
+    fn a_lost_reply_asks_the_log_until_it_settles() {
+        let (mut hand_over, first, second) = sending();
+        let ask = Step::AskLog {
+            id: first,
+            head: Seq(5),
+        };
+        hand_over.reply_lost(first, Seq(5));
+        assert_eq!(hand_over.next(&[first, second]), ask);
+        assert_eq!(hand_over.next(&[first, second]), ask, "not settled yet");
+        hand_over.done(first);
+        assert_eq!(hand_over.next(&[second]), Step::Send(second));
+    }
+
+    #[test]
+    fn a_report_about_another_command_changes_nothing() {
+        let (mut hand_over, first, second) = sending();
+        let before = hand_over.clone();
+        hand_over.done(second);
+        hand_over.reply_lost(second, Seq(5));
+        assert_eq!(hand_over, before);
+        assert_eq!(hand_over.next(&[first, second]), Step::Wait);
+    }
 
     const BACKOFF: Backoff = Backoff {
         base: Duration::from_secs(1),

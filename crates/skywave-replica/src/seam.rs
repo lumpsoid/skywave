@@ -30,6 +30,7 @@ use crate::model::{
     ServerAddress, ServerFacts, Settings,
 };
 use crate::store::{Applied, LogCheck, StoreError};
+use crate::sync_messages::{ConnectionId, LinkOrder};
 use crate::transport::TransportError;
 use crate::view::{
     ApprovalId, BlobId, CommandId, DeviceId, DeviceStorage, PairedLink, Seq, SessionId,
@@ -48,7 +49,7 @@ pub(crate) struct CropSource {
 
 /// Work the core asks the engine to do. Sent only after the action that
 /// caused it is persisted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// Pair with the server at `address`, verifying its certificate against
     /// `fingerprint`. Answer with [`Seam::pairing_succeeded`] or
@@ -75,6 +76,18 @@ pub enum Request {
     /// longer named by a refreshed workdir answer), their files already
     /// removed: stop waiting to download them.
     BlobsPurged(Vec<BlobId>),
+    /// A stored batch registered `ids`, to download under an `Eager` policy,
+    /// and left `crops` for this device to make, both in log order.
+    BlobsRegistered {
+        ids: Vec<BlobId>,
+        crops: Vec<PendingCrop>,
+    },
+    /// What the replica's owner answers `connection` of the link, or asks of
+    /// it. An order for a connection that ended is dropped.
+    Link {
+        connection: ConnectionId,
+        order: LinkOrder,
+    },
     /// The user wants the link to stop waiting out its backoff.
     RetryNow,
     /// List the server directory `dir` (empty: the roots) for workdir
@@ -217,6 +230,16 @@ impl Seam {
             };
             Some((bound, pairing))
         })
+    }
+
+    /// A handle bound to the server epoch `replica`, as [`Seam::bind`] read
+    /// it earlier: its writes fail once the device paired with another server
+    /// since.
+    pub(crate) fn bound_to(&self, replica: u64) -> Seam {
+        Seam {
+            core: self.core.clone(),
+            epoch: Some(replica),
+        }
     }
 
     /// Spawns `work`, as `what`, on the current runtime; a panic in it

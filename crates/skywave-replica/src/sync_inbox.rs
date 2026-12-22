@@ -1,0 +1,733 @@
+//! The replica's side of sync: takes what the engine reports, writes it, and
+//! orders the link what to do next (see [`sync_messages`]).
+//!
+//! [`sync_messages`]: crate::sync_messages
+
+use std::collections::HashSet;
+
+use skywave_proto::{EventBatch, HelloResponse};
+
+use crate::client::CoreError;
+use crate::engine::outbox::{HandOver, Step};
+use crate::seam::{Request, Seam};
+use crate::store::LogCheck;
+use crate::sync_messages::{ConnectionId, LinkOrder, LinkReport, SendOutcome, SyncReport};
+use crate::view::{CommandId, DeviceId, PairedLink};
+
+/// The one writer of what sync brings. Its orders go out as
+/// [`Request::Link`], on the core's request channel.
+pub(crate) struct SyncInbox {
+    seam: Seam,
+    /// The highest connection number heard of: reports of a lower one are
+    /// from a connection that ended.
+    newest: u64,
+    /// The connection whose `hello` passed the log check, until it ends.
+    open: Option<OpenConnection>,
+}
+
+impl SyncInbox {
+    pub(crate) fn new(seam: Seam) -> SyncInbox {
+        SyncInbox {
+            seam,
+            newest: 0,
+            open: None,
+        }
+    }
+
+    /// Writes what `report` brings and orders the link what follows from it.
+    /// A report of a connection older than one already heard of changes
+    /// nothing. When the replica can't be read or written, the connection
+    /// gets [`LinkOrder::Failed`] and is over.
+    pub(crate) fn take(&mut self, report: SyncReport) {
+        match report {
+            SyncReport::Link { connection, report } => {
+                if !self.hear(connection.number) {
+                    tracing::debug!(?connection, "dropping a report of an ended connection");
+                    return;
+                }
+                if let Err(error) = self.link_reported(connection, report) {
+                    self.fail(connection, &error);
+                }
+            }
+            SyncReport::LinkStopped { number } => {
+                if self.hear(number) {
+                    self.open = None;
+                }
+            }
+            SyncReport::OutboxChanged => {
+                if let Some(open) = &mut self.open
+                    && let Err(error) = open.advance()
+                {
+                    let connection = open.id;
+                    self.fail(connection, &error);
+                }
+            }
+        }
+    }
+
+    /// Whether connection `number` is the newest heard of. A newer one than
+    /// that ends the one before.
+    fn hear(&mut self, number: u64) -> bool {
+        if number > self.newest {
+            self.newest = number;
+            self.open = None;
+        }
+        number == self.newest
+    }
+
+    fn link_reported(
+        &mut self,
+        connection: ConnectionId,
+        report: LinkReport,
+    ) -> Result<(), CoreError> {
+        let seam = self.seam.bound_to(connection.replica);
+        match report {
+            LinkReport::Shown(link) => {
+                match link {
+                    PairedLink::Connecting
+                    | PairedLink::Reconnecting { .. }
+                    | PairedLink::Rejected(_) => self.open = None,
+                    PairedLink::Online { .. } | PairedLink::CatchingUp { .. } => {}
+                }
+                seam.set_link(link);
+                Ok(())
+            }
+            LinkReport::Opening => {
+                let since = seam.server_run()?;
+                order(&seam, connection, LinkOrder::Greet { since });
+                Ok(())
+            }
+            LinkReport::Hello(hello) => self.greeted(connection, seam, &hello),
+            LinkReport::DraftImages => {
+                let hashes = seam.draft_image_hashes()?;
+                order(&seam, connection, LinkOrder::DraftImages(hashes));
+                Ok(())
+            }
+            LinkReport::Batch(batch) => self.on_open(|open| open.store(&batch)),
+            LinkReport::Devices(hello) => self.on_open(|open| open.seam.hello_received(&hello)),
+            LinkReport::Sent { id, outcome } => self.on_open(|open| open.sent(id, outcome)),
+        }
+    }
+
+    /// Opens the connection if the server's log goes on from the replica's.
+    fn greeted(
+        &mut self,
+        connection: ConnectionId,
+        seam: Seam,
+        hello: &HelloResponse,
+    ) -> Result<(), CoreError> {
+        if let LogCheck::Lost { seen } = seam.log_checked(hello)? {
+            tracing::warn!(?seen, head = ?hello.head, log = ?hello.log, "the server's log lost events this device holds");
+            order(&seam, connection, LinkOrder::HistoryLost { seen });
+            return Ok(());
+        }
+        seam.hello_received(hello)?;
+        let after = seam.cursor()?;
+        order(&seam, connection, LinkOrder::Start { after });
+        self.open
+            .insert(OpenConnection {
+                id: connection,
+                seam,
+                hand_over: HandOver::default(),
+                asked: HashSet::new(),
+            })
+            .advance()
+    }
+
+    /// Runs `change` on the open connection. Without one there is nothing to
+    /// do: the report was sent before its connection heard that it is over.
+    fn on_open(
+        &mut self,
+        change: impl FnOnce(&mut OpenConnection) -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        self.open.as_mut().map_or(Ok(()), change)
+    }
+
+    fn fail(&mut self, connection: ConnectionId, error: &CoreError) {
+        tracing::warn!(%error, "the replica could not serve the link");
+        self.open = None;
+        let message = error.to_string();
+        order(&self.seam, connection, LinkOrder::Failed { message });
+    }
+}
+
+/// A connection that may pull and send.
+struct OpenConnection {
+    id: ConnectionId,
+    /// Bound to the connection's replica.
+    seam: Seam,
+    hand_over: HandOver,
+    /// Devices the server was asked about on this connection, so one it does
+    /// not list costs one more `hello`, not one per batch.
+    asked: HashSet<DeviceId>,
+}
+
+impl OpenConnection {
+    /// Stores a pulled batch, then says so.
+    fn store(&mut self, batch: &EventBatch) -> Result<(), CoreError> {
+        let applied = self.seam.apply_events(batch)?;
+        if !applied.blobs.is_empty() || !applied.local_crops.is_empty() {
+            self.seam.core.shared.request(Request::BlobsRegistered {
+                ids: applied.blobs,
+                crops: applied.local_crops,
+            });
+        }
+        let unnamed = self.seam.unnamed_devices(batch);
+        let new = unnamed.into_iter().filter(|id| self.asked.insert(*id));
+        let ask_devices = new.count() > 0;
+        order(&self.seam, self.id, LinkOrder::Stored { ask_devices });
+        // The batch may have settled the command the engine has, or be what
+        // a lost reply waits for.
+        self.advance()
+    }
+
+    /// Settles command `id` as `outcome` says, then hands over the next.
+    fn sent(&mut self, id: CommandId, outcome: SendOutcome) -> Result<(), CoreError> {
+        match outcome {
+            SendOutcome::Answered(result) => self.seam.command_result(id, &result)?,
+            SendOutcome::AttachmentRefused(reason) => {
+                self.seam.command_attachment_refused(id, reason)?;
+            }
+            SendOutcome::FileExists { position, existing } => {
+                self.seam.command_file_exists(id, position, existing)?;
+            }
+            SendOutcome::Undeliverable => self.seam.command_undeliverable(id)?,
+            SendOutcome::Unsent => {}
+            SendOutcome::ReplyLost { head } => {
+                self.hand_over.reply_lost(id, head);
+                return self.advance();
+            }
+        }
+        self.hand_over.done(id);
+        self.advance()
+    }
+
+    /// Carries out what [`HandOver::next`] says until it says wait. A command
+    /// is claimed on disk before it is handed over, so a crash can't forget
+    /// that it may have been sent.
+    fn advance(&mut self) -> Result<(), CoreError> {
+        loop {
+            let pending = self.seam.pending_outbox()?;
+            let ids: Vec<CommandId> = pending.iter().map(|entry| entry.command.id).collect();
+            match self.hand_over.next(&ids) {
+                Step::Send(id) => {
+                    if self.seam.command_sending(id)?
+                        && let Some(entry) = pending.into_iter().find(|e| e.command.id == id)
+                    {
+                        self.hand_over.handed_over(id);
+                        let send = LinkOrder::Send {
+                            command: Box::new(entry.command),
+                            files: entry.files,
+                        };
+                        order(&self.seam, self.id, send);
+                    }
+                }
+                Step::TakeBack(id) => order(&self.seam, self.id, LinkOrder::TakeBack(id)),
+                Step::AskLog { id, head } => {
+                    if !self.seam.command_unlogged(id, head)? {
+                        return Ok(());
+                    }
+                    self.hand_over.done(id);
+                }
+                Step::Wait => return Ok(()),
+            }
+        }
+    }
+}
+
+fn order(seam: &Seam, connection: ConnectionId, order: LinkOrder) {
+    let request = Request::Link { connection, order };
+    seam.core.shared.request(request);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::Receiver;
+
+    use skywave_proto::{
+        BlobRef, CommandKind, CommandResult, ContentHash, ContextId, DeviceInfo, Event, EventKind,
+        Full, LogId, LogRun, PROTOCOL_VERSION, RunId, RunsSince, ServerId, ToolResult,
+    };
+
+    use super::*;
+    use crate::Action;
+    use crate::client::{Core, lock};
+    use crate::identity::PairedCredentials;
+    use crate::model::{AttachmentRefusal, OutboxEntry, OutboxStatus};
+    use crate::view::{BlobId, Link, LinkRejection, Seq, SessionId};
+
+    /// An inbox over a paired core nobody else serves.
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        seam: Seam,
+        requests: Receiver<Request>,
+        inbox: SyncInbox,
+    }
+
+    impl Fixture {
+        fn new() -> Fixture {
+            let dir = tempfile::tempdir().unwrap();
+            let seam = Core::open_detached(dir.path()).unwrap().seam();
+            pair(&seam, "CA");
+            let requests = seam.take_requests().unwrap();
+            Fixture {
+                _dir: dir,
+                inbox: SyncInbox::new(seam.clone()),
+                seam,
+                requests,
+            }
+        }
+
+        /// A fixture whose connection 1 is open, with `commands` queued
+        /// before; what it ordered is still to be read.
+        fn open(commands: usize) -> (Fixture, Vec<CommandId>) {
+            let mut fixture = Fixture::new();
+            let ids = (0..commands).map(|_| fixture.queue()).collect();
+            fixture.report(1, LinkReport::Hello(hello(Seq::ZERO)));
+            (fixture, ids)
+        }
+
+        fn connection(&self, number: u64) -> ConnectionId {
+            let replica = lock(&self.seam.core.shared.state).server_epoch;
+            ConnectionId { replica, number }
+        }
+
+        fn report(&mut self, number: u64, report: LinkReport) {
+            let connection = self.connection(number);
+            self.inbox.take(SyncReport::Link { connection, report });
+        }
+
+        fn sent(&mut self, id: CommandId, outcome: SendOutcome) {
+            self.report(1, LinkReport::Sent { id, outcome });
+        }
+
+        /// The user queues a command; the inbox is not told.
+        fn queue(&self) -> CommandId {
+            self.seam
+                .core
+                .dispatch(Action::CreateSession {
+                    workdir: "/srv/a".into(),
+                    conversation: None,
+                    worktree: None,
+                })
+                .unwrap();
+            self.outbox().last().unwrap().command.id
+        }
+
+        /// Every outbox entry, as on disk.
+        fn outbox(&self) -> Vec<OutboxEntry> {
+            lock(&self.seam.core.shared.state).store.outbox().unwrap()
+        }
+
+        fn entry(&self, id: CommandId) -> OutboxEntry {
+            let mut outbox = self.outbox().into_iter();
+            outbox.find(|entry| entry.command.id == id).unwrap()
+        }
+
+        /// The orders since the last look, each with its connection's number.
+        fn numbered_orders(&self) -> Vec<(u64, LinkOrder)> {
+            self.requests
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::Link { connection, order } => Some((connection.number, order)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn orders(&self) -> Vec<LinkOrder> {
+            self.numbered_orders().into_iter().map(|(_, o)| o).collect()
+        }
+
+        fn send(&self, id: CommandId) -> LinkOrder {
+            LinkOrder::Send {
+                command: Box::new(self.entry(id).command),
+                files: Vec::new(),
+            }
+        }
+    }
+
+    fn pair(seam: &Seam, ca: &str) {
+        let credentials = PairedCredentials {
+            device_id: DeviceId::new(),
+            device_key_pem: "KEY".into(),
+            device_cert_pem: "CERT".into(),
+            ca_cert_pem: ca.into(),
+        };
+        seam.pairing_succeeded(&"srv:7443".parse().unwrap(), credentials)
+            .unwrap();
+    }
+
+    const RUN: RunId = RunId(uuid::Uuid::from_u128(2));
+
+    fn hello(head: Seq) -> HelloResponse {
+        HelloResponse {
+            protocol_version: PROTOCOL_VERSION,
+            server_id: ServerId::new(),
+            device_id: DeviceId::new(),
+            head,
+            log: LogRun {
+                log: LogId(uuid::Uuid::from_u128(1)),
+                run: RUN,
+                since: Some(RunsSince::Known { next_start: None }),
+            },
+            devices: Vec::new(),
+            shell: false,
+            screen: false,
+            bypass: false,
+            login_expires: None,
+            agent_login_offered: false,
+            agent_logged_out: false,
+            transcribe: false,
+        }
+    }
+
+    fn event(session_id: SessionId, command_id: Option<CommandId>, kind: EventKind) -> Event {
+        Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id,
+            context: ContextId::first_of(session_id),
+            kind,
+        }
+    }
+
+    fn created(session_id: SessionId, command_id: Option<CommandId>) -> Event {
+        let kind = EventKind::SessionCreated {
+            workdir: "/srv/a".into(),
+            context_name: "start".into(),
+            from: None,
+            worktree: None,
+        };
+        event(session_id, command_id, kind)
+    }
+
+    fn batch(from: u64, events: Vec<Event>) -> LinkReport {
+        LinkReport::Batch(EventBatch {
+            from: Seq(from),
+            events,
+        })
+    }
+
+    const STORED: LinkOrder = LinkOrder::Stored { ask_devices: false };
+    const START: LinkOrder = LinkOrder::Start { after: Seq::ZERO };
+
+    #[test]
+    fn a_connection_is_greeted_with_the_run_last_seen_and_started_at_the_cursor() {
+        let mut fixture = Fixture::new();
+        fixture.report(1, LinkReport::Opening);
+        assert_eq!(fixture.orders(), [LinkOrder::Greet { since: None }]);
+        fixture.report(1, LinkReport::Hello(hello(Seq(1))));
+        assert_eq!(fixture.orders(), [START]);
+        fixture.report(1, batch(1, vec![created(SessionId::new(), None)]));
+        assert_eq!(fixture.orders(), [STORED]);
+
+        fixture.report(2, LinkReport::Opening);
+        fixture.report(2, LinkReport::Hello(hello(Seq(1))));
+        assert_eq!(
+            fixture.orders(),
+            [
+                LinkOrder::Greet { since: Some(RUN) },
+                LinkOrder::Start { after: Seq(1) }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_log_that_lost_events_opens_no_connection() {
+        let (mut fixture, _) = Fixture::open(0);
+        fixture.report(1, batch(1, vec![created(SessionId::new(), None)]));
+        fixture.queue();
+        fixture.orders();
+
+        fixture.report(2, LinkReport::Hello(hello(Seq::ZERO)));
+        fixture.inbox.take(SyncReport::OutboxChanged);
+        assert_eq!(fixture.orders(), [LinkOrder::HistoryLost { seen: Seq(1) }]);
+    }
+
+    #[test]
+    fn a_command_is_claimed_on_disk_and_handed_over_one_at_a_time() {
+        let (mut fixture, ids) = Fixture::open(2);
+        assert_eq!(fixture.orders(), [START, fixture.send(ids[0])]);
+        let claimed = fixture.entry(ids[0]);
+        assert_eq!((claimed.status, claimed.tries), (OutboxStatus::Sending, 1));
+        assert_eq!(fixture.entry(ids[1]).tries, 0);
+
+        let result = CommandResult::Accepted { seq: Seq(1) };
+        fixture.sent(ids[0], SendOutcome::Answered(result.clone()));
+        assert_eq!(fixture.entry(ids[0]).status, OutboxStatus::Done(result));
+        assert_eq!(fixture.orders(), [fixture.send(ids[1])]);
+    }
+
+    /// The claim comes first: one that can't be written hands nothing over.
+    #[test]
+    fn a_command_whose_claim_fails_is_not_handed_over() {
+        let (mut fixture, _) = Fixture::open(0);
+        let id = fixture.queue();
+        fixture.orders();
+        fixture.seam.core.db().refuse_writes().unwrap();
+
+        fixture.inbox.take(SyncReport::OutboxChanged);
+        let orders = fixture.orders();
+        assert!(
+            matches!(orders.as_slice(), [LinkOrder::Failed { .. }]),
+            "{orders:?}"
+        );
+        assert_eq!(fixture.entry(id).tries, 0);
+
+        // The connection is over.
+        fixture.inbox.take(SyncReport::OutboxChanged);
+        assert_eq!(fixture.orders(), []);
+    }
+
+    #[test]
+    fn an_unsent_command_is_claimed_again() {
+        let (mut fixture, ids) = Fixture::open(1);
+        fixture.orders();
+        fixture.sent(ids[0], SendOutcome::Unsent);
+        assert_eq!(fixture.orders(), [fixture.send(ids[0])]);
+        assert_eq!(fixture.entry(ids[0]).tries, 2);
+    }
+
+    #[test]
+    fn a_command_given_up_on_is_settled_and_the_next_goes_out() {
+        let refused = AttachmentRefusal::Missing;
+        for (outcome, status) in [
+            (SendOutcome::Undeliverable, OutboxStatus::Undeliverable),
+            (
+                SendOutcome::AttachmentRefused(refused),
+                OutboxStatus::AttachmentRefused(refused),
+            ),
+            (
+                SendOutcome::FileExists {
+                    position: 0,
+                    existing: ContentHash::of(b"other"),
+                },
+                OutboxStatus::AttachmentRefused(AttachmentRefusal::FileExists),
+            ),
+        ] {
+            let (mut fixture, ids) = Fixture::open(2);
+            fixture.orders();
+            fixture.sent(ids[0], outcome);
+            assert_eq!(fixture.entry(ids[0]).status, status);
+            assert_eq!(fixture.orders(), [fixture.send(ids[1])]);
+        }
+    }
+
+    #[test]
+    fn a_command_taken_back_is_let_go_before_the_next_goes_out() {
+        let (mut fixture, ids) = Fixture::open(2);
+        fixture.orders();
+        let core = &fixture.seam.core;
+        core.dispatch(Action::Discard(ids[0])).unwrap();
+        fixture.inbox.take(SyncReport::OutboxChanged);
+        assert_eq!(fixture.orders(), [LinkOrder::TakeBack(ids[0])]);
+        fixture.sent(ids[0], SendOutcome::Unsent);
+        assert_eq!(fixture.orders(), [fixture.send(ids[1])]);
+    }
+
+    #[test]
+    fn a_command_with_a_lost_reply_fails_once_the_log_is_applied_without_it() {
+        let (mut fixture, ids) = Fixture::open(2);
+        fixture.orders();
+        fixture.sent(ids[0], SendOutcome::ReplyLost { head: Seq(2) });
+        fixture.report(1, batch(1, vec![created(SessionId::new(), None)]));
+        assert_eq!(fixture.orders(), [STORED], "the log can't tell yet");
+        assert_eq!(fixture.entry(ids[0]).status, OutboxStatus::Sending);
+
+        fixture.report(1, batch(2, vec![created(SessionId::new(), None)]));
+        assert_eq!(fixture.entry(ids[0]).status, OutboxStatus::Undeliverable);
+        assert_eq!(fixture.orders(), [STORED, fixture.send(ids[1])]);
+    }
+
+    #[test]
+    fn a_command_with_a_lost_reply_is_accepted_by_its_event() {
+        let (mut fixture, ids) = Fixture::open(2);
+        fixture.orders();
+        let CommandKind::CreateSession { session_id, .. } = fixture.entry(ids[0]).command.kind
+        else {
+            panic!("the fixture queues session creations");
+        };
+        fixture.sent(ids[0], SendOutcome::ReplyLost { head: Seq(1) });
+        fixture.report(1, batch(1, vec![created(session_id, Some(ids[0]))]));
+        assert_eq!(
+            fixture.entry(ids[0]).status,
+            OutboxStatus::Done(CommandResult::Accepted { seq: Seq(1) })
+        );
+        assert_eq!(fixture.orders(), [STORED, fixture.send(ids[1])]);
+    }
+
+    #[test]
+    fn reports_of_an_older_connection_are_dropped() {
+        let (mut fixture, ids) = Fixture::open(1);
+        fixture.report(2, LinkReport::Opening);
+        fixture.orders();
+
+        fixture.report(1, batch(1, vec![created(SessionId::new(), None)]));
+        fixture.sent(ids[0], SendOutcome::Undeliverable);
+        fixture.report(1, LinkReport::Hello(hello(Seq::ZERO)));
+        fixture.inbox.take(SyncReport::LinkStopped { number: 1 });
+        assert_eq!(fixture.orders(), []);
+        assert_eq!(fixture.seam.cursor().unwrap(), Seq::ZERO);
+        assert_eq!(fixture.entry(ids[0]).status, OutboxStatus::Sending);
+
+        // The newer one goes on, and sends the command again.
+        fixture.report(2, LinkReport::Hello(hello(Seq::ZERO)));
+        let send = fixture.send(ids[0]);
+        assert_eq!(fixture.numbered_orders(), [(2, START), (2, send)]);
+    }
+
+    #[test]
+    fn nothing_is_handed_over_while_no_connection_is_open() {
+        let mut fixture = Fixture::new();
+        let id = fixture.queue();
+        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.report(1, LinkReport::Shown(PairedLink::Connecting));
+        fixture.report(1, LinkReport::Opening);
+        fixture.inbox.take(SyncReport::OutboxChanged);
+        assert_eq!(fixture.orders(), [LinkOrder::Greet { since: None }]);
+
+        let ends = [
+            SyncReport::Link {
+                connection: fixture.connection(1),
+                report: LinkReport::Shown(PairedLink::Rejected(LinkRejection::Revoked)),
+            },
+            SyncReport::LinkStopped { number: 3 },
+        ];
+        for (number, end) in [1, 2].into_iter().zip(ends) {
+            fixture.report(number, LinkReport::Hello(hello(Seq::ZERO)));
+            assert_eq!(fixture.orders(), [START, fixture.send(id)]);
+            fixture.inbox.take(end);
+            fixture.report(
+                number,
+                LinkReport::Sent {
+                    id,
+                    outcome: SendOutcome::Unsent,
+                },
+            );
+            fixture.inbox.take(SyncReport::OutboxChanged);
+            assert_eq!(fixture.orders(), []);
+        }
+    }
+
+    #[test]
+    fn the_links_state_is_shown_and_online_keeps_the_connection_open() {
+        let (mut fixture, _) = Fixture::open(0);
+        let id = fixture.queue();
+        fixture.orders();
+        fixture.report(1, LinkReport::Shown(PairedLink::Online { latency_ms: 7 }));
+        assert_eq!(
+            fixture.seam.core.view().link,
+            Link::Online { latency_ms: 7 }
+        );
+        fixture.inbox.take(SyncReport::OutboxChanged);
+        assert_eq!(fixture.orders(), [fixture.send(id)]);
+    }
+
+    #[test]
+    fn a_connection_to_the_old_server_cannot_write_after_pairing_elsewhere() {
+        let (mut fixture, _) = Fixture::open(0);
+        let old = fixture.connection(1);
+        pair(&fixture.seam, "ANOTHER CA");
+        fixture.orders();
+        fixture.inbox.take(SyncReport::Link {
+            connection: old,
+            report: batch(1, vec![created(SessionId::new(), None)]),
+        });
+        let message = CoreError::Superseded.to_string();
+        assert_eq!(fixture.orders(), [LinkOrder::Failed { message }]);
+        assert_eq!(fixture.seam.cursor().unwrap(), Seq::ZERO);
+    }
+
+    #[test]
+    fn a_batch_that_leaves_a_gap_ends_the_connection() {
+        let (mut fixture, _) = Fixture::open(0);
+        fixture.orders();
+        fixture.report(1, batch(5, vec![created(SessionId::new(), None)]));
+        let orders = fixture.orders();
+        assert!(
+            matches!(orders.as_slice(), [LinkOrder::Failed { .. }]),
+            "{orders:?}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_device_is_asked_about_once_per_connection() {
+        let (mut fixture, _) = Fixture::open(0);
+        fixture.orders();
+        let session = SessionId::new();
+        let by = DeviceId::new();
+        let renamed = |name: &str| {
+            let name = Some(name.into());
+            event(session, None, EventKind::SessionRenamed { name, by })
+        };
+        fixture.report(1, batch(1, vec![created(session, None), renamed("a")]));
+        assert_eq!(fixture.orders(), [LinkOrder::Stored { ask_devices: true }]);
+        fixture.report(1, batch(3, vec![renamed("b")]));
+        assert_eq!(fixture.orders(), [STORED], "the server does not list it");
+
+        // Named by the `hello` it asked for: a later connection need not ask.
+        let devices = vec![DeviceInfo {
+            id: by,
+            name: "phone".into(),
+        }];
+        fixture.report(
+            1,
+            LinkReport::Devices(HelloResponse {
+                devices: devices.clone(),
+                ..hello(Seq(3))
+            }),
+        );
+        fixture.report(
+            2,
+            LinkReport::Hello(HelloResponse {
+                devices,
+                ..hello(Seq(3))
+            }),
+        );
+        fixture.orders();
+        fixture.report(2, batch(4, vec![renamed("c")]));
+        assert_eq!(fixture.orders(), [STORED]);
+    }
+
+    #[test]
+    fn a_stored_batch_tells_the_blob_queue_before_the_link() {
+        let (mut fixture, _) = Fixture::open(0);
+        fixture.orders();
+        let (session, blob) = (SessionId::new(), BlobId::new());
+        let output = EventKind::ToolResult(ToolResult {
+            call: None,
+            is_error: false,
+            status: None,
+            preview: "log".into(),
+            lines: 1,
+            output: Some(Full::Blob(BlobRef {
+                id: blob,
+                size: 3,
+                sha256: ContentHash::of(b"abc"),
+            })),
+        });
+        let events = vec![created(session, None), event(session, None, output)];
+        fixture.report(1, batch(1, events));
+        assert_eq!(
+            fixture.requests.try_iter().collect::<Vec<_>>(),
+            [
+                Request::BlobsRegistered {
+                    ids: vec![blob],
+                    crops: Vec::new(),
+                },
+                Request::Link {
+                    connection: fixture.connection(1),
+                    order: STORED,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_drafts_images_are_answered() {
+        let mut fixture = Fixture::new();
+        fixture.report(1, LinkReport::DraftImages);
+        assert_eq!(fixture.orders(), [LinkOrder::DraftImages(Vec::new())]);
+    }
+}

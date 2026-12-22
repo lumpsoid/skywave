@@ -52,6 +52,16 @@ mod state_machine;
 mod storage;
 pub mod store;
 mod sync;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the link does not run over the messages yet")
+)]
+mod sync_inbox;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the link does not run over the messages yet")
+)]
+mod sync_messages;
 mod tls;
 pub mod transcription;
 pub mod transport;
@@ -73,9 +83,9 @@ pub use lock::LockError;
 pub use login::LoginCode;
 pub use model::{
     AddressError, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus, ComposerMode,
-    ContextFill, DEFAULT_PORT, Draft, OutboxEntry, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
-    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage, Settings, Snippet,
-    SnippetId, TurnRecord,
+    ContextFill, DEFAULT_PORT, Draft, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark,
+    SafetyRule, ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage,
+    Settings, Snippet, SnippetId, TurnRecord,
 };
 pub use pairing::{
     PairError, PairUri, Paired, normalize_code, pair, pair_and_report, parse_pair_uri,
@@ -93,6 +103,7 @@ pub use sync::{
     RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT, WallClock,
     default_device_name,
 };
+pub use sync_messages::{ConnectionId, LinkOrder};
 pub use transport::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
     UploadFile,
