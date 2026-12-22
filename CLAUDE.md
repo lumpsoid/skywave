@@ -150,6 +150,15 @@ Meta: `<meta id>` · Commits: <shas>
 ```
 <!-- agent-kit:rules end -->
 
+## Architecture
+
+- The Rust workspace follows @ARCH-RUST-WORKSPACE.md.
+- The GUI (`gui/` and its hub, `gui/native/hub`) follows @ARCH-CORE-HEAD.md:
+  the Rust side decides, Flutter renders and sends intents. Today's hub and
+  `gui/lib` predate it and don't use its layout yet (no `pages/`,
+  `worker/follow.rs` or `PageChannels`). Write new GUI code to it, and
+  don't restructure existing code as a side effect (principle 12).
+
 ## Layout
 
 - `crates/skywave-proto`: the wire protocol. `PROTOCOL_VERSION` must match exactly.
