@@ -12,7 +12,7 @@
 //! - [`seam`]: the engine-side API for transport, sync and blob downloads.
 //! - [`model`]: the value types the replica and the pages share.
 //! - [`store`]: the local replica (SQLite) — events, session projection,
-//!   outbox, cursor, blobs, settings.
+//!   outbox, cursor, blobs, settings — over the one connection, [`Db`].
 //! - [`engine`]: the pure rules, such as the fold from events to session
 //!   summaries.
 //! - [`identity`]: the device's pairing — its credentials behind
@@ -84,7 +84,7 @@ pub use skywave_proto::{
     CaptureFormat, ContentHash, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenImage,
     ScreenKey, ScreenOutcome, ScreenShot,
 };
-pub use store::{Applied, LogCheck, Snapshot, Store, StoreError};
+pub use store::{Applied, Db, LogCheck, Snapshot, Store, StoreError};
 pub use sync::{
     CONVERSATIONS_TIMEOUT, Connector, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT,
     MAX_SERVER_ERRORS, RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WALL_CHECK,

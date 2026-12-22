@@ -1113,7 +1113,7 @@ on 2026-11-07), upgrading keeps the data:
   and a device's replica, the outbox's unsent commands included.
 - **One step per version, on each side, chained.** `MIGRATED_SINCE`
   (`skywave-proto`, 23) is the oldest version migrated. `db.rs` and
-  `store.rs` each hold `PROTOCOL_STEPS`, an array whose length is
+  `store/migrations.rs` each hold `PROTOCOL_STEPS`, an array whose length is
   `PROTOCOL_VERSION - MIGRATED_SINCE`, so a bump does not compile until
   both sides have a step for it. Step `i` rewrites the stored wire JSON
   from `MIGRATED_SINCE + i` to the next; a bump that changes nothing stored

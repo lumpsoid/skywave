@@ -233,9 +233,9 @@ cargo test --workspace
 
 - A protocol bump migrates stored data (D43). Since `MIGRATED_SINCE` (v23)
   every `PROTOCOL_VERSION` bump adds one step to `PROTOCOL_STEPS` in both
-  `skywaved/src/db.rs` and `skywave-core/src/store.rs`, rewriting the
-  stored wire JSON from the previous version (a no-op that says so if
-  nothing stored changed). Test each step on data the previous version
+  `skywaved/src/db.rs` and `skywave-core/src/store/migrations.rs`,
+  rewriting the stored wire JSON from the previous version (a no-op that
+  says so if nothing stored changed). Test each step on data the previous version
   wrote. The wire still needs an exact match: no compatibility layer for
   old clients.
 - If code changes what `docs/architecture.md` (or another doc) says, update

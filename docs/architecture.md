@@ -1092,7 +1092,7 @@ writes.
 The replica, like the server's database, records the `PROTOCOL_VERSION`
 its JSON is in (`protocol_stamp`; one from before the stamp takes the
 current one), and opening it runs its own protocol steps (`PROTOCOL_STEPS`
-in `store.rs`) from that version on, the outbox's unsent commands included
+in `store/migrations.rs`) from that version on, the outbox's unsent commands included
 (D43). `Core::open` fails with `CoreError::ReplicaUnreadable` when the
 stamp is before `MIGRATED_SINCE` or after this build's version, the schema
 is newer, the file is damaged, or a row it loads no longer decodes
@@ -1114,7 +1114,8 @@ asks first (unsent messages are lost) and then sends `Boot` with
 `reset_replica`. Deleting a session locally skips (and logs) an event that
 no longer decodes rather than failing.
 
-- **Replica** (SQLite, `core.db`): the replicated `events`, projections
+- **Replica** (SQLite, `core.db`, through the one connection of
+  `store::Db`, locked for one query or transaction at a time): the replicated `events`, projections
   folded in the transaction that stores them (`sessions`, and `turns`, each
   `TurnUsage` by seq for the usage screen), the `outbox`, the `cursor`,
   `blobs`, `settings` (among them this device's defaults for new sessions,

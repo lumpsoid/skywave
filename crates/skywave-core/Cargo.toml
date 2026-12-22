@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Test-only helpers for the tests of crates above this one.
+fakes = []
+
 [dependencies]
 skywave-proto.workspace = true
 bytes.workspace = true
