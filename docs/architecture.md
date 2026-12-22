@@ -1188,7 +1188,10 @@ no longer decodes rather than failing.
   workdir (a plain session started in a worktree joins its repo); else the
   workdir. A plain create makes no git call. The worktrees screen (below)
   lists them; the TUI has no worktree UI yet.
-- **Sync engine** (D7): the pull loop long-polls from the cursor and applies
+- **Sync engine** (D7): it does the I/O and asks pure rules in
+  `skywave-replica`'s `engine` what to do next: `engine::link` when a
+  connection ends (wait, or stop), `engine::outbox` when a send fails (send
+  again, give up, or let the log settle it). The pull loop long-polls from the cursor and applies
   each batch and the new cursor in one transaction. The outbox sends oldest
   first, one command in flight, so the server sees commands in the order
   they were made. A pulled event naming an unanswered command settles it as

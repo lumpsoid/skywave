@@ -2,4 +2,6 @@
 //! no clock. They depend on [`model`](crate::model), never the reverse.
 
 pub mod backoff;
+pub mod link;
+pub mod outbox;
 pub mod projection;

@@ -46,7 +46,8 @@
 //!   repeated with the same command id; the server dedups (D7). A refusal
 //!   (4xx), an unreadable reply or a server error (5xx) is an answer about
 //!   one command, so it keeps the connection and the pull going
-//!   ([`send_entry`]); after [`MAX_SERVER_ERRORS`] server errors in a row
+//!   ([`send_entry`]); after
+//!   [`MAX_SERVER_ERRORS`](crate::MAX_SERVER_ERRORS) server errors in a row
 //!   the command is settled from the log instead of sent again. A failure
 //!   of the command's request alone (a timeout, a broken connection, a
 //!   408: [`TransportError::failed_request`]) is no answer, but it keeps
@@ -90,19 +91,12 @@
 //! wall clock ([`EngineConfig::wall_clock`]), read once per failure. The
 //! wait ends once either clock says the delay has passed: the monotonic
 //! clock stops while a device sleeps, so the link also checks the wall
-//! clock every [`WALL_CHECK`] and retries soon after the `retry_at` it
-//! showed, and a `RetryNow` after a long sleep retries at once.
+//! clock every [`WALL_CHECK`](crate::WALL_CHECK) and retries soon after the
+//! `retry_at` it showed, and a `RetryNow` after a long sleep retries at once.
 //!
-//! The bookkeeping resets on definitive signals only, when a connection
-//! ends. The attempt count resets if the connection made *progress*: a
-//! pull returned (with or without events) or the server settled a command
-//! (a `CommandResult`, or a refusal for good). `hello` alone is not
-//! progress, so a server that answers `hello` and then always fails keeps
-//! backing off instead of being retried every half second. A connection
-//! cut during every long-poll still delivers one command per connection at
-//! the base delay. `offline_since` resets once `hello` succeeds, as the
-//! link showed online from there: the next failure starts a new offline
-//! stretch, whatever the attempt count.
+//! What to do next is decided by pure rules, which the loops here ask and
+//! carry out: [`crate::engine::link`] when a connection ends,
+//! [`crate::engine::outbox`] when a send fails.
 //!
 //! [`Core::suspend`](crate::Core::suspend) stops the link and the
 //! downloader (in-flight requests are dropped; an unanswered command is
@@ -124,7 +118,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
     Command, CommandKind, CommandResult, ContentHash, EventsQuery, Seq, SessionId, UploadResult,
@@ -137,6 +131,8 @@ use crate::attachment::attachment_path;
 use crate::blobs::{BlobCtx, BlobQueue, run_downloader};
 use crate::client::CoreError;
 use crate::engine::backoff::Backoff;
+use crate::engine::link::{Ended, LinkError, Next, Reconnect, synced};
+use crate::engine::outbox::{AfterFailure, Resends};
 use crate::https::{HttpsTransport, TransportConfig};
 use crate::identity::Identity;
 use crate::jitter::Jitter;
@@ -145,7 +141,7 @@ use crate::pairing::pair_and_report;
 use crate::seam::{Request, Seam};
 use crate::store::{LogCheck, StoreError};
 use crate::transport::{ExpectedRun, StagedUpload, Transport, TransportError, UploadFile};
-use crate::view::{CommandId, LinkFailure, LinkRejection, PairedLink};
+use crate::view::{CommandId, LinkRejection, PairedLink};
 use crate::workdir::{
     PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
 };
@@ -176,19 +172,6 @@ pub const USAGE_LIMITS_TIMEOUT: Duration = Duration::from_secs(25);
 /// finish cut short keeps going on the server; resending it gets its
 /// outcome.
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(25);
-/// Longest the link sleeps in a reconnect wait before it looks at the wall
-/// clock again. The monotonic clock stops while a device sleeps (Android's
-/// deep sleep), so after waking the attempt comes at most this long after
-/// the `retry_at` the view shows. Only waits longer than this tick more
-/// than once, and only while the device is awake.
-pub const WALL_CHECK: Duration = Duration::from_secs(5);
-/// How many server errors (5xx answers,
-/// [`TransportError::is_server_error`]) in a row the outbox takes for the
-/// command at its head before it stops resending it and settles it from
-/// the log: accepted if the log holds its event, else undeliverable. Until
-/// then each resend waits [`Backoff::delay`] for the count so far, on the
-/// same connection, so the pull goes on meanwhile.
-pub const MAX_SERVER_ERRORS: u32 = 5;
 
 /// How the sync engine talks to the server; [`Default`] is what heads use.
 #[derive(Debug, Clone)]
@@ -912,32 +895,9 @@ pub(crate) struct LinkCtx {
     pub(crate) run: ExpectedRun,
 }
 
-/// Why a connection ended.
-#[derive(Debug, thiserror::Error)]
-enum LinkError {
-    #[error(transparent)]
-    Transport(#[from] TransportError),
-    /// The replica could not be read or written; retried like a link
-    /// failure.
-    #[error(transparent)]
-    Core(#[from] CoreError),
-    /// `hello` said the log lost events the replica holds
-    /// ([`Seam::log_checked`]).
-    #[error("the server's log lost events this device holds (seen {have:?}, head {server:?})")]
-    HistoryLost { have: Seq, server: Seq },
-}
-
-impl LinkError {
-    /// Stop with a rejection, or retry and show why.
-    fn verdict(&self) -> Result<LinkFailure, LinkRejection> {
-        match self {
-            LinkError::Transport(e) => e.link_verdict(),
-            LinkError::Core(_) => Ok(LinkFailure::Storage),
-            LinkError::HistoryLost { have, server } => Err(LinkRejection::HistoryLost {
-                have: *have,
-                server: *server,
-            }),
-        }
+impl From<CoreError> for LinkError {
+    fn from(error: CoreError) -> LinkError {
+        LinkError::Replica(error.to_string())
     }
 }
 
@@ -956,70 +916,6 @@ impl LinkReporter {
     }
 }
 
-/// Reconnect bookkeeping (see the module doc for when it resets).
-#[derive(Default)]
-struct Retry {
-    attempt: u32,
-    offline_since: Option<DateTime<Utc>>,
-}
-
-impl Retry {
-    /// Books how far a connection that ended got: past `hello` starts a new
-    /// offline stretch, and progress starts the attempt count over.
-    fn connection_ended(&mut self, ended: &Ended) {
-        if ended.up {
-            self.offline_since = None;
-        }
-        if ended.progressed {
-            self.attempt = 0;
-        }
-    }
-}
-
-/// A count of failed sends of the command at the head of the outbox, in
-/// memory only, so a restart starts it over. The link keeps one for server
-/// errors ([`MAX_SERVER_ERRORS`]) across connections, so a connection that
-/// drops for another reason does not start that count over; each sender
-/// keeps one for failed requests, for their backoff.
-#[derive(Default)]
-struct HeadCount {
-    id: Option<CommandId>,
-    count: u32,
-}
-
-impl HeadCount {
-    /// Counts one more failure for `id` and returns the count. A
-    /// different command starts over: only the head of the outbox is sent.
-    fn note(&mut self, id: CommandId) -> u32 {
-        if self.id != Some(id) {
-            self.id = Some(id);
-            self.count = 0;
-        }
-        self.count = self.count.saturating_add(1);
-        self.count
-    }
-}
-
-/// How a connection ended and how far it got.
-struct Ended {
-    error: LinkError,
-    /// `hello` succeeded, so the link showed `Online` or `CatchingUp`.
-    up: bool,
-    /// A pull returned or the server settled a command.
-    progressed: bool,
-}
-
-impl From<LinkError> for Ended {
-    /// A connection that ended before `hello` succeeded.
-    fn from(error: LinkError) -> Ended {
-        Ended {
-            error,
-            up: false,
-            progressed: false,
-        }
-    }
-}
-
 /// Keeps the link up until the server rejects the device, and returns why.
 pub(crate) async fn run_link(ctx: LinkCtx) -> LinkRejection {
     let mut reporter = LinkReporter {
@@ -1027,15 +923,13 @@ pub(crate) async fn run_link(ctx: LinkCtx) -> LinkRejection {
         last: None,
     };
     reporter.set(PairedLink::Connecting);
-    let mut retry = Retry::default();
-    let mut errors = HeadCount::default();
+    let mut reconnect = Reconnect::default();
+    let mut resends = Resends::default();
     let mut transport: Option<Arc<dyn Transport>> = None;
     loop {
-        let error = match &transport {
+        let ended = match &transport {
             Some(transport) => {
-                let ended = connection(&ctx, transport.as_ref(), &mut reporter, &mut errors).await;
-                retry.connection_ended(&ended);
-                ended.error
+                connection(&ctx, transport.as_ref(), &mut reporter, &mut resends).await
             }
             None => {
                 match ctx.config.connector.connect(
@@ -1048,87 +942,41 @@ pub(crate) async fn run_link(ctx: LinkCtx) -> LinkRejection {
                         transport = Some(built);
                         continue;
                     }
-                    Err(error) => LinkError::Transport(error),
+                    Err(error) => LinkError::from(error).into(),
                 }
             }
         };
-        let reason = match error.verdict() {
-            Ok(reason) => reason,
-            Err(rejection) => {
+        let error = &ended.error;
+        // Both clocks are read once, so every snapshot of this wait carries
+        // the same times.
+        let failed_at = tokio::time::Instant::now();
+        let unit = ctx.config.jitter.sample();
+        let now = ctx.config.wall_clock.now();
+        let mut wait = match reconnect.after(&ended, now, &ctx.config.backoff, unit) {
+            Next::Wait(wait) => wait,
+            Next::Stop(rejection) => {
                 tracing::warn!(%error, "link stopped");
                 reporter.set(PairedLink::Rejected(rejection));
                 return rejection;
             }
         };
-        retry.attempt = retry.attempt.saturating_add(1);
-        // The view gets the failure and the deadline as wall time, read once
-        // here so every snapshot of this wait carries the same values. The
-        // wait ends when either clock says the delay has passed: the
-        // monotonic one survives wall-clock changes, the wall one keeps
-        // counting while the device sleeps.
-        let failed_at = tokio::time::Instant::now();
-        let failed_wall = ctx.config.wall_clock.now();
-        let offline_since = *retry.offline_since.get_or_insert(failed_wall);
-        let next_in = ctx.config.backoff_delay(retry.attempt);
-        tracing::debug!(%error, attempt = retry.attempt, ?next_in, "link down");
-        let mut wait = Wait {
-            failed_at,
-            failed_wall,
-            delay: next_in,
-        };
-        reporter.set(PairedLink::Reconnecting {
-            attempt: retry.attempt,
-            retry_at: wait.retry_at(),
-            offline_since,
-            reason,
-        });
+        tracing::debug!(%error, ?wait, "link down");
+        reporter.set(wait.link());
         let retry_now = ctx.retry_now.notified();
         tokio::pin!(retry_now);
         let mut pressed = false;
-        loop {
-            let left = wait.left(ctx.config.wall_clock.now());
-            if left.is_zero() {
-                break;
-            }
+        while let Some(sleep) = wait.sleep(failed_at.elapsed(), ctx.config.wall_clock.now()) {
             tokio::select! {
-                () = tokio::time::sleep(left.min(WALL_CHECK)) => {}
+                () = tokio::time::sleep(sleep) => {}
                 // Further presses are ignored until the attempt fails.
                 () = &mut retry_now, if !pressed => {
                     pressed = true;
-                    wait.delay = wait.delay.min(Backoff::RETRY_NOW_MIN);
-                    tracing::debug!(after = ?wait.delay, "retrying now");
-                    reporter.set(PairedLink::Reconnecting {
-                        attempt: retry.attempt,
-                        retry_at: wait.retry_at(),
-                        offline_since,
-                        reason,
-                    });
+                    wait.retry_now();
+                    tracing::debug!(?wait, "retrying now");
+                    reporter.set(wait.link());
                 }
             }
         }
-    }
-}
-
-/// A reconnect wait: `delay` after a failure seen at `failed_at` on the
-/// monotonic clock and `failed_wall` on the wall clock.
-struct Wait {
-    failed_at: tokio::time::Instant,
-    failed_wall: DateTime<Utc>,
-    delay: Duration,
-}
-
-impl Wait {
-    /// When the next attempt is due, on the wall clock.
-    fn retry_at(&self) -> DateTime<Utc> {
-        self.failed_wall + TimeDelta::from_std(self.delay).unwrap_or(TimeDelta::MAX)
-    }
-
-    /// How much longer to wait, given the wall time `now`: the delay less
-    /// what the further ahead of the two clocks says has passed.
-    fn left(&self, now: DateTime<Utc>) -> Duration {
-        let monotonic = self.failed_at.elapsed();
-        let wall = (now - self.failed_wall).to_std().unwrap_or_default();
-        self.delay.saturating_sub(monotonic.max(wall))
     }
 }
 
@@ -1141,7 +989,7 @@ async fn connection(
     ctx: &LinkCtx,
     transport: &dyn Transport,
     reporter: &mut LinkReporter,
-    errors: &mut HeadCount,
+    resends: &mut Resends,
 ) -> Ended {
     let since = match ctx.seam.server_run() {
         Ok(since) => since,
@@ -1179,7 +1027,7 @@ async fn connection(
     let progress = AtomicBool::new(false);
     let ended = tokio::select! {
         ended = pull(ctx, transport, reporter, &progress, hello.head, latency_ms) => ended,
-        ended = send(ctx, transport, &progress, errors) => ended,
+        ended = send(ctx, transport, &progress, resends) => ended,
         ended = stage_drafts(ctx, transport) => ended,
     };
     let Err(error) = ended;
@@ -1206,14 +1054,7 @@ async fn pull(
     let mut asked = HashSet::new();
     loop {
         let cursor = ctx.seam.cursor()?;
-        reporter.set(if cursor < head {
-            PairedLink::CatchingUp {
-                have: cursor,
-                server: head,
-            }
-        } else {
-            PairedLink::Online { latency_ms }
-        });
+        reporter.set(synced(cursor, head, latency_ms));
         let batch = transport
             .events(EventsQuery {
                 after: cursor,
@@ -1264,15 +1105,15 @@ async fn send(
     ctx: &LinkCtx,
     transport: &dyn Transport,
     progress: &AtomicBool,
-    errors: &mut HeadCount,
+    resends: &mut Resends,
 ) -> Result<Infallible, LinkError> {
-    let mut failures = HeadCount::default();
+    resends.connected();
     loop {
         let Some(entry) = ctx.seam.pending_outbox()?.into_iter().next() else {
             ctx.outbox.notified().await;
             continue;
         };
-        if send_entry(ctx, transport, &entry, errors, &mut failures).await? {
+        if send_entry(ctx, transport, &entry, resends).await? {
             progress.store(true, Ordering::Relaxed);
         }
     }
@@ -1740,36 +1581,15 @@ async fn stage_drafts(ctx: &LinkCtx, transport: &dyn Transport) -> Result<Infall
 /// Claims and sends one outbox entry read earlier, and says whether the
 /// server settled it: answered it or refused it for good. An entry that can no
 /// longer be claimed (gone from the outbox, or answered meanwhile) is
-/// skipped. One the server refuses for good fails and the link stays up:
-/// resending it would only hold back every later command.
+/// skipped.
 ///
-/// An unreadable reply ([`TransportError::Decode`]) keeps the link up too:
-/// the server answered, so the command's event, if it logged one, is on its
-/// way to the pull on this connection, and settles it
-/// ([`Seam::apply_events`]); if it logged none, the log shows that too
-/// ([`settled_by_log`]). The entry waits for either, holding back the later
-/// ones (D7); resending at once would most likely bring back the same
-/// unreadable reply before the pull can apply the event. It does not count
-/// as settled by the server here: the pull that settles it is progress of
-/// its own.
-///
-/// A server error (5xx) is an answer too, but not about the command: the
-/// link stays up and the entry is sent again after [`Backoff::delay`] for
-/// the count so far, so the pull on this connection goes on meanwhile. The
-/// [`MAX_SERVER_ERRORS`]th in a row for one command ends the resends: it is
-/// settled from the log like an unreadable reply, so one command the server
-/// keeps failing cannot hold back every later one forever, and one it did
-/// take (D7 dedups the resends) is not shown failed.
-///
-/// A request that failed on its own ([`TransportError::failed_request`]: a
-/// stalled upload, a reply that never came, a broken connection) is no
-/// answer at all, so it settles nothing; but it is no sign the link is down
-/// either, as the pull runs on a connection of its own. The link stays up
-/// and the entry is sent again after [`Backoff::delay`] for the count of
-/// such failures in a row (`failures`), as often as it takes: if the link
-/// is down, the pull fails and ends the connection. The server may have
-/// taken the command meanwhile; then the pull settles it and the resend
-/// cannot claim it, or the server answers the resend from its dedup. The
+/// What a failure means for the entry is [`Resends::after`]'s to say. All but
+/// an error about the link itself keep the link up, so the pull on this
+/// connection goes on meanwhile, and the later entries wait (D7). An entry
+/// the log settles ([`settled_by_log`]) does not count as settled by the
+/// server here: the pull that settles it is progress of its own. The server
+/// may have taken an entry that is sent again; then the pull settles it and
+/// the resend cannot claim it, or the server answers from its dedup. The
 /// user may take it back while it waits ([`resend_after`]); an answer to a
 /// request still out then settles nothing.
 ///
@@ -1785,8 +1605,7 @@ async fn send_entry(
     ctx: &LinkCtx,
     transport: &dyn Transport,
     entry: &OutboxEntry,
-    errors: &mut HeadCount,
-    failures: &mut HeadCount,
+    resends: &mut Resends,
 ) -> Result<bool, LinkError> {
     let id = entry.command.id;
     if !ctx.seam.command_sending(id)? {
@@ -1835,34 +1654,26 @@ async fn send_entry(
             ctx.seam.command_attachment_refused(id, reason)?;
             Ok(true)
         }
-        Err(LinkError::Transport(error)) if error.refuses_command() => {
-            tracing::warn!(%error, ?id, "server refused the command; giving up on it");
-            ctx.seam.command_undeliverable(id)?;
-            Ok(true)
-        }
-        Err(LinkError::Transport(TransportError::Decode(error))) => {
-            tracing::warn!(%error, ?id, "unreadable reply; waiting for the log to settle it");
-            settled_by_log(ctx, transport, id).await?;
-            Ok(false)
-        }
-        Err(LinkError::Transport(error)) if error.is_server_error() => {
-            let count = errors.note(id);
-            if count < MAX_SERVER_ERRORS {
-                let after = ctx.config.backoff_delay(count);
-                tracing::warn!(%error, ?id, count, ?after, "server error; sending again");
-                resend_after(ctx, id, after).await?;
-            } else {
-                tracing::warn!(%error, ?id, count, "server error again; settling from the log");
-                settled_by_log(ctx, transport, id).await?;
+        Err(LinkError::Transport(error)) => {
+            let unit = ctx.config.jitter.sample();
+            match resends.after(id, &error, &ctx.config.backoff, unit) {
+                AfterFailure::GiveUp => {
+                    tracing::warn!(%error, ?id, "server refused the command; giving up on it");
+                    ctx.seam.command_undeliverable(id)?;
+                    Ok(true)
+                }
+                AfterFailure::AskLog => {
+                    tracing::warn!(%error, ?id, "waiting for the log to settle the command");
+                    settled_by_log(ctx, transport, id).await?;
+                    Ok(false)
+                }
+                AfterFailure::Resend(after) => {
+                    tracing::debug!(%error, ?id, ?after, "command not answered; sending again");
+                    resend_after(ctx, id, after).await?;
+                    Ok(false)
+                }
+                AfterFailure::EndConnection => Err(error.into()),
             }
-            Ok(false)
-        }
-        Err(LinkError::Transport(error)) if error.failed_request() => {
-            let count = failures.note(id);
-            let after = ctx.config.backoff_delay(count);
-            tracing::debug!(%error, ?id, count, ?after, "command request failed; sending again");
-            resend_after(ctx, id, after).await?;
-            Ok(false)
         }
         Err(error) => Err(error),
     }
@@ -1927,6 +1738,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
+    use chrono::TimeDelta;
     use skywave_proto::{
         Attachment, BlobId as ProtoBlobId, BlobRef, Command, CommandId, CommandKind, CommandResult,
         ContentHash, EventBatch, EventKind, HelloResponse, ImageType, PROTOCOL_VERSION, ServerId,
@@ -1938,12 +1750,14 @@ mod tests {
     use crate::Core;
     use crate::attachment::attachment_dir;
     use crate::blobs::blob_dir;
+    use crate::engine::link::WALL_CHECK;
+    use crate::engine::outbox::MAX_SERVER_ERRORS;
     use crate::identity::PairedCredentials;
     use crate::model::{AttachedImage, BlobStatus, OutboxStatus};
     use crate::store::Store;
     use crate::store::schema::*;
     use crate::transport::{BlobDownload, BoxFuture};
-    use crate::view::{DeviceId, FailReason, Link, Outgoing, Screen};
+    use crate::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
 
     /// The one log, in one run, every fake server here serves: whatever
     /// run it is asked about is the current one.
@@ -2998,10 +2812,10 @@ mod tests {
         let progress = AtomicBool::new(false);
 
         // The sender drains the outbox, then waits for more forever.
-        let errors = &mut HeadCount::default();
+        let resends = &mut Resends::default();
         let drained = tokio::time::timeout(
             Duration::from_secs(1),
-            send(&ctx, &server, &progress, errors),
+            send(&ctx, &server, &progress, resends),
         )
         .await;
         assert!(drained.is_err(), "the sender only ends on an error");
@@ -3031,22 +2845,15 @@ mod tests {
                 [deleted.id.0.to_string()],
             )
             .unwrap();
-        let errors = &mut HeadCount::default();
-        let failures = &mut HeadCount::default();
-        assert!(
-            !send_entry(&ctx, &server, &entry, errors, failures)
-                .await
-                .unwrap()
-        );
+        let resends = &mut Resends::default();
+        assert!(!send_entry(&ctx, &server, &entry, resends).await.unwrap());
 
         let answered = enqueue(&seam, "answered");
         let entry = seam.pending_outbox().unwrap().remove(0);
         seam.command_result(answered.id, &CommandResult::Accepted { seq: Seq(1) })
             .unwrap();
         assert!(
-            !send_entry(&ctx, &server, &entry, errors, failures)
-                .await
-                .unwrap(),
+            !send_entry(&ctx, &server, &entry, resends).await.unwrap(),
             "a skipped row is no progress"
         );
 
@@ -3133,10 +2940,10 @@ mod tests {
         let ctx = sender_ctx(&seam);
         let progress = AtomicBool::new(false);
 
-        let errors = &mut HeadCount::default();
+        let resends = &mut Resends::default();
         let drained = tokio::time::timeout(
             Duration::from_secs(1),
-            send(&ctx, &server, &progress, errors),
+            send(&ctx, &server, &progress, resends),
         )
         .await;
         assert!(drained.is_err(), "the refusal does not end the sender");
@@ -3194,11 +3001,11 @@ mod tests {
         };
         let ctx = sender_ctx(&seam);
         let progress = AtomicBool::new(false);
-        let errors = &mut HeadCount::default();
+        let resends = &mut Resends::default();
 
         let ended = tokio::time::timeout(
             Duration::from_secs(120),
-            send(&ctx, &server, &progress, errors),
+            send(&ctx, &server, &progress, resends),
         )
         .await;
         assert!(
@@ -3665,10 +3472,10 @@ mod tests {
     async fn drain(seam: &Seam, server: &StagingServer) {
         let ctx = sender_ctx(seam);
         let progress = AtomicBool::new(false);
-        let errors = &mut HeadCount::default();
+        let resends = &mut Resends::default();
         let drained = tokio::time::timeout(
             Duration::from_secs(60),
-            send(&ctx, server, &progress, errors),
+            send(&ctx, server, &progress, resends),
         )
         .await;
         assert!(drained.is_err(), "the sender only ends on an error");

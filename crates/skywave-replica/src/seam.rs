@@ -22,6 +22,7 @@ use skywave_proto::{
 use crate::attachment::attachment_path;
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files};
 use crate::client::{BlobLease, Core, CoreError, State, blocking, failing_on_panic, lock};
+use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
 use crate::identity::{PairedCredentials, Pairing};
 use crate::model::{
@@ -590,11 +591,9 @@ impl Seam {
     /// Settles the command `id`, whose reply was unreadable (or which got
     /// [`MAX_SERVER_ERRORS`](crate::MAX_SERVER_ERRORS) server errors), from the log:
     /// returns whether it is settled. `head` is the server's log head read
-    /// after that reply. An accepted command logs its event before the
-    /// server replies, so once the replica has applied the log through
-    /// `head` without settling it, the server never logged it, so never
-    /// applied it: it fails as [`Seam::command_undeliverable`] would. Before
-    /// then it stays pending and the answer is `false`.
+    /// after that reply. A command the server never logged ([`log_says`])
+    /// fails as [`Seam::command_undeliverable`] would; until the log can
+    /// tell, it stays pending and the answer is `false`.
     ///
     /// The cursor and the outbox are read under one lock with the write, so
     /// a batch applied meanwhile cannot make an accepted command fail.
@@ -602,11 +601,11 @@ impl Seam {
         let now = Utc::now();
         self.update(|state, _| {
             let pending = state.store.pending_outbox()?;
-            if !pending.iter().any(|e| e.command.id == id) {
-                return Ok(true);
-            }
-            if state.store.cursor()? < head {
-                return Ok(false);
+            let pending = pending.iter().any(|e| e.command.id == id);
+            match log_says(pending, state.store.cursor()?, head) {
+                LogSays::Settled => return Ok(true),
+                LogSays::NotYet => return Ok(false),
+                LogSays::NeverLogged => {}
             }
             if state.store.record_undeliverable(id, now)? {
                 state.model.command_undeliverable(id, now);

@@ -14,7 +14,7 @@
 //! - [`store`]: the local replica (SQLite) — events, session projection,
 //!   outbox, cursor, blobs, settings — over the one connection, [`Db`].
 //! - [`engine`]: the pure rules, such as the fold from events to session
-//!   summaries.
+//!   summaries, when the link connects again and what a failed send means.
 //! - [`identity`]: the device's pairing — its credentials behind
 //!   [`Identity`] and the server's addresses — as one stored record.
 //! - [`transport`]: the [`Transport`] trait to the server and its typed
@@ -63,6 +63,8 @@ pub use action::{Action, Route};
 pub use blobs::{blob_dir, read_head};
 pub use client::{Core, CoreError, ShutdownError, SubscriptionId};
 pub use engine::backoff::Backoff;
+pub use engine::link::WALL_CHECK;
+pub use engine::outbox::MAX_SERVER_ERRORS;
 pub use https::{HttpsTransport, TransportConfig};
 pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
 pub use jitter::Jitter;
@@ -88,8 +90,8 @@ pub use skywave_proto::{
 pub use store::{Applied, Db, LogCheck, Snapshot, Store, StoreError};
 pub use sync::{
     CONVERSATIONS_TIMEOUT, Connector, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT,
-    MAX_SERVER_ERRORS, RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WALL_CHECK,
-    WORKTREES_TIMEOUT, WallClock, default_device_name,
+    RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT, WallClock,
+    default_device_name,
 };
 pub use transport::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
