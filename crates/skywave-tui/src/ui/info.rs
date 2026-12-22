@@ -8,8 +8,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
-use skywave_core::SessionInfoView;
 use skywave_present::session_info::{NO_SUBAGENTS, Section, conversations, sections, subagents};
+use skywave_replica::SessionInfoView;
 
 use super::limits;
 use crate::app::App;

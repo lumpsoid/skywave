@@ -6,16 +6,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
-use skywave_core::attachment::{attachment_dir, attachment_path, store_file};
-use skywave_core::model::{AttachedFile, AttachedImage, OutboxFile};
-use skywave_core::store::read_device_storage;
-use skywave_core::workdir::{WorkdirAnswer, WorkdirAsk};
-use skywave_core::{
-    Action, AttachmentRefusal, BlobFate, BlobPolicy, BlobStatus, ComposerMode, ContextFill, Core,
-    CoreError, Draft, LockError, OutboxStatus, PairedCredentials, PendingCrop, ReadMark, RunWhen,
-    SafetyRule, Screen, ServerAddress, ServerFacts, Settings, Snippet, SnippetId, Store,
-    StoreError,
-};
 use skywave_proto::{
     AgentWork, ApprovalId, BackgroundTask, BlobId, BlobRef, BlobUse, ChangeSet, ChangedFile,
     ChangesResult, Command, CommandId, CommandKind, CommandResult, Commit, CommitLog, ContentHash,
@@ -24,6 +14,16 @@ use skywave_proto::{
     LimitWindow, LineSpan, LogResult, PermissionMode, RejectReason, Schedule, ScheduleId, Seq,
     SessionId, SessionOrigin, SessionState, TaskId, TaskKind, ToolResult, TurnUsage, UsageLimit,
     UsageLimitsResult, Worktree,
+};
+use skywave_replica::attachment::{attachment_dir, attachment_path, store_file};
+use skywave_replica::model::{AttachedFile, AttachedImage, OutboxFile};
+use skywave_replica::store::read_device_storage;
+use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
+use skywave_replica::{
+    Action, AttachmentRefusal, BlobFate, BlobPolicy, BlobStatus, ComposerMode, ContextFill, Core,
+    CoreError, Draft, LockError, OutboxStatus, PairedCredentials, PendingCrop, ReadMark, RunWhen,
+    SafetyRule, Screen, ServerAddress, ServerFacts, Settings, Snippet, SnippetId, Store,
+    StoreError,
 };
 
 fn event(session_id: SessionId, minute: u32, kind: EventKind) -> Event {
@@ -453,7 +453,7 @@ fn a_blob_keeps_its_hash_until_its_row_goes() {
     assert_eq!(hashes(&store), want);
     assert_eq!(store.blob(diff.id).unwrap().unwrap().sha256, diff.sha256);
 
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let rows = |conn: &rusqlite::Connection| -> i64 {
         conn.query_row("SELECT count(*) FROM blob_hashes", [], |r| r.get(0))
             .unwrap()
@@ -715,7 +715,7 @@ fn migration_marks_existing_rows_attempted() {
 }
 
 fn drop_outbox_delivery_columns(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "ALTER TABLE outbox DROP COLUMN tries;
          ALTER TABLE outbox DROP COLUMN first_sent_at;
@@ -725,12 +725,12 @@ fn drop_outbox_delivery_columns(dir: &Path) {
 }
 
 fn drop_drafts(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE drafts").unwrap();
 }
 
 fn drop_attachments(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "DROP TABLE draft_attachments;
          DROP TABLE attachments;",
@@ -739,7 +739,7 @@ fn drop_attachments(dir: &Path) {
 }
 
 fn drop_unread(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "DROP TABLE read_marks;
          ALTER TABLE sessions DROP COLUMN notable;",
@@ -748,7 +748,7 @@ fn drop_unread(dir: &Path) {
 }
 
 fn drop_titles(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "ALTER TABLE sessions DROP COLUMN name;
          ALTER TABLE sessions DROP COLUMN first_prompt;",
@@ -757,23 +757,23 @@ fn drop_titles(dir: &Path) {
 }
 
 fn drop_archived(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("ALTER TABLE sessions DROP COLUMN archived;")
         .unwrap();
 }
 
 fn drop_alerted(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE alerted_approvals;").unwrap();
 }
 
 fn drop_deleted(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE deleted_sessions;").unwrap();
 }
 
 fn drop_usage(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("ALTER TABLE sessions DROP COLUMN usage;")
         .unwrap();
 }
@@ -917,7 +917,7 @@ fn turns_are_kept_by_seq_dropped_with_their_session_and_backfilled() {
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 23);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 23);
     let mut store = Store::open(&dir).unwrap();
     assert_eq!(turns(&store), both);
     assert_eq!(
@@ -1048,7 +1048,7 @@ fn background_work_folds_quietly_survives_a_reopen_and_starts_empty_after_the_mi
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 25);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 25);
     let store = Store::open(&dir).unwrap();
     let summary = store.session(id).unwrap().unwrap();
     assert_eq!(summary.work, AgentWork::default());
@@ -1437,7 +1437,7 @@ fn newer_schema_is_refused() {
 }
 
 fn stamp(dir: &Path) -> Vec<u32> {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let mut stmt = conn.prepare("SELECT version FROM protocol_stamp").unwrap();
     stmt.query_map([], |r| r.get(0))
         .unwrap()
@@ -1449,15 +1449,15 @@ fn stamp(dir: &Path) -> Vec<u32> {
 fn a_replica_of_every_migrated_protocol_version_opens_restamped() {
     let (_tmp, dir) = data_dir();
     drop(Store::open(&dir).unwrap());
-    for older in skywave_proto::MIGRATED_SINCE..skywave_core::PROTOCOL_VERSION {
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    for older in skywave_proto::MIGRATED_SINCE..skywave_replica::PROTOCOL_VERSION {
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         conn.execute("UPDATE protocol_stamp SET version = ?1", [older])
             .unwrap();
         drop(conn);
         drop(Store::open(&dir).unwrap());
         assert_eq!(
             stamp(&dir),
-            vec![skywave_core::PROTOCOL_VERSION],
+            vec![skywave_replica::PROTOCOL_VERSION],
             "from {older}"
         );
     }
@@ -1487,7 +1487,7 @@ fn v24_reads_the_tool_results_a_v23_replica_holds() {
             r#"{"type":"tool_result","call":null,"is_error":true,"status":"exit 1","preview":"no such file","lines":1,"output":null}"#,
         ),
     ];
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     for (seq, json) in (1i64..).zip(&v23) {
         conn.execute(
             "INSERT INTO events (seq, session_id, event) VALUES (?1, ?2, ?3)",
@@ -1500,7 +1500,7 @@ fn v24_reads_the_tool_results_a_v23_replica_holds() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let id = SessionId(session.parse().unwrap());
     let outputs: Vec<Option<Full>> = store
         .session_events(id)
@@ -1536,7 +1536,7 @@ fn v24_reads_the_messages_a_v23_replica_holds() {
             r#"{"type":"imported","at":null,"item":{"type":"agent_message","text":"In crates/skywaved/src/event_log.rs."}}"#,
         ),
     ];
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     for (seq, json) in (1i64..).zip(&v23) {
         conn.execute(
             "INSERT INTO events (seq, session_id, event) VALUES (?1, ?2, ?3)",
@@ -1549,7 +1549,7 @@ fn v24_reads_the_messages_a_v23_replica_holds() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let id = SessionId(session.parse().unwrap());
     let texts: Vec<(String, bool)> =
         store
@@ -1612,7 +1612,7 @@ fn v25_reads_the_turn_usage_a_v24_replica_holds() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v24 wrote: the same JSON without the fields v25 added.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "UPDATE events SET event = json_remove(event,
              '$.kind.context_tokens', '$.kind.context_window');
@@ -1635,7 +1635,7 @@ fn v25_reads_the_turn_usage_a_v24_replica_holds() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let session = store.session(id).unwrap().unwrap().usage.unwrap();
     assert_eq!(session.last_turn, usage);
     assert_eq!(session.context, None);
@@ -1690,13 +1690,13 @@ fn v26_reads_the_pending_approval_a_v25_replica_holds() {
     let mut store = Store::open(&dir).unwrap();
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("UPDATE protocol_stamp SET version = 25;")
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let session = store.session(id).unwrap().unwrap();
     assert_eq!(session.pending_approvals, [approval]);
     let events: Vec<EventKind> = store
@@ -1728,17 +1728,17 @@ fn v27_opens_a_v26_replica_without_usage_limits() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v26 left: no `usage_limits` table, stamped 26.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "DROP TABLE usage_limits;
          UPDATE protocol_stamp SET version = 26;",
     )
     .unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 14);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 14);
 
     let mut store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     assert_eq!(store.usage_limits().unwrap(), None);
     let events: Vec<EventKind> = store
         .session_events(id)
@@ -1777,13 +1777,13 @@ fn v28_opens_a_v27_replica_without_a_login_expiry() {
     store.set_server_facts(&bypass).unwrap();
     drop(store);
     // What v27 left: stamped 27, no `login_expires` setting.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 27", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     assert_eq!(store.settings().unwrap().server, bypass);
     let events: Vec<EventKind> = store
         .session_events(id)
@@ -1821,13 +1821,13 @@ fn v29_opens_a_v28_replica_without_the_agent_login_flags() {
     store.set_server_facts(&facts).unwrap();
     drop(store);
     // What v28 left: stamped 28, neither agent login flag set.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 28", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     assert_eq!(store.settings().unwrap().server, facts);
     let events: Vec<EventKind> = store
         .session_events(id)
@@ -1869,13 +1869,13 @@ fn v30_opens_a_v29_replica_with_its_user_messages() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v29 left: stamped 29.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 29", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -1910,13 +1910,13 @@ fn v31_opens_a_v30_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v30 left: stamped 30.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 30", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -1952,13 +1952,13 @@ fn v32_opens_a_v31_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v31 left: stamped 31.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 31", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -1993,13 +1993,13 @@ fn v33_opens_a_v32_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v32 left: stamped 32.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 32", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -2034,13 +2034,13 @@ fn v34_opens_a_v33_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v33 left: stamped 33.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 33", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -2076,13 +2076,13 @@ fn v35_opens_a_v34_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v34 left: stamped 34.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 34", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -2117,13 +2117,13 @@ fn v36_opens_a_v35_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v35 left: stamped 35.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 35", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -2158,13 +2158,13 @@ fn v37_opens_a_v36_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v36 left: stamped 36.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 36", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -2199,13 +2199,13 @@ fn v38_opens_a_v37_replica_unchanged() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v37 left: stamped 37.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute("UPDATE protocol_stamp SET version = 37", [])
         .unwrap();
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let events: Vec<EventKind> = store
         .session_events(id)
         .unwrap()
@@ -2225,7 +2225,7 @@ fn v39_opens_a_v38_replica_unchanged() {
     let v38 = format!(
         r#"{{"session_id":"{session}","at":"2026-10-29T12:00:00Z","command_id":null,"context":"{session}","kind":{{"type":"approval_requested","id":"01920000-0000-7000-8000-000000000004","call":"01920000-0000-7000-8000-000000000007","tool":"Bash","summary":"ls","input":null,"suggestions":[]}}}}"#
     );
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute(
         "INSERT INTO events (seq, session_id, event) VALUES (1, ?1, ?2)",
         rusqlite::params![session, v38],
@@ -2236,7 +2236,7 @@ fn v39_opens_a_v38_replica_unchanged() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let id = SessionId(session.parse().unwrap());
     let kinds: Vec<EventKind> = store
         .session_events(id)
@@ -2264,7 +2264,7 @@ fn v40_opens_a_v39_replica_unchanged() {
     let v39 = format!(
         r#"{{"session_id":"{session}","at":"2026-10-29T12:00:00Z","command_id":null,"context":"{session}","kind":{{"type":"safety_check_feedback","call":"01920000-0000-7000-8000-000000000007","judgment":"should_approve","note":"safe","shell":"git status","checked_safe":false,"checked_reason":"`git` is not a known read-only program","by":"01920000-0000-7000-8000-000000000009"}}}}"#
     );
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute(
         "INSERT INTO events (seq, session_id, event) VALUES (1, ?1, ?2)",
         rusqlite::params![session, v39],
@@ -2275,7 +2275,7 @@ fn v40_opens_a_v39_replica_unchanged() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let id = SessionId(session.parse().unwrap());
     let kinds: Vec<EventKind> = store
         .session_events(id)
@@ -2300,7 +2300,7 @@ fn v41_opens_a_v40_replica_unchanged() {
     let v40 = format!(
         r#"{{"session_id":"{session}","at":"2026-10-29T12:00:00Z","command_id":null,"context":"{session}","kind":{{"type":"safety_rule_set","words":["git","status"],"on":true,"by":"01920000-0000-7000-8000-000000000009"}}}}"#
     );
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute(
         "INSERT INTO events (seq, session_id, event) VALUES (1, ?1, ?2)",
         rusqlite::params![session, v40],
@@ -2311,7 +2311,7 @@ fn v41_opens_a_v40_replica_unchanged() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let id = SessionId(session.parse().unwrap());
     let kinds: Vec<EventKind> = store
         .session_events(id)
@@ -2336,7 +2336,7 @@ fn v42_opens_a_v41_replica_unchanged() {
     let v41 = format!(
         r#"{{"session_id":"{session}","at":"2026-10-29T12:00:00Z","command_id":null,"context":"{session}","kind":{{"type":"safety_rule_set","words":["git","status"],"on":true,"by":"01920000-0000-7000-8000-000000000009"}}}}"#
     );
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute(
         "INSERT INTO events (seq, session_id, event) VALUES (1, ?1, ?2)",
         rusqlite::params![session, v41],
@@ -2347,7 +2347,7 @@ fn v42_opens_a_v41_replica_unchanged() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let id = SessionId(session.parse().unwrap());
     let kinds: Vec<EventKind> = store
         .session_events(id)
@@ -2371,7 +2371,7 @@ fn v43_opens_a_v42_replica_unchanged() {
     let v42 = format!(
         r#"{{"session_id":"{session}","at":"2026-10-29T12:00:00Z","command_id":null,"context":"{session}","kind":{{"type":"safety_rule_set","words":["git","status"],"on":true,"by":"01920000-0000-7000-8000-000000000009"}}}}"#
     );
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute(
         "INSERT INTO events (seq, session_id, event) VALUES (1, ?1, ?2)",
         rusqlite::params![session, v42],
@@ -2382,7 +2382,7 @@ fn v43_opens_a_v42_replica_unchanged() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let id = SessionId(session.parse().unwrap());
     let kinds: Vec<EventKind> = store
         .session_events(id)
@@ -2407,7 +2407,7 @@ fn v44_opens_a_v43_replica_with_its_outboxed_create_session() {
     let v43 = format!(
         r#"{{"id":"{command_id}","kind":{{"type":"create_session","workdir":"/srv/a","conversation":null,"worktree":null}}}}"#
     );
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute(
         "INSERT INTO outbox (command_id, command) VALUES (?1, ?2)",
         rusqlite::params![command_id, v43],
@@ -2418,7 +2418,7 @@ fn v44_opens_a_v43_replica_with_its_outboxed_create_session() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let outbox = store.outbox().unwrap();
     assert_eq!(outbox.len(), 1);
     assert_eq!(outbox[0].status, OutboxStatus::Queued);
@@ -2476,7 +2476,7 @@ fn v45_opens_a_v44_replica_with_its_outboxed_creates() {
             worktree: None,
         },
     };
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     for (id, workdir) in [(logged_id, "/srv/a"), (unlogged_id, "/srv/b")] {
         conn.execute(
             "INSERT INTO outbox (command_id, command) VALUES (?1, ?2)",
@@ -2497,7 +2497,7 @@ fn v45_opens_a_v44_replica_with_its_outboxed_creates() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let outbox = store.outbox().unwrap();
     let queued_session = |id: CommandId| match outbox
         .iter()
@@ -2531,7 +2531,7 @@ fn v47_opens_a_v46_replica_with_its_events() {
         },
     };
     let json = serde_json::to_string(&event).unwrap();
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute(
         "INSERT INTO events (seq, session_id, event) VALUES (1, ?1, ?2)",
         rusqlite::params![session.0.to_string(), json],
@@ -2542,8 +2542,8 @@ fn v47_opens_a_v46_replica_with_its_events() {
     drop(conn);
 
     drop(Store::open(&dir).unwrap());
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let stored: String = conn
         .query_row("SELECT event FROM events WHERE seq = 1", [], |r| r.get(0))
         .unwrap();
@@ -2584,7 +2584,7 @@ fn v48_opens_a_v47_replica_with_its_usage() {
     store.apply_batch(&batch, Utc::now()).unwrap();
     drop(store);
     // What v47 wrote: the same JSON without the limits v48 added.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "UPDATE sessions SET usage = json_remove(usage, '$.limits');
          UPDATE protocol_stamp SET version = 47;",
@@ -2593,7 +2593,7 @@ fn v48_opens_a_v47_replica_with_its_usage() {
     drop(conn);
 
     let store = Store::open(&dir).unwrap();
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     let session = store.session(id).unwrap().unwrap().usage.unwrap();
     assert_eq!(session.last_turn, usage);
     assert!(session.limits.is_empty());
@@ -2644,21 +2644,21 @@ fn the_usage_limits_answer_is_kept_until_the_replica_is_reset() {
 fn the_replica_is_stamped_with_its_protocol_version_and_refused_under_one_it_cannot_migrate() {
     let (_tmp, dir) = data_dir();
     drop(Store::open(&dir).unwrap());
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
     drop(Store::open(&dir).unwrap());
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION], "kept");
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION], "kept");
 
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     for other in [
         skywave_proto::MIGRATED_SINCE - 1,
-        skywave_core::PROTOCOL_VERSION + 1,
+        skywave_replica::PROTOCOL_VERSION + 1,
     ] {
         conn.execute("UPDATE protocol_stamp SET version = ?1", [other])
             .unwrap();
         let err = Store::open(&dir).err().unwrap();
         assert!(
             matches!(err, StoreError::ProtocolMismatch { found, current }
-                if found == other && current == skywave_core::PROTOCOL_VERSION),
+                if found == other && current == skywave_replica::PROTOCOL_VERSION),
             "{err}"
         );
         assert!(err.unreadable());
@@ -2668,9 +2668,9 @@ fn the_replica_is_stamped_with_its_protocol_version_and_refused_under_one_it_can
     // A replica from before the stamp takes this build's.
     conn.execute_batch("DROP TABLE protocol_stamp").unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 19);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 19);
     drop(Store::open(&dir).unwrap());
-    assert_eq!(stamp(&dir), vec![skywave_core::PROTOCOL_VERSION]);
+    assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
 }
 
 #[test]
@@ -2720,7 +2720,7 @@ fn stopped_flag_folds_and_is_backfilled_by_the_migration() {
     drop(store);
 
     // A replica from before the column: the migration derives it from the log.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("ALTER TABLE sessions DROP COLUMN stopped")
         .unwrap();
     drop(conn);
@@ -2813,7 +2813,7 @@ fn sessions_are_ordered_by_their_newest_message_and_backfilled_by_the_migration(
     drop(store);
 
     // A replica from before the column: the migration derives it from the log.
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 13);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 13);
     let store = Store::open(&dir).unwrap();
     assert_eq!(order(&store), vec![c, b, a]);
     assert_eq!(store.session(c).unwrap().unwrap().last_message_seq, Seq(5));
@@ -2836,7 +2836,7 @@ const SHELL: ComposerMode = ComposerMode::Shell;
 /// do not find them. Each threshold is `SCHEMA_VERSION - m`, `m` being how
 /// many migrations come after the one it undoes.
 fn set_user_version(dir: &Path, version: i64) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     // Absent when the caller dropped `server_facts` first, as `previous_schema` does.
     let drop_fact = |column: &str| {
         let has_column: i64 = conn
@@ -2851,33 +2851,33 @@ fn set_user_version(dir: &Path, version: i64) {
                 .unwrap();
         }
     };
-    if version < skywave_core::store::SCHEMA_VERSION {
+    if version < skywave_replica::store::SCHEMA_VERSION {
         drop_fact("transcribe_offered");
     }
-    if version < skywave_core::store::SCHEMA_VERSION - 1 {
+    if version < skywave_replica::store::SCHEMA_VERSION - 1 {
         drop_fact("screen_enabled");
     }
-    if version < skywave_core::store::SCHEMA_VERSION - 2 {
+    if version < skywave_replica::store::SCHEMA_VERSION - 2 {
         conn.execute_batch("DROP TABLE IF EXISTS safety_rules;")
             .unwrap();
     }
-    if version < skywave_core::store::SCHEMA_VERSION - 4 {
+    if version < skywave_replica::store::SCHEMA_VERSION - 4 {
         conn.execute_batch("DROP TABLE draft_files; DROP TABLE outbox_files;")
             .unwrap();
     }
-    if version < skywave_core::store::SCHEMA_VERSION - 3 {
+    if version < skywave_replica::store::SCHEMA_VERSION - 3 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN safety_check;")
             .unwrap();
     }
-    if version < skywave_core::store::SCHEMA_VERSION - 6 {
+    if version < skywave_replica::store::SCHEMA_VERSION - 6 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN worktree_removed;")
             .unwrap();
     }
-    if version < skywave_core::store::SCHEMA_VERSION - 7 {
+    if version < skywave_replica::store::SCHEMA_VERSION - 7 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN worktree;")
             .unwrap();
     }
-    if version < skywave_core::store::SCHEMA_VERSION - 12 {
+    if version < skywave_replica::store::SCHEMA_VERSION - 12 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN last_message_seq;")
             .unwrap();
     }
@@ -2890,7 +2890,7 @@ fn set_user_version(dir: &Path, version: i64) {
 #[test]
 fn set_user_version_drops_the_list_order_column_exactly_below_its_migration() {
     let has_column = |dir: &Path, column: &str| -> bool {
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         conn.query_row(
             "SELECT count(*) FROM pragma_table_info('sessions') WHERE name = ?1",
             [column],
@@ -2900,8 +2900,8 @@ fn set_user_version_drops_the_list_order_column_exactly_below_its_migration() {
             > 0
     };
     for (version, present) in [
-        (skywave_core::store::SCHEMA_VERSION - 13, false),
-        (skywave_core::store::SCHEMA_VERSION - 12, true),
+        (skywave_replica::store::SCHEMA_VERSION - 13, false),
+        (skywave_replica::store::SCHEMA_VERSION - 12, true),
     ] {
         let (_tmp, dir) = data_dir();
         drop(Store::open(&dir).unwrap());
@@ -2926,7 +2926,7 @@ fn set_user_version_drops_the_list_order_column_exactly_below_its_migration() {
 fn the_migration_moves_the_hello_settings_rows_into_the_server_facts() {
     let previous_schema = |dir: &Path, rows: &str| {
         drop(Store::open(dir).unwrap());
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         conn.execute_batch(&format!(
             "DROP TABLE server_facts;
              INSERT OR REPLACE INTO settings (key, value) VALUES ('blob_policy', 'eager');
@@ -2934,10 +2934,10 @@ fn the_migration_moves_the_hello_settings_rows_into_the_server_facts() {
         ))
         .unwrap();
         drop(conn);
-        set_user_version(dir, skywave_core::store::SCHEMA_VERSION - 12);
+        set_user_version(dir, skywave_replica::store::SCHEMA_VERSION - 12);
     };
     let settings_keys = |dir: &Path| -> Vec<String> {
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         let mut stmt = conn
             .prepare("SELECT key FROM settings ORDER BY key")
             .unwrap();
@@ -2980,7 +2980,7 @@ fn the_migration_moves_the_hello_settings_rows_into_the_server_facts() {
         Store::open(&dir).unwrap().settings().unwrap().server,
         ServerFacts::default()
     );
-    let rows: i64 = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE))
+    let rows: i64 = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE))
         .unwrap()
         .query_row("SELECT COUNT(*) FROM server_facts", [], |row| row.get(0))
         .unwrap();
@@ -2995,13 +2995,13 @@ fn the_migration_moves_the_hello_settings_rows_into_the_server_facts() {
 fn the_migration_canonicalizes_the_stored_server_addresses() {
     let previous_schema = |dir: &Path, rows: &str| {
         drop(Store::open(dir).unwrap());
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         conn.execute_batch(rows).unwrap();
         drop(conn);
-        set_user_version(dir, skywave_core::store::SCHEMA_VERSION - 11);
+        set_user_version(dir, skywave_replica::store::SCHEMA_VERSION - 11);
     };
     let stored = |dir: &Path| -> Vec<(String, String)> {
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         let mut stmt = conn
             .prepare(
                 "SELECT key, value FROM settings
@@ -3121,7 +3121,7 @@ fn enqueue_message_clears_its_draft_atomically() {
 
     // An enqueue that fails after deleting the draft keeps it: the outbox
     // insert comes second and aborts the whole transaction.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )
@@ -3244,7 +3244,7 @@ fn the_attachment_tables_come_with_the_migration() {
     let (_tmp, dir) = data_dir();
     drop(Store::open(&dir).unwrap());
     drop_attachments(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 10);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 10);
 
     let store = Store::open(&dir).unwrap();
     store
@@ -3437,7 +3437,7 @@ fn attachment_refused_settles_and_withdraws() {
     // Settled, so it is never claimed for sending.
     assert!(!store.claim_send(command.id, at(3)).unwrap());
 
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let result: String = conn
         .query_row(
             "SELECT result FROM outbox WHERE command_id = ?1",
@@ -3476,7 +3476,7 @@ fn withdraw_into_draft_is_one_transaction() {
 
     // A draft write that fails after the delete keeps the message queued:
     // the text is never lost.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "CREATE TRIGGER full BEFORE UPDATE ON drafts BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )
@@ -3538,7 +3538,7 @@ fn withdrawing_a_message_puts_its_images_back_in_one_transaction() {
 
     // A write that fails after the delete keeps the message queued and the
     // draft's images as they were.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "CREATE TRIGGER full BEFORE INSERT ON draft_attachments BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )
@@ -3752,7 +3752,7 @@ fn withdrawing_puts_files_back_in_the_draft() {
     let store = Store::open(&dir).unwrap();
     let command = send(session, "with files");
     store.enqueue(&command, &files).unwrap();
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let count_outbox_files = || -> i64 {
         conn.query_row("SELECT count(*) FROM outbox_files", [], |row| row.get(0))
             .unwrap()
@@ -3866,7 +3866,7 @@ fn the_file_tables_come_with_the_migration() {
     let (_tmp, dir) = data_dir();
     drop(Store::open(&dir).unwrap());
     // A rewind below the migration drops both file tables.
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 5);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 5);
 
     let store = Store::open(&dir).unwrap();
     store
@@ -3995,7 +3995,7 @@ fn local_delete_is_one_transaction() {
     let a_events = store.session_events(log.a).unwrap();
 
     // A delete that fails at its last write (the tombstone) changes nothing.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "CREATE TRIGGER full BEFORE INSERT ON deleted_sessions
          BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
@@ -4270,7 +4270,7 @@ fn paired_with(ca_cert_pem: &str) -> PairedCredentials {
 
 /// Rows in each table that pairing with another server must empty.
 fn server_rows(dir: &Path) -> Vec<(&'static str, i64)> {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     [
         "events",
         "sessions",
@@ -4306,7 +4306,7 @@ fn pairing_with_another_server_resets_the_replica_and_the_same_server_keeps_it()
     seam.apply_events(&log.batch(1, 7)).unwrap();
 
     // Something in every table, and a downloaded blob.
-    let blob_file = skywave_core::blob_dir(&dir).join(log.blob.id.0.to_string());
+    let blob_file = skywave_replica::blob_dir(&dir).join(log.blob.id.0.to_string());
     std::fs::create_dir_all(blob_file.parent().unwrap()).unwrap();
     std::fs::write(&blob_file, "content").unwrap();
     let mut store = Store::open(&dir).unwrap();
@@ -4333,7 +4333,7 @@ fn pairing_with_another_server_resets_the_replica_and_the_same_server_keeps_it()
         })
         .unwrap();
     }
-    let others = |seam: &skywave_core::Seam| seam.pairing().unwrap().addresses.others().to_vec();
+    let others = |seam: &skywave_replica::Seam| seam.pairing().unwrap().addresses.others().to_vec();
     assert_eq!(others(&seam), [addr("vpn.example:7443")]);
     let mark = ReadMark {
         seq: Seq(3),
@@ -4614,13 +4614,13 @@ fn the_migration_counts_every_pending_approval_as_alerted() {
 }
 
 fn drop_devices(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE devices;").unwrap();
 }
 
 /// Undoes the snippets migration.
 fn drop_snippets(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE snippets;").unwrap();
 }
 
@@ -4681,7 +4681,7 @@ fn a_v8_replica_moves_into_first_contexts() {
     }
     // Back to the v8 shapes and the schema before the column.
     {
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         conn.execute_batch(
             "UPDATE events SET event = json_remove(event, '$.context', '$.kind.context_name');
              UPDATE outbox SET command = json_remove(command, '$.kind.context');",
@@ -4702,7 +4702,7 @@ fn a_v8_replica_moves_into_first_contexts() {
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 26);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 26);
 
     let store = Store::open(&dir).unwrap();
     let events = store.session_events(session).unwrap();
@@ -4736,7 +4736,7 @@ fn a_v8_replica_moves_into_first_contexts() {
 /// Undoes the session contexts migration's schema change; the events it
 /// rewrote keep their v9 shape, which a rerun leaves as it is.
 fn drop_contexts(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("ALTER TABLE sessions DROP COLUMN context;")
         .unwrap();
 }
@@ -4744,13 +4744,13 @@ fn drop_contexts(dir: &Path) {
 /// Undoes the shell commands migration: no composer modes, one agent
 /// draft per session, snippets without a kind.
 fn drop_turns(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE turns;").unwrap();
 }
 
 /// Undoes the workdir snapshots migration.
 fn drop_workdir(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "DROP TABLE workdir_snapshots;
          DROP TABLE workdir_blob_refs;",
@@ -4761,7 +4761,7 @@ fn drop_workdir(dir: &Path) {
 /// Undoes the importing-flag and adopted-conversation migrations (the last
 /// two).
 fn drop_import_columns(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "ALTER TABLE sessions DROP COLUMN adopted;
          ALTER TABLE sessions DROP COLUMN importing;",
@@ -4771,13 +4771,13 @@ fn drop_import_columns(dir: &Path) {
 
 /// Undoes the adopted-conversation migration.
 fn drop_adopted(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("ALTER TABLE sessions DROP COLUMN adopted;")
         .unwrap();
 }
 
 fn drop_shell(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "DROP TABLE composer_modes;
          CREATE TABLE old_drafts (
@@ -4795,14 +4795,14 @@ fn drop_shell(dir: &Path) {
 
 /// Undoes the background work migration.
 fn drop_work(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("ALTER TABLE sessions DROP COLUMN work;")
         .unwrap();
 }
 
 /// Undoes the agent settings migration.
 fn drop_agent(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("ALTER TABLE sessions DROP COLUMN agent; DROP TABLE offered_models;")
         .unwrap();
 }
@@ -5213,7 +5213,7 @@ fn a_hello_keeps_the_agent_login_until_another_server_is_paired() {
 /// Every byte of the replica on disk: the database and its WAL and shared
 /// memory files, whichever exist.
 fn replica_bytes(dir: &Path) -> Vec<u8> {
-    let db = dir.join(skywave_core::store::DB_FILE);
+    let db = dir.join(skywave_replica::store::DB_FILE);
     let mut bytes = Vec::new();
     for suffix in ["", "-wal", "-shm"] {
         let mut path = db.clone().into_os_string();
@@ -5231,9 +5231,9 @@ fn holds(bytes: &[u8], text: &str) -> bool {
         .any(|window| window == text.as_bytes())
 }
 
-fn login_flow(core: &Core) -> skywave_core::LoginFlowView {
+fn login_flow(core: &Core) -> skywave_replica::LoginFlowView {
     match core.view().screen {
-        skywave_core::Screen::Settings(settings) => settings.login.flow,
+        skywave_replica::Screen::Settings(settings) => settings.login.flow,
         other => panic!("expected settings, got {other:?}"),
     }
 }
@@ -5243,8 +5243,8 @@ fn login_flow(core: &Core) -> skywave_core::LoginFlowView {
 /// in memory: no settings key and no byte of the replica holds them.
 #[test]
 fn an_agent_login_stores_its_outcome_and_never_its_url_or_code() {
-    use skywave_core::{Action, LoginCode, LoginFlowView, LoginOutcome, Request, Route};
     use skywave_proto::{LoginFinishResult, LoginFlowId, LoginStartResult};
+    use skywave_replica::{Action, LoginCode, LoginFlowView, LoginOutcome, Request, Route};
 
     const STATE: &str = "statevalue7f3a91";
     let url = format!("https://claude.example/oauth/authorize?code=true&state={STATE}");
@@ -5303,7 +5303,7 @@ fn an_agent_login_stores_its_outcome_and_never_its_url_or_code() {
     assert_eq!(settings.server.login_expires, Some(expires));
 
     let secrets = [url.as_str(), code.as_str(), STATE];
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let mut rows = conn.prepare("SELECT key, value FROM settings").unwrap();
     let settings: Vec<(String, String)> = rows
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -5340,8 +5340,8 @@ fn an_agent_login_stores_its_outcome_and_never_its_url_or_code() {
 /// is dropped.
 #[test]
 fn pairing_with_another_server_forgets_the_agent_login() {
-    use skywave_core::{Action, LoginCode, LoginFlowView, Request, Route};
     use skywave_proto::{LoginFinishResult, LoginFlowId, LoginStartResult};
+    use skywave_replica::{Action, LoginCode, LoginFlowView, Request, Route};
 
     let (_tmp, dir) = data_dir();
     let core = Core::open_detached(&dir).unwrap();
@@ -5441,7 +5441,7 @@ fn the_screen_flag_migration_reads_a_kept_hello_as_off() {
     let store = Store::open(&dir).unwrap();
     store.set_server_facts(&every_fact()).unwrap();
     drop(store);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 2);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 2);
     let store = Store::open(&dir).unwrap();
     assert_eq!(
         store.settings().unwrap().server,
@@ -5462,7 +5462,7 @@ fn the_transcription_flag_migration_reads_a_kept_hello_as_off() {
     let store = Store::open(&dir).unwrap();
     store.set_server_facts(&every_fact()).unwrap();
     drop(store);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 1);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 1);
     let store = Store::open(&dir).unwrap();
     assert_eq!(
         store.settings().unwrap().server,
@@ -5479,7 +5479,7 @@ fn the_transcription_flag_migration_reads_a_kept_hello_as_off() {
 
 /// Name, type, `NOT NULL`, default and primary key position of each column.
 fn table_info(dir: &Path, table: &str) -> Vec<(String, String, bool, Option<String>, i64)> {
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let mut stmt = conn
         .prepare(&format!("PRAGMA table_info({table})"))
         .unwrap();
@@ -5508,7 +5508,7 @@ fn the_migration_makes_existing_drafts_and_snippets_the_agents() {
     drop_shell(&dir);
     let snippet = SnippetId::new();
     {
-        let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
         conn.execute(
             "INSERT INTO drafts (session_id, text, cursor) VALUES (?1, 'half typed', 4)",
             [session.0.to_string()],
@@ -5523,7 +5523,7 @@ fn the_migration_makes_existing_drafts_and_snippets_the_agents() {
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 24);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 24);
 
     let store = Store::open(&dir).unwrap();
     let snapshot = store.load().unwrap();
@@ -5836,7 +5836,7 @@ fn reset_for_server_clears_workdir_answers() {
     assert!(snapshot.workdirs.is_empty());
     assert!(snapshot.blobs.is_empty());
     // No ref is left to mark a later blob of the same id as a workdir one.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let refs: i64 = conn
         .query_row("SELECT COUNT(*) FROM workdir_blob_refs", [], |r| r.get(0))
         .unwrap();
@@ -5886,7 +5886,7 @@ fn the_workdir_migration_keeps_a_populated_replica() {
 
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 22);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 22);
     let mut store = Store::open(&dir).unwrap();
     let after = store.load().unwrap();
     assert_eq!(after, before, "nothing else changes");
@@ -5911,7 +5911,7 @@ fn the_workdir_log_migration_keeps_the_stored_answers() {
     drop(store);
 
     // Undo the migration: the table as it was, its CHECK without 'log'.
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "CREATE TABLE workdir_snapshots_before_log (
              session_id TEXT NOT NULL,
@@ -5941,7 +5941,7 @@ fn the_workdir_log_migration_keeps_the_stored_answers() {
     assert!(insert("log").is_err(), "and refuses a log");
     drop(tx);
     drop(conn);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 9);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 9);
 
     let mut store = Store::open(&dir).unwrap();
     let loaded = store.load().unwrap().workdirs;
@@ -6071,7 +6071,7 @@ fn the_importing_migration_keeps_a_populated_replica() {
     drop(store);
 
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 21);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 21);
     let after = Store::open(&dir).unwrap().load().unwrap();
     assert_eq!(after, before, "nothing changes");
     assert!(after.sessions.iter().all(|s| !s.importing));
@@ -6099,7 +6099,7 @@ fn the_adopted_migration_backfills_from_the_session_created() {
         )
         .unwrap();
     let before = store.load().unwrap();
-    let adopted = |sessions: &[skywave_core::SessionSummary]| -> Vec<Option<String>> {
+    let adopted = |sessions: &[skywave_replica::SessionSummary]| -> Vec<Option<String>> {
         sessions.iter().map(|s| s.adopted.clone()).collect()
     };
     assert_eq!(
@@ -6110,7 +6110,7 @@ fn the_adopted_migration_backfills_from_the_session_created() {
     drop(store);
 
     drop_adopted(&dir);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 20);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 20);
     let after = Store::open(&dir).unwrap().load().unwrap();
     assert_eq!(after, before, "backfilled from the stored log");
 }
@@ -6152,7 +6152,7 @@ fn the_worktree_migration_backfills_from_the_session_created() {
 
     // The rewind drops the column; the migration re-adds it empty and must
     // backfill it from the stored `session_created` events.
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 8);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 8);
     let store = Store::open(&dir).unwrap();
     assert_eq!(
         store.session(in_worktree).unwrap().unwrap().worktree,
@@ -6226,7 +6226,7 @@ fn the_worktree_removed_migration_backfills_from_the_log() {
 
     // The rewind drops the column; the migration re-adds it and must
     // backfill it from the stored `worktree_removed` events.
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 7);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 7);
     let store = Store::open(&dir).unwrap();
     assert!(
         store.session(removed).unwrap().unwrap().worktree_removed,
@@ -6308,7 +6308,7 @@ fn the_safety_check_migration_backfills_from_the_newest_switch() {
 
     // The rewind drops the column; the migration re-adds it and must backfill
     // it from the newest stored `safety_check_set` of each session.
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 4);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 4);
     let store = Store::open(&dir).unwrap();
     assert!(
         store.session(on).unwrap().unwrap().safety_check,
@@ -6474,7 +6474,7 @@ fn the_safety_rules_migration_backfills_from_the_newest_switch() {
     drop(store);
 
     // The rewind drops the table; the migration rebuilds it from the stored log.
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 3);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 3);
     let mut store = Store::open(&dir).unwrap();
     assert_eq!(
         store.load().unwrap().safety_rules,
@@ -6524,8 +6524,8 @@ fn the_safety_rules_migration_backfills_from_the_newest_switch() {
 /// lost them, and the reset forgets the log with the rest of the replica.
 #[test]
 fn the_server_log_is_checked_against_what_the_replica_has_seen() {
-    use skywave_core::LogCheck;
     use skywave_proto::{LogId, LogRun, RunId, RunsSince};
+    use skywave_replica::LogCheck;
 
     let mut store = Store::open_in_memory().unwrap();
     let log = Log::new();
@@ -6921,10 +6921,10 @@ fn the_fates_migration_keeps_a_populated_replica() {
     let mut store = Store::open(&dir).unwrap();
     store.apply_batch(&log.batch(1, 7), Utc::now()).unwrap();
     drop(store);
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE blob_fates;").unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 16);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 16);
 
     let mut store = Store::open(&dir).unwrap();
     assert!(store.blob_fates().unwrap().is_empty());
@@ -6973,7 +6973,7 @@ fn a_failed_blob_keeps_its_reason_over_a_reopen() {
     assert_eq!(store.blobs().unwrap()[0].status, failed);
     assert_eq!(store.load().unwrap().blobs[0].status, failed);
 
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let rows = |conn: &rusqlite::Connection| -> i64 {
         conn.query_row("SELECT count(*) FROM blob_failures", [], |r| r.get(0))
             .unwrap()
@@ -7045,14 +7045,14 @@ fn the_failures_migration_keeps_a_populated_replica() {
     store.apply_batch(&log.batch(1, 7), Utc::now()).unwrap();
     let before = store.blobs().unwrap();
     drop(store);
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "DROP TRIGGER blob_failures_go_with_blobs;
          DROP TABLE blob_failures;",
     )
     .unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_core::store::SCHEMA_VERSION - 15);
+    set_user_version(&dir, skywave_replica::store::SCHEMA_VERSION - 15);
 
     let mut store = Store::open(&dir).unwrap();
     assert_eq!(store.blobs().unwrap(), before);
@@ -7062,7 +7062,7 @@ fn the_failures_migration_keeps_a_populated_replica() {
     store.set_blob_status(log.blob.id, &failed).unwrap();
     assert_eq!(store.blob(log.blob.id).unwrap().unwrap().status, failed);
     store.delete_session_locally(log.a, at(2)).unwrap();
-    let conn = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE)).unwrap();
     let rows: i64 = conn
         .query_row("SELECT count(*) FROM blob_failures", [], |r| r.get(0))
         .unwrap();

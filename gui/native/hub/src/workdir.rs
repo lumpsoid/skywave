@@ -8,12 +8,6 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use skywave_core::workdir::PushOutcome;
-use skywave_core::{
-    BlobId, BlobState, BlobView, ChangedFile, ChangesResult, EntryKind, FileBody, FileChange,
-    FileResult, LinkTarget, ListResult, PushState, SessionId, WorkdirBody, WorkdirDownload,
-    WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView, read_head,
-};
 use skywave_present::format::bytes;
 use skywave_present::workdir::{
     DiffLine, NOT_FETCHED, change_label, change_mark, changes_capped, changes_wording,
@@ -22,6 +16,12 @@ use skywave_present::workdir::{
     log_wording, sorted_entries, taken_label,
 };
 use skywave_proto::{LogResult, UploadResult, WriteFileResult};
+use skywave_replica::workdir::PushOutcome;
+use skywave_replica::{
+    BlobId, BlobState, BlobView, ChangedFile, ChangesResult, EntryKind, FileBody, FileChange,
+    FileResult, LinkTarget, ListResult, PushState, SessionId, WorkdirBody, WorkdirDownload,
+    WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView, read_head,
+};
 
 use crate::signals::{
     ScreenView, WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent,

@@ -10,7 +10,7 @@ mod support;
 
 use std::path::Path;
 
-use skywave_core::{
+use skywave_replica::{
     Action, BlobState, ChangedFile, ChangesResult, Connector, DiffBody, EngineConfig, FileChange,
     Screen, TransportError, ViewState, WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
 };
@@ -60,7 +60,7 @@ fn changed(view: &ViewState) -> Option<ChangedFile> {
     }
 }
 
-fn diff_id(file: &ChangedFile) -> skywave_core::BlobId {
+fn diff_id(file: &ChangedFile) -> skywave_replica::BlobId {
     match &file.diff {
         DiffBody::Blob(blob) => blob.id,
         other => panic!("expected a diff blob, got {other:?}"),

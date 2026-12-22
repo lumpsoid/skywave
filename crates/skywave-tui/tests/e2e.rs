@@ -18,11 +18,11 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
-use skywave_core::{
-    Backoff, Core, EngineConfig, Jitter, Link, Screen, Store, TransportConfig, ViewState,
-};
 use skywave_proto::{
     Event, EventKind, Question, QuestionAnswer, QuestionOption, Seq, SessionState,
+};
+use skywave_replica::{
+    Backoff, Core, EngineConfig, Jitter, Link, Screen, Store, TransportConfig, ViewState,
 };
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywave_tui::{App, ui};

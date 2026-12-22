@@ -6,7 +6,7 @@
 //! anywhere raw.
 
 use chrono::{DateTime, Utc};
-use skywave_core::{
+use skywave_replica::{
     LimitSeverity, LimitWindow, UsageLimit, UsageLimitsResult, UsageLimitsStatus,
     UsageLimitsUnavailable, UsageLimitsView,
 };

@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-skywave-core.workspace = true
+skywave-replica.workspace = true
 # Timeline sections and wording shared with the other heads.
 skywave-present.workspace = true
 clap.workspace = true

@@ -8,9 +8,9 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use skywave_core::attachment;
-use skywave_core::model::{AttachedFile, AttachedImage};
 use skywave_proto::ImageType;
+use skywave_replica::attachment;
+use skywave_replica::model::{AttachedFile, AttachedImage};
 
 /// Where an attachment's bytes come from.
 #[derive(Clone, PartialEq, Eq)]

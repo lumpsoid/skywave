@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use skywave_core::{Action, BlobId, BlobState, CropContent, CropView, LineIndex, Screen};
 use skywave_present::blob_actions::pending_note;
 use skywave_present::crop::{crop_enabled, kept, presets, toggle};
+use skywave_replica::{Action, BlobId, BlobState, CropContent, CropView, LineIndex, Screen};
 
 use super::{App, BlobConfirm};
 

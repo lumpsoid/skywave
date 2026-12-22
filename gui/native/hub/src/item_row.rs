@@ -12,14 +12,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use skywave_core::attachment::attachment_path;
-use skywave_core::model::{AttachedImage, OutboxFile};
-use skywave_core::{
-    Answer, ApprovalStatus, AttachmentRefusal, BlobId, BlobState, BlobView, BodyFormat, CallId,
-    Decision, DeviceRef, Entry, FailReason, FullView, ImportedEntry, MessageImage, Outgoing,
-    PendingChange, PendingSession, QUESTION_TOOL, RuleSuggestion, SafetyJudgment, Seq, SessionId,
-    SessionView, TimelineItem, ToolKind, ToolOutcome, ToolView, read_head,
-};
 use skywave_present::blob_actions::entry_target;
 use skywave_present::format::{
     IMPORTED_MARK, adopted_line, agent_setting_line, agent_version_line, answer_words, asked_by,
@@ -33,6 +25,14 @@ use skywave_present::sections::{
     ItemKey, PREVIEW_LINES, Section, change_note, delivery, sections, selectable, unseen_blob,
 };
 use skywave_present::text::{clean_line, clean_text};
+use skywave_replica::attachment::attachment_path;
+use skywave_replica::model::{AttachedImage, OutboxFile};
+use skywave_replica::{
+    Answer, ApprovalStatus, AttachmentRefusal, BlobId, BlobState, BlobView, BodyFormat, CallId,
+    Decision, DeviceRef, Entry, FailReason, FullView, ImportedEntry, MessageImage, Outgoing,
+    PendingChange, PendingSession, QUESTION_TOOL, RuleSuggestion, SafetyJudgment, Seq, SessionId,
+    SessionView, TimelineItem, ToolKind, ToolOutcome, ToolView, read_head,
+};
 
 use crate::crop::target_view;
 use crate::signals::{
@@ -1190,12 +1190,12 @@ pub fn content_lines(text: &str) -> Vec<&str> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub(crate) mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::model::AttachedFile;
-    use skywave_core::{
+    use skywave_present::sections::CONTENT_LOST;
+    use skywave_replica::model::AttachedFile;
+    use skywave_replica::{
         AgentSetting, AgentView, CommandId, ContentHash, ContextId, DeviceId, FullView, ImageType,
         Pause, PermissionMode, SessionId, SessionState,
     };
-    use skywave_present::sections::CONTENT_LOST;
 
     use super::*;
 
@@ -1229,7 +1229,7 @@ pub(crate) mod tests {
             stop: None,
             work: Default::default(),
             task_stops: Vec::new(),
-            mode: skywave_core::ComposerMode::Agent,
+            mode: skywave_replica::ComposerMode::Agent,
             draft: None,
             draft_images: Vec::new(),
             draft_files: Vec::new(),
@@ -1605,17 +1605,17 @@ pub(crate) mod tests {
             at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 0, 0).unwrap(),
             context: ContextId::new(),
             entry: Entry::Tool(Box::new(ToolView {
-                call: skywave_core::CallId::new(),
+                call: skywave_replica::CallId::new(),
                 name: "Bash".into(),
-                kind: skywave_core::ToolKind::Shell,
+                kind: skywave_replica::ToolKind::Shell,
                 title: "$ make".into(),
                 detail: None,
                 body: None,
                 input: None,
-                approval: Some(skywave_core::ToolApproval {
-                    id: skywave_core::ApprovalId::new(),
+                approval: Some(skywave_replica::ToolApproval {
+                    id: skywave_replica::ApprovalId::new(),
                     question: false,
-                    status: skywave_core::ApprovalStatus::Pending,
+                    status: skywave_replica::ApprovalStatus::Pending,
                     answer: None,
                     input: Some(asked),
                 }),

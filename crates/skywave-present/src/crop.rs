@@ -1,4 +1,4 @@
-//! The crop page's rules ([`skywave_core::Screen::Crop`]): the selections a
+//! The crop page's rules ([`skywave_replica::Screen::Crop`]): the selections a
 //! head offers ready-made, how a selection is put in the shape a crop
 //! needs, how it reads, and when it may be sent.
 //!
@@ -6,11 +6,11 @@
 //! through [`normalise`] first, and sends [`Action::CropBlob`] after asking
 //! [`crop_confirmation`](crate::blob_actions::crop_confirmation).
 //!
-//! [`Action::SetCropKeep`]: skywave_core::Action::SetCropKeep
-//! [`Action::CropBlob`]: skywave_core::Action::CropBlob
+//! [`Action::SetCropKeep`]: skywave_replica::Action::SetCropKeep
+//! [`Action::CropBlob`]: skywave_replica::Action::CropBlob
 
-use skywave_core::{CropContent, CropView, LineSpan};
 use skywave_proto::crop::check_spans;
+use skywave_replica::{CropContent, CropView, LineSpan};
 
 /// The line counts the presets keep, each at most the content's lines.
 pub const PRESET_SIZES: [u32; 3] = [50, 200, 1000];
@@ -143,7 +143,7 @@ fn end(span: &LineSpan) -> u64 {
 mod tests {
     use std::path::PathBuf;
 
-    use skywave_core::{
+    use skywave_replica::{
         BlobCommand, BlobId, BlobPending, BlobState, BlobUse, CommandId, Outgoing, SessionId,
     };
 

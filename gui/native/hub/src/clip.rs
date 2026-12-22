@@ -5,11 +5,11 @@
 use std::fs::File;
 use std::path::Path;
 
-use skywave_core::{BlobId, BlobState, ShellRun};
 use skywave_present::clip::{ClipError, file_clip, output_clip};
 use skywave_present::format::bytes;
 use skywave_present::output::{WholeOutput, whole_output};
 use skywave_present::sections::Content;
+use skywave_replica::{BlobId, BlobState, ShellRun};
 
 /// Most bytes put on the clipboard; a copy past it is refused, naming the
 /// file, rather than cut.
@@ -135,7 +135,7 @@ fn too_large(size: u64, max: usize, file: Option<&Path>) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_core::BlobView;
+    use skywave_replica::BlobView;
 
     use super::*;
 

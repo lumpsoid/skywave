@@ -717,7 +717,7 @@ fn all_imported_items() -> Vec<ImportedItem> {
             call: Some(call()),
             is_error: false,
             status: Some("exit 0".into()),
-            preview: "skywave-core\nskywaved".into(),
+            preview: "skywave-replica\nskywaved".into(),
             lines: 2,
             output: None,
         }),

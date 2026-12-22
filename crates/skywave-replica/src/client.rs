@@ -286,7 +286,7 @@ impl Core {
         let shared = Shared::open(data_dir, Requests::Engine(requests), None)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("skywave-core")
+            .thread_name("skywave-replica")
             .enable_all()
             .build()
             .map_err(CoreError::Runtime)?;

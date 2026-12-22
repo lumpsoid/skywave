@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use skywave_core::{
+use skywave_replica::{
     ApprovalPrompt, BlobChange, BlobState, BlobView, BodyFormat, BodyView, CommandId, Delivery,
     DeviceRef, Entry, FullView, ImportedEntry, Outgoing, Query, Seq, SessionView, TimelineItem,
     ToolKind, ToolOutcome, ToolView,
@@ -107,7 +107,7 @@ pub fn discardable(view: &SessionView, selected: Option<ItemKey>) -> Option<(Com
 }
 
 /// The pending message `selected` names, if the core lets
-/// [`Action::EditQueued`](skywave_core::Action::EditQueued) take it back
+/// [`Action::EditQueued`](skywave_replica::Action::EditQueued) take it back
 /// into the draft; a switch never goes back.
 pub fn editable(view: &SessionView, selected: Option<ItemKey>) -> Option<CommandId> {
     let Some(ItemKey::Pending(id)) = selected else {
@@ -762,7 +762,7 @@ fn tool_call_content(view: &ToolView) -> Content {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use skywave_core::{BlobId, CallId, Pause};
+    use skywave_replica::{BlobId, CallId, Pause};
 
     use super::*;
 
@@ -815,7 +815,7 @@ mod tests {
                 parent: None,
                 seq: Seq(1),
                 at: Utc::now(),
-                context: skywave_core::ContextId::first_of(skywave_core::SessionId::new()),
+                context: skywave_replica::ContextId::first_of(skywave_replica::SessionId::new()),
                 entry: Entry::Tool(Box::new(view.clone())),
             }),
             Some(Content::Text("x".into()))
@@ -847,10 +847,10 @@ mod tests {
             })
         };
         let gated = |view: ToolView, asked: Option<FullView>| ToolView {
-            approval: Some(skywave_core::ToolApproval {
-                id: skywave_core::ApprovalId::new(),
+            approval: Some(skywave_replica::ToolApproval {
+                id: skywave_replica::ApprovalId::new(),
                 question: false,
-                status: skywave_core::ApprovalStatus::Pending,
+                status: skywave_replica::ApprovalStatus::Pending,
                 answer: None,
                 input: asked,
             }),
@@ -899,7 +899,7 @@ mod tests {
 
     fn device(name: &str, me: bool) -> DeviceRef {
         DeviceRef {
-            id: skywave_core::DeviceId::new(),
+            id: skywave_replica::DeviceId::new(),
             name: Some(name.into()),
             me,
         }
@@ -1017,7 +1017,7 @@ mod tests {
             parent: None,
             seq: Seq(1),
             at: Utc::now(),
-            context: skywave_core::ContextId::first_of(skywave_core::SessionId::new()),
+            context: skywave_replica::ContextId::first_of(skywave_replica::SessionId::new()),
             entry,
         };
 
@@ -1056,7 +1056,7 @@ mod tests {
             parent: None,
             seq: Seq(1),
             at: Utc::now(),
-            context: skywave_core::ContextId::first_of(skywave_core::SessionId::new()),
+            context: skywave_replica::ContextId::first_of(skywave_replica::SessionId::new()),
             entry,
         };
         let agent = |full| Entry::AgentMessage {

@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use skywave_core::SessionId;
+use skywave_replica::SessionId;
 
 /// Which notification of a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

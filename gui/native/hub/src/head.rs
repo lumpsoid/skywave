@@ -9,14 +9,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use skywave_core::attachment;
-use skywave_core::model::{AttachedFile, AttachedImage};
-use skywave_core::search::{BlobText, SessionsFound};
-use skywave_core::{
-    Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,
-    PairUri, PairingView, RunWhen, Screen, ScreenAction, Seq, SessionId, SessionView, SnippetId,
-    TimelineItem, TranscriptionState, ViewState, parse_pair_uri,
-};
 use skywave_present::app_screen::{self as present, Input};
 use skywave_present::crop::toggle;
 use skywave_present::format;
@@ -31,6 +23,14 @@ use skywave_present::storage::Grouping as StorageGrouping;
 use skywave_present::usage::{Grouping, Span};
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
+use skywave_replica::attachment;
+use skywave_replica::model::{AttachedFile, AttachedImage};
+use skywave_replica::search::{BlobText, SessionsFound};
+use skywave_replica::{
+    Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,
+    PairUri, PairingView, RunWhen, Screen, ScreenAction, Seq, SessionId, SessionView, SnippetId,
+    TimelineItem, TranscriptionState, ViewState, parse_pair_uri,
+};
 
 use crate::attach::{AttachSource, Prepared};
 use crate::chat::parse_steps_key;
@@ -1449,7 +1449,7 @@ impl Head {
             }
             GuiIntent::CreateOpen => {
                 if let Some(Screen::SessionList(list)) = self.view.as_ref().map(|v| &v.screen)
-                    && list.kind == skywave_core::ListKind::Active
+                    && list.kind == skywave_replica::ListKind::Active
                 {
                     let mut create = CreateUi::default();
                     let action = create.picker.start(&create.input);
@@ -1576,7 +1576,7 @@ impl Head {
             }
             GuiIntent::ConversationsOpen => {
                 if let Some(Screen::SessionList(list)) = self.view.as_ref().map(|v| &v.screen)
-                    && list.kind == skywave_core::ListKind::Active
+                    && list.kind == skywave_replica::ListKind::Active
                 {
                     self.dispatch_user(Action::ListConversations, Purpose::Plain, clock, out);
                 }
@@ -2524,7 +2524,7 @@ impl Head {
 
     /// The completion the new-session prompt shows, if the session list is
     /// on screen with one.
-    fn completion(&self) -> Option<skywave_core::Completion> {
+    fn completion(&self) -> Option<skywave_replica::Completion> {
         match self.view.as_ref().map(|v| &v.screen) {
             Some(Screen::SessionList(list)) => list.completion.clone(),
             _ => None,

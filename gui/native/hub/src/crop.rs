@@ -9,9 +9,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use skywave_core::{
-    BlobId, BlobUse, BlobView, CropContent, CropView, LineIndex, LineSpan, SessionId, ShellRun,
-};
 use skywave_present::blob_actions::{
     BlobAction, BlobTarget, crop_confirmation, delete_confirmation, pending_note, run_target,
 };
@@ -19,6 +16,9 @@ use skywave_present::crop::{crop_enabled, keeps_label, kept, presets};
 use skywave_present::format::{blob_size, bytes};
 use skywave_present::output::output_text;
 use skywave_present::text::{clean, clean_line};
+use skywave_replica::{
+    BlobId, BlobUse, BlobView, CropContent, CropView, LineIndex, LineSpan, SessionId, ShellRun,
+};
 
 use crate::item_row::blob_facts;
 use crate::signals::{

@@ -1,5 +1,5 @@
 //! Skywave terminal head: renders the core's [`ViewState`] and turns keys
-//! into core [`Action`](skywave_core::Action)s. No client logic lives here
+//! into core [`Action`](skywave_replica::Action)s. No client logic lives here
 //! (D2).
 //!
 //! - [`app`]: the latest snapshot plus head-only presentation state; keys in,
@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEvent};
 use crossterm::execute;
-use skywave_core::{Action, Core, Link, ViewState};
 use skywave_present::policy::{DraftSaver, ReadMarker};
+use skywave_replica::{Action, Core, Link, ViewState};
 
 pub use app::App;
 pub use notify::Notify;

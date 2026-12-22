@@ -15,15 +15,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chrono::Utc;
-use skywave_core::{
+use skywave_proto::{
+    BlobId, Command, CommandId, CommandKind, CommandResult, ConversationsResult, Event, EventBatch,
+    EventKind, EventsQuery, HelloResponse, RejectReason, Seq, SessionId, SessionState,
+};
+use skywave_replica::{
     Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Connector, Core, Decision,
     EngineConfig, Entry, FailReason, HttpsTransport, Link, LinkRejection, MAX_SERVER_ERRORS,
     OutboxStatus, Outgoing, PendingChange, Route, Screen, SessionRow, TimelineItem, Transport,
     TransportError, ViewState,
-};
-use skywave_proto::{
-    BlobId, Command, CommandId, CommandKind, CommandResult, ConversationsResult, Event, EventBatch,
-    EventKind, EventsQuery, HelloResponse, RejectReason, Seq, SessionId, SessionState,
 };
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
@@ -456,7 +456,7 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
     // Re-pairing connects again with the new identity and drains.
     client
         .core
-        .dispatch(Action::Navigate(skywave_core::Route::Pairing))
+        .dispatch(Action::Navigate(skywave_replica::Route::Pairing))
         .unwrap();
     daemon.pair(&client, &proxy.address()).await;
     assert_ne!(client.seam.pairing().unwrap().credentials.device_id, device);
@@ -550,7 +550,7 @@ async fn a_damaged_identity_stops_the_link_until_re_paired() {
         "retrying cannot mend the file"
     );
 
-    client.dispatch(Action::Navigate(skywave_core::Route::Pairing));
+    client.dispatch(Action::Navigate(skywave_replica::Route::Pairing));
     daemon.pair(&client, &proxy.address()).await;
 }
 
@@ -1578,7 +1578,7 @@ fn server_error_for(
 
 /// The pending item for the command `id` in `session`'s timeline, as
 /// (outgoing, discardable).
-fn pending(session: &skywave_core::SessionView, id: CommandId) -> Option<(Outgoing, bool)> {
+fn pending(session: &skywave_replica::SessionView, id: CommandId) -> Option<(Outgoing, bool)> {
     session.timeline.iter().find_map(|item| match item {
         TimelineItem::Pending {
             command_id,
@@ -1754,7 +1754,7 @@ fn history_lost(link: &Link) -> Option<(Seq, Seq)> {
 
 /// Logs a session the way another device would, straight through the
 /// server's command handling, so it needs no connection.
-fn create_on_server(daemon: &mut Daemon, device: skywave_core::DeviceId) {
+fn create_on_server(daemon: &mut Daemon, device: skywave_replica::DeviceId) {
     let command = Command {
         id: CommandId::new(),
         kind: CommandKind::CreateSession {
@@ -1815,8 +1815,8 @@ async fn a_log_restored_from_an_older_backup_stops_the_link_until_the_replica_is
 
     // A reset that cannot be stored keeps the link stopped, so it can be
     // tried again, rather than showing a connect that was never sent.
-    let db =
-        rusqlite::Connection::open(client.dir.path().join(skywave_core::store::DB_FILE)).unwrap();
+    let db = rusqlite::Connection::open(client.dir.path().join(skywave_replica::store::DB_FILE))
+        .unwrap();
     db.execute_batch(
         "CREATE TRIGGER full BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )

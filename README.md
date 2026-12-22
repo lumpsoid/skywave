@@ -16,7 +16,7 @@ twice.
  ┌──────────── your server ───────────┐            ┌──────── your device ────────┐
  │  claude (the agent)                │            │  skywave-tui                │
  │     ▲                              │  mTLS,     │     ▲                       │
- │  skywaved                          │◄──────────►│  skywave-core               │
+ │  skywaved                          │◄──────────►│  skywave-replica            │
  │   · runs and supervises the agent  │  small,    │   · full local replica      │
  │   · append-only event log          │  resumable │   · outbox for your sends   │
  │   · private CA + device registry   │  payloads  │   · sync, blobs, link state │
@@ -537,8 +537,8 @@ proxy, and adb helpers. `run.sh` without arguments prints how to use it.
 | Crate | Role |
 |-------|------|
 | `skywaved` | Server daemon: agent supervisor, shell runner, event log, blob store, CA, mTLS HTTPS API, admin CLI |
-| `skywave-core` | All client logic: local replica, outbox, sync engine, blob downloads, view state |
-| `skywave-tui` | Terminal head built on ratatui; renders the core's view state and nothing else |
+| `skywave-replica` | All client logic: local replica, outbox, sync engine, blob downloads, view state |
+| `skywave-tui` | Terminal head built on ratatui; renders the replica's view state and nothing else |
 | `skywave-proto` | Versioned, agent-agnostic wire types |
 | `skywave-present` | Head-side presentation the TUI and the GUI share: timeline sections, wording, draft, read-mark and alert policies |
 | `skywave-safety` | The safety check: proves a shell command read-only and inside a workdir, so the server can approve it unasked |

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use skywave_core::{Core, CoreError, EngineConfig, ShutdownError, SubscriptionId, ViewState};
+use skywave_replica::{Core, CoreError, EngineConfig, ShutdownError, SubscriptionId, ViewState};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 
@@ -334,7 +334,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join(DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join(skywave_core::store::DB_FILE), b"not sqlite").unwrap();
+        std::fs::write(data.join(skywave_replica::store::DB_FILE), b"not sqlite").unwrap();
         let err = open(boot_in(dir.path(), false)).await.err().unwrap();
         assert!(err.unreadable, "{err:?}");
         // A retry alone fails the same way.

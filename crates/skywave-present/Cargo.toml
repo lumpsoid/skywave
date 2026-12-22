@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 # Core types only: no UI toolkit, no FFI, no serialisation, so every head
 # (terminal, UniFFI, rinf) can use it.
-skywave-core.workspace = true
+skywave-replica.workspace = true
 # `strip_ansi`, so a downloaded shell output reads as its preview does.
 skywave-proto.workspace = true
 # The views' timestamps, for shell run durations and ages.

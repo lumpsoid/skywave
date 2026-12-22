@@ -14,9 +14,9 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use skywave_core::{Seq, SessionView, TimelineItem};
 use skywave_present::sections::starts_turn;
 use skywave_present::steps;
+use skywave_replica::{Seq, SessionView, TimelineItem};
 
 use crate::item_row::{
     BlobHeads, Rows, RuleCandidates, creating_row, is_expanded, logged_at, replaced, row,
@@ -214,7 +214,7 @@ fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::{CallId, CommandId, ContextId, Entry, ToolKind, ToolOutcome, ToolView};
+    use skywave_replica::{CallId, CommandId, ContextId, Entry, ToolKind, ToolOutcome, ToolView};
 
     use super::*;
     use crate::item_row::tests::{agent, logged_message, session};

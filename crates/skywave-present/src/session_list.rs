@@ -3,7 +3,7 @@
 //! in a worktree's directory sits there too. A head shows a header where a
 //! group starts.
 
-use skywave_core::SessionRow;
+use skywave_replica::SessionRow;
 
 /// One group of a session list: the rows sharing a repo (or directory).
 #[derive(Debug, Clone, PartialEq)]
@@ -51,8 +51,8 @@ fn key_of<'a>(row: &'a SessionRow, rows: &'a [SessionRow]) -> &'a str {
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::{SessionId, SessionRow, SessionState};
     use skywave_proto::Worktree;
+    use skywave_replica::{SessionId, SessionRow, SessionState};
 
     use super::*;
 

@@ -9,7 +9,7 @@
 mod support;
 
 use chrono::{TimeZone, Utc};
-use skywave_core::{Action, ConversationPicker, ConversationsStatus, Route, Screen, ViewState};
+use skywave_replica::{Action, ConversationPicker, ConversationsStatus, Route, Screen, ViewState};
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript};
 use skywaved::agent::{HistoryRead, Listed, OutsideConversation};
 use support::{Client, Daemon, adopted_history, config};

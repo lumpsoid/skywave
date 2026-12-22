@@ -1,4 +1,4 @@
-//! Skywave wire types, shared by `skywaved` and `skywave-core`.
+//! Skywave wire types, shared by `skywaved` and `skywave-replica`.
 //!
 //! Encoded as JSON for the MVP. Large content is never inlined; it travels as
 //! a [`BlobRef`] and is fetched separately. No type here names a concrete

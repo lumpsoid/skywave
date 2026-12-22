@@ -2,7 +2,7 @@
 
 A remote client for coding agents that works over bad networks. `skywaved`
 runs the agent on the server; heads (TUI, Flutter GUI) keep a full local
-replica through `skywave-core`. Read `README.md` for the product and the docs
+replica through `skywave-replica`. Read `README.md` for the product and the docs
 below before designing anything.
 
 <!-- agent-kit:rules begin. Written by /repo-rules from agent-kit/conventions/agent-rules.md; edit it there, not here. Put repo-specific exceptions under "## Repo overrides" outside this block. -->
@@ -164,7 +164,8 @@ Meta: `<meta id>` · Commits: <shas>
 - `crates/skywave-proto`: the wire protocol. `PROTOCOL_VERSION` must match exactly.
 - `crates/skywaved`: server: event log, supervisor, agent adapters
   (`src/agent/claude_code/`), pairing and the CA.
-- `crates/skywave-core`: device side: replica, outbox, sync, link state.
+- `crates/skywave-replica`: the device's copy of the server's log and its
+  outbox: storage and pure rules. Sync, link and transport still live in it.
 - `crates/skywave-present`: presentation decisions shared by every head.
 - `crates/skywave-safety`: the safety check (D59): proves a shell command
   read-only inside a workdir. No side effects (reads only file metadata);
@@ -233,7 +234,7 @@ cargo test --workspace
 
 - A protocol bump migrates stored data (D43). Since `MIGRATED_SINCE` (v23)
   every `PROTOCOL_VERSION` bump adds one step to `PROTOCOL_STEPS` in both
-  `skywaved/src/db.rs` and `skywave-core/src/store/migrations.rs`,
+  `skywaved/src/db.rs` and `skywave-replica/src/store/migrations.rs`,
   rewriting the stored wire JSON from the previous version (a no-op that
   says so if nothing stored changed). Test each step on data the previous version
   wrote. The wire still needs an exact match: no compatibility layer for
@@ -247,8 +248,8 @@ cargo test --workspace
 
 ## Commits
 
-- The scope is the crate or area changed (`skywaved`, `skywave-core`, `gui`,
-  `claude-code`, ...): "fix(skywave-core): retry the link after a protocol
+- The scope is the crate or area changed (`skywaved`, `skywave-replica`, `gui`,
+  `claude-code`, ...): "fix(skywave-replica): retry the link after a protocol
   mismatch".
 - No `Co-Authored-By` or other AI attribution trailer.
 - Stage by explicit path. Never `git add -A` or `git add .`.

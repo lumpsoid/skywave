@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use skywave_core::{Core, CoreError};
+use skywave_replica::{Core, CoreError};
 use skywave_tui::Notify;
 use skywave_tui::notify::VAR as NOTIFY_VAR;
 

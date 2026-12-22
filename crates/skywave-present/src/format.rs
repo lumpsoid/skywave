@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
-use skywave_core::{
+use skywave_replica::{
     AgentSetting, AgentView, AgentWork, AttachmentRefusal, BackgroundTask, BlobState, CallId,
     CompactionOutcome, CompactionTrigger, ContextFill, ContextView, ConversationItem,
     ConversationPicker, ConversationsStatus, ConversationsUnavailable, Decision, Delivery,
@@ -919,7 +919,7 @@ pub fn import_finished_line(outcome: &ImportOutcome) -> String {
 }
 
 /// What a session row adds while an adopted conversation's history is
-/// still arriving ([`SessionRow::importing`](skywave_core::SessionRow::importing)).
+/// still arriving ([`SessionRow::importing`](skywave_replica::SessionRow::importing)).
 pub const IMPORTING_HISTORY: &str = "importing history…";
 
 /// What a pending creation that adopts a conversation adds while it is not
@@ -1270,7 +1270,7 @@ pub fn queued_label(run: &ShellRun) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use chrono::FixedOffset;
-    use skywave_core::{
+    use skywave_replica::{
         BackgroundTask, CommandId, ModelChoice, Refusal, Schedule, ScheduleId, SettingChange,
         TaskId, TaskKind,
     };
@@ -1627,11 +1627,11 @@ mod tests {
 
     fn shell_run(state: ShellRunState) -> ShellRun {
         ShellRun {
-            run: skywave_core::CommandId::new(),
+            run: skywave_replica::CommandId::new(),
             command: "make".into(),
             when: RunWhen::Always,
             by: DeviceRef {
-                id: skywave_core::DeviceId::new(),
+                id: skywave_replica::DeviceId::new(),
                 name: None,
                 me: true,
             },
@@ -1714,7 +1714,7 @@ mod tests {
     #[test]
     fn a_finished_subagent_says_what_its_agent_reported_it_ran() {
         let figures = |tool_uses, duration_ms, context_tokens| SubagentStatus {
-            usage: Some(skywave_core::SubagentUsage {
+            usage: Some(skywave_replica::SubagentUsage {
                 call: CallId::new(),
                 duration_ms,
                 tool_uses,
@@ -1770,7 +1770,7 @@ mod tests {
 
     #[test]
     fn the_session_usage_fields_put_the_fill_after_the_last_turn() {
-        let turn = skywave_core::TurnUsage {
+        let turn = skywave_replica::TurnUsage {
             duration_ms: Some(12_400),
             tokens_in: Some(3_100),
             tokens_out: Some(812),
@@ -1780,7 +1780,7 @@ mod tests {
             context_window: Some(1_000_000),
             context_compacted: false,
         };
-        let context = skywave_core::ContextId::new();
+        let context = skywave_replica::ContextId::new();
         let mut usage = SessionUsage::new(context, &turn);
         assert_eq!(
             session_usage_fields(&usage, true),
@@ -1796,7 +1796,7 @@ mod tests {
         // A compacting turn reports no fill: unknown.
         usage.add(
             context,
-            &skywave_core::TurnUsage {
+            &skywave_replica::TurnUsage {
                 duration_ms: Some(30_000),
                 context_compacted: true,
                 ..Default::default()
@@ -2207,7 +2207,7 @@ mod tests {
 
     #[test]
     fn context_dividers_rows_and_the_viewing_hint() {
-        use skywave_core::{ContextId, DeviceId, SessionId, SessionState};
+        use skywave_replica::{ContextId, DeviceId, SessionId, SessionState};
 
         let laptop = DeviceRef {
             id: DeviceId::new(),
@@ -2315,7 +2315,7 @@ mod tests {
             stop: None,
             work: Default::default(),
             task_stops: Vec::new(),
-            mode: skywave_core::ComposerMode::Agent,
+            mode: skywave_replica::ComposerMode::Agent,
             draft: None,
             draft_images: Vec::new(),
             draft_files: Vec::new(),
@@ -2326,7 +2326,7 @@ mod tests {
             transcribe_offered: false,
             transcription: None,
             app_screen: Default::default(),
-            last_seq: skywave_core::Seq(1),
+            last_seq: skywave_replica::Seq(1),
             unread_from: None,
         };
         assert_eq!(viewing_hint(&view), None, "the whole session");

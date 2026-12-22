@@ -25,7 +25,7 @@
 //! same way, without counting on Dart having reported the app leaving
 //! first: closing the core applies every action still queued, these last.
 
-use skywave_core::Action;
+use skywave_replica::Action;
 
 /// The kind of platform, as far as the app's lifecycle goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

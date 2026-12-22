@@ -3,13 +3,13 @@
 //! link can stay down for hours, so it says only what is static.
 
 use chrono::{DateTime, Utc};
-use skywave_core::{Link, LinkFailure, LinkRejection};
 use skywave_present::{link, login};
+use skywave_replica::{Link, LinkFailure, LinkRejection};
 
 use crate::signals::{LinkState, LinkUpdate};
 
 /// The agent's login as the server's last `hello` said it, for the
-/// banner's login warnings ([`skywave_core::ViewState`]'s fields).
+/// banner's login warnings ([`skywave_replica::ViewState`]'s fields).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AgentLogin {
     /// As `ViewState::login_expires`.
@@ -174,7 +174,7 @@ pub fn count(n: usize) -> u32 {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::Seq;
+    use skywave_replica::Seq;
 
     use super::*;
 
@@ -186,7 +186,7 @@ mod tests {
             attempt: 3,
             retry_at: at,
             offline_since: at,
-            reason: skywave_core::LinkFailure::Unreachable,
+            reason: skywave_replica::LinkFailure::Unreachable,
         };
         let repair = |what: &str| (format!("{what} · re-pair to reconnect · 2 queued"), None);
         let cases = [
@@ -273,7 +273,7 @@ mod tests {
             attempt: 3,
             retry_at: at,
             offline_since: at,
-            reason: skywave_core::LinkFailure::Unreachable,
+            reason: skywave_replica::LinkFailure::Unreachable,
         };
         let at_ms = at.timestamp_millis();
         let banners: Vec<LinkUpdate> = [at_ms - 29_500, at_ms - 6_500, at_ms, at_ms + 3_600_000]

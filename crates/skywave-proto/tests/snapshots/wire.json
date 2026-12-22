@@ -1747,7 +1747,7 @@
             "call": "01920000-0000-7000-8000-000000000007",
             "is_error": false,
             "status": "exit 0",
-            "preview": "skywave-core\nskywaved",
+            "preview": "skywave-replica\nskywaved",
             "lines": 2,
             "output": null
           }

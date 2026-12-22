@@ -9,12 +9,12 @@
 //! device ([`ViewState::agent_login_offered`]): from settings when it
 //! does, on the server when it does not.
 //!
-//! [`ViewState::login_expires`]: skywave_core::ViewState::login_expires
-//! [`ViewState::agent_logged_out`]: skywave_core::ViewState::agent_logged_out
-//! [`ViewState::agent_login_offered`]: skywave_core::ViewState::agent_login_offered
+//! [`ViewState::login_expires`]: skywave_replica::ViewState::login_expires
+//! [`ViewState::agent_logged_out`]: skywave_replica::ViewState::agent_logged_out
+//! [`ViewState::agent_login_offered`]: skywave_replica::ViewState::agent_login_offered
 
 use chrono::{DateTime, TimeDelta, Utc};
-use skywave_core::{LoginCodeRefused, LoginFlowView, LoginNoAnswer, LoginOutcome, LoginView};
+use skywave_replica::{LoginCodeRefused, LoginFlowView, LoginNoAnswer, LoginOutcome, LoginView};
 
 /// How long before the login expires the warning shows; the agent's own
 /// terminal warns as early.

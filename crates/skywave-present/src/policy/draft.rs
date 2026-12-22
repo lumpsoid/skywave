@@ -4,8 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use skywave_core::{Action, ComposerMode, RunWhen, SessionId, SessionView};
 use skywave_proto::limits;
+use skywave_replica::{Action, ComposerMode, RunWhen, SessionId, SessionView};
 
 use crate::format;
 

@@ -5,8 +5,8 @@
 //! of options and, besides them, text. Every question must be answered
 //! before the answers go out.
 
-use skywave_core::{ApprovalId, Question, QuestionAnswer, QuestionPrompt};
 use skywave_proto::answers_fit;
+use skywave_replica::{ApprovalId, Question, QuestionAnswer, QuestionPrompt};
 
 /// What the user has picked so far for one question prompt, one question
 /// in view at a time. Keyed by the prompt's id: a head starts a new draft
@@ -161,7 +161,7 @@ pub fn question_label(question: &Question) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skywave_core::QuestionOption;
+    use skywave_replica::QuestionOption;
 
     fn question(multi_select: bool) -> Question {
         let option = |label: &str| QuestionOption {

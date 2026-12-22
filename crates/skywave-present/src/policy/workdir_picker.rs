@@ -6,7 +6,7 @@
 //! are shown but cannot be highlighted or chosen. The input text is the
 //! head's and changes only on a user action, never on a reply.
 
-use skywave_core::{Action, Candidate, Completion};
+use skywave_replica::{Action, Candidate, Completion};
 
 /// The candidates of `completion` that can be chosen for `input`: none
 /// while the shown ones are for an earlier input (a new directory loads).
@@ -149,7 +149,7 @@ impl WorkdirPicker {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{CandidateSource, CompletionStatus};
+    use skywave_replica::{CandidateSource, CompletionStatus};
 
     use super::*;
 

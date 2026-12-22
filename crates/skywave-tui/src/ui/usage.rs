@@ -9,8 +9,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
-use skywave_core::UsageView;
 use skywave_present::usage::{Grouping, NO_TURNS, Report, Row, Span as Days};
+use skywave_replica::UsageView;
 
 use crate::app::App;
 use crate::notify;

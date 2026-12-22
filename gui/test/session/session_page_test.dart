@@ -4767,7 +4767,7 @@ void main() {
 
   group('the Now strip', () {
     final strip = find.byKey(const Key('now-strip'));
-    const step = NowStep(tool: 'Bash', text: 'cargo test -p skywave-core link');
+    const step = NowStep(tool: 'Bash', text: 'cargo test -p skywave-replica link');
 
     testWidgets('sits between the timeline and the composer, in the chat '
         'and the shell views', (tester) async {
@@ -4850,7 +4850,7 @@ void main() {
       final spans = (text.textSpan! as TextSpan).children!.cast<TextSpan>();
       expect(spans.first.text, 'Bash');
       expect(spans.first.style?.color, isNotNull);
-      expect(spans.last.text, 'cargo test -p skywave-core link');
+      expect(spans.last.text, 'cargo test -p skywave-replica link');
       expect(spans.last.style?.fontFamily, monoFamily);
       for (final label in ['Working', 'working', 'agent working']) {
         expect(

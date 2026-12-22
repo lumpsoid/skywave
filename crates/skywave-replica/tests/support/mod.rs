@@ -17,14 +17,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use skywave_core::{
-    Action, ApprovalStatus, Backoff, Core, DeviceId, DeviceRef, EngineConfig, Entry, Jitter, Link,
-    ListKind, OutboxEntry, OutboxStatus, Screen, Seam, SessionRow, SessionView, TimelineItem,
-    TransportConfig, ViewState,
-};
 use skywave_proto::{
     CommandId, CommandKind, CommandResult, ContextRef, Event, EventKind, Seq, SessionId,
     SessionOrigin,
+};
+use skywave_replica::{
+    Action, ApprovalStatus, Backoff, Core, DeviceId, DeviceRef, EngineConfig, Entry, Jitter, Link,
+    ListKind, OutboxEntry, OutboxStatus, Screen, Seam, SessionRow, SessionView, TimelineItem,
+    TransportConfig, ViewState,
 };
 use skywave_testkit::{LinkProxy, Rng};
 use skywaved::agent::fake::{FakeAgent, FakeOutside};
@@ -582,17 +582,17 @@ impl Client {
 
     /// The session list as the head renders it.
     pub async fn session_list(&self) -> Vec<SessionRow> {
-        self.list(skywave_core::Route::SessionList, ListKind::Active)
+        self.list(skywave_replica::Route::SessionList, ListKind::Active)
             .await
     }
 
     /// The archived sessions as the head renders them.
     pub async fn archived_list(&self) -> Vec<SessionRow> {
-        self.list(skywave_core::Route::ArchivedSessions, ListKind::Archived)
+        self.list(skywave_replica::Route::ArchivedSessions, ListKind::Archived)
             .await
     }
 
-    async fn list(&self, route: skywave_core::Route, kind: ListKind) -> Vec<SessionRow> {
+    async fn list(&self, route: skywave_replica::Route, kind: ListKind) -> Vec<SessionRow> {
         self.dispatch(Action::Navigate(route));
         let view = self
             .wait(
@@ -631,7 +631,7 @@ impl Client {
 /// to `Queued`, which would meddle with the engine under test.
 fn replica(dir: &Path) -> rusqlite::Connection {
     let db = rusqlite::Connection::open_with_flags(
-        dir.join(skywave_core::store::DB_FILE),
+        dir.join(skywave_replica::store::DB_FILE),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();

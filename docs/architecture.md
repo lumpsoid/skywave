@@ -43,8 +43,8 @@ Android app; the Kotlin head it replaced is gone (D28).
 |--------------------|------|
 | `skywave-proto`    | Versioned wire types shared by daemon and core |
 | `skywaved`         | Server daemon: agent supervisor, event log, HTTPS API, admin CLI |
-| `skywave-core`     | All client logic: state machine, sync, outbox, local replica, transport |
-| `skywave-present`  | Head-side presentation every head shares: timeline sections, neutral wording, UTF-16 cursors, the display filter for agent content (control characters dropped, bidi controls escaped visibly); pure, on `skywave-core` only |
+| `skywave-replica`  | All client logic: state machine, sync, outbox, local replica, transport. Sync and transport move to crates of their own (D72) |
+| `skywave-present`  | Head-side presentation every head shares: timeline sections, neutral wording, UTF-16 cursors, the display filter for agent content (control characters dropped, bidi controls escaped visibly); pure, on `skywave-replica` only |
 | `skywave-safety`   | The safety check (D59): proves a shell command read-only and inside a workdir, on a parsed AST. No side effects (reads only file metadata); used by `skywaved` |
 | `skywave-version`  | The build's version with its commit, `0.1.0 (2391c1d)`, from a `build.rs`; a leaf, so a new commit rebuilds only it and what prints it (`skywaved`, `skywave-tui`, `hub`) |
 | `skywave-tui`      | First head |
@@ -54,7 +54,7 @@ Android app; the Kotlin head it replaced is gone (D28).
 
 Crates live under `crates/`. Every crate carries the `skywave-` prefix (the
 daemon binary is `skywaved`); a crate named `core` would shadow Rust's
-built-in `core`. Heads depend on `skywave-core` (and `skywave-present`),
+built-in `core`. Heads depend on `skywave-replica` (and `skywave-present`),
 never on `skywave-proto`.
 
 One exception to the prefix: the Flutter head's bridge crate is named `hub`
@@ -1061,7 +1061,7 @@ D9. The server owns a CA; every device holds a certificate it signed.
 
 ## Client core
 
-`skywave-core`. `Core::open(data_dir)`, `dispatch(Action)`,
+`skywave-replica`. `Core::open(data_dir)`, `dispatch(Action)`,
 `subscribe(ViewState)` and `search(text, scope)` (blocking, see **Search page**
 below), on its own tokio runtime. The state machine
 (`Model`) does no I/O: the network tasks reach it through `core.seam()`,
@@ -1793,7 +1793,7 @@ no longer decodes rather than failing.
   `search::SEARCH_HITS_MAX` (200) item hits, and `more` says the search stopped
   there. The cap keeps each session's newest hits, walking the sessions most
   recently written first. A long matching line is cut to a window of
-  `LINE_MAX_BYTES` (2 KiB, `crates/skywave-core/src/search.rs`) round its first
+  `LINE_MAX_BYTES` (2 KiB, `crates/skywave-replica/src/search.rs`) round its first
   match, with `…` marking each cut. Session hits come first, items newest
   first. Back returns to the
   scoped session, else the session list. The TUI has inert arms for the
@@ -2020,7 +2020,7 @@ hub (gui/native/hub, rinf)   maps snapshots to GUI-shaped signals, intents to Ac
    ▲                         │
 skywave-present              sections, wording, policies (shared with the TUI)
    ▲                         │ dispatcher thread (FIFO)
-skywave-core                 all logic, sync, replica
+skywave-replica              all logic, sync, replica
 ```
 
 - **Signals** are per feature: `LinkUpdate`, `ScreenUpdate`, `AppScreenUpdate`, `SearchUpdate`

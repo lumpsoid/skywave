@@ -14,15 +14,15 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap};
-use skywave_core::{
-    BlobState, BlobView, ChangesResult, EntryKind, FileChange, FileResult, LinkTarget, ListResult,
-    WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView, read_head,
-};
 use skywave_present::format::bytes;
 use skywave_present::workdir::{
     DiffLine, NOT_FETCHED, change_mark, changes_capped, changes_wording, counts_label, diff_lines,
     diff_wording, entry_detail, entry_name, fetch_label, file_wording, head_label, list_truncated,
     list_wording, taken_label,
+};
+use skywave_replica::{
+    BlobState, BlobView, ChangesResult, EntryKind, FileChange, FileResult, LinkTarget, ListResult,
+    WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView, read_head,
 };
 
 use skywave_present::text::clean;

@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use skywave_core::{Action, BlobId, Entry, Seq, SessionView, TimelineItem};
+use skywave_replica::{Action, BlobId, Entry, Seq, SessionView, TimelineItem};
 
 use crate::sections::unasked_blobs;
 
@@ -61,7 +61,7 @@ impl ExpandFetch {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{
+    use skywave_replica::{
         BlobState, BlobView, BodyFormat, BodyView, CallId, FullView, ToolKind, ToolOutcome,
         ToolView,
     };

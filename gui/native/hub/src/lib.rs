@@ -1,4 +1,4 @@
-//! The rinf bridge between the skywave core and the Flutter GUI: turns Dart
+//! The rinf bridge between `skywave-replica` and the Flutter GUI: turns Dart
 //! signals into core actions and core snapshots into Rust signals. It holds
 //! no business logic: what the head decides is skywave-present's, driven
 //! the way the TUI drives it. Entry point of the Rust side of the app.

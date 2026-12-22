@@ -3,11 +3,11 @@
 
 use std::path::PathBuf;
 
-use skywave_core::{
+use skywave_present::crop::normalise;
+use skywave_replica::{
     Action, BlobPolicy, BlobUse, ContentHash, Decision, Effort, LineSpan, LoginCode,
     PermissionMode, QuestionAnswer, Route, SafetyJudgment, ServerAddress, TaskId, WorkdirPane,
 };
-use skywave_present::crop::normalise;
 use uuid::Uuid;
 
 use crate::signals::{
@@ -354,7 +354,7 @@ pub fn id<T: From<Uuid>>(what: &str, text: &str) -> Result<T, String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_core::{CallId, SessionId};
+    use skywave_replica::{CallId, SessionId};
 
     use super::*;
 
@@ -492,7 +492,7 @@ mod tests {
                 effort: Effort::XHigh,
             })
         );
-        let context = skywave_core::ContextId::new();
+        let context = skywave_replica::ContextId::new();
         assert_eq!(
             action(ActionIntent::SwitchContext {
                 session_id: session.0.to_string(),
@@ -510,7 +510,7 @@ mod tests {
             }),
             Ok(Action::StopTask {
                 session_id: session,
-                task: skywave_core::TaskId("bg-1".into()),
+                task: skywave_replica::TaskId("bg-1".into()),
             })
         );
         assert_eq!(
@@ -567,7 +567,7 @@ mod tests {
             })
             .is_err()
         );
-        let call = skywave_core::CallId::new();
+        let call = skywave_replica::CallId::new();
         assert_eq!(
             action(ActionIntent::ViewSubagent {
                 session_id: session.0.to_string(),
@@ -614,7 +614,7 @@ mod tests {
                 answers: vec![answer(vec![0, 2], Some("salt"))],
             }),
             Ok(Action::AnswerQuestion {
-                id: skywave_core::ApprovalId(question),
+                id: skywave_replica::ApprovalId(question),
                 answers: vec![QuestionAnswer {
                     picked: vec![0, 2],
                     other: Some("salt".into()),
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn resending_replacing_names_the_refused_command() {
-        let command = skywave_core::CommandId::new();
+        let command = skywave_replica::CommandId::new();
         assert_eq!(
             action(ActionIntent::ResendReplacing {
                 command_id: command.0.to_string(),

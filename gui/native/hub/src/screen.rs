@@ -3,16 +3,6 @@
 //! worded here as the TUI words it without its key hints.
 
 use chrono::{DateTime, Local, Utc};
-use skywave_core::{
-    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, Candidate,
-    CandidateSource, Completion, CompletionStatus, ComposerMode, ConversationPicker,
-    ConversationsStatus, Effort, Entry, Link, ListKind, LoginFlowView, LoginOutcome, LoginView,
-    Outgoing, PairingStatus, PairingView, PendingSession, PermissionMode, QuestionPrompt,
-    RuleSuggestion, SafetyRuleView, Screen, SessionId, SessionInfoView, SessionListView,
-    SessionRow, SessionState, SessionView, SettingsView, Snippet, StorageStatus, StorageView,
-    SubagentHeader, TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
-    WorktreeSession, WorktreesView,
-};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, IMPORTING_HISTORY, LOOPS_NOTE, NOTHING_RUNNING,
     SAVED_IN_FOLDER, StopAction, TRAIL_SEPARATOR, activity_label, adopting_note,
@@ -39,6 +29,16 @@ use skywave_present::storage::{self, Grouping as StorageGrouping};
 use skywave_present::usage::{Grouping, NO_TURNS, Report, Span, Totals};
 use skywave_present::worktrees;
 use skywave_proto::{RepoListing, RepoWorktrees, WorktreeEntry};
+use skywave_replica::{
+    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, Candidate,
+    CandidateSource, Completion, CompletionStatus, ComposerMode, ConversationPicker,
+    ConversationsStatus, Effort, Entry, Link, ListKind, LoginFlowView, LoginOutcome, LoginView,
+    Outgoing, PairingStatus, PairingView, PendingSession, PermissionMode, QuestionPrompt,
+    RuleSuggestion, SafetyRuleView, Screen, SessionId, SessionInfoView, SessionListView,
+    SessionRow, SessionState, SessionView, SettingsView, Snippet, StorageStatus, StorageView,
+    SubagentHeader, TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
+    WorktreeSession, WorktreesView,
+};
 
 use crate::global_search::{self, GlobalSearch};
 use crate::link::{self, count};
@@ -784,7 +784,7 @@ fn now_offline(session: &SessionView, link: &Link) -> Option<NowOffline> {
 }
 
 /// A refused stop, in words: Stop's tooltip and the page's snack bar.
-fn stop_failed(reason: skywave_core::FailReason) -> String {
+fn stop_failed(reason: skywave_replica::FailReason) -> String {
     format!("Stop failed: {}", fail_reason(reason))
 }
 
@@ -1698,11 +1698,11 @@ fn badge(state: &SessionState) -> &'static str {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_core::{
+    use skywave_present::sections::INPUT_LOST;
+    use skywave_replica::{
         AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, RuleScope, Schedule,
         ScheduleId, Seq, TaskId, TaskKind,
     };
-    use skywave_present::sections::INPUT_LOST;
 
     use super::*;
 
@@ -1729,11 +1729,11 @@ mod tests {
                 other_addresses: Vec::new(),
                 device_id,
                 server_fingerprint: None,
-                login: skywave_core::LoginView {
+                login: skywave_replica::LoginView {
                     offered: false,
                     logged_out: false,
                     expires: login_expires,
-                    flow: skywave_core::LoginFlowView::Idle,
+                    flow: skywave_replica::LoginFlowView::Idle,
                 },
                 safety_rules: Vec::new(),
             };
@@ -1760,7 +1760,7 @@ mod tests {
                 other => panic!("not settings: {other:?}"),
             }
         };
-        let paired = Some(skywave_core::DeviceId::new());
+        let paired = Some(skywave_replica::DeviceId::new());
         let expires = now + chrono::TimeDelta::days(40);
         assert_eq!(
             settings(paired, Some(expires)).as_deref(),
@@ -1778,7 +1778,7 @@ mod tests {
     /// refused.
     #[test]
     fn settings_list_the_safety_rules_as_they_stand() {
-        use skywave_core::{CommandId, FailReason, PendingSafetyRule, SafetyRuleView};
+        use skywave_replica::{CommandId, FailReason, PendingSafetyRule, SafetyRuleView};
         let session_id = SessionId::new();
         let failed = CommandId::new();
         let rule = |words: &[&str], on: bool, pending: Option<PendingSafetyRule>| SafetyRuleView {
@@ -2046,7 +2046,7 @@ mod tests {
             blobs_disk_full: false,
             server_address: None,
             other_addresses: Vec::new(),
-            device_id: paired.then(skywave_core::DeviceId::new),
+            device_id: paired.then(skywave_replica::DeviceId::new),
             server_fingerprint: None,
             login,
             safety_rules: Vec::new(),
@@ -2128,7 +2128,7 @@ mod tests {
             (
                 LoginFlowView::Open {
                     url: url.into(),
-                    refused: Some(skywave_core::LoginCodeRefused::Blank),
+                    refused: Some(skywave_replica::LoginCodeRefused::Blank),
                 },
                 LoginFlowState::Open,
                 Some(url),
@@ -2145,7 +2145,7 @@ mod tests {
             (
                 LoginFlowView::NoAnswer {
                     url: url.into(),
-                    why: skywave_core::LoginNoAnswer::Offline,
+                    why: skywave_replica::LoginNoAnswer::Offline,
                 },
                 LoginFlowState::NoAnswer,
                 Some(url),
@@ -2196,7 +2196,7 @@ mod tests {
         }
         let refused = flow(LoginFlowView::Open {
             url: url.into(),
-            refused: Some(skywave_core::LoginCodeRefused::Blank),
+            refused: Some(skywave_replica::LoginCodeRefused::Blank),
         });
         assert_eq!(refused.lines[1], "no code pasted · paste the code shown");
     }
@@ -2257,7 +2257,7 @@ mod tests {
     fn session_view(work: AgentWork, task_stops: Vec<(TaskId, Outgoing)>) -> SessionView {
         SessionView {
             subagent: None,
-            id: skywave_core::SessionId::new(),
+            id: skywave_replica::SessionId::new(),
             title: "x".into(),
             named: false,
             rename: None,
@@ -2275,7 +2275,7 @@ mod tests {
             safety_check: false,
             safety_check_change: None,
             contexts: Vec::new(),
-            context: skywave_core::ContextId::new(),
+            context: skywave_replica::ContextId::new(),
             viewing: None,
             can_clear: false,
             clear: None,
@@ -2284,7 +2284,7 @@ mod tests {
             stop: None,
             work,
             task_stops,
-            mode: skywave_core::ComposerMode::Agent,
+            mode: skywave_replica::ComposerMode::Agent,
             draft: None,
             draft_images: Vec::new(),
             draft_files: Vec::new(),
@@ -2305,7 +2305,7 @@ mod tests {
     #[test]
     fn a_subagents_view_has_no_tabs_and_shows_its_timeline() {
         let mut session = session_view(AgentWork::default(), Vec::new());
-        session.mode = skywave_core::ComposerMode::Shell;
+        session.mode = skywave_replica::ComposerMode::Shell;
         session.shell.enabled = true;
         session.screen_enabled = true;
         let main = screen_of(session.clone());
@@ -2321,11 +2321,11 @@ mod tests {
         );
 
         session.subagent = Some(SubagentHeader {
-            call: skywave_core::CallId::new(),
+            call: skywave_replica::CallId::new(),
             title: "Review the diff".into(),
             detail: None,
             prompt: None,
-            status: skywave_core::SubagentStatus {
+            status: skywave_replica::SubagentStatus {
                 task: None,
                 live: true,
                 steps: 0,
@@ -2344,16 +2344,16 @@ mod tests {
     #[test]
     fn a_question_panel_shows_the_options_and_this_devices_answer() {
         let session = session_view(AgentWork::default(), Vec::new());
-        let option = |label: &str, preview: Option<&str>| skywave_core::QuestionOption {
+        let option = |label: &str, preview: Option<&str>| skywave_replica::QuestionOption {
             label: label.into(),
             description: format!("{label} bread"),
             preview: preview.map(str::to_owned),
         };
         let mut prompt = QuestionPrompt {
-            id: skywave_core::ApprovalId::new(),
+            id: skywave_replica::ApprovalId::new(),
             call: None,
             from: Some("Explore".into()),
-            questions: vec![skywave_core::Question {
+            questions: vec![skywave_replica::Question {
                 header: "Bread".into(),
                 text: "Which bread?".into(),
                 options: vec![option("Rye", None), option("Spelt", Some("| LOAF |"))],
@@ -2387,14 +2387,14 @@ mod tests {
             }]
         );
 
-        prompt.answer = Some(skywave_core::Answer {
-            decision: skywave_core::Decision::Approve,
+        prompt.answer = Some(skywave_replica::Answer {
+            decision: skywave_replica::Decision::Approve,
             rule: None,
             outgoing: Outgoing::Sending,
             delivery: None,
             retryable: false,
         });
-        prompt.answers = vec![skywave_core::QuestionAnswer {
+        prompt.answers = vec![skywave_replica::QuestionAnswer {
             picked: vec![1],
             other: None,
         }];
@@ -2408,7 +2408,7 @@ mod tests {
     fn an_approval_whose_input_was_lost_says_so_up_front() {
         let session = session_view(AgentWork::default(), Vec::new());
         let prompt = |input| ApprovalPrompt {
-            id: skywave_core::ApprovalId::new(),
+            id: skywave_replica::ApprovalId::new(),
             call: None,
             from: None,
             tool: "write".into(),
@@ -2423,9 +2423,9 @@ mod tests {
         assert_eq!(panel.input_label, None, "no blob to offer");
 
         // Control: a kept input is offered and nothing is said.
-        let kept = FullView::Blob(skywave_core::BlobView {
-            id: skywave_core::BlobId::new(),
-            state: skywave_core::BlobState::NotDownloaded { size: 2048 },
+        let kept = FullView::Blob(skywave_replica::BlobView {
+            id: skywave_replica::BlobId::new(),
+            state: skywave_replica::BlobState::NotDownloaded { size: 2048 },
             change: None,
             pending: None,
         });
@@ -2445,7 +2445,7 @@ mod tests {
         };
         let link = |suggestions| {
             let prompt = ApprovalPrompt {
-                id: skywave_core::ApprovalId::new(),
+                id: skywave_replica::ApprovalId::new(),
                 call: None,
                 from: None,
                 tool: "Bash".into(),
@@ -2477,29 +2477,29 @@ mod tests {
     #[test]
     fn an_approval_of_a_call_warns_of_its_own_lost_input() {
         let kept = || {
-            Some(FullView::Blob(skywave_core::BlobView {
-                id: skywave_core::BlobId::new(),
-                state: skywave_core::BlobState::NotDownloaded { size: 2048 },
+            Some(FullView::Blob(skywave_replica::BlobView {
+                id: skywave_replica::BlobId::new(),
+                state: skywave_replica::BlobState::NotDownloaded { size: 2048 },
                 change: None,
                 pending: None,
             }))
         };
         let panel = |call_input: Option<FullView>, asked: Option<FullView>| {
-            let call = skywave_core::CallId::new();
+            let call = skywave_replica::CallId::new();
             let mut session = session_view(AgentWork::default(), Vec::new());
             session.timeline = vec![TimelineItem::Logged {
                 parent: None,
                 seq: Seq(1),
                 at: chrono::Utc::now(),
                 context: session.context,
-                entry: Entry::Tool(Box::new(skywave_core::ToolView {
+                entry: Entry::Tool(Box::new(skywave_replica::ToolView {
                     call,
                     name: "Edit".into(),
-                    kind: skywave_core::ToolKind::FileEdit,
+                    kind: skywave_replica::ToolKind::FileEdit,
                     title: "src/lib.rs".into(),
                     detail: None,
-                    body: Some(skywave_core::BodyView {
-                        format: skywave_core::BodyFormat::Diff,
+                    body: Some(skywave_replica::BodyView {
+                        format: skywave_replica::BodyFormat::Diff,
                         preview: "-a\n+b".into(),
                         lines: 400,
                         full: kept(),
@@ -2509,14 +2509,14 @@ mod tests {
                     safety_check: None,
                     safety_feedback: None,
                     shell: None,
-                    outcome: skywave_core::ToolOutcome::Running {
+                    outcome: skywave_replica::ToolOutcome::Running {
                         since: chrono::Utc::now(),
                     },
                     subagent: None,
                 })),
             }];
             let prompt = ApprovalPrompt {
-                id: skywave_core::ApprovalId::new(),
+                id: skywave_replica::ApprovalId::new(),
                 call: Some(call),
                 from: None,
                 tool: "Edit".into(),
@@ -2551,23 +2551,23 @@ mod tests {
     #[test]
     fn an_approval_names_its_own_input_when_it_differs() {
         let panel = |asked: Option<FullView>| {
-            let call = skywave_core::CallId::new();
-            let id = skywave_core::ApprovalId::new();
+            let call = skywave_replica::CallId::new();
+            let id = skywave_replica::ApprovalId::new();
             let mut session = session_view(AgentWork::default(), Vec::new());
             session.timeline = vec![TimelineItem::Logged {
                 parent: None,
                 seq: Seq(1),
                 at: chrono::Utc::now(),
                 context: session.context,
-                entry: Entry::Tool(Box::new(skywave_core::ToolView {
+                entry: Entry::Tool(Box::new(skywave_replica::ToolView {
                     call,
                     name: "Bash".into(),
-                    kind: skywave_core::ToolKind::Shell,
+                    kind: skywave_replica::ToolKind::Shell,
                     title: "$ make".into(),
                     detail: None,
                     body: None,
                     input: None,
-                    approval: Some(skywave_core::ToolApproval {
+                    approval: Some(skywave_replica::ToolApproval {
                         id,
                         question: false,
                         status: ApprovalStatus::Pending,
@@ -2577,7 +2577,7 @@ mod tests {
                     safety_check: None,
                     safety_feedback: None,
                     shell: None,
-                    outcome: skywave_core::ToolOutcome::Running {
+                    outcome: skywave_replica::ToolOutcome::Running {
                         since: chrono::Utc::now(),
                     },
                     subagent: None,
@@ -2597,9 +2597,9 @@ mod tests {
             session.pending_approval = Some(prompt.clone());
             approval_panel(&prompt, Some(&session))
         };
-        let asked = FullView::Blob(skywave_core::BlobView {
-            id: skywave_core::BlobId::new(),
-            state: skywave_core::BlobState::NotDownloaded { size: 2048 },
+        let asked = FullView::Blob(skywave_replica::BlobView {
+            id: skywave_replica::BlobId::new(),
+            state: skywave_replica::BlobState::NotDownloaded { size: 2048 },
             change: None,
             pending: None,
         });

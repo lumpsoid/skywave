@@ -935,9 +935,9 @@ dependencies = [
  "rinf",
  "serde",
  "serde_json",
- "skywave-core",
  "skywave-present",
  "skywave-proto",
+ "skywave-replica",
  "skywave-safety",
  "skywave-version",
  "tempfile",
@@ -2023,7 +2023,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "skywave-core"
+name = "skywave-present"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "pulldown-cmark",
+ "skywave-proto",
+ "skywave-replica",
+ "uuid",
+]
+
+[[package]]
+name = "skywave-proto"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
+name = "skywave-replica"
 version = "0.6.0"
 dependencies = [
  "bytes",
@@ -2049,29 +2072,6 @@ dependencies = [
  "tracing",
  "uuid",
  "zstd",
-]
-
-[[package]]
-name = "skywave-present"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "pulldown-cmark",
- "skywave-core",
- "skywave-proto",
- "uuid",
-]
-
-[[package]]
-name = "skywave-proto"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "uuid",
 ]
 
 [[package]]
@@ -2101,9 +2101,9 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "signal-hook",
- "skywave-core",
  "skywave-present",
  "skywave-proto",
+ "skywave-replica",
  "skywave-testkit",
  "skywave-version",
  "skywaved",

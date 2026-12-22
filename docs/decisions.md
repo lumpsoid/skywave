@@ -13,7 +13,7 @@ Flutter head over a Rust hub.
 All logic lives in `core`. The TUI is a head like any other and gets no
 shortcuts around `dispatch` / `subscribe`.
 **Amended by D72:** the rule stands, but "`core`" is now the Rust crates
-under the heads (`skywave-core`, `skywave-present`, `skywave-pages`), and the
+under the heads (`skywave-replica`, `skywave-present`, `skywave-pages`), and the
 GUI reaches them through page controllers. Only the TUI keeps `dispatch` /
 `subscribe`, until it is ported.
 
@@ -2172,7 +2172,7 @@ replaces most of D24; each says how.
 **Decided:**
 - **Crates are named for the one thing they know** (user decision), in the
   roles of `ARCH-RUST-WORKSPACE.md`:
-  - `skywave-replica`, today's `skywave-core`: the device's copy of the log
+  - `skywave-replica`, formerly `skywave-core`: the device's copy of the log
     and the outbox, its storage and its pure rules. One crate, because
     applying a batch changes events, outbox and blobs in one transaction.
   - `skywave-sync`: keeps the replica in step with the server (reconnecting,

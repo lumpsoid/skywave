@@ -2,7 +2,7 @@
 //! head shows when only pairing again (or a new address) brings it back.
 //! A head adds its own key hints and the countdown.
 
-use skywave_core::{LinkFailure, LinkRejection};
+use skywave_replica::{LinkFailure, LinkRejection};
 
 /// Why the last attempt failed, as the reconnecting banner says it:
 /// `server unreachable`, `server error 503`.
@@ -87,8 +87,8 @@ mod tests {
                 server: 2,
             },
             LinkRejection::HistoryLost {
-                have: skywave_core::Seq(2),
-                server: skywave_core::Seq(1),
+                have: skywave_replica::Seq(2),
+                server: skywave_replica::Seq(1),
             },
         ];
         for rejection in all {

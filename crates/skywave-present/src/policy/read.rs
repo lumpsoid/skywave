@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use skywave_core::{Action, Seq, SessionId};
+use skywave_replica::{Action, Seq, SessionId};
 
 /// Least time between two read marks of the open session while it follows
 /// new items: an agent streaming many small batches must not cost a durable
@@ -14,7 +14,7 @@ pub const READ_MARK_EVERY: Duration = Duration::from_secs(2);
 /// Throttles the open session's read marks. Where the timeline is scrolled
 /// is the head's: it says whether the newest item is on screen
 /// (`following`), with the session's
-/// [`last_seq`](skywave_core::SessionView::last_seq).
+/// [`last_seq`](skywave_replica::SessionView::last_seq).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadMarker {
     session_id: SessionId,

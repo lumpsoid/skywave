@@ -12,12 +12,6 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
-use skywave_core::workdir::{WorkdirAnswer, WorkdirAsk};
-use skywave_core::{
-    Action, ApprovalId, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core, Decision,
-    Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, PairedCredentials, PairedLink,
-    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, ViewState, WorkdirPane,
-};
 use skywave_present::format::took_label;
 use skywave_present::sections::{ItemKey, delivery, find};
 use skywave_proto::{
@@ -27,6 +21,12 @@ use skywave_proto::{
     ListResult, ModelChoice, PermissionMode, RejectReason, RuleScope, RuleSuggestion,
     SessionState as LogState, ShellEnd, ToolCall, ToolDisplay, ToolKind, ToolResult, TurnUsage,
     limits,
+};
+use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
+use skywave_replica::{
+    Action, ApprovalId, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core, Decision,
+    Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, PairedCredentials, PairedLink,
+    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, ViewState, WorkdirPane,
 };
 use skywave_tui::App;
 use skywave_tui::app::{Anchor, DRAFT_SAVE_AFTER, Field, PromptKind, READ_MARK_EVERY};
@@ -100,7 +100,7 @@ impl Harness {
     /// Makes every enqueue fail (`true`), as a full disk would, or work
     /// again.
     fn fail_enqueue(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_core::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
@@ -113,7 +113,7 @@ impl Harness {
     /// Makes every draft save fail (`true`), as a full disk would, or work
     /// again.
     fn fail_draft_save(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_core::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full_drafts BEFORE INSERT ON drafts BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
@@ -556,7 +556,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
         attempt: 3,
         retry_at: t0 + TimeDelta::seconds(5),
         offline_since: t0,
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_eq!(
@@ -603,7 +603,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
         attempt: 4,
         retry_at: later + TimeDelta::seconds(10),
         offline_since: t0,
-        reason: skywave_core::LinkFailure::ServerError(503),
+        reason: skywave_replica::LinkFailure::ServerError(503),
     });
     h.sync();
     // It says why this attempt failed, not the first one.
@@ -1792,7 +1792,7 @@ fn the_picker_says_when_it_cannot_list() {
         attempt: 1,
         retry_at: mockup_now(),
         offline_since: mockup_now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_eq!(h.key(KeyCode::Char('c')), Some(Action::ListConversations));
@@ -1896,7 +1896,7 @@ fn esc_unselects_then_cancels() {
         attempt: 1,
         retry_at: Utc::now() + TimeDelta::seconds(5),
         offline_since: Utc::now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     h.key(KeyCode::Char('n'));
@@ -3800,7 +3800,7 @@ fn tool_output_expands_through_every_blob_state() {
         attempt: 1,
         retry_at: mockup_now() + TimeDelta::seconds(5),
         offline_since: mockup_now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_contains(&h.screen(), "│ … downloading 40% · paused, offline");
@@ -4584,7 +4584,7 @@ fn offline_composer_says_messages_wait() {
         attempt: 1,
         retry_at: mockup_now() + TimeDelta::seconds(5),
         offline_since: mockup_now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_contains(&h.screen(), "Message · offline, sends when back online");
@@ -8795,8 +8795,8 @@ fn leaving_a_subagent_selects_its_agent_row_and_keeps_the_main_composer() {
         .shown
         .selected
         .and_then(|key| skywave_present::sections::find(view, key).map(|i| &view.timeline[i]));
-    let Some(skywave_core::TimelineItem::Logged {
-        entry: skywave_core::Entry::Tool(tool),
+    let Some(skywave_replica::TimelineItem::Logged {
+        entry: skywave_replica::Entry::Tool(tool),
         ..
     }) = row
     else {
@@ -9003,7 +9003,7 @@ fn shell_session() -> (Harness, SessionId, DeviceId) {
 }
 
 /// The open session as the core shows it.
-fn session_view(h: &Harness) -> skywave_core::SessionView {
+fn session_view(h: &Harness) -> skywave_replica::SessionView {
     match h.core.view().screen {
         Screen::Session(view) => *view,
         other => panic!("expected the session screen, got {other:?}"),

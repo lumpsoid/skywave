@@ -8,7 +8,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use skywave_core::{
+use skywave_replica::{
     BlobId, BlobPending, BlobUse, DeviceSessionStorage, DeviceStorage, SessionId, SessionStorage,
     StorageReport, StorageStatus, StorageUnavailable, StorageView,
 };
@@ -97,10 +97,10 @@ pub struct SessionFacts {
     pub here: bool,
     /// On the archived list.
     pub archived: bool,
-    /// As [`SessionRow::deletable`](skywave_core::SessionRow::deletable).
+    /// As [`SessionRow::deletable`](skywave_replica::SessionRow::deletable).
     pub deletable: bool,
     /// As
-    /// [`SessionRow::deletable_everywhere`](skywave_core::SessionRow::deletable_everywhere).
+    /// [`SessionRow::deletable_everywhere`](skywave_replica::SessionRow::deletable_everywhere).
     pub deletable_everywhere: bool,
 }
 
@@ -491,7 +491,7 @@ fn count(n: u64, what: &str) -> String {
 mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use skywave_core::{
+    use skywave_replica::{
         Action, BlobId, BlobStorage, CommandId, Seq, SessionStorage, ShellRunStorage,
         StorageSession,
     };
@@ -1025,7 +1025,7 @@ mod tests {
     #[test]
     fn a_row_whose_blob_has_an_own_delete_or_crop_pending_offers_nothing() {
         use BlobAction::{Crop, Delete};
-        use skywave_core::{BlobCommand, FailReason, Outgoing, RejectReason};
+        use skywave_replica::{BlobCommand, FailReason, Outgoing, RejectReason};
         let here = SessionId::new();
         let (ran, cropped) = (BlobId::new(), BlobId::new());
         let mut report = report();

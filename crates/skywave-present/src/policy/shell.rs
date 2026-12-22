@@ -1,7 +1,7 @@
 //! What the one stop key does in a session's shell runs, the same in every
 //! head.
 
-use skywave_core::{Action, SessionView, ShellRun, ShellRunState};
+use skywave_replica::{Action, SessionView, ShellRun, ShellRunState};
 
 /// The action one press of stop takes, or `None` when there is nothing to
 /// stop. Each press does one thing, passing over runs already
@@ -45,7 +45,7 @@ pub fn shell_stop(view: &SessionView) -> Option<Action> {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{
+    use skywave_replica::{
         CommandId, DeviceId, DeviceRef, FailReason, Outgoing, RejectReason, RunWhen, ShellEnd,
     };
 
@@ -129,7 +129,7 @@ mod tests {
             run(
                 ShellRunState::Queued,
                 true,
-                Some(Outgoing::Accepted(skywave_core::Seq(9))),
+                Some(Outgoing::Accepted(skywave_replica::Seq(9))),
             ),
         ]);
         assert_eq!(
@@ -161,7 +161,7 @@ mod tests {
         let view = view(vec![run(
             ShellRunState::Queued,
             true,
-            Some(Outgoing::Accepted(skywave_core::Seq(3))),
+            Some(Outgoing::Accepted(skywave_replica::Seq(3))),
         )]);
         assert_eq!(shell_stop(&view), Some(stop_of(&view, 0)));
     }
@@ -191,7 +191,7 @@ mod tests {
             run(
                 ShellRunState::Queued,
                 true,
-                Some(Outgoing::Accepted(skywave_core::Seq(7))),
+                Some(Outgoing::Accepted(skywave_replica::Seq(7))),
             ),
             run(ShellRunState::Pending, true, Some(refused)),
         ]);

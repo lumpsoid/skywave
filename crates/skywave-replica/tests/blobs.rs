@@ -16,15 +16,15 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use chrono::Utc;
-use skywave_core::{
+use skywave_proto::{
+    BlobId, BlobRef, Command, CommandId, CommandKind, CommandResult, Event, EventBatch, EventKind,
+    EventsQuery, Full, HelloResponse, ImportedItem, LineSpan, Seq, SessionId,
+};
+use skywave_replica::{
     Action, Backoff, BlobBody, BlobChange, BlobDownload, BlobPolicy, BlobState, BlobStatus,
     BoxFuture, Connector, Core, DeviceRef, EngineConfig, Entry, FullView, HttpsTransport, Jitter,
     Link, Screen, Seam, Store, TimelineItem, Transport, TransportConfig, TransportError, ViewState,
     blob_dir,
-};
-use skywave_proto::{
-    BlobId, BlobRef, Command, CommandId, CommandKind, CommandResult, Event, EventBatch, EventKind,
-    EventsQuery, Full, HelloResponse, ImportedItem, LineSpan, Seq, SessionId,
 };
 use skywave_testkit::Rng;
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript, Step};
@@ -1428,7 +1428,7 @@ impl Cropping {
 
     /// Applies the log past `dir`'s cursor in one batch, through a core
     /// with no engine: no downloader runs. Returns what the batch applied.
-    fn apply_detached(&self, dir: &Path) -> skywave_core::Applied {
+    fn apply_detached(&self, dir: &Path) -> skywave_replica::Applied {
         let core = Core::open_detached(dir).unwrap();
         let seam = core.seam();
         let cursor = seam.cursor().unwrap();
@@ -1588,7 +1588,7 @@ async fn a_pending_local_crop_runs_after_a_restart() {
     let into = c.crop(c.original.id, &keep).await;
 
     let applied = c.apply_detached(dir.path());
-    let pending = skywave_core::PendingCrop {
+    let pending = skywave_replica::PendingCrop {
         into: into.id,
         from: c.original.id,
     };

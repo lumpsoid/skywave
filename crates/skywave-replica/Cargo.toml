@@ -1,5 +1,5 @@
 [package]
-name = "skywave-core"
+name = "skywave-replica"
 description = "Skywave client core: state, sync, outbox, local replica"
 version.workspace = true
 edition.workspace = true

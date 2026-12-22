@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Days, NaiveDate, TimeZone};
-use skywave_core::{SessionId, TurnUsage, UsageView};
+use skywave_replica::{SessionId, TurnUsage, UsageView};
 
 use crate::format;
 
@@ -307,7 +307,7 @@ pub const NO_TURNS: &str = "No turn reported usage in this span.";
 #[cfg(test)]
 mod tests {
     use chrono::{FixedOffset, Utc};
-    use skywave_core::{Seq, TurnRecord, UsageSession};
+    use skywave_replica::{Seq, TurnRecord, UsageSession};
     use uuid::Uuid;
 
     use super::*;

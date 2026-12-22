@@ -31,12 +31,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap,
 };
-use skywave_core::{
-    BlobPolicy, BlobState, CandidateSource, Completion, CompletionStatus, ConversationPicker,
-    ConversationsStatus, CropContent, FullView, Link, LinkRejection, ListKind, Outgoing,
-    PairingStatus, PairingView, PendingSession, RuleSuggestion, Screen, ServerAddressesView,
-    SessionId, SessionListView, SessionRow, SessionState, SettingsView, WorkdirPane,
-};
 use skywave_present::format::{
     IMPORTING_HISTORY, adopting_note, blob_size, bytes, conversation_detail, conversation_link,
     conversation_title, conversations_empty, conversations_status, dollars, fail_reason,
@@ -46,6 +40,12 @@ use skywave_present::link::{self, RepairNotice};
 use skywave_present::login;
 use skywave_present::sections::{discardable, editable, wanted_blob};
 use skywave_present::text::clean;
+use skywave_replica::{
+    BlobPolicy, BlobState, CandidateSource, Completion, CompletionStatus, ConversationPicker,
+    ConversationsStatus, CropContent, FullView, Link, LinkRejection, ListKind, Outgoing,
+    PairingStatus, PairingView, PendingSession, RuleSuggestion, Screen, ServerAddressesView,
+    SessionId, SessionListView, SessionRow, SessionState, SettingsView, WorkdirPane,
+};
 
 use crate::app::{
     App, Field, Focus, POPUP_ROWS, Picker, Prompt, PromptKind, discardable_create, dismissable,

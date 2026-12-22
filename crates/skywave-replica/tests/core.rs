@@ -7,9 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use chrono::{TimeZone, Utc};
-use skywave_core::model::{AttachedFile, AttachedImage};
-use skywave_core::search::{HitKind, ItemHit, SEARCH_HITS_MAX, SessionsFound};
-use skywave_core::{
+use skywave_proto::{
+    ApprovalId, BlobId, BlobRef, CallId, CommandId, CommandKind, CommandResult, ContextId,
+    Decision, DeviceId, Event, EventBatch, EventKind, Full, RejectReason, Seq, SessionId, ToolCall,
+    ToolDisplay, ToolKind, ToolResult,
+};
+use skywave_replica::model::{AttachedFile, AttachedImage};
+use skywave_replica::search::{HitKind, ItemHit, SEARCH_HITS_MAX, SessionsFound};
+use skywave_replica::{
     Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
     ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
     FullView, ImageType, Link, OutboxStatus, Outgoing, PairedCredentials, PairedLink,
@@ -17,11 +22,6 @@ use skywave_core::{
     ScreenOutcome, ScreenRequestState, ScreenShot, Seam, ServerAddress, SessionView, SettingsView,
     ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store, StoreError, TimelineItem,
     ViewState,
-};
-use skywave_proto::{
-    ApprovalId, BlobId, BlobRef, CallId, CommandId, CommandKind, CommandResult, ContextId,
-    Decision, DeviceId, Event, EventBatch, EventKind, Full, RejectReason, Seq, SessionId, ToolCall,
-    ToolDisplay, ToolKind, ToolResult,
 };
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
@@ -331,7 +331,7 @@ fn offline_send_is_persisted_first_and_appears_once() {
         attempt: 1,
         retry_at: chrono::Utc::now() + chrono::TimeDelta::seconds(2),
         offline_since: chrono::Utc::now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
 
     core.dispatch(Action::SendMessage {
@@ -562,7 +562,8 @@ fn draft_survives_restart() {
         session_id: sid,
         text: "half a thöught".into(),
     };
-    let conn = rusqlite::Connection::open(dir.path().join(skywave_core::store::DB_FILE)).unwrap();
+    let conn =
+        rusqlite::Connection::open(dir.path().join(skywave_replica::store::DB_FILE)).unwrap();
     conn.execute_batch(
         "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )
@@ -668,7 +669,7 @@ fn draft_files_survive_a_restart_and_an_edit() {
     // The head copies the picked file into the attachments first.
     let source = dir.path().join("notes.txt");
     std::fs::write(&source, b"some notes").unwrap();
-    let (sha256, size) = skywave_core::attachment::store_file(dir.path(), &source).unwrap();
+    let (sha256, size) = skywave_replica::attachment::store_file(dir.path(), &source).unwrap();
     let file = AttachedFile {
         sha256,
         name: "notes.txt".into(),
@@ -1051,7 +1052,7 @@ fn deleted_session_stays_gone_after_restart() {
     })
     .unwrap();
     // Downloaded, and a stale part file besides.
-    let blobs = skywave_core::blob_dir(dir.path());
+    let blobs = skywave_replica::blob_dir(dir.path());
     std::fs::create_dir_all(&blobs).unwrap();
     let (done, part) = (
         blobs.join(blob.id.0.to_string()),
@@ -2939,7 +2940,7 @@ fn replica_to_reset() -> ToReset {
         ],
     };
     seam.apply_events(&log).unwrap();
-    let file = skywave_core::blob_dir(dir.path()).join(blob.id.0.to_string());
+    let file = skywave_replica::blob_dir(dir.path()).join(blob.id.0.to_string());
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "abc").unwrap();
     seam.blob_status(blob.id, BlobStatus::Available { path: file })
@@ -2969,7 +2970,7 @@ fn replica_to_reset() -> ToReset {
 }
 
 fn sql(dir: &Path, statements: &str) {
-    rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE))
+    rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE))
         .unwrap()
         .execute_batch(statements)
         .unwrap();
@@ -2987,11 +2988,11 @@ fn unreadable_reason(dir: &Path) -> String {
 fn a_replica_of_another_protocol_version_is_reset_keeping_what_is_this_devices() {
     let r = replica_to_reset();
     let dir = r.dir.path();
-    let blob_file = skywave_core::blob_dir(dir).join(r.blob.0.to_string());
+    let blob_file = skywave_replica::blob_dir(dir).join(r.blob.0.to_string());
     // Positive control: as written, it opens.
     drop(Core::open_detached(dir).unwrap());
 
-    let other = skywave_core::PROTOCOL_VERSION + 1;
+    let other = skywave_replica::PROTOCOL_VERSION + 1;
     sql(dir, &format!("UPDATE protocol_stamp SET version = {other}"));
     let reason = unreadable_reason(dir);
     assert!(
@@ -3005,13 +3006,13 @@ fn a_replica_of_another_protocol_version_is_reset_keeping_what_is_this_devices()
         dir,
         &format!(
             "UPDATE protocol_stamp SET version = {}",
-            skywave_core::PROTOCOL_VERSION
+            skywave_replica::PROTOCOL_VERSION
         ),
     );
     let open = Core::open_detached(dir).unwrap();
     assert!(matches!(
         Core::reset_replica(dir),
-        Err(CoreError::Lock(skywave_core::LockError::InUse { .. }))
+        Err(CoreError::Lock(skywave_replica::LockError::InUse { .. }))
     ));
     drop(open);
     sql(dir, &format!("UPDATE protocol_stamp SET version = {other}"));
@@ -3079,10 +3080,10 @@ fn a_setting_this_build_cannot_read_is_dropped_in_place_and_the_rest_kept() {
     let seam = core.seam();
     let settings = seam.settings().unwrap();
     assert_eq!(current_address(&seam), addr("srv:7443"));
-    assert_eq!(settings.blob_policy, skywave_core::BlobPolicy::default());
+    assert_eq!(settings.blob_policy, skywave_replica::BlobPolicy::default());
     assert_eq!(
         settings.server,
-        skywave_core::ServerFacts::default(),
+        skywave_replica::ServerFacts::default(),
         "the server's word goes with the replica"
     );
     drop((core, seam));
@@ -3090,7 +3091,7 @@ fn a_setting_this_build_cannot_read_is_dropped_in_place_and_the_rest_kept() {
     let kept = store.load().unwrap();
     assert_eq!(kept.drafts.len(), 1, "reset in place: drafts stay");
     assert_eq!(kept.snippets.len(), 1, "reset in place: snippets stay");
-    let other: String = rusqlite::Connection::open(dir.join(skywave_core::store::DB_FILE))
+    let other: String = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE))
         .unwrap()
         .query_row(
             "SELECT value FROM settings WHERE key = 'from_a_newer_build'",
@@ -3126,7 +3127,7 @@ fn a_replica_that_cannot_be_reset_in_place_is_created_again_with_its_settings() 
     assert!(Store::open(dir).unwrap().drafts().unwrap().is_empty());
 
     // Not a database at all: created again from nothing.
-    std::fs::write(dir.join(skywave_core::store::DB_FILE), b"not sqlite").unwrap();
+    std::fs::write(dir.join(skywave_replica::store::DB_FILE), b"not sqlite").unwrap();
     for wal in ["core.db-wal", "core.db-shm"] {
         let _ = std::fs::remove_file(dir.join(wal));
     }

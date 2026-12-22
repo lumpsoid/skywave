@@ -15,7 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
-use skywave_core::{Action, Core, CoreError};
+use skywave_replica::{Action, Core, CoreError};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::panics::panic_message;
@@ -112,8 +112,8 @@ impl Dispatcher {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_core::{DeviceId, PairedCredentials};
     use skywave_proto::CommandKind;
+    use skywave_replica::{DeviceId, PairedCredentials};
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;

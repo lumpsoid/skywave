@@ -5,8 +5,8 @@
 //! Paths, branches and failure reasons are text from the server: heads
 //! sanitise them before writing them anywhere raw.
 
-use skywave_core::{Outgoing, WorktreesStatus, WorktreesUnavailable, WorktreesView};
 use skywave_proto::{RepoListing, WorktreeEntry};
+use skywave_replica::{Outgoing, WorktreesStatus, WorktreesUnavailable, WorktreesView};
 
 use crate::format::{fail_reason, outgoing_label};
 
@@ -97,8 +97,8 @@ pub fn removal_label(removal: Option<&Outgoing>) -> Option<String> {
 mod tests {
     use std::collections::HashMap;
 
-    use skywave_core::{FailReason, Seq, WorktreesStatus, WorktreesUnavailable, WorktreesView};
     use skywave_proto::{RepoWorktrees, WorktreeList};
+    use skywave_replica::{FailReason, Seq, WorktreesStatus, WorktreesUnavailable, WorktreesView};
 
     use super::*;
 

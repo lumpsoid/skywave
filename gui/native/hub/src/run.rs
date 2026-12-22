@@ -6,7 +6,7 @@
 //!
 //! A panic in the task (an index out of range, an overflow: clippy denies
 //! only the explicit kinds), in opening the core, on the dispatch thread or
-//! on the core's own threads ([`skywave_core::Core::on_failure`]) is caught
+//! on the core's own threads ([`skywave_replica::Core::on_failure`]) is caught
 //! where it happens: the core is closed, Dart gets `HubFailed`,
 //! and the task waits for the next `Boot` to open the core again with a
 //! fresh head. Intents Dart sent before it saw `HubFailed` never reach that
@@ -20,8 +20,8 @@ use std::pin::pin;
 use std::task::Poll;
 
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
-use skywave_core::SessionId;
-use skywave_core::search::SessionsFound;
+use skywave_replica::SessionId;
+use skywave_replica::search::SessionsFound;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::{Instant as TokioInstant, sleep_until};
@@ -544,7 +544,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use skywave_core::Action;
+    use skywave_replica::Action;
 
     use super::*;
     use crate::dispatcher::Dispatcher;

@@ -7,16 +7,16 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
-use skywave_core::{
-    Action, BlobDownload, Core, ExpectedRun, HttpsTransport, Identity, PairError,
-    PairedCredentials, Pairing, PairingStatus, Request, Screen, ServerAddress, StagedUpload,
-    Transport, TransportConfig, TransportError, UploadFile, pair, pair_and_report,
-};
 use skywave_proto::{
     BlobId, ChangesResult, Command, CommandId, CommandKind, CommandResult, ContentHash, ContextId,
     ConversationsResult, DirEntry, DirsResult, EntryKind, EventKind, EventsQuery, FileBody,
     FileResult, HelloResponse, ListResult, LogResult, OutsideConversation, PROTOCOL_VERSION, Seq,
     SessionId, UploadResult, WorkdirQuery, WriteFileRequest, WriteFileResult,
+};
+use skywave_replica::{
+    Action, BlobDownload, Core, ExpectedRun, HttpsTransport, Identity, PairError,
+    PairedCredentials, Pairing, PairingStatus, Request, Screen, ServerAddress, StagedUpload,
+    Transport, TransportConfig, TransportError, UploadFile, pair, pair_and_report,
 };
 use skywave_testkit::{LinkProfile, LinkProxy, Rng, seed};
 use skywaved::agent::fake::FakeOutside;
@@ -330,7 +330,10 @@ async fn pair_then_talk_to_the_server_until_revoked() {
     let err = transport.hello(None).await.unwrap_err();
     assert_eq!(err, TransportError::Revoked);
     assert!(!err.is_retryable());
-    assert_eq!(err.rejection(), Some(skywave_core::LinkRejection::Revoked));
+    assert_eq!(
+        err.rejection(),
+        Some(skywave_replica::LinkRejection::Revoked)
+    );
     assert_eq!(
         transport.list_dirs("").await.unwrap_err(),
         TransportError::Revoked
@@ -345,26 +348,26 @@ impl Transport for Old {
     fn hello(
         &self,
         _: Option<skywave_proto::RunId>,
-    ) -> skywave_core::BoxFuture<'_, Result<HelloResponse, TransportError>> {
+    ) -> skywave_replica::BoxFuture<'_, Result<HelloResponse, TransportError>> {
         unimplemented!()
     }
     fn send_command<'a>(
         &'a self,
         _: &'a Command,
-    ) -> skywave_core::BoxFuture<'a, Result<CommandResult, TransportError>> {
+    ) -> skywave_replica::BoxFuture<'a, Result<CommandResult, TransportError>> {
         unimplemented!()
     }
     fn events(
         &self,
         _: EventsQuery,
-    ) -> skywave_core::BoxFuture<'_, Result<skywave_proto::EventBatch, TransportError>> {
+    ) -> skywave_replica::BoxFuture<'_, Result<skywave_proto::EventBatch, TransportError>> {
         unimplemented!()
     }
     fn blob(
         &self,
         _: BlobId,
         _: u64,
-    ) -> skywave_core::BoxFuture<'_, Result<BlobDownload, TransportError>> {
+    ) -> skywave_replica::BoxFuture<'_, Result<BlobDownload, TransportError>> {
         unimplemented!()
     }
 }
@@ -1404,7 +1407,7 @@ async fn a_paired_device_tells_identity_faults_from_transient_ones() {
     );
     assert_eq!(
         err.rejection(),
-        Some(skywave_core::LinkRejection::NameMismatch)
+        Some(skywave_replica::LinkRejection::NameMismatch)
     );
 
     let other = Fixture::start_with(&["localhost"]).await;
@@ -1417,7 +1420,7 @@ async fn a_paired_device_tells_identity_faults_from_transient_ones() {
     assert!(matches!(err, TransportError::UntrustedServer(_)), "{err:?}");
     assert_eq!(
         err.rejection(),
-        Some(skywave_core::LinkRejection::ServerChanged)
+        Some(skywave_replica::LinkRejection::ServerChanged)
     );
 }
 

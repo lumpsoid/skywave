@@ -5,11 +5,11 @@
 //! call; this turns keys into its actions.
 
 use crossterm::event::KeyCode;
-use skywave_core::{Action, BlobId, BlobUse, LineSpan};
 use skywave_present::blob_actions::{
     BlobAction, BlobTarget, crop_confirmation, delete_confirmation, pending_note,
 };
 use skywave_present::crop::kept;
+use skywave_replica::{Action, BlobId, BlobUse, LineSpan};
 
 use super::App;
 

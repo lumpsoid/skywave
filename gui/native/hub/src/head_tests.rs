@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use chrono::{TimeZone, Utc};
-use skywave_core::attachment;
-use skywave_core::{
-    CaptureFormat, ContentHash, Core, CoreError, DeviceId, PairedCredentials, ScreenAction,
-    ScreenDevice, ScreenImage, ScreenOutcome, ScreenShot, Seam,
-};
 use skywave_present::policy::DRAFT_SAVE_AFTER;
 use skywave_proto::{
     CommandId, CommandKind, CommandResult, DirsResult, Event, EventBatch, EventKind, RejectReason,
+};
+use skywave_replica::attachment;
+use skywave_replica::{
+    CaptureFormat, ContentHash, Core, CoreError, DeviceId, PairedCredentials, ScreenAction,
+    ScreenDevice, ScreenImage, ScreenOutcome, ScreenShot, Seam,
 };
 
 use super::*;
@@ -310,7 +310,7 @@ impl Rig {
     /// Back to the session list, online.
     fn online_on_the_list(&mut self) {
         self.seam
-            .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+            .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
         self.intent(GuiIntent::Act {
             action: ActionIntent::Back,
         });
@@ -322,14 +322,14 @@ impl Rig {
     /// `listed`.
     fn answer_conversations(
         &mut self,
-        requests: &std::sync::mpsc::Receiver<skywave_core::Request>,
+        requests: &std::sync::mpsc::Receiver<skywave_replica::Request>,
         listed: Vec<skywave_proto::OutsideConversation>,
         truncated: bool,
     ) {
         let req = requests
             .try_iter()
             .filter_map(|r| match r {
-                skywave_core::Request::ListConversations { req } => Some(req),
+                skywave_replica::Request::ListConversations { req } => Some(req),
                 _ => None,
             })
             .last()
@@ -509,12 +509,13 @@ fn closing_the_conversation_picker_keeps_the_prompt() {
 #[test]
 fn offline_the_conversation_picker_says_why_it_is_empty() {
     let mut rig = Rig::new();
-    rig.seam.set_link(skywave_core::PairedLink::Reconnecting {
-        attempt: 1,
-        retry_at: Utc::now() + chrono::TimeDelta::seconds(2),
-        offline_since: Utc::now(),
-        reason: skywave_core::LinkFailure::Unreachable,
-    });
+    rig.seam
+        .set_link(skywave_replica::PairedLink::Reconnecting {
+            attempt: 1,
+            retry_at: Utc::now() + chrono::TimeDelta::seconds(2),
+            offline_since: Utc::now(),
+            reason: skywave_replica::LinkFailure::Unreachable,
+        });
     rig.intent(GuiIntent::Act {
         action: ActionIntent::Back,
     });
@@ -538,7 +539,7 @@ fn offline_the_conversation_picker_says_why_it_is_empty() {
 /// shows until the link is fine again; a damaged identity has no retry.
 #[test]
 fn an_identity_fault_sends_the_re_pair_notice() {
-    use skywave_core::{LinkRejection, PairedLink};
+    use skywave_replica::{LinkRejection, PairedLink};
     let mut rig = Rig::new();
     rig.online_on_the_list();
     assert_eq!(rig.head.sent.screen.as_ref().unwrap().repair, None);
@@ -1916,7 +1917,7 @@ fn a_pasted_pairing_uri_fills_the_form_and_a_malformed_one_is_reported() {
         other => panic!("not pairing: {other:?}"),
     };
     let before = form(&head);
-    let fp = skywave_core::Fingerprint::of_der(b"ca");
+    let fp = skywave_replica::Fingerprint::of_der(b"ca");
     let uri = format!(
         "skywave://pair?addr=host%3A7443&code=ABCDE12345&fp={}",
         fp.to_hex()
@@ -1958,7 +1959,7 @@ fn a_scanned_pairing_uri_fills_the_form_and_any_other_code_is_reported() {
         ScreenView::Pairing { form, .. } => form.clone(),
         other => panic!("not pairing: {other:?}"),
     };
-    let fp = skywave_core::Fingerprint::of_der(b"ca");
+    let fp = skywave_replica::Fingerprint::of_der(b"ca");
     let uri = format!(
         "skywave://pair?addr=host%3A7443&code=ABCDE12345&fp={}",
         fp.to_hex()
@@ -1984,8 +1985,8 @@ fn a_new_approval_notifies_but_the_first_snapshot_does_not() {
     view.attention.alerts += 1;
     view.attention
         .approvals
-        .push(skywave_core::PendingApprovalRef {
-            id: skywave_core::ApprovalId::new(),
+        .push(skywave_replica::PendingApprovalRef {
+            id: skywave_replica::ApprovalId::new(),
             session_id: rig.session,
             title: "work\u{7}".into(),
             alerted_at: view.attention.alerts,
@@ -2402,7 +2403,7 @@ fn the_storage_screen_shows_the_report_and_the_list_storage_show_picks() {
     let req = requests
         .try_iter()
         .find_map(|r| match r {
-            skywave_core::Request::Storage { req } => Some(req),
+            skywave_replica::Request::Storage { req } => Some(req),
             _ => None,
         })
         .expect("the core asked for the report");
@@ -2640,18 +2641,18 @@ fn the_storage_screen_shows_this_devices_usage_and_what_may_be_reclaimed() {
     });
     rig.results();
     rig.view();
-    let asked: Vec<skywave_core::Request> = requests.try_iter().collect();
+    let asked: Vec<skywave_replica::Request> = requests.try_iter().collect();
     let storage_req = asked
         .iter()
         .find_map(|r| match r {
-            skywave_core::Request::Storage { req } => Some(*req),
+            skywave_replica::Request::Storage { req } => Some(*req),
             _ => None,
         })
         .expect("the core asked for the report");
     let device_req = asked
         .iter()
         .find_map(|r| match r {
-            skywave_core::Request::DeviceStorage { req } => Some(*req),
+            skywave_replica::Request::DeviceStorage { req } => Some(*req),
             _ => None,
         })
         .expect("the core asked for this device's storage");
@@ -2679,12 +2680,12 @@ fn the_storage_screen_shows_this_devices_usage_and_what_may_be_reclaimed() {
     );
     rig.seam.device_storage_read(
         device_req,
-        Ok(skywave_core::DeviceStorage {
+        Ok(skywave_replica::DeviceStorage {
             database: 16384,
             reclaimable: 2048,
             blobs: 1024,
             attachments: 0,
-            sessions: vec![skywave_core::DeviceSessionStorage {
+            sessions: vec![skywave_replica::DeviceSessionStorage {
                 session: rig.session,
                 event_bytes: 512,
                 blob_bytes: 0,
@@ -2806,7 +2807,7 @@ fn the_usage_limits_page_shows_each_limit_with_its_bar() {
     let req = requests
         .try_iter()
         .find_map(|r| match r {
-            skywave_core::Request::UsageLimits { req } => Some(req),
+            skywave_replica::Request::UsageLimits { req } => Some(req),
             _ => None,
         })
         .expect("the core asked for the limits");
@@ -2883,7 +2884,7 @@ fn the_login_intents_reach_the_core() {
             }
         ),
         Some(Action::FinishAgentLogin {
-            code: skywave_core::LoginCode::new(" the-code ")
+            code: skywave_replica::LoginCode::new(" the-code ")
         })
     );
     assert_eq!(
@@ -2937,7 +2938,7 @@ fn a_pasted_login_code_never_shows_in_a_debug() {
 fn the_session_info_page_shows_its_sections_limits_and_subagents() {
     let mut rig = Rig::new();
     rig.seam
-        .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+        .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
     rig.intent(GuiIntent::Act {
         action: ActionIntent::OpenSessionInfo {
             session_id: rig.session.0.to_string(),
@@ -2979,7 +2980,7 @@ fn the_session_info_page_shows_its_sections_limits_and_subagents() {
 fn the_session_info_page_lists_each_contexts_agent_conversation() {
     let mut rig = Rig::new();
     rig.seam
-        .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+        .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
     rig.log_in(
         rig.session,
         vec![EventKind::AgentConversation {
@@ -3077,14 +3078,14 @@ fn shown_prompt(rig: &Rig) -> CreatePrompt {
 /// under `dir`.
 fn answer_listing(
     rig: &mut Rig,
-    requests: &std::sync::mpsc::Receiver<skywave_core::Request>,
+    requests: &std::sync::mpsc::Receiver<skywave_replica::Request>,
     dir: &str,
     names: &[&str],
 ) {
     let req = requests
         .try_iter()
         .filter_map(|r| match r {
-            skywave_core::Request::ListDirs { req, .. } => Some(req),
+            skywave_replica::Request::ListDirs { req, .. } => Some(req),
             _ => None,
         })
         .last()
@@ -3476,7 +3477,7 @@ fn sent_screen(rig: &Rig) -> ScreenView {
 /// Asks for the worktrees screen from the list, and returns the request.
 fn open_worktrees(
     rig: &mut Rig,
-    requests: &std::sync::mpsc::Receiver<skywave_core::Request>,
+    requests: &std::sync::mpsc::Receiver<skywave_replica::Request>,
 ) -> u64 {
     rig.intent(GuiIntent::Act {
         action: ActionIntent::Navigate {
@@ -3488,7 +3489,7 @@ fn open_worktrees(
     requests
         .try_iter()
         .find_map(|r| match r {
-            skywave_core::Request::Worktrees { req } => Some(req),
+            skywave_replica::Request::Worktrees { req } => Some(req),
             _ => None,
         })
         .expect("the core asked for the worktrees")
@@ -4132,7 +4133,7 @@ fn a_long_message_shows_its_head_and_expands_to_its_whole() {
     let path = dir.path().join("blob");
     std::fs::write(&path, b"# Report\nhead line\nthe deep finding\n").unwrap();
     rig.seam
-        .blob_status(blob, skywave_core::BlobStatus::Available { path })
+        .blob_status(blob, skywave_replica::BlobStatus::Available { path })
         .unwrap();
     rig.view();
     let row = rig.rows().last().unwrap().clone();
@@ -4198,7 +4199,7 @@ fn opening_a_message_image_opens_its_file() {
     rig.seam
         .blob_status(
             blob,
-            skywave_core::BlobStatus::Available { path: path.clone() },
+            skywave_replica::BlobStatus::Available { path: path.clone() },
         )
         .unwrap();
     rig.view();
@@ -5967,14 +5968,14 @@ fn the_now_strip_while_working_shows_the_newest_step_and_stop() {
             CallId::new(),
             "Bash",
             ToolKind::Shell,
-            "cargo test -p skywave-core link",
+            "cargo test -p skywave-replica link",
         ),
     ]);
     let now = rig.now();
     assert_eq!(now.state, AgentState::Working);
     let step = now.step.expect("the current step");
     assert_eq!(step.tool.as_deref(), Some("Bash"));
-    assert_eq!(step.text, "cargo test -p skywave-core link");
+    assert_eq!(step.text, "cargo test -p skywave-replica link");
     assert_eq!(now.usage_label, None);
     assert_eq!(now.background, None);
     let stop = now.stop.expect("a stop");
@@ -6115,12 +6116,13 @@ fn the_now_strip_in_a_subagents_view_shows_its_step_and_stops_its_task() {
 impl Rig {
     /// The link down, retrying at `retry_at`.
     fn go_offline(&mut self, retry_at: chrono::DateTime<Utc>) {
-        self.seam.set_link(skywave_core::PairedLink::Reconnecting {
-            attempt: 2,
-            retry_at,
-            offline_since: Utc::now(),
-            reason: skywave_core::LinkFailure::Unreachable,
-        });
+        self.seam
+            .set_link(skywave_replica::PairedLink::Reconnecting {
+                attempt: 2,
+                retry_at,
+                offline_since: Utc::now(),
+                reason: skywave_replica::LinkFailure::Unreachable,
+            });
         self.view();
     }
 
@@ -6178,7 +6180,7 @@ fn offline_the_now_strip_counts_the_sessions_queued_messages_and_offers_retry() 
 
     // Back online, the strip is the agent's again.
     rig.seam
-        .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+        .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
     rig.view();
     assert_eq!(rig.now().offline, None);
 }
@@ -6212,7 +6214,7 @@ fn offline_with_an_approval_pending_the_strip_keeps_both() {
 fn offline_the_link_asks_for_no_wake_up() {
     let mut rig = Rig::new();
     rig.seam
-        .set_link(skywave_core::PairedLink::Online { latency_ms: 5 });
+        .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
     rig.view();
     let online = rig.head.next_wake(rig.clock);
     for retry_in in [20, 0, -3_600] {
@@ -7429,7 +7431,7 @@ fn an_expanded_run_carries_its_whole_downloaded_output_stripped() {
     let path = dir.path().join("blob");
     std::fs::write(&path, b"\x1b[1mline 1\x1b[0m\nline\t2\nline 3\nline 4\n").unwrap();
     rig.seam
-        .blob_status(blob, skywave_core::BlobStatus::Available { path })
+        .blob_status(blob, skywave_replica::BlobStatus::Available { path })
         .unwrap();
     rig.view();
     let row = rig.runs()[0].clone();
@@ -7482,7 +7484,7 @@ fn copying_a_run_whose_output_was_deleted_says_so() {
         at,
         EventKind::BlobDeleted {
             blob,
-            holds: skywave_core::BlobUse::ShellOutput,
+            holds: skywave_replica::BlobUse::ShellOutput,
             by: me,
         },
     );
@@ -8045,15 +8047,15 @@ fn the_app_screen_goes_out_only_when_it_changes() {
 mod workdir {
     use std::path::PathBuf;
 
-    use skywave_core::workdir::PushOutcome;
-    use skywave_core::{
-        BlobId, BlobState, BlobView, ChangeSet, ChangedFile, ChangesResult, DiffBody, DirEntry,
-        EntryKind, FileBody, FileChange, FileResult, LinkTarget, ListResult, PushState, Screen,
-        WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
-    };
     use skywave_present::workdir::NOT_FETCHED;
     use skywave_proto::{
         BlobRef, Commit, CommitLog, LogResult, Seq, UploadResult, WriteFileResult,
+    };
+    use skywave_replica::workdir::PushOutcome;
+    use skywave_replica::{
+        BlobId, BlobState, BlobView, ChangeSet, ChangedFile, ChangesResult, DiffBody, DirEntry,
+        EntryKind, FileBody, FileChange, FileResult, LinkTarget, ListResult, PushState, Screen,
+        WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
     };
 
     use super::*;
@@ -9250,8 +9252,8 @@ mod workdir {
 }
 
 mod blob_actions {
-    use skywave_core::{BlobId, LineSpan};
     use skywave_present::blob_actions::crop_confirmation;
+    use skywave_replica::{BlobId, LineSpan};
 
     use super::*;
     use crate::signals::{
@@ -9308,7 +9310,7 @@ mod blob_actions {
         let path = rig._dir.path().join("make-output");
         std::fs::write(&path, text).unwrap();
         rig.seam
-            .blob_status(blob, skywave_core::BlobStatus::Available { path })
+            .blob_status(blob, skywave_replica::BlobStatus::Available { path })
             .unwrap();
         rig.view();
         (run, blob)
@@ -9360,7 +9362,7 @@ mod blob_actions {
             [Action::OpenCrop {
                 blob,
                 session: rig.session,
-                holds: skywave_core::BlobUse::ShellOutput,
+                holds: skywave_replica::BlobUse::ShellOutput,
                 title: "make".into(),
             }]
         );
@@ -9372,7 +9374,7 @@ mod blob_actions {
         let req = requests
             .try_iter()
             .find_map(|r| match r {
-                skywave_core::Request::CountLines { req, .. } => Some(req),
+                skywave_replica::Request::CountLines { req, .. } => Some(req),
                 _ => None,
             })
             .expect("the core asked for a count");
@@ -9521,7 +9523,7 @@ mod blob_actions {
         let req = requests
             .try_iter()
             .find_map(|r| match r {
-                skywave_core::Request::Storage { req } => Some(req),
+                skywave_replica::Request::Storage { req } => Some(req),
                 _ => None,
             })
             .expect("the core asked for the report");
@@ -9998,7 +10000,7 @@ impl Rig {
 
     /// Hands the recording `bytes` over as Dart does once it stops, and
     /// gives the request the core made of it.
-    fn record(&mut self, requests: &std::sync::mpsc::Receiver<skywave_core::Request>) -> u64 {
+    fn record(&mut self, requests: &std::sync::mpsc::Receiver<skywave_replica::Request>) -> u64 {
         let path = self._dir.path().join("recording.m4a");
         std::fs::write(&path, b"audio").unwrap();
         self.intent(GuiIntent::Transcribe {
@@ -10010,7 +10012,7 @@ impl Rig {
         requests
             .try_iter()
             .find_map(|request| match request {
-                skywave_core::Request::Transcribe { req, recording } => {
+                skywave_replica::Request::Transcribe { req, recording } => {
                     assert_eq!(recording, path);
                     Some(req)
                 }
@@ -10123,7 +10125,7 @@ fn a_failed_transcription_shows_why_and_can_be_retried_or_given_up() {
     assert!(
         requests
             .try_iter()
-            .any(|r| matches!(r, skywave_core::Request::DiscardRecording(_))),
+            .any(|r| matches!(r, skywave_replica::Request::DiscardRecording(_))),
         "the recording goes"
     );
 }

@@ -1,6 +1,6 @@
 [package]
 name = "skywave-proto"
-description = "Skywave wire types shared by skywaved and skywave-core"
+description = "Skywave wire types shared by skywaved and skywave-replica"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

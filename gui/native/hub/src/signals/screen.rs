@@ -883,7 +883,7 @@ pub struct NowOffline {
     pub can_retry: bool,
 }
 
-/// A step the Now strip shows: `Bash` `cargo test -p skywave-core`.
+/// A step the Now strip shows: `Bash` `cargo test -p skywave-replica`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct NowStep {
     /// The agent's own tool name, shown muted; `None` for a message.

@@ -10,14 +10,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use skywave_core::search::BlobText;
-use skywave_core::{
-    Action, AgentView, ApprovalId, BlobId, BlobPolicy, BlobState, BlobView, CallId, CommandId,
-    Completion, ComposerMode, ContextId, ConversationItem, ConversationPicker, CoreError, Decision,
-    Entry, Link, ListKind, Outgoing, PairUri, PairingView, PendingSession, Question, Route,
-    RunWhen, Screen, Seq, ServerAddress, SessionId, SessionListView, SessionRow, SessionView,
-    ShellRun, ShellRunState, TaskId, TimelineItem, ToolOutcome, ViewState, parse_pair_uri,
-};
 use skywave_present::blob_actions::{entry_target, run_target};
 use skywave_present::format::{
     BackgroundRow, StopAction, background_rows, bytes, mode_needs_confirmation, move_refusal,
@@ -36,6 +28,14 @@ use skywave_present::sections::{
 };
 use skywave_present::storage::{Grouping as StorageGrouping, row_target, rows as storage_rows};
 use skywave_present::usage::{Grouping, Span};
+use skywave_replica::search::BlobText;
+use skywave_replica::{
+    Action, AgentView, ApprovalId, BlobId, BlobPolicy, BlobState, BlobView, CallId, CommandId,
+    Completion, ComposerMode, ContextId, ConversationItem, ConversationPicker, CoreError, Decision,
+    Entry, Link, ListKind, Outgoing, PairUri, PairingView, PendingSession, Question, Route,
+    RunWhen, Screen, Seq, ServerAddress, SessionId, SessionListView, SessionRow, SessionView,
+    ShellRun, ShellRunState, TaskId, TimelineItem, ToolOutcome, ViewState, parse_pair_uri,
+};
 
 use crate::clipboard::{Clip, CopyError};
 use crate::composer::Composer;
@@ -1457,10 +1457,10 @@ pub struct UiState {
     /// What the notice adds once [`UiState::copy`] is sent, e.g. that it
     /// was only a run's kept tail ([`WholeOutput::copy_note`]).
     pub copy_note: Option<String>,
-    /// Watches the core's [`alerts`](skywave_core::Attention::alerts)
+    /// Watches the core's [`alerts`](skywave_replica::Attention::alerts)
     /// count; the first snapshot's needs no alert.
     pub alerts: AlertWatcher,
-    /// Watches the core's [`shell_alerts`](skywave_core::Attention::shell_alerts)
+    /// Watches the core's [`shell_alerts`](skywave_replica::Attention::shell_alerts)
     /// count from 0: a run that finished before the first snapshot is news.
     pub shell_alerts: ShellAlertWatcher,
     /// An alert for the event loop to send ([`App::take_alert`]), as the

@@ -7,8 +7,8 @@
 //! The fast tests run in `cargo test`. The long variants are `#[ignore]`d:
 //!
 //! ```text
-//! cargo test -p skywave-core --test link -- --ignored --nocapture
-//! SKYWAVE_SOAK_SECS=600 cargo test -p skywave-core --test link soak -- --ignored
+//! cargo test -p skywave-replica --test link -- --ignored --nocapture
+//! SKYWAVE_SOAK_SECS=600 cargo test -p skywave-replica --test link soak -- --ignored
 //! ```
 //!
 //! Every proxy draws from the seed printed at the start of each test (shown
@@ -23,14 +23,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use skywave_core::{
-    Action, AppCapture, ApprovalStatus, BlobState, BlobView, Decision, DeviceRef, EngineConfig,
-    Entry, FailReason, FullView, Link, OutboxStatus, Outgoing, RejectReason, Screen,
-    SessionState as ViewSessionState, TimelineItem, TransportConfig, ViewState,
-};
 use skywave_proto::{
     ApprovalId, CommandId, CommandKind, CommandResult, ContentHash, Event, EventKind, ScreenAction,
     ScreenKey, ScreenOutcome, ScreenShot, SessionId, SessionState,
+};
+use skywave_replica::{
+    Action, AppCapture, ApprovalStatus, BlobState, BlobView, Decision, DeviceRef, EngineConfig,
+    Entry, FailReason, FullView, Link, OutboxStatus, Outgoing, RejectReason, Screen,
+    SessionState as ViewSessionState, TimelineItem, TransportConfig, ViewState,
 };
 use skywave_testkit::{LinkProfile, LinkProxy, LinkStats, Rng, seed};
 use skywaved::agent::HistoryRead;
@@ -565,7 +565,7 @@ async fn first_answer_wins_across_devices() {
     report("proxy b", proxy_b.stats());
 
     let events = daemon.events();
-    let resolutions: Vec<(Decision, skywave_core::DeviceId)> = events
+    let resolutions: Vec<(Decision, skywave_replica::DeviceId)> = events
         .iter()
         .filter_map(|e| match &e.kind {
             EventKind::ApprovalResolved {
@@ -644,7 +644,7 @@ async fn first_answer_wins_across_devices() {
     } else {
         "device b"
     };
-    let named = |s: &skywave_core::SessionView| {
+    let named = |s: &skywave_replica::SessionView| {
         s.timeline.iter().any(|item| {
             matches!(
                 item,

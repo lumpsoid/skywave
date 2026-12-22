@@ -14,8 +14,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use skywave_core::{Seq, SessionView, TimelineItem};
 use skywave_present::sections::starts_turn;
+use skywave_replica::{Seq, SessionView, TimelineItem};
 
 use crate::item_row::{
     BlobHeads, Rows, RuleCandidates, creating_row, is_expanded, logged_at, replaced, row,
@@ -67,7 +67,7 @@ fn rule_index(view: &SessionView) -> Option<usize> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_core::CommandId;
+    use skywave_replica::CommandId;
 
     use super::*;
     use crate::item_row::tests::{agent, logged_message, session};

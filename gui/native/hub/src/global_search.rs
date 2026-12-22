@@ -4,12 +4,12 @@
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
-use skywave_core::search::{Query, SessionHit, SessionsFound};
-use skywave_core::{Screen, SearchView, Seq, SessionId, SessionView};
 use skywave_present::format::activity_label;
 use skywave_present::search_hits;
 use skywave_present::text::clean_line;
 use skywave_present::utf16::byte_ranges_to_utf16;
+use skywave_replica::search::{Query, SessionHit, SessionsFound};
+use skywave_replica::{Screen, SearchView, Seq, SessionId, SessionView};
 
 use crate::search::utf16_range;
 use crate::signals::{ScreenView, SearchRowView};

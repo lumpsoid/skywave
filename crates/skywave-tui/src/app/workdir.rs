@@ -7,11 +7,11 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use skywave_core::{
+use skywave_present::workdir::{DiffLine, change_mark, entry_name, sorted_entries};
+use skywave_replica::{
     Action, BlobId, BlobState, BlobView, ChangedFile, ChangesResult, DirEntry, EntryKind,
     FileChange, LinkTarget, ListResult, Screen, SessionId, WorkdirBody, WorkdirPane, WorkdirView,
 };
-use skywave_present::workdir::{DiffLine, change_mark, entry_name, sorted_entries};
 
 use super::App;
 use crate::clipboard::Clip;

@@ -3,8 +3,8 @@
 //! skywave-present. What the user toggled and picked is the head's; this
 //! only maps it.
 
-use skywave_core::{AppCapture, BlobState, ScreenDevice, ScreenKey, ScreenRequest, SessionView};
 use skywave_present::app_screen::{self as present};
+use skywave_replica::{AppCapture, BlobState, ScreenDevice, ScreenKey, ScreenRequest, SessionView};
 
 use crate::signals::{
     AppScreenCapture, AppScreenDevice, AppScreenKeyView, AppScreenRow, AppScreenUpdate,

@@ -1,7 +1,7 @@
 //! What heads render: immutable, fully owned per-screen snapshots
 //! (architecture.md "Render states").
 //!
-//! Heads depend on `skywave-core` only, so every type a head needs is defined
+//! Heads depend on `skywave-replica` only, so every type a head needs is defined
 //! or re-exported here. Every value is owned, `Clone` and `Send`, so a
 //! snapshot can cross threads and, later, the FFI boundary (D13).
 

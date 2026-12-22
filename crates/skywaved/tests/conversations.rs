@@ -40,7 +40,7 @@ use tokio_rustls::TlsConnector;
 
 /// Generous bound for things that should happen at once.
 const SOON: Duration = Duration::from_secs(10);
-/// The device's command reply timeout (`skywave-core`'s `TransportConfig`).
+/// The device's command reply timeout (`skywave-replica`'s `TransportConfig`).
 const DEVICE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONVERSATION: &str = "9b2c1e4a-5f3d-4c8e-a1b2-c3d4e5f6a7b8";
 

@@ -1,13 +1,13 @@
 //! A search through the open session's timeline. What matches is the
-//! core's ([`skywave_core::search`]); the query, which match is current,
+//! core's ([`skywave_replica::search`]); the query, which match is current,
 //! stepping round the ends, and the downloaded blobs read so far are kept
 //! here. Where a match is on screen is the head's.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use skywave_core::search::{self, BlobLine, BlobText, Found, HEAD_BYTES, Hit};
-use skywave_core::{BlobId, BlobState, BlobView, Query, Seq, SessionView, TimelineItem};
+use skywave_replica::search::{self, BlobLine, BlobText, Found, HEAD_BYTES, Hit};
+use skywave_replica::{BlobId, BlobState, BlobView, Query, Seq, SessionView, TimelineItem};
 
 use crate::format::bytes;
 use crate::sections::{ItemKey, find, match_hidden};
@@ -364,7 +364,7 @@ mod tests {
 
     use std::cell::Cell;
 
-    use skywave_core::Entry;
+    use skywave_replica::Entry;
 
     use super::*;
     use crate::policy::tests::{logged, message, session};
@@ -386,7 +386,7 @@ mod tests {
             Entry::ToolCall {
                 name: "bash".into(),
                 summary: "run".into(),
-                input: Some(skywave_core::FullView::Blob(blob.clone())),
+                input: Some(skywave_replica::FullView::Blob(blob.clone())),
             },
         )
     }
@@ -581,7 +581,7 @@ mod tests {
                 Entry::ToolCall {
                     name: "bash".into(),
                     summary: "ls".into(),
-                    input: Some(skywave_core::FullView::Blob(blob.clone())),
+                    input: Some(skywave_replica::FullView::Blob(blob.clone())),
                 },
             ),
         ]);

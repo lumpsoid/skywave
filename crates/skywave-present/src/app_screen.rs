@@ -4,7 +4,7 @@
 //! device knows it, so the server never applies it to a screen that has
 //! moved on; when [`input`] gives none, the head tells the user to aim again.
 
-use skywave_core::{
+use skywave_replica::{
     Action, AppCapture, AppScreenView, BlobState, CommandId, FailReason, FullView, Outgoing,
     RejectReason, ScreenAction, ScreenDevice, ScreenKey, ScreenOutcome, ScreenRequest,
     ScreenRequestState, ScreenShot, SessionView,
@@ -255,7 +255,7 @@ fn cut(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::{CaptureFormat, DeviceId, DeviceRef};
+    use skywave_replica::{CaptureFormat, DeviceId, DeviceRef};
 
     use super::*;
     use crate::policy::tests::session;

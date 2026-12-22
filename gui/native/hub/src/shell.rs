@@ -7,16 +7,16 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use skywave_core::{
-    Action, BlobId, BlobState, CommandId, FullView, RunWhen, SessionView, ShellEnd, ShellRun,
-    ShellRunState,
-};
 use skywave_present::format::{
     outgoing_label, queued_label, shell_end_label, shell_prompt, shell_took, when_marker,
 };
 use skywave_present::output::{
     OUTPUT_SHOW_BYTES, WholeOutput, lines_before, output_download, output_lines, output_text,
     whole_output,
+};
+use skywave_replica::{
+    Action, BlobId, BlobState, CommandId, FullView, RunWhen, SessionView, ShellEnd, ShellRun,
+    ShellRunState,
 };
 
 use crate::signals::{ShellPromptView, ShellRunKind, ShellRunRow, ShellUpdate};
@@ -220,7 +220,7 @@ pub fn next_when(when: RunWhen) -> RunWhen {
 /// or refused, or one `view` does not have.
 ///
 /// [`shell_stop`]: skywave_present::policy::shell_stop
-pub fn run_stop(view: &SessionView, run: skywave_core::CommandId) -> Option<Action> {
+pub fn run_stop(view: &SessionView, run: skywave_replica::CommandId) -> Option<Action> {
     let run = view.shell.runs.iter().find(|r| r.run == run)?;
     let live = matches!(
         run.state,

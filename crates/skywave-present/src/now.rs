@@ -2,7 +2,7 @@
 //! on, and what its last turn took while it rests. Read off the timeline
 //! by log position, never guessed from time.
 
-use skywave_core::{Entry, SessionUsage, TimelineItem};
+use skywave_replica::{Entry, SessionUsage, TimelineItem};
 
 use crate::format::{dollars, tokens, turn_time};
 use crate::text::clean_line;
@@ -26,7 +26,7 @@ pub struct Step {
 /// `timeline` is one agent's, as [`SessionView::timeline`] holds it: the
 /// main agent's, or the subagent's whose view it is.
 ///
-/// [`SessionView::timeline`]: skywave_core::SessionView::timeline
+/// [`SessionView::timeline`]: skywave_replica::SessionView::timeline
 pub fn current_step(timeline: &[TimelineItem]) -> Option<Step> {
     for item in timeline.iter().rev() {
         let entry = match item {
@@ -107,7 +107,7 @@ pub fn resting_usage(usage: &SessionUsage) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use skywave_core::{
+    use skywave_replica::{
         CallId, CommandId, ContextFill, ContextId, DeviceId, DeviceRef, Seq, ToolKind, ToolOutcome,
         ToolView, TurnUsage,
     };

@@ -10,10 +10,6 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
-use skywave_core::{
-    ApprovalPrompt, ApprovalStatus, BlobView, Entry, Link, Outgoing, QuestionPrompt,
-    RuleSuggestion, RunWhen, SessionState, SessionUsage, SessionView, TimelineItem, ToolView,
-};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
     StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_mode_label, agent_model_label,
@@ -27,6 +23,10 @@ use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
 };
 use skywave_present::text::clean;
+use skywave_replica::{
+    ApprovalPrompt, ApprovalStatus, BlobView, Entry, Link, Outgoing, QuestionPrompt,
+    RuleSuggestion, RunWhen, SessionState, SessionUsage, SessionView, TimelineItem, ToolView,
+};
 
 use super::timeline::{
     approval_state, detail_lines, glyph, head_lines, preview_lines, rule_index, title_spans, wrap,

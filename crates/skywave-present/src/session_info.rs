@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use skywave_core::{AgentView, SessionInfoView, SessionUsage, SubagentHeader};
+use skywave_replica::{AgentView, SessionInfoView, SessionUsage, SubagentHeader};
 
 use crate::format::{
     agent_effort_label, agent_mode_label, agent_model_label, context_fill, count, dollars,
@@ -256,7 +256,7 @@ pub const NO_SUBAGENTS: &str = "No subagents ran in this session.";
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use skywave_core::{
+    use skywave_replica::{
         CallId, ContextId, ContextView, Seq, SessionId, SessionUsage, SubagentStatus,
         SubagentUsage, TurnRecord, TurnUsage, UsageLimitsStatus, UsageLimitsView,
     };

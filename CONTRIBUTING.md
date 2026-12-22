@@ -44,14 +44,14 @@ amend that decision; say so in the issue.
 |--------|-------|
 | Wire types | `crates/skywave-proto` (bump `PROTOCOL_VERSION` and add a migration step, see below) |
 | Server, event log, agent adapters, pairing | `crates/skywaved` (Claude Code lives only in `src/agent/claude_code/`) |
-| Device logic: replica, outbox, sync | `crates/skywave-core` |
+| Device logic: replica, outbox, sync | `crates/skywave-replica` |
 | Wording and presentation shared by the heads | `crates/skywave-present` |
 | The terminal head | `crates/skywave-tui` |
 | The Flutter head | `gui/`, with its Rust bridge in `gui/native/hub` |
 
 Outside the Claude Code adapter, names stay agent-agnostic. A
 `PROTOCOL_VERSION` bump adds a step to `PROTOCOL_STEPS` in both
-`crates/skywaved/src/db.rs` and `crates/skywave-core/src/store.rs`,
+`crates/skywaved/src/db.rs` and `crates/skywave-replica/src/store/migrations.rs`,
 tested on data the previous version wrote. Wire snapshots are rewritten with
 `UPDATE_SNAPSHOTS=1 cargo test -p skywave-proto --test wire`, only for a
 deliberate wire change.
@@ -77,9 +77,9 @@ doc in the same commit. Add a line to [`CHANGELOG.md`](CHANGELOG.md) under
 
 [Conventional Commits](https://www.conventionalcommits.org/):
 `type(scope): subject`, imperative and lower-case, for example
-`fix(skywave-core): retry the link after a protocol mismatch`. Types:
+`fix(skywave-replica): retry the link after a protocol mismatch`. Types:
 `feat`, `fix`, `docs`, `refactor`, `test`, `chore`; the scope is the crate
-or area (`skywaved`, `skywave-core`, `gui`, `claude-code`, ...). Put the why
+or area (`skywaved`, `skywave-replica`, `gui`, `claude-code`, ...). Put the why
 and any gotchas in the body. Keep commits focused; rebase rather than merge
 `main` into your branch.
 
