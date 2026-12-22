@@ -41,12 +41,14 @@ use crate::workdir::{WorkdirAnswer, WorkdirAsk};
 
 mod db;
 mod migrations;
+pub mod schema;
 
 pub use db::{DB_FILE, Db};
 pub use migrations::SCHEMA_VERSION;
 
 use db::{BUSY_TIMEOUT, connect};
 use migrations::{Stamp, migrate, migrate_in};
+use schema::*;
 
 /// The files SQLite keeps beside [`DB_FILE`] in WAL mode.
 const WAL_FILES: [&str; 2] = ["core.db-wal", "core.db-shm"];
@@ -378,8 +380,10 @@ impl Store {
 
     /// The replica in `db`, with nothing in flight.
     fn over(db: Db) -> Result<Store, StoreError> {
-        db.lock()
-            .execute("UPDATE outbox SET sending = 0 WHERE result IS NULL", [])?;
+        db.lock().execute(
+            &format!("UPDATE {OUTBOX} SET {SENDING} = 0 WHERE {RESULT} IS NULL"),
+            [],
+        )?;
         Ok(Store { db })
     }
 
@@ -448,9 +452,11 @@ impl Store {
         let json: Option<String> = self
             .db
             .lock()
-            .query_row("SELECT models FROM offered_models WHERE id = 0", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                &format!("SELECT {MODELS} FROM {OFFERED_MODELS} WHERE {ID} = 0"),
+                [],
+                |r| r.get(0),
+            )
             .optional()?;
         Ok(json
             .as_deref()
@@ -462,8 +468,9 @@ impl Store {
     /// Every safety rule stored, in the order of their newest events.
     fn safety_rules(&self) -> Result<Vec<SafetyRule>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt =
-            conn.prepare("SELECT words, active, session_id FROM safety_rules ORDER BY seq")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {WORDS}, {ACTIVE}, {SESSION_ID} FROM {SAFETY_RULES} ORDER BY {SEQ}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             Ok(SafetyRule {
                 words: json_col(row, 0)?,
@@ -488,9 +495,11 @@ impl Store {
         Ok(self
             .db
             .lock()
-            .query_row("SELECT run_id FROM server_log WHERE id = 1", [], |row| {
-                Ok(RunId(uuid_col(row, 0)?))
-            })
+            .query_row(
+                &format!("SELECT {RUN_ID} FROM {SERVER_LOG} WHERE {ID} = 1"),
+                [],
+                |row| Ok(RunId(uuid_col(row, 0)?)),
+            )
             .optional()?)
     }
 
@@ -518,8 +527,10 @@ impl Store {
         let tx = conn.transaction()?;
         let cursor = read_cursor(&tx)?;
         let accepted: Option<i64> = tx.query_row(
-            "SELECT MAX(json_extract(result, '$.seq')) FROM outbox
-             WHERE json_extract(result, '$.result') = 'accepted'",
+            &format!(
+                "SELECT MAX(json_extract({RESULT}, '$.seq')) FROM {OUTBOX}
+             WHERE json_extract({RESULT}, '$.result') = 'accepted'"
+            ),
             [],
             |row| row.get(0),
         )?;
@@ -530,9 +541,11 @@ impl Store {
         })?;
         let seen = cursor.max(accepted);
         let held: Option<LogId> = tx
-            .query_row("SELECT log_id FROM server_log WHERE id = 1", [], |row| {
-                Ok(LogId(uuid_col(row, 0)?))
-            })
+            .query_row(
+                &format!("SELECT {LOG_ID} FROM {SERVER_LOG} WHERE {ID} = 1"),
+                [],
+                |row| Ok(LogId(uuid_col(row, 0)?)),
+            )
             .optional()?;
         let lost = head < seen
             || (seen > Seq::ZERO
@@ -551,8 +564,8 @@ impl Store {
             return Ok(LogCheck::Lost { seen });
         }
         tx.execute(
-            "INSERT INTO server_log (id, log_id, run_id) VALUES (1, ?1, ?2)
-             ON CONFLICT (id) DO UPDATE SET log_id = excluded.log_id, run_id = excluded.run_id",
+            &format!("INSERT INTO {SERVER_LOG} ({ID}, {LOG_ID}, {RUN_ID}) VALUES (1, ?1, ?2)
+             ON CONFLICT ({ID}) DO UPDATE SET {LOG_ID} = excluded.{LOG_ID}, {RUN_ID} = excluded.{RUN_ID}"),
             params![log.log.0.to_string(), log.run.0.to_string()],
         )?;
         tx.commit()?;
@@ -569,7 +582,7 @@ impl Store {
         let mut conn = self.db.lock();
         let tx = conn.transaction()?;
         let blobs = {
-            let mut stmt = tx.prepare("SELECT id FROM blobs ORDER BY id")?;
+            let mut stmt = tx.prepare(&format!("SELECT {ID} FROM {BLOBS} ORDER BY {ID}"))?;
             let rows = stmt.query_map([], |row| Ok(BlobId(uuid_col(row, 0)?)))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
@@ -656,8 +669,10 @@ impl Store {
             // Offered for every session, so kept whatever session said so.
             if let EventKind::ModelsOffered { models } = &event.kind {
                 tx.execute(
-                    "INSERT INTO offered_models (id, models) VALUES (0, ?1)
-                     ON CONFLICT (id) DO UPDATE SET models = excluded.models",
+                    &format!(
+                        "INSERT INTO {OFFERED_MODELS} ({ID}, {MODELS}) VALUES (0, ?1)
+                     ON CONFLICT ({ID}) DO UPDATE SET {MODELS} = excluded.{MODELS}"
+                    ),
                     [to_json(models)?],
                 )?;
             }
@@ -665,11 +680,11 @@ impl Store {
             // applies a rule in every session, deleted here or not.
             if let EventKind::SafetyRuleSet { words, on, .. } = &event.kind {
                 tx.execute(
-                    "INSERT INTO safety_rules (words, active, session_id, seq) VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (words) DO UPDATE SET
-                         active = excluded.active,
-                         session_id = excluded.session_id,
-                         seq = excluded.seq",
+                    &format!("INSERT INTO {SAFETY_RULES} ({WORDS}, {ACTIVE}, {SESSION_ID}, {SEQ}) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT ({WORDS}) DO UPDATE SET
+                         {ACTIVE} = excluded.{ACTIVE},
+                         {SESSION_ID} = excluded.{SESSION_ID},
+                         {SEQ} = excluded.{SEQ}"),
                     params![
                         to_json(words)?,
                         *on,
@@ -688,7 +703,7 @@ impl Store {
                 tombstoned.push(event.session_id);
             }
             tx.execute(
-                "INSERT INTO events (seq, session_id, event) VALUES (?1, ?2, ?3)",
+                &format!("INSERT INTO {EVENTS} ({SEQ}, {SESSION_ID}, {EVENT}) VALUES (?1, ?2, ?3)"),
                 params![
                     seq_sql(seq)?,
                     event.session_id.0.to_string(),
@@ -732,7 +747,7 @@ impl Store {
             }
             if let Some(turn) = TurnRecord::of(seq, event) {
                 tx.execute(
-                    "INSERT INTO turns (seq, session_id, at, usage) VALUES (?1, ?2, ?3, ?4)",
+                    &format!("INSERT INTO {TURNS} ({SEQ}, {SESSION_ID}, {AT}, {USAGE}) VALUES (?1, ?2, ?3, ?4)"),
                     params![
                         seq_sql(seq)?,
                         turn.session_id.0.to_string(),
@@ -746,8 +761,10 @@ impl Store {
         for summary in touched.values() {
             write_session(&tx, summary)?;
             tx.execute(
-                "DELETE FROM alerted_approvals WHERE session_id = ?1
-                    AND id NOT IN (SELECT value FROM json_each(?2))",
+                &format!(
+                    "DELETE FROM {ALERTED_APPROVALS} WHERE {SESSION_ID} = ?1
+                    AND {ID} NOT IN (SELECT value FROM json_each(?2))"
+                ),
                 params![
                     summary.id.0.to_string(),
                     to_json(&summary.pending_approvals)?
@@ -763,7 +780,7 @@ impl Store {
         }
         if new_cursor != cursor {
             tx.execute(
-                "UPDATE cursor SET seq = ?1 WHERE id = 0",
+                &format!("UPDATE {CURSOR} SET {SEQ} = ?1 WHERE {ID} = 0"),
                 [seq_sql(new_cursor)?],
             )?;
         }
@@ -791,7 +808,8 @@ impl Store {
     pub fn sessions(&self) -> Result<Vec<SessionSummary>, StoreError> {
         let conn = self.db.lock();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions ORDER BY last_message_seq DESC"
+            "SELECT {} FROM {SESSIONS} ORDER BY {LAST_MESSAGE_SEQ} DESC",
+            session_columns()
         ))?;
         let rows = stmt.query_map([], session_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -839,20 +857,20 @@ impl Store {
         let mut conn = self.db.lock();
         let tx = conn.transaction()?;
         let blobs = {
-            let mut stmt = tx.prepare("SELECT id FROM blobs ORDER BY id")?;
+            let mut stmt = tx.prepare(&format!("SELECT {ID} FROM {BLOBS} ORDER BY {ID}"))?;
             let rows = stmt.query_map([], |row| Ok(BlobId(uuid_col(row, 0)?)))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
         clear_replica(&tx)?;
-        tx.execute_batch(
-            "DELETE FROM drafts;
-             DELETE FROM draft_attachments;
-             DELETE FROM draft_files;
-             DELETE FROM composer_modes;
-             DELETE FROM read_marks;
-             DELETE FROM deleted_sessions;
-             DELETE FROM alerted_approvals;",
-        )?;
+        tx.execute_batch(&format!(
+            "DELETE FROM {DRAFTS};
+             DELETE FROM {DRAFT_ATTACHMENTS};
+             DELETE FROM {DRAFT_FILES};
+             DELETE FROM {COMPOSER_MODES};
+             DELETE FROM {READ_MARKS};
+             DELETE FROM {DELETED_SESSIONS};
+             DELETE FROM {ALERTED_APPROVALS};"
+        ))?;
         tx.commit()?;
         Ok(blobs)
     }
@@ -871,7 +889,9 @@ impl Store {
     /// Every stored turn's usage, in log order.
     pub fn turns(&self) -> Result<Vec<TurnRecord>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT seq, session_id, at, usage FROM turns ORDER BY seq")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SEQ}, {SESSION_ID}, {AT}, {USAGE} FROM {TURNS} ORDER BY {SEQ}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             Ok(TurnRecord {
                 seq: seq_col(row, 0)?,
@@ -886,8 +906,9 @@ impl Store {
     /// The session's events in log order.
     pub fn session_events(&self, id: SessionId) -> Result<Vec<(Seq, Event)>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt =
-            conn.prepare("SELECT seq, event FROM events WHERE session_id = ?1 ORDER BY seq")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SEQ}, {EVENT} FROM {EVENTS} WHERE {SESSION_ID} = ?1 ORDER BY {SEQ}"
+        ))?;
         let rows = stmt.query_map([id.0.to_string()], |row| {
             Ok((seq_col(row, 0)?, json_col(row, 1)?))
         })?;
@@ -916,23 +937,25 @@ impl Store {
         };
         if let Some((session_id, mode)) = written {
             tx.execute(
-                "DELETE FROM drafts WHERE session_id = ?1 AND mode = ?2",
+                &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1 AND {MODE} = ?2"),
                 params![session_id.0.to_string(), mode_sql(mode)],
             )?;
             if mode == ComposerMode::Agent {
                 tx.execute(
-                    "DELETE FROM draft_attachments WHERE session_id = ?1",
+                    &format!("DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1"),
                     [session_id.0.to_string()],
                 )?;
                 tx.execute(
-                    "DELETE FROM draft_files WHERE session_id = ?1",
+                    &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
                     [session_id.0.to_string()],
                 )?;
             }
         }
         let inserted = tx.execute(
-            "INSERT INTO outbox (command_id, command) VALUES (?1, ?2)
-             ON CONFLICT (command_id) DO NOTHING",
+            &format!(
+                "INSERT INTO {OUTBOX} ({COMMAND_ID}, {COMMAND}) VALUES (?1, ?2)
+             ON CONFLICT ({COMMAND_ID}) DO NOTHING"
+            ),
             params![command.id.0.to_string(), to_json(command)?],
         )?;
         if inserted == 1 {
@@ -949,14 +972,14 @@ impl Store {
 
     /// Entries still awaiting a result, oldest first: the send order.
     pub fn pending_outbox(&self) -> Result<Vec<OutboxEntry>, StoreError> {
-        self.query_outbox("WHERE result IS NULL")
+        self.query_outbox(&format!("WHERE {RESULT} IS NULL"))
     }
 
     fn query_outbox(&self, filter: &str) -> Result<Vec<OutboxEntry>, StoreError> {
         let conn = self.db.lock();
         let mut stmt = conn.prepare(&format!(
-            "SELECT command, sending, result, tries, first_sent_at, answered_at
-             FROM outbox {filter} ORDER BY position"
+            "SELECT {COMMAND}, {SENDING}, {RESULT}, {TRIES}, {FIRST_SENT_AT}, {ANSWERED_AT}
+             FROM {OUTBOX} {filter} ORDER BY {POSITION}"
         ))?;
         let rows = stmt.query_map([], |row| {
             let command = json_col(row, 0)?;
@@ -997,9 +1020,11 @@ impl Store {
     /// outbox or already answered.
     pub fn claim_send(&self, id: CommandId, now: DateTime<Utc>) -> Result<bool, StoreError> {
         let changed = self.db.lock().execute(
-            "UPDATE outbox SET sending = 1, tries = tries + 1,
-                 first_sent_at = COALESCE(first_sent_at, ?2)
-             WHERE command_id = ?1 AND result IS NULL",
+            &format!(
+                "UPDATE {OUTBOX} SET {SENDING} = 1, {TRIES} = {TRIES} + 1,
+                 {FIRST_SENT_AT} = COALESCE({FIRST_SENT_AT}, ?2)
+             WHERE {COMMAND_ID} = ?1 AND {RESULT} IS NULL"
+            ),
             params![id.0.to_string(), now.to_rfc3339()],
         )?;
         Ok(changed == 1)
@@ -1077,8 +1102,10 @@ impl Store {
         )?;
         if settled {
             tx.execute(
-                "UPDATE outbox_files SET existing = ?3
-                 WHERE command_id = ?1 AND position = ?2",
+                &format!(
+                    "UPDATE {OUTBOX_FILES} SET {EXISTING} = ?3
+                 WHERE {COMMAND_ID} = ?1 AND {POSITION} = ?2"
+                ),
                 params![
                     id.0.to_string(),
                     u64_sql(position as u64)?,
@@ -1105,10 +1132,12 @@ impl Store {
         let mut conn = self.db.lock();
         let tx = conn.transaction()?;
         let requeued = tx.execute(
-            "UPDATE outbox SET result = NULL, sending = 0, answered_at = NULL
-             WHERE command_id = ?1
-                AND json_extract(result, '$.result') = 'attachment_refused'
-                AND json_extract(result, '$.reason') = 'file_exists'",
+            &format!(
+                "UPDATE {OUTBOX} SET {RESULT} = NULL, {SENDING} = 0, {ANSWERED_AT} = NULL
+             WHERE {COMMAND_ID} = ?1
+                AND json_extract({RESULT}, '$.result') = 'attachment_refused'
+                AND json_extract({RESULT}, '$.reason') = 'file_exists'"
+            ),
             [id.0.to_string()],
         )?;
         if requeued == 0 {
@@ -1116,8 +1145,10 @@ impl Store {
         }
         for (position, hash) in replaces {
             tx.execute(
-                "UPDATE outbox_files SET replace = ?3, existing = NULL
-                 WHERE command_id = ?1 AND position = ?2",
+                &format!(
+                    "UPDATE {OUTBOX_FILES} SET {REPLACE} = ?3, {EXISTING} = NULL
+                 WHERE {COMMAND_ID} = ?1 AND {POSITION} = ?2"
+                ),
                 params![id.0.to_string(), u64_sql(*position as u64)?, hash.to_hex()],
             )?;
         }
@@ -1151,24 +1182,29 @@ impl Store {
         if let Some((session_id, hashes)) = images {
             let session = session_id.0.to_string();
             tx.execute(
-                "DELETE FROM draft_attachments WHERE session_id = ?1 AND mode = 'agent'",
+                &format!(
+                    "DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1 AND {MODE} = 'agent'"
+                ),
                 [&session],
             )?;
             for (position, hash) in hashes.iter().enumerate() {
                 tx.execute(
-                    "INSERT INTO draft_attachments (session_id, mode, position, sha256)
-                     VALUES (?1, 'agent', ?2, ?3)",
+                    &format!("INSERT INTO {DRAFT_ATTACHMENTS} ({SESSION_ID}, {MODE}, {POSITION}, {SHA256})
+                     VALUES (?1, 'agent', ?2, ?3)"),
                     params![session, u64_sql(position as u64)?, hash.to_hex()],
                 )?;
             }
         }
         if let Some((session_id, file_list)) = files {
             let session = session_id.0.to_string();
-            tx.execute("DELETE FROM draft_files WHERE session_id = ?1", [&session])?;
+            tx.execute(
+                &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
+                [&session],
+            )?;
             for (position, file) in file_list.iter().enumerate() {
                 tx.execute(
-                    "INSERT INTO draft_files (session_id, position, sha256, name, size, replace)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    &format!("INSERT INTO {DRAFT_FILES} ({SESSION_ID}, {POSITION}, {SHA256}, {NAME}, {SIZE}, {REPLACE})
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)"),
                     params![
                         session,
                         u64_sql(position as u64)?,
@@ -1204,7 +1240,10 @@ impl Store {
     /// is the model's blob map, so nothing is left out.
     pub fn blobs(&self) -> Result<Vec<BlobRecord>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare(&format!("SELECT {BLOB_COLUMNS} FROM blobs ORDER BY id"))?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {} FROM {BLOBS} ORDER BY {ID}",
+            blob_columns()
+        ))?;
         let rows = stmt.query_map([], blob_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -1214,7 +1253,7 @@ impl Store {
     /// ([`apply_batch`](Store::apply_batch)).
     pub fn blob_fates(&self) -> Result<HashMap<BlobId, BlobFate>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT blob_id, fate FROM blob_fates")?;
+        let mut stmt = conn.prepare(&format!("SELECT {BLOB_ID}, {FATE} FROM {BLOB_FATES}"))?;
         let rows = stmt.query_map([], |row| Ok((BlobId(uuid_col(row, 0)?), json_col(row, 1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -1225,7 +1264,7 @@ impl Store {
             .db
             .lock()
             .query_row(
-                "SELECT fate FROM blob_fates WHERE blob_id = ?1",
+                &format!("SELECT {FATE} FROM {BLOB_FATES} WHERE {BLOB_ID} = ?1"),
                 [blob.0.to_string()],
                 |row| json_col(row, 0),
             )
@@ -1237,7 +1276,8 @@ impl Store {
     pub fn pending_crops(&self) -> Result<Vec<PendingCrop>, StoreError> {
         let conn = self.db.lock();
         let mut stmt = conn.prepare(&format!(
-            "SELECT from_id, into_id FROM ({PENDING_CROPS}) ORDER BY seq"
+            "SELECT from_id, into_id FROM ({}) ORDER BY {SEQ}",
+            pending_crops_sql()
         ))?;
         let rows = stmt.query_map([], |row| {
             Ok(PendingCrop {
@@ -1254,7 +1294,10 @@ impl Store {
             .db
             .lock()
             .query_row(
-                &format!("SELECT from_id FROM ({PENDING_CROPS}) WHERE into_id = ?1"),
+                &format!(
+                    "SELECT from_id FROM ({}) WHERE into_id = ?1",
+                    pending_crops_sql()
+                ),
                 [into.0.to_string()],
                 |row| {
                     Ok(PendingCrop {
@@ -1274,8 +1317,9 @@ impl Store {
         let tx = conn.transaction()?;
         let pending: bool = tx.query_row(
             &format!(
-                "SELECT EXISTS (SELECT 1 FROM ({PENDING_CROPS})
-                     WHERE from_id = ?1 AND into_id = ?2)"
+                "SELECT EXISTS (SELECT 1 FROM ({})
+                     WHERE from_id = ?1 AND into_id = ?2)",
+                pending_crops_sql()
             ),
             [crop.from.0.to_string(), crop.into.0.to_string()],
             |row| row.get(0),
@@ -1294,7 +1338,7 @@ impl Store {
             .db
             .lock()
             .query_row(
-                &format!("SELECT {BLOB_COLUMNS} FROM blobs WHERE id = ?1"),
+                &format!("SELECT {} FROM {BLOBS} WHERE {ID} = ?1", blob_columns()),
                 [id.0.to_string()],
                 blob_from_row,
             )
@@ -1320,16 +1364,19 @@ impl Store {
         let mut conn = self.db.lock();
         let tx = conn.transaction()?;
         let changed = tx.execute(
-            "UPDATE blobs SET state = ?2, got = ?3, path = ?4 WHERE id = ?1",
+            &format!("UPDATE {BLOBS} SET {STATE} = ?2, {GOT} = ?3, {PATH} = ?4 WHERE {ID} = ?1"),
             params![id_sql, state, got, path],
         )?;
         if changed == 0 {
             return Err(StoreError::UnknownBlob(id));
         }
-        tx.execute("DELETE FROM blob_failures WHERE blob_id = ?1", [&id_sql])?;
+        tx.execute(
+            &format!("DELETE FROM {BLOB_FAILURES} WHERE {BLOB_ID} = ?1"),
+            [&id_sql],
+        )?;
         if let BlobStatus::Failed { reason } = status {
             tx.execute(
-                "INSERT INTO blob_failures (blob_id, reason) VALUES (?1, ?2)",
+                &format!("INSERT INTO {BLOB_FAILURES} ({BLOB_ID}, {REASON}) VALUES (?1, ?2)"),
                 params![id_sql, reason],
             )?;
         }
@@ -1343,12 +1390,12 @@ impl Store {
     pub fn own_images(&self, ids: &[BlobId]) -> Result<Vec<(BlobId, ContentHash)>, StoreError> {
         let ids: Vec<String> = ids.iter().map(|id| id.0.to_string()).collect();
         let conn = self.db.lock();
-        let mut stmt = conn.prepare(
-            "SELECT b.id, h.sha256 FROM blobs b
-                JOIN blob_hashes h ON h.blob_id = b.id
-                JOIN attachments a ON a.sha256 = h.sha256
-             WHERE b.state = 'not_downloaded' AND b.id IN (SELECT value FROM json_each(?1))",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT b.{ID}, h.{SHA256} FROM {BLOBS} b
+                JOIN {BLOB_HASHES} h ON h.{BLOB_ID} = b.{ID}
+                JOIN {ATTACHMENTS} a ON a.{SHA256} = h.{SHA256}
+             WHERE b.{STATE} = 'not_downloaded' AND b.{ID} IN (SELECT value FROM json_each(?1))"
+        ))?;
         let rows = stmt.query_map([to_json(&ids)?], |row| {
             let sha256: String = row.get(1)?;
             Ok((
@@ -1388,8 +1435,10 @@ impl Store {
         let tx = conn.transaction()?;
         let session = ask.session().0.to_string();
         let known: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1)
-                AND NOT EXISTS (SELECT 1 FROM deleted_sessions WHERE session_id = ?1)",
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM {SESSIONS} WHERE {ID} = ?1)
+                AND NOT EXISTS (SELECT 1 FROM {DELETED_SESSIONS} WHERE {SESSION_ID} = ?1)"
+            ),
             [&session],
             |row| row.get(0),
         )?;
@@ -1404,21 +1453,23 @@ impl Store {
             WorkdirAnswer::Log(result) => to_json(result)?,
         };
         tx.execute(
-            "INSERT INTO workdir_snapshots (session_id, kind, path, result)
+            &format!(
+                "INSERT INTO {WORKDIR_SNAPSHOTS} ({SESSION_ID}, {KIND}, {PATH}, {RESULT})
              VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (session_id, kind, path) DO UPDATE SET result = excluded.result",
+             ON CONFLICT ({SESSION_ID}, {KIND}, {PATH}) DO UPDATE SET {RESULT} = excluded.{RESULT}"
+            ),
             params![session, ask.kind(), ask.path(), result],
         )?;
         let before: HashSet<BlobId> = {
-            let mut stmt = tx.prepare(
-                "SELECT blob_id FROM workdir_blob_refs
-                 WHERE session_id = ?1 AND kind = ?2 AND path = ?3",
-            )?;
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {BLOB_ID} FROM {WORKDIR_BLOB_REFS}
+                 WHERE {SESSION_ID} = ?1 AND {KIND} = ?2 AND {PATH} = ?3"
+            ))?;
             let rows = stmt.query_map(key, |row| Ok(BlobId(uuid_col(row, 0)?)))?;
             rows.collect::<Result<_, _>>()?
         };
         tx.execute(
-            "DELETE FROM workdir_blob_refs WHERE session_id = ?1 AND kind = ?2 AND path = ?3",
+            &format!("DELETE FROM {WORKDIR_BLOB_REFS} WHERE {SESSION_ID} = ?1 AND {KIND} = ?2 AND {PATH} = ?3"),
             key,
         )?;
         let refs = answer.blob_refs();
@@ -1426,8 +1477,10 @@ impl Store {
         for blob in &refs {
             let id = blob.id.0.to_string();
             tx.execute(
-                "INSERT INTO workdir_blob_refs (session_id, kind, path, blob_id)
-                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+                &format!(
+                    "INSERT INTO {WORKDIR_BLOB_REFS} ({SESSION_ID}, {KIND}, {PATH}, {BLOB_ID})
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING"
+                ),
                 params![session, ask.kind(), ask.path(), id],
             )?;
             if register_blob(&tx, blob)? && !stored.registered.contains(&blob.id) {
@@ -1449,8 +1502,10 @@ impl Store {
     /// answers are worth keeping (not a `Failed`) is the caller's rule.
     pub fn put_usage_limits(&mut self, result: &UsageLimitsResult) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "INSERT INTO usage_limits (id, result) VALUES (0, ?1)
-             ON CONFLICT (id) DO UPDATE SET result = excluded.result",
+            &format!(
+                "INSERT INTO {USAGE_LIMITS} ({ID}, {RESULT}) VALUES (0, ?1)
+             ON CONFLICT ({ID}) DO UPDATE SET {RESULT} = excluded.{RESULT}"
+            ),
             [to_json(result)?],
         )?;
         Ok(())
@@ -1462,9 +1517,11 @@ impl Store {
         let json: Option<String> = self
             .db
             .lock()
-            .query_row("SELECT result FROM usage_limits WHERE id = 0", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                &format!("SELECT {RESULT} FROM {USAGE_LIMITS} WHERE {ID} = 0"),
+                [],
+                |r| r.get(0),
+            )
             .optional()?;
         Ok(json.as_deref().map(serde_json::from_str).transpose()?)
     }
@@ -1472,8 +1529,9 @@ impl Store {
     /// The latest stored answer to each workdir read.
     pub fn workdirs(&self) -> Result<HashMap<WorkdirAsk, WorkdirAnswer>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt =
-            conn.prepare("SELECT session_id, kind, path, result FROM workdir_snapshots")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SESSION_ID}, {KIND}, {PATH}, {RESULT} FROM {WORKDIR_SNAPSHOTS}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             let session = SessionId(uuid_col(row, 0)?);
             let kind: String = row.get(1)?;
@@ -1499,8 +1557,9 @@ impl Store {
     /// composer mode.
     pub fn drafts(&self) -> Result<HashMap<(SessionId, ComposerMode), Draft>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt =
-            conn.prepare(r#"SELECT session_id, mode, text, cursor, "when" FROM drafts"#)?;
+        let mut stmt = conn.prepare(&format!(
+            r#"SELECT {SESSION_ID}, {MODE}, {TEXT}, {DRAFT_CURSOR}, "{WHEN}" FROM {DRAFTS}"#
+        ))?;
         let rows = stmt.query_map([], |row| {
             let cursor: i64 = row.get(3)?;
             let draft = Draft {
@@ -1526,7 +1585,7 @@ impl Store {
             Some(draft) => upsert_draft(&self.db.lock(), (session_id, mode), draft),
             None => {
                 self.db.lock().execute(
-                    "DELETE FROM drafts WHERE session_id = ?1 AND mode = ?2",
+                    &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1 AND {MODE} = ?2"),
                     params![session_id.0.to_string(), mode_sql(mode)],
                 )?;
                 Ok(())
@@ -1538,11 +1597,11 @@ impl Store {
     /// attached.
     pub fn draft_images(&self) -> Result<HashMap<SessionId, Vec<AttachedImage>>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare(
-            "SELECT d.session_id, a.sha256, a.media_type, a.size, a.width, a.height
-             FROM draft_attachments d JOIN attachments a ON a.sha256 = d.sha256
-             WHERE d.mode = 'agent' ORDER BY d.session_id, d.position",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT d.{SESSION_ID}, a.{SHA256}, a.{MEDIA_TYPE}, a.{SIZE}, a.{WIDTH}, a.{HEIGHT}
+             FROM {DRAFT_ATTACHMENTS} d JOIN {ATTACHMENTS} a ON a.{SHA256} = d.{SHA256}
+             WHERE d.{MODE} = 'agent' ORDER BY d.{SESSION_ID}, d.{POSITION}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             Ok((SessionId(uuid_col(row, 0)?), attached_image_cols(row, 1)?))
         })?;
@@ -1558,8 +1617,9 @@ impl Store {
     /// message names its images by hash, so the model can show them again.
     pub fn attachments(&self) -> Result<HashMap<ContentHash, AttachedImage>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt =
-            conn.prepare("SELECT sha256, media_type, size, width, height FROM attachments")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SHA256}, {MEDIA_TYPE}, {SIZE}, {WIDTH}, {HEIGHT} FROM {ATTACHMENTS}"
+        ))?;
         let rows = stmt.query_map([], |row| attached_image_cols(row, 0))?;
         let mut images = HashMap::new();
         for row in rows {
@@ -1583,9 +1643,9 @@ impl Store {
         let tx = conn.transaction()?;
         let sha256 = image.sha256.to_hex();
         tx.execute(
-            "INSERT INTO attachments (sha256, media_type, size, width, height, created_at)
+            &format!("INSERT INTO {ATTACHMENTS} ({SHA256}, {MEDIA_TYPE}, {SIZE}, {WIDTH}, {HEIGHT}, {CREATED_AT})
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (sha256) DO NOTHING",
+             ON CONFLICT ({SHA256}) DO NOTHING"),
             params![
                 sha256,
                 image_type_sql(image.media_type),
@@ -1597,18 +1657,22 @@ impl Store {
         )?;
         let session = session_id.0.to_string();
         let held: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM draft_attachments
-                WHERE session_id = ?1 AND mode = 'agent' AND sha256 = ?2)",
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM {DRAFT_ATTACHMENTS}
+                WHERE {SESSION_ID} = ?1 AND {MODE} = 'agent' AND {SHA256} = ?2)"
+            ),
             params![session, sha256],
             |row| row.get(0),
         )?;
         if !held {
             tx.execute(
-                "INSERT INTO draft_attachments (session_id, mode, position, sha256)
+                &format!(
+                    "INSERT INTO {DRAFT_ATTACHMENTS} ({SESSION_ID}, {MODE}, {POSITION}, {SHA256})
                  VALUES (?1, 'agent',
-                    (SELECT COALESCE(MAX(position), -1) + 1 FROM draft_attachments
-                        WHERE session_id = ?1 AND mode = 'agent'),
-                    ?2)",
+                    (SELECT COALESCE(MAX({POSITION}), -1) + 1 FROM {DRAFT_ATTACHMENTS}
+                        WHERE {SESSION_ID} = ?1 AND {MODE} = 'agent'),
+                    ?2)"
+                ),
                 params![session, sha256],
             )?;
         }
@@ -1624,8 +1688,10 @@ impl Store {
         sha256: ContentHash,
     ) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "DELETE FROM draft_attachments
-             WHERE session_id = ?1 AND mode = 'agent' AND sha256 = ?2",
+            &format!(
+                "DELETE FROM {DRAFT_ATTACHMENTS}
+             WHERE {SESSION_ID} = ?1 AND {MODE} = 'agent' AND {SHA256} = ?2"
+            ),
             params![session_id.0.to_string(), sha256.to_hex()],
         )?;
         Ok(())
@@ -1635,10 +1701,10 @@ impl Store {
     /// attached.
     pub fn draft_files(&self) -> Result<HashMap<SessionId, Vec<AttachedFile>>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare(
-            "SELECT session_id, sha256, name, size, replace FROM draft_files
-             ORDER BY session_id, position",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SESSION_ID}, {SHA256}, {NAME}, {SIZE}, {REPLACE} FROM {DRAFT_FILES}
+             ORDER BY {SESSION_ID}, {POSITION}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             Ok((SessionId(uuid_col(row, 0)?), attached_file_cols(row, 1)?))
         })?;
@@ -1659,11 +1725,11 @@ impl Store {
         file: &AttachedFile,
     ) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "INSERT INTO draft_files (session_id, position, sha256, name, size, replace)
+            &format!("INSERT INTO {DRAFT_FILES} ({SESSION_ID}, {POSITION}, {SHA256}, {NAME}, {SIZE}, {REPLACE})
              VALUES (?1,
-                (SELECT COALESCE(MAX(position), -1) + 1 FROM draft_files WHERE session_id = ?1),
+                (SELECT COALESCE(MAX({POSITION}), -1) + 1 FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1),
                 ?2, ?3, ?4, ?5)
-             ON CONFLICT (session_id, name) DO NOTHING",
+             ON CONFLICT ({SESSION_ID}, {NAME}) DO NOTHING"),
             params![
                 session_id.0.to_string(),
                 file.sha256.to_hex(),
@@ -1684,7 +1750,7 @@ impl Store {
         name: &str,
     ) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "DELETE FROM draft_files WHERE session_id = ?1 AND name = ?2",
+            &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1 AND {NAME} = ?2"),
             params![session_id.0.to_string(), name],
         )?;
         Ok(())
@@ -1709,17 +1775,17 @@ impl Store {
         let tx = conn.transaction()?;
         let hashes = {
             let mut stmt = tx.prepare(
-                "SELECT a.sha256 FROM attachments a
-                 WHERE NOT EXISTS (SELECT 1 FROM draft_attachments d WHERE d.sha256 = a.sha256)
+                &format!("SELECT a.{SHA256} FROM {ATTACHMENTS} a
+                 WHERE NOT EXISTS (SELECT 1 FROM {DRAFT_ATTACHMENTS} d WHERE d.{SHA256} = a.{SHA256})
                    AND NOT EXISTS (
-                     SELECT 1 FROM outbox o, json_each(o.command, '$.kind.attachments') j
-                     WHERE j.value = a.sha256
-                       AND (o.result IS NULL
-                         OR json_extract(o.result, '$.result')
+                     SELECT 1 FROM {OUTBOX} o, json_each(o.{COMMAND}, '$.kind.attachments') j
+                     WHERE j.value = a.{SHA256}
+                       AND (o.{RESULT} IS NULL
+                         OR json_extract(o.{RESULT}, '$.result')
                              IN ('rejected', 'undeliverable', 'attachment_refused')
-                         OR (json_extract(o.result, '$.result') = 'accepted'
-                             AND json_extract(o.result, '$.seq')
-                                 > (SELECT seq FROM cursor WHERE id = 0))))",
+                         OR (json_extract(o.{RESULT}, '$.result') = 'accepted'
+                             AND json_extract(o.{RESULT}, '$.seq')
+                                 > (SELECT {SEQ} FROM {CURSOR} WHERE {ID} = 0))))"),
             )?;
             let rows = stmt.query_map([], |row| {
                 let sha256: String = row.get(0)?;
@@ -1728,7 +1794,10 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<ContentHash>>>()?
         };
         for hash in &hashes {
-            tx.execute("DELETE FROM attachments WHERE sha256 = ?1", [hash.to_hex()])?;
+            tx.execute(
+                &format!("DELETE FROM {ATTACHMENTS} WHERE {SHA256} = ?1"),
+                [hash.to_hex()],
+            )?;
         }
         tx.commit()?;
         Ok(hashes)
@@ -1751,7 +1820,7 @@ impl Store {
             Err(error) => tracing::warn!(%error, "cannot collect the replica's images"),
         }
         let forgotten = self.db.lock().execute(
-            "DELETE FROM outbox_files WHERE command_id NOT IN (SELECT command_id FROM outbox)",
+            &format!("DELETE FROM {OUTBOX_FILES} WHERE {COMMAND_ID} NOT IN (SELECT {COMMAND_ID} FROM {OUTBOX})"),
             [],
         );
         if let Err(error) = forgotten {
@@ -1769,12 +1838,12 @@ impl Store {
     fn kept_file_copies(&self) -> Result<HashSet<ContentHash>, StoreError> {
         let conn = self.db.lock();
         let mut stmt = conn.prepare(
-            "SELECT sha256 FROM attachments
-             UNION SELECT sha256 FROM draft_files
-             UNION SELECT f.sha256 FROM outbox_files f JOIN outbox o ON o.command_id = f.command_id
-             WHERE o.result IS NULL
-                OR json_extract(o.result, '$.result')
-                    IN ('rejected', 'undeliverable', 'attachment_refused')",
+            &format!("SELECT {SHA256} FROM {ATTACHMENTS}
+             UNION SELECT {SHA256} FROM {DRAFT_FILES}
+             UNION SELECT f.{SHA256} FROM {OUTBOX_FILES} f JOIN {OUTBOX} o ON o.{COMMAND_ID} = f.{COMMAND_ID}
+             WHERE o.{RESULT} IS NULL
+                OR json_extract(o.{RESULT}, '$.result')
+                    IN ('rejected', 'undeliverable', 'attachment_refused')"),
         )?;
         let rows = stmt.query_map([], |row| hash_col(row, 0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1786,7 +1855,9 @@ impl Store {
     /// [`ComposerMode::Agent`].
     pub fn composer_modes(&self) -> Result<HashMap<SessionId, ComposerMode>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT session_id, mode FROM composer_modes")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SESSION_ID}, {MODE} FROM {COMPOSER_MODES}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             Ok((SessionId(uuid_col(row, 0)?), mode_col(row, 1)?))
         })?;
@@ -1803,12 +1874,14 @@ impl Store {
         match mode {
             // No row is the agent.
             ComposerMode::Agent => self.db.lock().execute(
-                "DELETE FROM composer_modes WHERE session_id = ?1",
+                &format!("DELETE FROM {COMPOSER_MODES} WHERE {SESSION_ID} = ?1"),
                 [session],
             )?,
             ComposerMode::Shell => self.db.lock().execute(
-                "INSERT INTO composer_modes (session_id, mode) VALUES (?1, ?2)
-                 ON CONFLICT (session_id) DO UPDATE SET mode = excluded.mode",
+                &format!(
+                    "INSERT INTO {COMPOSER_MODES} ({SESSION_ID}, {MODE}) VALUES (?1, ?2)
+                 ON CONFLICT ({SESSION_ID}) DO UPDATE SET {MODE} = excluded.{MODE}"
+                ),
                 params![session, mode_sql(mode)],
             )?,
         };
@@ -1819,11 +1892,11 @@ impl Store {
     /// newest run), at most `limit`.
     pub fn shell_history(&self, limit: usize) -> Result<Vec<String>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare(
-            "SELECT json_extract(event, '$.kind.command') AS command, MAX(seq) AS last
-             FROM events WHERE json_extract(event, '$.kind.type') = 'shell_requested'
-             GROUP BY command ORDER BY last DESC LIMIT ?1",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT json_extract({EVENT}, '$.kind.command') AS command, MAX({SEQ}) AS last
+             FROM {EVENTS} WHERE json_extract({EVENT}, '$.kind.type') = 'shell_requested'
+             GROUP BY command ORDER BY last DESC LIMIT ?1"
+        ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = stmt.query_map([limit], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1834,7 +1907,9 @@ impl Store {
     /// This device's saved prompts, in no order.
     pub fn snippets(&self) -> Result<Vec<Snippet>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT id, name, text, used, kind FROM snippets")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {ID}, {NAME}, {TEXT}, {USED}, {KIND} FROM {SNIPPETS}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             Ok(Snippet {
                 id: SnippetId(uuid_col(row, 0)?),
@@ -1850,10 +1925,10 @@ impl Store {
     /// Keeps the snippet, replacing the one with its id.
     pub fn set_snippet(&self, snippet: &Snippet) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "INSERT INTO snippets (id, name, text, used, kind) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (id) DO UPDATE SET
-                name = excluded.name, text = excluded.text, used = excluded.used,
-                kind = excluded.kind",
+            &format!("INSERT INTO {SNIPPETS} ({ID}, {NAME}, {TEXT}, {USED}, {KIND}) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT ({ID}) DO UPDATE SET
+                {NAME} = excluded.{NAME}, {TEXT} = excluded.{TEXT}, {USED} = excluded.{USED},
+                {KIND} = excluded.{KIND}"),
             params![
                 snippet.id.0.to_string(),
                 snippet.name,
@@ -1866,9 +1941,10 @@ impl Store {
     }
 
     pub fn delete_snippet(&self, id: SnippetId) -> Result<(), StoreError> {
-        self.db
-            .lock()
-            .execute("DELETE FROM snippets WHERE id = ?1", [id.0.to_string()])?;
+        self.db.lock().execute(
+            &format!("DELETE FROM {SNIPPETS} WHERE {ID} = ?1"),
+            [id.0.to_string()],
+        )?;
         Ok(())
     }
 
@@ -1877,7 +1953,9 @@ impl Store {
     /// How far this device has read each session.
     pub fn read_marks(&self) -> Result<HashMap<SessionId, ReadMark>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT session_id, seq, notable FROM read_marks")?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SESSION_ID}, {SEQ}, {NOTABLE} FROM {READ_MARKS}"
+        ))?;
         let rows = stmt.query_map([], |row| {
             let mark = ReadMark {
                 seq: seq_col(row, 1)?,
@@ -1891,8 +1969,8 @@ impl Store {
     /// Keeps `mark` as how far the session is read.
     pub fn set_read_mark(&self, session_id: SessionId, mark: ReadMark) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "INSERT INTO read_marks (session_id, seq, notable) VALUES (?1, ?2, ?3)
-             ON CONFLICT (session_id) DO UPDATE SET seq = excluded.seq, notable = excluded.notable",
+            &format!("INSERT INTO {READ_MARKS} ({SESSION_ID}, {SEQ}, {NOTABLE}) VALUES (?1, ?2, ?3)
+             ON CONFLICT ({SESSION_ID}) DO UPDATE SET {SEQ} = excluded.{SEQ}, {NOTABLE} = excluded.{NOTABLE}"),
             params![
                 session_id.0.to_string(),
                 seq_sql(mark.seq)?,
@@ -1907,7 +1985,7 @@ impl Store {
     /// The pending approvals this device alerted on or judged no news.
     pub fn alerted(&self) -> Result<HashSet<ApprovalId>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT id FROM alerted_approvals")?;
+        let mut stmt = conn.prepare(&format!("SELECT {ID} FROM {ALERTED_APPROVALS}"))?;
         let rows = stmt.query_map([], |row| Ok(ApprovalId(uuid_col(row, 0)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -1927,8 +2005,10 @@ impl Store {
         let tx = conn.transaction()?;
         for (session, approval) in approvals {
             tx.execute(
-                "INSERT INTO alerted_approvals (id, session_id) VALUES (?1, ?2)
-                 ON CONFLICT (id) DO NOTHING",
+                &format!(
+                    "INSERT INTO {ALERTED_APPROVALS} ({ID}, {SESSION_ID}) VALUES (?1, ?2)
+                 ON CONFLICT ({ID}) DO NOTHING"
+                ),
                 params![approval.0.to_string(), session.0.to_string()],
             )?;
         }
@@ -1941,7 +2021,7 @@ impl Store {
     /// The server's devices by name.
     pub fn devices(&self) -> Result<HashMap<DeviceId, String>, StoreError> {
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT id, name FROM devices")?;
+        let mut stmt = conn.prepare(&format!("SELECT {ID}, {NAME} FROM {DEVICES}"))?;
         let rows = stmt.query_map([], |row| Ok((DeviceId(uuid_col(row, 0)?), row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -1954,8 +2034,10 @@ impl Store {
         let tx = conn.transaction()?;
         for device in devices {
             tx.execute(
-                "INSERT INTO devices (id, name) VALUES (?1, ?2)
-                 ON CONFLICT (id) DO UPDATE SET name = excluded.name",
+                &format!(
+                    "INSERT INTO {DEVICES} ({ID}, {NAME}) VALUES (?1, ?2)
+                 ON CONFLICT ({ID}) DO UPDATE SET {NAME} = excluded.{NAME}"
+                ),
                 params![device.id.0.to_string(), device.name],
             )?;
         }
@@ -1968,7 +2050,7 @@ impl Store {
     pub fn settings(&self) -> Result<Settings, StoreError> {
         let mut settings = Settings::default();
         let conn = self.db.lock();
-        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        let mut stmt = conn.prepare(&format!("SELECT {KEY}, {VALUE} FROM {SETTINGS}"))?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let key: String = row.get(0)?;
@@ -1977,9 +2059,9 @@ impl Store {
         }
         settings.server = conn
             .query_row(
-                "SELECT shell_enabled, bypass_allowed, login_expires, agent_login_offered,
-                    agent_logged_out, screen_enabled, transcribe_offered
-                 FROM server_facts WHERE id = 1",
+                &format!("SELECT {SHELL_ENABLED}, {BYPASS_ALLOWED}, {LOGIN_EXPIRES}, {AGENT_LOGIN_OFFERED},
+                    {AGENT_LOGGED_OUT}, {SCREEN_ENABLED}, {TRANSCRIBE_OFFERED}
+                 FROM {SERVER_FACTS} WHERE {ID} = 1"),
                 [],
                 |row| {
                     Ok(ServerFacts {
@@ -2035,9 +2117,11 @@ impl Store {
         let stored = |key: &str| -> rusqlite::Result<Option<String>> {
             self.db
                 .lock()
-                .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
-                    Ok(row.get_ref(0)?.as_str().ok().map(str::to_owned))
-                })
+                .query_row(
+                    &format!("SELECT {VALUE} FROM {SETTINGS} WHERE {KEY} = ?1"),
+                    [key],
+                    |row| Ok(row.get_ref(0)?.as_str().ok().map(str::to_owned)),
+                )
                 .optional()
                 .map(Option::flatten)
         };
@@ -2064,7 +2148,7 @@ impl Store {
     /// reads, once the pairing holds what they said.
     pub(crate) fn drop_legacy_server_addresses(&self) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            &format!("DELETE FROM {SETTINGS} WHERE {KEY} IN (?1, ?2)"),
             [KEY_SERVER_ADDRESS, KEY_OTHER_ADDRESSES],
         )?;
         Ok(())
@@ -2074,16 +2158,16 @@ impl Store {
     /// said before.
     pub fn set_server_facts(&self, facts: &ServerFacts) -> Result<(), StoreError> {
         self.db.lock().execute(
-            "INSERT INTO server_facts (id, shell_enabled, bypass_allowed, login_expires,
-                 agent_login_offered, agent_logged_out, screen_enabled, transcribe_offered)
+            &format!("INSERT INTO {SERVER_FACTS} ({ID}, {SHELL_ENABLED}, {BYPASS_ALLOWED}, {LOGIN_EXPIRES},
+                 {AGENT_LOGIN_OFFERED}, {AGENT_LOGGED_OUT}, {SCREEN_ENABLED}, {TRANSCRIBE_OFFERED})
              VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (id) DO UPDATE SET shell_enabled = excluded.shell_enabled,
-                 bypass_allowed = excluded.bypass_allowed,
-                 login_expires = excluded.login_expires,
-                 agent_login_offered = excluded.agent_login_offered,
-                 agent_logged_out = excluded.agent_logged_out,
-                 screen_enabled = excluded.screen_enabled,
-                 transcribe_offered = excluded.transcribe_offered",
+             ON CONFLICT ({ID}) DO UPDATE SET {SHELL_ENABLED} = excluded.{SHELL_ENABLED},
+                 {BYPASS_ALLOWED} = excluded.{BYPASS_ALLOWED},
+                 {LOGIN_EXPIRES} = excluded.{LOGIN_EXPIRES},
+                 {AGENT_LOGIN_OFFERED} = excluded.{AGENT_LOGIN_OFFERED},
+                 {AGENT_LOGGED_OUT} = excluded.{AGENT_LOGGED_OUT},
+                 {SCREEN_ENABLED} = excluded.{SCREEN_ENABLED},
+                 {TRANSCRIBE_OFFERED} = excluded.{TRANSCRIBE_OFFERED}"),
             params![
                 facts.shell_enabled,
                 facts.bypass_allowed,
@@ -2106,11 +2190,13 @@ impl Store {
 fn put_setting_in(conn: &Connection, key: &str, value: Option<&str>) -> Result<(), StoreError> {
     match value {
         Some(value) => conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            &format!(
+                "INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES (?1, ?2)
+             ON CONFLICT ({KEY}) DO UPDATE SET {VALUE} = excluded.{VALUE}"
+            ),
             params![key, value],
         )?,
-        None => conn.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+        None => conn.execute(&format!("DELETE FROM {SETTINGS} WHERE {KEY} = ?1"), [key])?,
     };
     Ok(())
 }
@@ -2141,7 +2227,7 @@ pub fn read_device_storage(data_dir: &Path) -> Result<DeviceStorage, StoreError>
     let free_pages = tx.query_row("PRAGMA freelist_count", [], |row| u64_col(row, 0))?;
     // What each blob holds on disk, by id.
     let blob_disk: HashMap<BlobId, u64> = {
-        let mut stmt = tx.prepare("SELECT id, size, state, got FROM blobs")?;
+        let mut stmt = tx.prepare(&format!("SELECT {ID}, {SIZE}, {STATE}, {GOT} FROM {BLOBS}"))?;
         let rows = stmt.query_map([], |row| {
             Ok((BlobId(uuid_col(row, 0)?), blob_on_disk(row)?))
         })?;
@@ -2152,19 +2238,19 @@ pub fn read_device_storage(data_dir: &Path) -> Result<DeviceStorage, StoreError>
     // file's, and those of an outbox entry not yet accepted. Equal hashes are
     // one file, and equal hashes have equal sizes, so UNION counts it once.
     let attachments = tx.query_row(
-        "SELECT COALESCE(SUM(size), 0) FROM (
-            SELECT sha256, size FROM attachments
-            UNION SELECT sha256, size FROM draft_files
-            UNION SELECT f.sha256, f.size FROM outbox_files f JOIN outbox o ON o.command_id = f.command_id
-            WHERE o.result IS NULL
-               OR json_extract(o.result, '$.result') IN ('rejected', 'undeliverable', 'attachment_refused'))",
+        &format!("SELECT COALESCE(SUM({SIZE}), 0) FROM (
+            SELECT {SHA256}, {SIZE} FROM {ATTACHMENTS}
+            UNION SELECT {SHA256}, {SIZE} FROM {DRAFT_FILES}
+            UNION SELECT f.{SHA256}, f.{SIZE} FROM {OUTBOX_FILES} f JOIN {OUTBOX} o ON o.{COMMAND_ID} = f.{COMMAND_ID}
+            WHERE o.{RESULT} IS NULL
+               OR json_extract(o.{RESULT}, '$.result') IN ('rejected', 'undeliverable', 'attachment_refused'))"),
         [],
         |row| u64_col(row, 0),
     )?;
     // Per session: the bytes of its events, and the blobs they name.
     let mut per_session: HashMap<SessionId, (u64, HashSet<BlobId>)> = HashMap::new();
     {
-        let mut stmt = tx.prepare("SELECT session_id, event FROM events")?;
+        let mut stmt = tx.prepare(&format!("SELECT {SESSION_ID}, {EVENT} FROM {EVENTS}"))?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let session = SessionId(uuid_col(row, 0)?);
@@ -2227,24 +2313,24 @@ fn blob_on_disk(row: &Row<'_>) -> rusqlite::Result<u64> {
 /// names and what its last `hello` said of itself ([`ServerFacts`]). What is this
 /// device's alone is the caller's to keep or drop.
 fn clear_replica(tx: &Transaction<'_>) -> Result<(), StoreError> {
-    tx.execute_batch(
-        "DELETE FROM events;
-         DELETE FROM turns;
-         DELETE FROM sessions;
-         UPDATE cursor SET seq = 0 WHERE id = 0;
-         DELETE FROM outbox;
-         DELETE FROM outbox_files;
-         DELETE FROM blobs;
-         DELETE FROM blob_fates;
-         DELETE FROM devices;
-         DELETE FROM offered_models;
-         DELETE FROM safety_rules;
-         DELETE FROM workdir_snapshots;
-         DELETE FROM workdir_blob_refs;
-         DELETE FROM usage_limits;
-         DELETE FROM server_log;
-         DELETE FROM server_facts;",
-    )?;
+    tx.execute_batch(&format!(
+        "DELETE FROM {EVENTS};
+         DELETE FROM {TURNS};
+         DELETE FROM {SESSIONS};
+         UPDATE {CURSOR} SET {SEQ} = 0 WHERE {ID} = 0;
+         DELETE FROM {OUTBOX};
+         DELETE FROM {OUTBOX_FILES};
+         DELETE FROM {BLOBS};
+         DELETE FROM {BLOB_FATES};
+         DELETE FROM {DEVICES};
+         DELETE FROM {OFFERED_MODELS};
+         DELETE FROM {SAFETY_RULES};
+         DELETE FROM {WORKDIR_SNAPSHOTS};
+         DELETE FROM {WORKDIR_BLOB_REFS};
+         DELETE FROM {USAGE_LIMITS};
+         DELETE FROM {SERVER_LOG};
+         DELETE FROM {SERVER_FACTS};"
+    ))?;
     Ok(())
 }
 
@@ -2265,11 +2351,13 @@ fn clear_replica_at(data_dir: &Path) -> Result<(), StoreError> {
     }
     for rowid in unreadable {
         tracing::warn!(rowid, "dropping a setting this build cannot read");
-        tx.execute("DELETE FROM settings WHERE rowid = ?1", [rowid])?;
+        tx.execute(&format!("DELETE FROM {SETTINGS} WHERE rowid = ?1"), [rowid])?;
     }
     tx.execute(
-        "INSERT INTO protocol_stamp (id, version) VALUES (1, ?1)
-         ON CONFLICT (id) DO UPDATE SET version = excluded.version",
+        &format!(
+            "INSERT INTO {PROTOCOL_STAMP} ({ID}, {VERSION}) VALUES (1, ?1)
+         ON CONFLICT ({ID}) DO UPDATE SET {VERSION} = excluded.{VERSION}"
+        ),
         [PROTOCOL_VERSION],
     )?;
     tx.commit()?;
@@ -2283,7 +2371,7 @@ type SettingRow = (i64, Option<(String, String)>);
 
 /// Every settings row.
 fn setting_rows(conn: &Connection) -> rusqlite::Result<Vec<SettingRow>> {
-    let mut stmt = conn.prepare("SELECT rowid, key, value FROM settings")?;
+    let mut stmt = conn.prepare(&format!("SELECT rowid, {KEY}, {VALUE} FROM {SETTINGS}"))?;
     let rows = stmt.query_map([], |row| {
         let text = |idx| row.get_ref(idx).map(|v| v.as_str().ok().map(str::to_owned));
         let setting = match (text(1)?, text(2)?) {
@@ -2322,7 +2410,7 @@ fn recreate_replica(data_dir: &Path) -> Result<(), StoreError> {
         migrate_in(&tx, Stamp::Check)?;
         for (key, value) in &settings {
             tx.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                &format!("INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES (?1, ?2)"),
                 params![key, value],
             )?;
         }
@@ -2370,10 +2458,10 @@ fn settle_in(
     now: DateTime<Utc>,
 ) -> Result<bool, StoreError> {
     let changed = conn
-        .prepare_cached(
-            "UPDATE outbox SET result = ?2, sending = 0, answered_at = ?3
-             WHERE command_id = ?1 AND result IS NULL",
-        )?
+        .prepare_cached(&format!(
+            "UPDATE {OUTBOX} SET {RESULT} = ?2, {SENDING} = 0, {ANSWERED_AT} = ?3
+             WHERE {COMMAND_ID} = ?1 AND {RESULT} IS NULL"
+        ))?
         .execute(params![
             id.0.to_string(),
             to_json(settled)?,
@@ -2383,15 +2471,15 @@ fn settle_in(
 }
 
 fn read_cursor(conn: &Connection) -> Result<Seq, StoreError> {
-    Ok(
-        conn.query_row("SELECT seq FROM cursor WHERE id = 0", [], |row| {
-            seq_col(row, 0)
-        })?,
-    )
+    Ok(conn.query_row(
+        &format!("SELECT {SEQ} FROM {CURSOR} WHERE {ID} = 0"),
+        [],
+        |row| seq_col(row, 0),
+    )?)
 }
 
 fn read_deleted(conn: &Connection) -> Result<HashSet<SessionId>, StoreError> {
-    let mut stmt = conn.prepare("SELECT session_id FROM deleted_sessions")?;
+    let mut stmt = conn.prepare(&format!("SELECT {SESSION_ID} FROM {DELETED_SESSIONS}"))?;
     let rows = stmt.query_map([], |row| Ok(SessionId(uuid_col(row, 0)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -2401,17 +2489,19 @@ fn read_deleted(conn: &Connection) -> Result<HashSet<SessionId>, StoreError> {
 /// [`StoreError::NotWithdrawable`].
 fn delete_withdrawn(conn: &Connection, id: CommandId) -> Result<(), StoreError> {
     let deleted = conn.execute(
-        "DELETE FROM outbox WHERE command_id = ?1
-            AND (result IS NULL
-                OR json_extract(result, '$.result')
-                    IN ('rejected', 'undeliverable', 'attachment_refused'))",
+        &format!(
+            "DELETE FROM {OUTBOX} WHERE {COMMAND_ID} = ?1
+            AND ({RESULT} IS NULL
+                OR json_extract({RESULT}, '$.result')
+                    IN ('rejected', 'undeliverable', 'attachment_refused'))"
+        ),
         [id.0.to_string()],
     )?;
     if deleted == 0 {
         return Err(StoreError::NotWithdrawable(id));
     }
     conn.execute(
-        "DELETE FROM outbox_files WHERE command_id = ?1",
+        &format!("DELETE FROM {OUTBOX_FILES} WHERE {COMMAND_ID} = ?1"),
         [id.0.to_string()],
     )?;
     Ok(())
@@ -2423,9 +2513,9 @@ fn upsert_draft(
     draft: &Draft,
 ) -> Result<(), StoreError> {
     conn.execute(
-        r#"INSERT INTO drafts (session_id, mode, text, cursor, "when") VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (session_id, mode) DO UPDATE SET
-            text = excluded.text, cursor = excluded.cursor, "when" = excluded."when""#,
+        &format!(r#"INSERT INTO {DRAFTS} ({SESSION_ID}, {MODE}, {TEXT}, {DRAFT_CURSOR}, "{WHEN}") VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT ({SESSION_ID}, {MODE}) DO UPDATE SET
+            {TEXT} = excluded.{TEXT}, {DRAFT_CURSOR} = excluded.{DRAFT_CURSOR}, "{WHEN}" = excluded."{WHEN}""#),
         params![
             session_id.0.to_string(),
             mode_sql(mode),
@@ -2517,10 +2607,10 @@ fn opt_hash_col(row: &Row<'_>, idx: usize) -> rusqlite::Result<Option<ContentHas
 
 /// The non-image files of the outbox entry `id`, in order.
 fn outbox_files(conn: &Connection, id: CommandId) -> Result<Vec<OutboxFile>, StoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT sha256, name, size, replace, existing FROM outbox_files
-         WHERE command_id = ?1 ORDER BY position",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {SHA256}, {NAME}, {SIZE}, {REPLACE}, {EXISTING} FROM {OUTBOX_FILES}
+         WHERE {COMMAND_ID} = ?1 ORDER BY {POSITION}"
+    ))?;
     let rows = stmt.query_map([id.0.to_string()], |row| {
         Ok(OutboxFile {
             file: attached_file_cols(row, 0)?,
@@ -2538,8 +2628,8 @@ fn insert_outbox_files(
 ) -> Result<(), StoreError> {
     for (position, file) in files.iter().enumerate() {
         tx.execute(
-            "INSERT INTO outbox_files (command_id, position, sha256, name, size, replace, existing)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            &format!("INSERT INTO {OUTBOX_FILES} ({COMMAND_ID}, {POSITION}, {SHA256}, {NAME}, {SIZE}, {REPLACE}, {EXISTING})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)"),
             params![
                 id.0.to_string(),
                 u64_sql(position as u64)?,
@@ -2575,14 +2665,21 @@ fn when_col(row: &Row<'_>, idx: usize) -> rusqlite::Result<RunWhen> {
     }
 }
 
-const SESSION_COLUMNS: &str = "id, workdir, state, pending_approvals, last_activity, last_seq, \
-    stopped, notable, name, first_prompt, archived, usage, agent, context, work, importing, adopted, \
-    last_message_seq, worktree, worktree_removed, safety_check";
+fn session_columns() -> String {
+    format!(
+        "{ID}, {WORKDIR}, {STATE}, {PENDING_APPROVALS}, {LAST_ACTIVITY}, {LAST_SEQ}, \
+    {STOPPED}, {NOTABLE}, {NAME}, {FIRST_PROMPT}, {ARCHIVED}, {USAGE}, {AGENT}, {CONTEXT}, {WORK}, {IMPORTING}, {ADOPTED}, \
+    {LAST_MESSAGE_SEQ}, {WORKTREE}, {WORKTREE_REMOVED}, {SAFETY_CHECK}"
+    )
+}
 
 fn read_session(conn: &Connection, id: SessionId) -> Result<Option<SessionSummary>, StoreError> {
     Ok(conn
         .query_row(
-            &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"),
+            &format!(
+                "SELECT {} FROM {SESSIONS} WHERE {ID} = ?1",
+                session_columns()
+            ),
             [id.0.to_string()],
             session_from_row,
         )
@@ -2592,7 +2689,7 @@ fn read_session(conn: &Connection, id: SessionId) -> Result<Option<SessionSummar
 fn write_session(tx: &Transaction<'_>, summary: &SessionSummary) -> Result<(), StoreError> {
     tx.execute(
         &format!(
-            "INSERT OR REPLACE INTO sessions ({SESSION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+            "INSERT OR REPLACE INTO {SESSIONS} ({}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)", session_columns()
         ),
         params![
             summary.id.0.to_string(),
@@ -2676,7 +2773,9 @@ fn drop_session_in(
     // The blobs table has no session column: the events say which.
     let mut blobs = Vec::new();
     {
-        let mut stmt = tx.prepare("SELECT seq, event FROM events WHERE session_id = ?1")?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT {SEQ}, {EVENT} FROM {EVENTS} WHERE {SESSION_ID} = ?1"
+        ))?;
         let mut rows = stmt.query([&session])?;
         while let Some(row) = rows.next()? {
             match json_col::<Event>(row, 1) {
@@ -2689,59 +2788,83 @@ fn drop_session_in(
         }
     }
     for blob in &blobs {
-        tx.execute("DELETE FROM blobs WHERE id = ?1", [blob.0.to_string()])?;
+        tx.execute(
+            &format!("DELETE FROM {BLOBS} WHERE {ID} = ?1"),
+            [blob.0.to_string()],
+        )?;
         // The fates of its blobs: its events named every one, a crop's
         // `into` included.
         tx.execute(
-            "DELETE FROM blob_fates WHERE blob_id = ?1",
+            &format!("DELETE FROM {BLOB_FATES} WHERE {BLOB_ID} = ?1"),
             [blob.0.to_string()],
         )?;
     }
     // Its workdir answers' blobs go only if no other session's names them.
     let workdir_blobs = {
-        let mut stmt =
-            tx.prepare("SELECT DISTINCT blob_id FROM workdir_blob_refs WHERE session_id = ?1")?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT DISTINCT {BLOB_ID} FROM {WORKDIR_BLOB_REFS} WHERE {SESSION_ID} = ?1"
+        ))?;
         let rows = stmt.query_map([&session], |row| Ok(BlobId(uuid_col(row, 0)?)))?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
     tx.execute(
-        "DELETE FROM workdir_blob_refs WHERE session_id = ?1",
+        &format!("DELETE FROM {WORKDIR_BLOB_REFS} WHERE {SESSION_ID} = ?1"),
         [&session],
     )?;
     tx.execute(
-        "DELETE FROM workdir_snapshots WHERE session_id = ?1",
+        &format!("DELETE FROM {WORKDIR_SNAPSHOTS} WHERE {SESSION_ID} = ?1"),
         [&session],
     )?;
     blobs.extend(purge_workdir_blobs(tx, &workdir_blobs)?);
     blobs.sort();
     blobs.dedup();
-    tx.execute("DELETE FROM events WHERE session_id = ?1", [&session])?;
-    tx.execute("DELETE FROM turns WHERE session_id = ?1", [&session])?;
-    tx.execute("DELETE FROM sessions WHERE id = ?1", [&session])?;
-    tx.execute("DELETE FROM drafts WHERE session_id = ?1", [&session])?;
     tx.execute(
-        "DELETE FROM draft_attachments WHERE session_id = ?1",
+        &format!("DELETE FROM {EVENTS} WHERE {SESSION_ID} = ?1"),
         [&session],
     )?;
-    tx.execute("DELETE FROM draft_files WHERE session_id = ?1", [&session])?;
     tx.execute(
-        "DELETE FROM composer_modes WHERE session_id = ?1",
+        &format!("DELETE FROM {TURNS} WHERE {SESSION_ID} = ?1"),
         [&session],
     )?;
-    tx.execute("DELETE FROM read_marks WHERE session_id = ?1", [&session])?;
     tx.execute(
-        "DELETE FROM alerted_approvals WHERE session_id = ?1",
+        &format!("DELETE FROM {SESSIONS} WHERE {ID} = ?1"),
+        [&session],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1"),
+        [&session],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1"),
+        [&session],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
+        [&session],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM {COMPOSER_MODES} WHERE {SESSION_ID} = ?1"),
+        [&session],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM {READ_MARKS} WHERE {SESSION_ID} = ?1"),
+        [&session],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM {ALERTED_APPROVALS} WHERE {SESSION_ID} = ?1"),
         [&session],
     )?;
     // Unanswered ones too: a command sent after the tombstone is refused
     // as an unknown session, and would otherwise stay queued forever.
     tx.execute(
-        "DELETE FROM outbox WHERE json_extract(command, '$.kind.session_id') = ?1",
+        &format!("DELETE FROM {OUTBOX} WHERE json_extract({COMMAND}, '$.kind.session_id') = ?1"),
         [&session],
     )?;
     tx.execute(
-        "INSERT INTO deleted_sessions (session_id, at) VALUES (?1, ?2)
-         ON CONFLICT (session_id) DO NOTHING",
+        &format!(
+            "INSERT INTO {DELETED_SESSIONS} ({SESSION_ID}, {AT}) VALUES (?1, ?2)
+         ON CONFLICT ({SESSION_ID}) DO NOTHING"
+        ),
         params![session, now.to_rfc3339()],
     )?;
     Ok(blobs)
@@ -2758,8 +2881,10 @@ fn purge_workdir_blobs(
     let mut purged = Vec::new();
     for blob in candidates {
         let deleted = tx.execute(
-            "DELETE FROM blobs WHERE id = ?1
-                AND NOT EXISTS (SELECT 1 FROM workdir_blob_refs WHERE blob_id = ?1)",
+            &format!(
+                "DELETE FROM {BLOBS} WHERE {ID} = ?1
+                AND NOT EXISTS (SELECT 1 FROM {WORKDIR_BLOB_REFS} WHERE {BLOB_ID} = ?1)"
+            ),
             [blob.0.to_string()],
         )?;
         if deleted > 0 {
@@ -2778,8 +2903,10 @@ fn put_fate(
     fate: &BlobFate,
 ) -> Result<(), StoreError> {
     tx.execute(
-        "INSERT INTO blob_fates (blob_id, fate, seq) VALUES (?1, ?2, ?3)
-         ON CONFLICT (blob_id) DO NOTHING",
+        &format!(
+            "INSERT INTO {BLOB_FATES} ({BLOB_ID}, {FATE}, {SEQ}) VALUES (?1, ?2, ?3)
+         ON CONFLICT ({BLOB_ID}) DO NOTHING"
+        ),
         params![blob.0.to_string(), to_json(fate)?, seq_sql(seq)?],
     )?;
     Ok(())
@@ -2787,10 +2914,14 @@ fn put_fate(
 
 /// The pending crops ([`PendingCrop`]), as `from_id`, `into_id` and their
 /// fate's `seq`: a `Cropped` fate whose blob still has a row.
-const PENDING_CROPS: &str = "SELECT f.blob_id AS from_id,
-         json_extract(f.fate, '$.into.id') AS into_id, f.seq AS seq
-     FROM blob_fates f JOIN blobs b ON b.id = f.blob_id
-     WHERE json_extract(f.fate, '$.type') = 'cropped'";
+fn pending_crops_sql() -> String {
+    format!(
+        "SELECT f.{BLOB_ID} AS from_id,
+         json_extract(f.{FATE}, '$.into.id') AS into_id, f.{SEQ} AS {SEQ}
+     FROM {BLOB_FATES} f JOIN {BLOBS} b ON b.{ID} = f.{BLOB_ID}
+     WHERE json_extract(f.{FATE}, '$.type') = 'cropped'"
+    )
+}
 
 /// Whether this device holds `blob`'s bytes, or will: its row is
 /// `available`, or it is the `into` of a pending crop (whose own row is
@@ -2798,9 +2929,10 @@ const PENDING_CROPS: &str = "SELECT f.blob_id AS from_id,
 fn blob_held(tx: &Transaction<'_>, blob: BlobId) -> Result<bool, StoreError> {
     Ok(tx.query_row(
         &format!(
-            "SELECT EXISTS (SELECT 1 FROM blobs WHERE id = ?1 AND state = 'available')
-                 OR (EXISTS (SELECT 1 FROM blobs WHERE id = ?1)
-                     AND EXISTS (SELECT 1 FROM ({PENDING_CROPS}) WHERE into_id = ?1))"
+            "SELECT EXISTS (SELECT 1 FROM {BLOBS} WHERE {ID} = ?1 AND {STATE} = 'available')
+                 OR (EXISTS (SELECT 1 FROM {BLOBS} WHERE {ID} = ?1)
+                     AND EXISTS (SELECT 1 FROM ({}) WHERE into_id = ?1))",
+            pending_crops_sql()
         ),
         [blob.0.to_string()],
         |row| row.get(0),
@@ -2817,12 +2949,13 @@ fn purge_blob(tx: &Transaction<'_>, blob: BlobId) -> Result<Vec<BlobId>, StoreEr
         let id = blob.0.to_string();
         let sources = {
             let mut stmt = tx.prepare(&format!(
-                "SELECT from_id FROM ({PENDING_CROPS}) WHERE into_id = ?1"
+                "SELECT from_id FROM ({}) WHERE into_id = ?1",
+                pending_crops_sql()
             ))?;
             let rows = stmt.query_map([&id], |row| Ok(BlobId(uuid_col(row, 0)?)))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        if tx.execute("DELETE FROM blobs WHERE id = ?1", [&id])? > 0 {
+        if tx.execute(&format!("DELETE FROM {BLOBS} WHERE {ID} = ?1"), [&id])? > 0 {
             purged.push(blob);
         }
         next.extend(sources);
@@ -2835,27 +2968,33 @@ fn purge_blob(tx: &Transaction<'_>, blob: BlobId) -> Result<Vec<BlobId>, StoreEr
 fn register_blob(tx: &Transaction<'_>, blob: &BlobRef) -> Result<bool, StoreError> {
     let id = blob.id.0.to_string();
     let inserted = tx.execute(
-        "INSERT INTO blobs (id, size, state)
+        &format!(
+            "INSERT INTO {BLOBS} ({ID}, {SIZE}, {STATE})
          SELECT ?1, ?2, 'not_downloaded'
-         WHERE NOT EXISTS (SELECT 1 FROM blob_fates WHERE blob_id = ?1)
-         ON CONFLICT (id) DO NOTHING",
+         WHERE NOT EXISTS (SELECT 1 FROM {BLOB_FATES} WHERE {BLOB_ID} = ?1)
+         ON CONFLICT ({ID}) DO NOTHING"
+        ),
         params![id, u64_sql(blob.size)?],
     )?;
     if inserted == 0 {
         return Ok(false);
     }
     tx.execute(
-        "INSERT INTO blob_hashes (blob_id, sha256) VALUES (?1, ?2)",
+        &format!("INSERT INTO {BLOB_HASHES} ({BLOB_ID}, {SHA256}) VALUES (?1, ?2)"),
         params![id, blob.sha256.to_hex()],
     )?;
     Ok(true)
 }
 
 /// Columns [`blob_from_row`] reads, from `blobs`.
-const BLOB_COLUMNS: &str = "id, size, state, got, path,
-    EXISTS (SELECT 1 FROM workdir_blob_refs r WHERE r.blob_id = blobs.id),
-    (SELECT h.sha256 FROM blob_hashes h WHERE h.blob_id = blobs.id),
-    (SELECT f.reason FROM blob_failures f WHERE f.blob_id = blobs.id)";
+fn blob_columns() -> String {
+    format!(
+        "{ID}, {SIZE}, {STATE}, {GOT}, {PATH},
+    EXISTS (SELECT 1 FROM {WORKDIR_BLOB_REFS} r WHERE r.{BLOB_ID} = {BLOBS}.{ID}),
+    (SELECT h.{SHA256} FROM {BLOB_HASHES} h WHERE h.{BLOB_ID} = {BLOBS}.{ID}),
+    (SELECT f.{REASON} FROM {BLOB_FAILURES} f WHERE f.{BLOB_ID} = {BLOBS}.{ID})"
+    )
+}
 
 fn blob_from_row(row: &Row<'_>) -> rusqlite::Result<BlobRecord> {
     let state: String = row.get(2)?;

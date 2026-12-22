@@ -1931,6 +1931,7 @@ mod tests {
     use crate::identity::PairedCredentials;
     use crate::model::{AttachedImage, BlobStatus, OutboxStatus};
     use crate::store::Store;
+    use crate::store::schema::*;
     use crate::transport::{BlobDownload, BoxFuture};
     use crate::view::{DeviceId, FailReason, Link, Outgoing, Screen};
 
@@ -2653,18 +2654,20 @@ mod tests {
         drop(crate::Store::open(dir.path()).unwrap());
         let db = rusqlite::Connection::open(dir.path().join(crate::store::DB_FILE)).unwrap();
         db.execute(
-            "INSERT INTO settings (key, value) VALUES ('server_address', 'host:port')",
+            &format!(
+                "INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES ('server_address', 'host:port')"
+            ),
             [],
         )
         .unwrap();
-        db.execute_batch(
-            "DROP TABLE safety_rules;
-             ALTER TABLE server_facts DROP COLUMN transcribe_offered;
-             ALTER TABLE server_facts DROP COLUMN screen_enabled;
-             ALTER TABLE sessions DROP COLUMN safety_check;
-             ALTER TABLE sessions DROP COLUMN worktree_removed;
-             ALTER TABLE sessions DROP COLUMN worktree;",
-        )
+        db.execute_batch(&format!(
+            "DROP TABLE {SAFETY_RULES};
+             ALTER TABLE {SERVER_FACTS} DROP COLUMN {TRANSCRIBE_OFFERED};
+             ALTER TABLE {SERVER_FACTS} DROP COLUMN {SCREEN_ENABLED};
+             ALTER TABLE {SESSIONS} DROP COLUMN {SAFETY_CHECK};
+             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE_REMOVED};
+             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE};"
+        ))
         .unwrap();
         db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 11)
             .unwrap();
@@ -2904,7 +2907,7 @@ mod tests {
                 let db = rusqlite::Connection::open(&self.db).unwrap();
                 let tries: u32 = db
                     .query_row(
-                        "SELECT tries FROM outbox WHERE command_id = ?1",
+                        &format!("SELECT {TRIES} FROM {OUTBOX} WHERE {COMMAND_ID} = ?1"),
                         [command.id.0.to_string()],
                         |row| row.get(0),
                     )
@@ -3015,7 +3018,7 @@ mod tests {
         rusqlite::Connection::open(&server.db)
             .unwrap()
             .execute(
-                "DELETE FROM outbox WHERE command_id = ?1",
+                &format!("DELETE FROM {OUTBOX} WHERE {COMMAND_ID} = ?1"),
                 [deleted.id.0.to_string()],
             )
             .unwrap();

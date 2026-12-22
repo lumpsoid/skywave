@@ -73,11 +73,12 @@ pub(super) fn connect(data_dir: &Path) -> Result<Connection, StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::schema::{CURSOR, SEQ};
     use super::*;
 
     fn cursor(db: &Db) -> i64 {
         db.lock()
-            .query_row("SELECT seq FROM cursor", [], |row| row.get(0))
+            .query_row(&format!("SELECT {SEQ} FROM {CURSOR}"), [], |row| row.get(0))
             .unwrap()
     }
 
@@ -85,7 +86,9 @@ mod tests {
     fn clones_share_one_migrated_database() {
         let db = Db::open_in_memory().unwrap();
         let other = db.clone();
-        db.lock().execute("UPDATE cursor SET seq = 7", []).unwrap();
+        db.lock()
+            .execute(&format!("UPDATE {CURSOR} SET {SEQ} = 7"), [])
+            .unwrap();
         assert_eq!(cursor(&other), 7);
     }
 
@@ -93,7 +96,11 @@ mod tests {
     fn a_refused_write_leaves_the_database_as_it_was() {
         let db = Db::open_in_memory().unwrap();
         db.refuse_writes().unwrap();
-        assert!(db.lock().execute("UPDATE cursor SET seq = 7", []).is_err());
+        assert!(
+            db.lock()
+                .execute(&format!("UPDATE {CURSOR} SET {SEQ} = 7"), [])
+                .is_err()
+        );
         assert_eq!(cursor(&db), 0);
     }
 
@@ -104,7 +111,8 @@ mod tests {
         let panicked = std::thread::spawn(move || {
             let mut conn = held.lock();
             let tx = conn.transaction().unwrap();
-            tx.execute("UPDATE cursor SET seq = 7", []).unwrap();
+            tx.execute(&format!("UPDATE {CURSOR} SET {SEQ} = 7"), [])
+                .unwrap();
             panic!("while a transaction is open");
         })
         .join();

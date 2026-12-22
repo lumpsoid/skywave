@@ -6,12 +6,13 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use skywave_proto::{MIGRATED_SINCE, PROTOCOL_VERSION, SessionId};
 use uuid::Uuid;
 
+use super::schema::*;
 use super::{KEY_OTHER_ADDRESSES, KEY_SERVER_ADDRESS, StoreError, put_setting_in, uuid_col};
 use crate::model::ServerAddress;
 
 /// One schema migration: SQL, or code for what SQL cannot express.
 enum Migration {
-    Sql(&'static str),
+    Sql(fn() -> String),
     Code(fn(&Transaction<'_>) -> Result<(), StoreError>),
 }
 use Migration::{Code, Sql};
@@ -19,174 +20,228 @@ use Migration::{Code, Sql};
 /// Schema migrations; entry `i` moves the schema from version `i` to `i + 1`.
 /// The schema version is SQLite's `user_version`.
 const MIGRATIONS: &[Migration] = &[
-    Sql(r#"
-CREATE TABLE events (
-    seq INTEGER PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    event TEXT NOT NULL
+    Sql(|| {
+        format!(
+            r#"
+CREATE TABLE {EVENTS} (
+    {SEQ} INTEGER PRIMARY KEY,
+    {SESSION_ID} TEXT NOT NULL,
+    {EVENT} TEXT NOT NULL
 );
-CREATE INDEX events_by_session ON events (session_id, seq);
+CREATE INDEX events_by_session ON {EVENTS} ({SESSION_ID}, {SEQ});
 
-CREATE TABLE sessions (
-    id TEXT PRIMARY KEY,
-    workdir TEXT,
-    state TEXT NOT NULL,
-    pending_approvals TEXT NOT NULL,
-    last_activity TEXT NOT NULL,
-    last_seq INTEGER NOT NULL
-);
-
-CREATE TABLE cursor (
-    id INTEGER PRIMARY KEY CHECK (id = 0),
-    seq INTEGER NOT NULL
-);
-INSERT INTO cursor (id, seq) VALUES (0, 0);
-
-CREATE TABLE outbox (
-    position INTEGER PRIMARY KEY AUTOINCREMENT,
-    command_id TEXT NOT NULL UNIQUE,
-    command TEXT NOT NULL,
-    sending INTEGER NOT NULL DEFAULT 0,
-    result TEXT
+CREATE TABLE {SESSIONS} (
+    {ID} TEXT PRIMARY KEY,
+    {WORKDIR} TEXT,
+    {STATE} TEXT NOT NULL,
+    {PENDING_APPROVALS} TEXT NOT NULL,
+    {LAST_ACTIVITY} TEXT NOT NULL,
+    {LAST_SEQ} INTEGER NOT NULL
 );
 
-CREATE TABLE blobs (
-    id TEXT PRIMARY KEY,
-    size INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('not_downloaded', 'downloading', 'available')),
-    got INTEGER,
-    path TEXT
+CREATE TABLE {CURSOR} (
+    {ID} INTEGER PRIMARY KEY CHECK ({ID} = 0),
+    {SEQ} INTEGER NOT NULL
+);
+INSERT INTO {CURSOR} ({ID}, {SEQ}) VALUES (0, 0);
+
+CREATE TABLE {OUTBOX} (
+    {POSITION} INTEGER PRIMARY KEY AUTOINCREMENT,
+    {COMMAND_ID} TEXT NOT NULL UNIQUE,
+    {COMMAND} TEXT NOT NULL,
+    {SENDING} INTEGER NOT NULL DEFAULT 0,
+    {RESULT} TEXT
 );
 
-CREATE TABLE settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
+CREATE TABLE {BLOBS} (
+    {ID} TEXT PRIMARY KEY,
+    {SIZE} INTEGER NOT NULL,
+    {STATE} TEXT NOT NULL CHECK ({STATE} IN ('not_downloaded', 'downloading', 'available')),
+    {GOT} INTEGER,
+    {PATH} TEXT
 );
-"#),
-    Sql(r#"
+
+CREATE TABLE {SETTINGS} (
+    {KEY} TEXT PRIMARY KEY,
+    {VALUE} TEXT NOT NULL
+);
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::stopped`, backfilled from the stored log: a session is
 -- stopped if its newest stop is newer than its newest message.
-ALTER TABLE sessions ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;
-UPDATE sessions SET stopped = 1 WHERE
-    (SELECT MAX(seq) FROM events WHERE session_id = sessions.id
-        AND json_extract(event, '$.kind.type') = 'session_stopped')
-    > COALESCE((SELECT MAX(seq) FROM events WHERE session_id = sessions.id
-        AND json_extract(event, '$.kind.type') = 'user_message'), 0);
-"#),
-    Sql(r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {STOPPED} INTEGER NOT NULL DEFAULT 0;
+UPDATE {SESSIONS} SET {STOPPED} = 1 WHERE
+    (SELECT MAX({SEQ}) FROM {EVENTS} WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND json_extract({EVENT}, '$.kind.type') = 'session_stopped')
+    > COALESCE((SELECT MAX({SEQ}) FROM {EVENTS} WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND json_extract({EVENT}, '$.kind.type') = 'user_message'), 0);
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Delivery bookkeeping: how often a command was claimed for sending, when it
 -- first was, and when the server answered. Any row that predates this may
 -- already have gone out, so it counts as attempted.
-ALTER TABLE outbox ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE outbox ADD COLUMN first_sent_at TEXT;
-ALTER TABLE outbox ADD COLUMN answered_at TEXT;
-UPDATE outbox SET tries = 1;
-"#),
-    Sql(r#"
+ALTER TABLE {OUTBOX} ADD COLUMN {TRIES} INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE {OUTBOX} ADD COLUMN {FIRST_SENT_AT} TEXT;
+ALTER TABLE {OUTBOX} ADD COLUMN {ANSWERED_AT} TEXT;
+UPDATE {OUTBOX} SET {TRIES} = 1;
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Unsent messages, one per session; `cursor` counts Unicode scalar values.
-CREATE TABLE drafts (
-    session_id TEXT PRIMARY KEY,
-    text TEXT NOT NULL,
-    cursor INTEGER NOT NULL
+CREATE TABLE {DRAFTS} (
+    {SESSION_ID} TEXT PRIMARY KEY,
+    {TEXT} TEXT NOT NULL,
+    {DRAFT_CURSOR} INTEGER NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::notable`, backfilled from the stored log with the kinds
 -- `projection::is_notable` counts: agent messages, approval requests, errors.
 -- It ran on rows from before subagent events: none has a `parent`, so every
 -- agent message there is the main agent's and counts.
-ALTER TABLE sessions ADD COLUMN notable INTEGER NOT NULL DEFAULT 0;
-UPDATE sessions SET notable = (SELECT COUNT(*) FROM events
-    WHERE session_id = sessions.id
-        AND (json_extract(event, '$.kind.type') IN ('agent_message', 'approval_requested')
-            OR json_extract(event, '$.kind.type') = 'session_state_changed'
-                AND json_extract(event, '$.kind.state') = 'errored'));
+ALTER TABLE {SESSIONS} ADD COLUMN {NOTABLE} INTEGER NOT NULL DEFAULT 0;
+UPDATE {SESSIONS} SET {NOTABLE} = (SELECT COUNT(*) FROM {EVENTS}
+    WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND (json_extract({EVENT}, '$.kind.type') IN ('agent_message', 'approval_requested')
+            OR json_extract({EVENT}, '$.kind.type') = 'session_state_changed'
+                AND json_extract({EVENT}, '$.kind.state') = 'errored'));
 
 -- How far this device has read each session (D5: never synced). Everything
 -- stored before this counts as read, so an upgrade shows nothing as new.
-CREATE TABLE read_marks (
-    session_id TEXT PRIMARY KEY,
-    seq INTEGER NOT NULL,
-    notable INTEGER NOT NULL
+CREATE TABLE {READ_MARKS} (
+    {SESSION_ID} TEXT PRIMARY KEY,
+    {SEQ} INTEGER NOT NULL,
+    {NOTABLE} INTEGER NOT NULL
 );
-INSERT INTO read_marks (session_id, seq, notable) SELECT id, last_seq, notable FROM sessions;
-"#),
-    Sql(r#"
+INSERT INTO {READ_MARKS} ({SESSION_ID}, {SEQ}, {NOTABLE}) SELECT {ID}, {LAST_SEQ}, {NOTABLE} FROM {SESSIONS};
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::name` and `first_prompt`. A replica from before this
 -- holds no renames, so `name` starts empty; `first_prompt` is backfilled
 -- like `projection::first_line` cuts it: the first line of the session's
 -- earliest non-blank message, leading whitespace skipped, at most 200 chars.
-ALTER TABLE sessions ADD COLUMN name TEXT;
-ALTER TABLE sessions ADD COLUMN first_prompt TEXT;
-UPDATE sessions SET first_prompt = (
+ALTER TABLE {SESSIONS} ADD COLUMN {NAME} TEXT;
+ALTER TABLE {SESSIONS} ADD COLUMN {FIRST_PROMPT} TEXT;
+UPDATE {SESSIONS} SET {FIRST_PROMPT} = (
     SELECT substr(rtrim(substr(t, 1, instr(t || char(10), char(10)) - 1), char(32, 9, 13)), 1, 200)
-    FROM (SELECT ltrim(json_extract(event, '$.kind.text'), char(32, 9, 10, 13)) AS t, seq
-        FROM events
-        WHERE session_id = sessions.id
-            AND json_extract(event, '$.kind.type') = 'user_message')
+    FROM (SELECT ltrim(json_extract({EVENT}, '$.kind.text'), char(32, 9, 10, 13)) AS t, {SEQ}
+        FROM {EVENTS}
+        WHERE {SESSION_ID} = {SESSIONS}.{ID}
+            AND json_extract({EVENT}, '$.kind.type') = 'user_message')
     WHERE t != ''
-    ORDER BY seq
+    ORDER BY {SEQ}
     LIMIT 1);
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::archived`. A replica from before this holds no archive
 -- events, so every session starts active: nothing to backfill.
-ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
-"#),
-    Sql(r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {ARCHIVED} INTEGER NOT NULL DEFAULT 0;
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::usage` as JSON. A replica from before this holds no
 -- turn usage events, so every session starts without: nothing to backfill.
-ALTER TABLE sessions ADD COLUMN usage TEXT;
-"#),
-    Sql(r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {USAGE} TEXT;
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Sessions deleted from this device only (D5, D6: they stay on the server).
 -- Permanent: later events for one advance the cursor but are never stored.
-CREATE TABLE deleted_sessions (
-    session_id TEXT PRIMARY KEY,
-    at TEXT NOT NULL
+CREATE TABLE {DELETED_SESSIONS} (
+    {SESSION_ID} TEXT PRIMARY KEY,
+    {AT} TEXT NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Pending approvals this device alerted on or judged no news (D5: never
 -- synced), so a restart alerts only for the rest. A row goes when its
 -- approval stops pending. Everything pending before this counts as
 -- alerted, so an upgrade alerts for nothing old.
-CREATE TABLE alerted_approvals (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL
+CREATE TABLE {ALERTED_APPROVALS} (
+    {ID} TEXT PRIMARY KEY,
+    {SESSION_ID} TEXT NOT NULL
 );
-INSERT OR IGNORE INTO alerted_approvals (id, session_id)
-    SELECT approval.value, sessions.id FROM sessions, json_each(sessions.pending_approvals) AS approval;
-"#),
-    Sql(r#"
+INSERT OR IGNORE INTO {ALERTED_APPROVALS} ({ID}, {SESSION_ID})
+    SELECT approval.value, {SESSIONS}.{ID} FROM {SESSIONS}, json_each({SESSIONS}.{PENDING_APPROVALS}) AS approval;
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- The names of the server's devices, as its last `hello` listed them, so
 -- the views name who answered or wrote while offline too.
-CREATE TABLE devices (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL
+CREATE TABLE {DEVICES} (
+    {ID} TEXT PRIMARY KEY,
+    {NAME} TEXT NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::agent` as JSON, and the models of the newest
 -- `ModelsOffered`. A replica from before this holds no such events, so
 -- every session starts without: nothing to backfill.
-ALTER TABLE sessions ADD COLUMN agent TEXT;
-CREATE TABLE offered_models (
-    id INTEGER PRIMARY KEY CHECK (id = 0),
-    models TEXT NOT NULL
+ALTER TABLE {SESSIONS} ADD COLUMN {AGENT} TEXT;
+CREATE TABLE {OFFERED_MODELS} (
+    {ID} INTEGER PRIMARY KEY CHECK ({ID} = 0),
+    {MODELS} TEXT NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Prompts saved to use again in any session (D5: never synced). `used`
 -- orders them: higher was saved or used later.
-CREATE TABLE snippets (
-    id TEXT PRIMARY KEY,
-    name TEXT,
-    text TEXT NOT NULL,
-    used INTEGER NOT NULL
+CREATE TABLE {SNIPPETS} (
+    {ID} TEXT PRIMARY KEY,
+    {NAME} TEXT,
+    {TEXT} TEXT NOT NULL,
+    {USED} INTEGER NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Session contexts (protocol v9). `SessionSummary::context`: a replica from
 -- before this holds no context events, so every session is in its first
 -- context, which has the session's id. Stored events and queued commands
@@ -194,222 +249,282 @@ CREATE TABLE snippets (
 -- to its session's first context, which the server's own migration names
 -- "start", and a queued message was written in it. The server's migration
 -- makes that context current, so such a message is still accepted.
-ALTER TABLE sessions ADD COLUMN context TEXT NOT NULL DEFAULT '';
-UPDATE sessions SET context = id;
-UPDATE events SET event = json_set(event, '$.context', session_id);
-UPDATE events SET event = json_set(event, '$.kind.context_name', 'start')
-    WHERE json_extract(event, '$.kind.type') = 'session_created';
-UPDATE outbox SET command = json_set(command, '$.kind.context',
-        json_extract(command, '$.kind.session_id'))
-    WHERE json_extract(command, '$.kind.type') = 'send_message';
-"#),
-    Sql(r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {CONTEXT} TEXT NOT NULL DEFAULT '';
+UPDATE {SESSIONS} SET {CONTEXT} = {ID};
+UPDATE {EVENTS} SET {EVENT} = json_set({EVENT}, '$.context', {SESSION_ID});
+UPDATE {EVENTS} SET {EVENT} = json_set({EVENT}, '$.kind.context_name', 'start')
+    WHERE json_extract({EVENT}, '$.kind.type') = 'session_created';
+UPDATE {OUTBOX} SET {COMMAND} = json_set({COMMAND}, '$.kind.context',
+        json_extract({COMMAND}, '$.kind.session_id'))
+    WHERE json_extract({COMMAND}, '$.kind.type') = 'send_message';
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::work` as JSON (protocol v11). A replica from before this
 -- holds no background work events, so every session starts with none:
 -- nothing to backfill.
-ALTER TABLE sessions ADD COLUMN work TEXT;
-"#),
-    Sql(r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {WORK} TEXT;
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Shell commands (protocol v14), all of it this device's (D5: never
 -- synced). What each session's composer writes: a session with no row
 -- writes to its agent.
-CREATE TABLE composer_modes (
-    session_id TEXT PRIMARY KEY,
-    mode TEXT NOT NULL CHECK (mode IN ('agent', 'shell'))
+CREATE TABLE {COMPOSER_MODES} (
+    {SESSION_ID} TEXT PRIMARY KEY,
+    {MODE} TEXT NOT NULL CHECK ({MODE} IN ('agent', 'shell'))
 );
 -- A draft per session and composer mode; `when` is the condition a shell
 -- draft runs on, `always` for an agent draft. SQLite cannot change a
 -- primary key in place, so the table is rebuilt; every draft from before
 -- this was written to the agent. Nothing else indexes or references it.
-CREATE TABLE drafts_by_mode (
-    session_id TEXT NOT NULL,
-    mode TEXT NOT NULL CHECK (mode IN ('agent', 'shell')),
-    text TEXT NOT NULL,
-    cursor INTEGER NOT NULL,
-    "when" TEXT NOT NULL DEFAULT 'always'
-        CHECK ("when" IN ('always', 'on_success', 'on_failure')),
-    PRIMARY KEY (session_id, mode)
+CREATE TABLE {DRAFTS_BY_MODE} (
+    {SESSION_ID} TEXT NOT NULL,
+    {MODE} TEXT NOT NULL CHECK ({MODE} IN ('agent', 'shell')),
+    {TEXT} TEXT NOT NULL,
+    {DRAFT_CURSOR} INTEGER NOT NULL,
+    "{WHEN}" TEXT NOT NULL DEFAULT 'always'
+        CHECK ("{WHEN}" IN ('always', 'on_success', 'on_failure')),
+    PRIMARY KEY ({SESSION_ID}, {MODE})
 );
-INSERT INTO drafts_by_mode (session_id, mode, text, cursor, "when")
-    SELECT session_id, 'agent', text, cursor, 'always' FROM drafts;
-DROP TABLE drafts;
-ALTER TABLE drafts_by_mode RENAME TO drafts;
+INSERT INTO {DRAFTS_BY_MODE} ({SESSION_ID}, {MODE}, {TEXT}, {DRAFT_CURSOR}, "{WHEN}")
+    SELECT {SESSION_ID}, 'agent', {TEXT}, {DRAFT_CURSOR}, 'always' FROM {DRAFTS};
+DROP TABLE {DRAFTS};
+ALTER TABLE {DRAFTS_BY_MODE} RENAME TO {DRAFTS};
 -- The composer a snippet is for; a text is saved once per kind. Every
 -- snippet from before this was a prompt.
-ALTER TABLE snippets ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'
-    CHECK (kind IN ('agent', 'shell'));
-"#),
-    Sql(r#"
+ALTER TABLE {SNIPPETS} ADD COLUMN {KIND} TEXT NOT NULL DEFAULT 'agent'
+    CHECK ({KIND} IN ('agent', 'shell'));
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `TurnRecord`s: each `TurnUsage` event's figures by seq, what the usage
 -- screen totals without replaying the log. `usage` is the `TurnUsage` as
 -- JSON. Backfilled from the stored events.
-CREATE TABLE turns (
-    seq INTEGER PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    at TEXT NOT NULL,
-    usage TEXT NOT NULL
+CREATE TABLE {TURNS} (
+    {SEQ} INTEGER PRIMARY KEY,
+    {SESSION_ID} TEXT NOT NULL,
+    {AT} TEXT NOT NULL,
+    {USAGE} TEXT NOT NULL
 );
-INSERT INTO turns (seq, session_id, at, usage)
-    SELECT seq, session_id, json_extract(event, '$.at'),
-        json_remove(json_extract(event, '$.kind'), '$.type')
-    FROM events WHERE json_extract(event, '$.kind.type') = 'turn_usage';
-"#),
-    Sql(r#"
+INSERT INTO {TURNS} ({SEQ}, {SESSION_ID}, {AT}, {USAGE})
+    SELECT {SEQ}, {SESSION_ID}, json_extract({EVENT}, '$.at'),
+        json_remove(json_extract({EVENT}, '$.kind'), '$.type')
+    FROM {EVENTS} WHERE json_extract({EVENT}, '$.kind.type') = 'turn_usage';
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- The latest answer to each workdir read (`Store::put_workdir`): `path` as
 -- requested, '' for changes; `result` the `ChangesResult`, `ListResult`,
 -- `FileResult` or, since the migration that allows 'log', `LogResult` as JSON.
-CREATE TABLE workdir_snapshots (
-    session_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('changes', 'list', 'file')),
-    path TEXT NOT NULL,
-    result TEXT NOT NULL CHECK (json_valid(result)),
-    PRIMARY KEY (session_id, kind, path)
+CREATE TABLE {WORKDIR_SNAPSHOTS} (
+    {SESSION_ID} TEXT NOT NULL,
+    {KIND} TEXT NOT NULL CHECK ({KIND} IN ('changes', 'list', 'file')),
+    {PATH} TEXT NOT NULL,
+    {RESULT} TEXT NOT NULL CHECK (json_valid({RESULT})),
+    PRIMARY KEY ({SESSION_ID}, {KIND}, {PATH})
 );
 -- The blobs each stored answer names. A blob row goes once no ref names it,
 -- whatever session or read: workdir blob ids are shared across sessions.
-CREATE TABLE workdir_blob_refs (
-    session_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    path TEXT NOT NULL,
-    blob_id TEXT NOT NULL,
-    PRIMARY KEY (session_id, kind, path, blob_id)
+CREATE TABLE {WORKDIR_BLOB_REFS} (
+    {SESSION_ID} TEXT NOT NULL,
+    {KIND} TEXT NOT NULL,
+    {PATH} TEXT NOT NULL,
+    {BLOB_ID} TEXT NOT NULL,
+    PRIMARY KEY ({SESSION_ID}, {KIND}, {PATH}, {BLOB_ID})
 );
-CREATE INDEX workdir_blob_refs_by_blob ON workdir_blob_refs (blob_id);
-"#),
-    Sql(r#"
+CREATE INDEX workdir_blob_refs_by_blob ON {WORKDIR_BLOB_REFS} ({BLOB_ID});
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::importing` (protocol v16): an adopted session whose
 -- `ImportFinished` is not stored yet. A replica from before this holds no
 -- events of v16, so no session is mid-import: nothing to backfill.
-ALTER TABLE sessions ADD COLUMN importing INTEGER NOT NULL DEFAULT 0;
-"#),
-    Sql(r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {IMPORTING} INTEGER NOT NULL DEFAULT 0;
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::adopted`: the outside conversation a session adopted, as
 -- its `SessionCreated` names it (`from` of kind `agent`, protocol v12 on).
 -- Backfilled from the stored log.
-ALTER TABLE sessions ADD COLUMN adopted TEXT;
-UPDATE sessions SET adopted = (SELECT json_extract(event, '$.kind.from.conversation')
-    FROM events
-    WHERE session_id = sessions.id
-        AND json_extract(event, '$.kind.type') = 'session_created'
-        AND json_extract(event, '$.kind.from.kind') = 'agent'
-    ORDER BY seq
+ALTER TABLE {SESSIONS} ADD COLUMN {ADOPTED} TEXT;
+UPDATE {SESSIONS} SET {ADOPTED} = (SELECT json_extract({EVENT}, '$.kind.from.conversation')
+    FROM {EVENTS}
+    WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND json_extract({EVENT}, '$.kind.type') = 'session_created'
+        AND json_extract({EVENT}, '$.kind.from.kind') = 'agent'
+    ORDER BY {SEQ}
     LIMIT 1);
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- The skywave_proto::PROTOCOL_VERSION whose wire JSON the replica's JSON
 -- columns hold; one row, written by `migrate` when the replica is created
 -- and only rewritten by `Store::reset_replica`. `IF NOT EXISTS`: the
 -- migration tests rerun later migrations over a current schema.
-CREATE TABLE IF NOT EXISTS protocol_stamp (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    version INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS {PROTOCOL_STAMP} (
+    {ID} INTEGER PRIMARY KEY CHECK ({ID} = 1),
+    {VERSION} INTEGER NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- The server log the replica holds (skywave_proto::LogId), and the run of
 -- the server it last took a `hello` from (RunId), which the next `hello`
 -- asks about; one row once a `hello` was taken, cleared with the replica.
 -- `IF NOT EXISTS` as above.
-CREATE TABLE IF NOT EXISTS server_log (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    log_id TEXT NOT NULL,
-    run_id TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS {SERVER_LOG} (
+    {ID} INTEGER PRIMARY KEY CHECK ({ID} = 1),
+    {LOG_ID} TEXT NOT NULL,
+    {RUN_ID} TEXT NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- The content hash a blob's download is checked against
 -- (skywave_proto::BlobRef::sha256, lowercase hex): one row per `blobs` row,
 -- inserted with it and deleted with it by the trigger. A table, not a
 -- column, so this migration reruns over a current schema as the two above
 -- do. A blob row without one (a replica from before hashes, whose events no
 -- longer decode either) does not read, so the replica is reset.
-CREATE TABLE IF NOT EXISTS blob_hashes (
-    blob_id TEXT PRIMARY KEY,
-    sha256 TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS {BLOB_HASHES} (
+    {BLOB_ID} TEXT PRIMARY KEY,
+    {SHA256} TEXT NOT NULL
 );
-CREATE TRIGGER IF NOT EXISTS blob_hashes_go_with_blobs AFTER DELETE ON blobs
+CREATE TRIGGER IF NOT EXISTS blob_hashes_go_with_blobs AFTER DELETE ON {BLOBS}
 BEGIN
-    DELETE FROM blob_hashes WHERE blob_id = old.id;
+    DELETE FROM {BLOB_HASHES} WHERE {BLOB_ID} = old.{ID};
 END;
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- What the server did to a blob (crate::BlobFate, JSON), folded from the
 -- log's `BlobDeleted` and `BlobCropped` (protocol v23), with the seq of
 -- that event. Cleared with the events. A replica from before this holds no
 -- such events: nothing to backfill. `IF NOT EXISTS` as above.
-CREATE TABLE IF NOT EXISTS blob_fates (
-    blob_id TEXT PRIMARY KEY,
-    fate TEXT NOT NULL,
-    seq INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS {BLOB_FATES} (
+    {BLOB_ID} TEXT PRIMARY KEY,
+    {FATE} TEXT NOT NULL,
+    {SEQ} INTEGER NOT NULL
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- Why the download of a `not_downloaded` blob was given up
 -- (BlobStatus::Failed), so a restart keeps it failed and `Eager` leaves it
 -- until it is asked for again. Any other status written deletes the row,
 -- as does the trigger with the blob's row. A table, not a state, so the
 -- `blobs` CHECK stays and this reruns over a current schema; a replica
 -- from before this kept failures in memory only: nothing to backfill.
-CREATE TABLE IF NOT EXISTS blob_failures (
-    blob_id TEXT PRIMARY KEY,
-    reason TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS {BLOB_FAILURES} (
+    {BLOB_ID} TEXT PRIMARY KEY,
+    {REASON} TEXT NOT NULL
 );
-CREATE TRIGGER IF NOT EXISTS blob_failures_go_with_blobs AFTER DELETE ON blobs
+CREATE TRIGGER IF NOT EXISTS blob_failures_go_with_blobs AFTER DELETE ON {BLOBS}
 BEGIN
-    DELETE FROM blob_failures WHERE blob_id = old.id;
+    DELETE FROM {BLOB_FAILURES} WHERE {BLOB_ID} = old.{ID};
 END;
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- The latest answer to the usage limits read (`Store::put_usage_limits`,
 -- protocol v27): one row, the `UsageLimitsResult` as JSON. Cleared with
 -- the replica. A replica from before this never asked: nothing to
 -- backfill. `IF NOT EXISTS` as above.
-CREATE TABLE IF NOT EXISTS usage_limits (
-    id INTEGER PRIMARY KEY CHECK (id = 0),
-    result TEXT NOT NULL CHECK (json_valid(result))
+CREATE TABLE IF NOT EXISTS {USAGE_LIMITS} (
+    {ID} INTEGER PRIMARY KEY CHECK ({ID} = 0),
+    {RESULT} TEXT NOT NULL CHECK (json_valid({RESULT}))
 );
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::last_message_seq`, the session list's order, backfilled
 -- from the stored log: the session's newest message, else its first event.
-ALTER TABLE sessions ADD COLUMN last_message_seq INTEGER NOT NULL DEFAULT 0;
-UPDATE sessions SET last_message_seq = COALESCE(
-    (SELECT MAX(seq) FROM events WHERE session_id = sessions.id
-        AND json_extract(event, '$.kind.type') = 'user_message'),
-    (SELECT MIN(seq) FROM events WHERE session_id = sessions.id),
-    last_seq);
-"#),
-    Sql(r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {LAST_MESSAGE_SEQ} INTEGER NOT NULL DEFAULT 0;
+UPDATE {SESSIONS} SET {LAST_MESSAGE_SEQ} = COALESCE(
+    (SELECT MAX({SEQ}) FROM {EVENTS} WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND json_extract({EVENT}, '$.kind.type') = 'user_message'),
+    (SELECT MIN({SEQ}) FROM {EVENTS} WHERE {SESSION_ID} = {SESSIONS}.{ID}),
+    {LAST_SEQ});
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- What the server's last `hello` said of itself (crate::ServerFacts): one
 -- row once a `hello` was taken, written whole by each and cleared with the
 -- replica, so no fact of one server outlives a switch to another. Moved
 -- from the `settings` rows that kept each fact apart; a flag stored as
 -- anything but 'true' reads as false. Over a current schema those rows
 -- are gone and nothing moves; `IF NOT EXISTS` as above.
-CREATE TABLE IF NOT EXISTS server_facts (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    shell_enabled INTEGER NOT NULL CHECK (shell_enabled IN (0, 1)),
-    bypass_allowed INTEGER NOT NULL CHECK (bypass_allowed IN (0, 1)),
-    login_expires TEXT,
-    agent_login_offered INTEGER NOT NULL CHECK (agent_login_offered IN (0, 1)),
-    agent_logged_out INTEGER NOT NULL CHECK (agent_logged_out IN (0, 1))
+CREATE TABLE IF NOT EXISTS {SERVER_FACTS} (
+    {ID} INTEGER PRIMARY KEY CHECK ({ID} = 1),
+    {SHELL_ENABLED} INTEGER NOT NULL CHECK ({SHELL_ENABLED} IN (0, 1)),
+    {BYPASS_ALLOWED} INTEGER NOT NULL CHECK ({BYPASS_ALLOWED} IN (0, 1)),
+    {LOGIN_EXPIRES} TEXT,
+    {AGENT_LOGIN_OFFERED} INTEGER NOT NULL CHECK ({AGENT_LOGIN_OFFERED} IN (0, 1)),
+    {AGENT_LOGGED_OUT} INTEGER NOT NULL CHECK ({AGENT_LOGGED_OUT} IN (0, 1))
 );
-INSERT OR REPLACE INTO server_facts (id, shell_enabled, bypass_allowed, login_expires,
-        agent_login_offered, agent_logged_out)
+INSERT OR REPLACE INTO {SERVER_FACTS} ({ID}, {SHELL_ENABLED}, {BYPASS_ALLOWED}, {LOGIN_EXPIRES},
+        {AGENT_LOGIN_OFFERED}, {AGENT_LOGGED_OUT})
     SELECT 1,
-        EXISTS (SELECT 1 FROM settings WHERE key = 'shell_enabled' AND value = 'true'),
-        EXISTS (SELECT 1 FROM settings WHERE key = 'bypass_allowed' AND value = 'true'),
-        (SELECT value FROM settings WHERE key = 'login_expires'),
-        EXISTS (SELECT 1 FROM settings WHERE key = 'agent_login_offered' AND value = 'true'),
-        EXISTS (SELECT 1 FROM settings WHERE key = 'agent_logged_out' AND value = 'true')
-    WHERE EXISTS (SELECT 1 FROM settings WHERE key IN ('shell_enabled', 'bypass_allowed',
+        EXISTS (SELECT 1 FROM {SETTINGS} WHERE {KEY} = 'shell_enabled' AND {VALUE} = 'true'),
+        EXISTS (SELECT 1 FROM {SETTINGS} WHERE {KEY} = 'bypass_allowed' AND {VALUE} = 'true'),
+        (SELECT {VALUE} FROM {SETTINGS} WHERE {KEY} = 'login_expires'),
+        EXISTS (SELECT 1 FROM {SETTINGS} WHERE {KEY} = 'agent_login_offered' AND {VALUE} = 'true'),
+        EXISTS (SELECT 1 FROM {SETTINGS} WHERE {KEY} = 'agent_logged_out' AND {VALUE} = 'true')
+    WHERE EXISTS (SELECT 1 FROM {SETTINGS} WHERE {KEY} IN ('shell_enabled', 'bypass_allowed',
         'login_expires', 'agent_login_offered', 'agent_logged_out'));
-DELETE FROM settings WHERE key IN ('shell_enabled', 'bypass_allowed', 'login_expires',
+DELETE FROM {SETTINGS} WHERE {KEY} IN ('shell_enabled', 'bypass_allowed', 'login_expires',
     'agent_login_offered', 'agent_logged_out');
-"#),
+"#
+        )
+    }),
     // The server addresses in their canonical form (`ServerAddress`).
     Code(canonicalize_server_addresses),
-    Sql(r#"
+    Sql(|| {
+        format!(
+            r#"
 -- The images a draft holds (`Store::attach_to_draft`). `attachments` keeps
 -- each image once, by its sha256, with what the composer and the model need
 -- of it; its bytes are its file under the data dir (`attachment_path`).
@@ -417,76 +532,94 @@ DELETE FROM settings WHERE key IN ('shell_enabled', 'bypass_allowed', 'login_exp
 -- order. A table of its own, not a column of `drafts`: a blank text deletes
 -- the `drafts` row, and the images stay. A replica from before this held no
 -- images: nothing to backfill. `IF NOT EXISTS` as above.
-CREATE TABLE IF NOT EXISTS attachments (
-    sha256 TEXT PRIMARY KEY,
-    media_type TEXT NOT NULL CHECK (media_type IN ('png', 'jpeg', 'gif', 'webp')),
-    size INTEGER NOT NULL,
-    width INTEGER NOT NULL,
-    height INTEGER NOT NULL,
-    created_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS {ATTACHMENTS} (
+    {SHA256} TEXT PRIMARY KEY,
+    {MEDIA_TYPE} TEXT NOT NULL CHECK ({MEDIA_TYPE} IN ('png', 'jpeg', 'gif', 'webp')),
+    {SIZE} INTEGER NOT NULL,
+    {WIDTH} INTEGER NOT NULL,
+    {HEIGHT} INTEGER NOT NULL,
+    {CREATED_AT} TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS draft_attachments (
-    session_id TEXT NOT NULL,
-    mode TEXT NOT NULL CHECK (mode = 'agent'),
-    position INTEGER NOT NULL,
-    sha256 TEXT NOT NULL REFERENCES attachments (sha256),
-    PRIMARY KEY (session_id, mode, position)
+CREATE TABLE IF NOT EXISTS {DRAFT_ATTACHMENTS} (
+    {SESSION_ID} TEXT NOT NULL,
+    {MODE} TEXT NOT NULL CHECK ({MODE} = 'agent'),
+    {POSITION} INTEGER NOT NULL,
+    {SHA256} TEXT NOT NULL REFERENCES {ATTACHMENTS} ({SHA256}),
+    PRIMARY KEY ({SESSION_ID}, {MODE}, {POSITION})
 );
-"#),
+"#
+        )
+    }),
     // The workdir commit log (`WorkdirAsk::Log`) is a fourth read kind. SQLite
     // keeps a column's CHECK as created, so `workdir_snapshots` is rebuilt
     // (create, copy, drop, rename) to allow 'log'. Its rows keep their kind
     // and path; no index, trigger or foreign key names the table.
-    Sql(r#"
-CREATE TABLE workdir_snapshots_with_log (
-    session_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('changes', 'list', 'file', 'log')),
-    path TEXT NOT NULL,
-    result TEXT NOT NULL CHECK (json_valid(result)),
-    PRIMARY KEY (session_id, kind, path)
+    Sql(|| {
+        format!(
+            r#"
+CREATE TABLE {WORKDIR_SNAPSHOTS_WITH_LOG} (
+    {SESSION_ID} TEXT NOT NULL,
+    {KIND} TEXT NOT NULL CHECK ({KIND} IN ('changes', 'list', 'file', 'log')),
+    {PATH} TEXT NOT NULL,
+    {RESULT} TEXT NOT NULL CHECK (json_valid({RESULT})),
+    PRIMARY KEY ({SESSION_ID}, {KIND}, {PATH})
 );
-INSERT INTO workdir_snapshots_with_log (session_id, kind, path, result)
-    SELECT session_id, kind, path, result FROM workdir_snapshots;
-DROP TABLE workdir_snapshots;
-ALTER TABLE workdir_snapshots_with_log RENAME TO workdir_snapshots;
-"#),
-    Sql(r#"
+INSERT INTO {WORKDIR_SNAPSHOTS_WITH_LOG} ({SESSION_ID}, {KIND}, {PATH}, {RESULT})
+    SELECT {SESSION_ID}, {KIND}, {PATH}, {RESULT} FROM {WORKDIR_SNAPSHOTS};
+DROP TABLE {WORKDIR_SNAPSHOTS};
+ALTER TABLE {WORKDIR_SNAPSHOTS_WITH_LOG} RENAME TO {WORKDIR_SNAPSHOTS};
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::worktree` (protocol v32): the git worktree a session runs
 -- in, as its `SessionCreated` names it. json_extract returns the object's JSON
 -- text, which is what the column holds; NULL when the event has none.
 -- Backfilled from the stored log.
-ALTER TABLE sessions ADD COLUMN worktree TEXT;
-UPDATE sessions SET worktree = (SELECT json_extract(event, '$.kind.worktree')
-    FROM events
-    WHERE session_id = sessions.id
-        AND json_extract(event, '$.kind.type') = 'session_created'
-    ORDER BY seq
+ALTER TABLE {SESSIONS} ADD COLUMN {WORKTREE} TEXT;
+UPDATE {SESSIONS} SET {WORKTREE} = (SELECT json_extract({EVENT}, '$.kind.worktree')
+    FROM {EVENTS}
+    WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND json_extract({EVENT}, '$.kind.type') = 'session_created'
+    ORDER BY {SEQ}
     LIMIT 1);
-"#),
-    Sql(r#"
+"#
+        )
+    }),
+    Sql(|| {
+        format!(
+            r#"
 -- `SessionSummary::worktree_removed` (protocol v32): the session's worktree
 -- was removed by `RemoveWorktree`. Backfilled from the stored log.
-ALTER TABLE sessions ADD COLUMN worktree_removed INTEGER NOT NULL DEFAULT 0;
-UPDATE sessions SET worktree_removed = EXISTS (SELECT 1 FROM events
-    WHERE session_id = sessions.id
-        AND json_extract(event, '$.kind.type') = 'worktree_removed');
-"#),
+ALTER TABLE {SESSIONS} ADD COLUMN {WORKTREE_REMOVED} INTEGER NOT NULL DEFAULT 0;
+UPDATE {SESSIONS} SET {WORKTREE_REMOVED} = EXISTS (SELECT 1 FROM {EVENTS}
+    WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND json_extract({EVENT}, '$.kind.type') = 'worktree_removed');
+"#
+        )
+    }),
     // A saved download's answer (protocol v36) is a fifth read kind. As for
     // 'log', `workdir_snapshots` is rebuilt (create, copy, drop, rename) to
     // allow 'download' in its CHECK; its rows keep their kind and path.
-    Sql(r#"
-CREATE TABLE workdir_snapshots_with_download (
-    session_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('changes', 'list', 'file', 'log', 'download')),
-    path TEXT NOT NULL,
-    result TEXT NOT NULL CHECK (json_valid(result)),
-    PRIMARY KEY (session_id, kind, path)
+    Sql(|| {
+        format!(
+            r#"
+CREATE TABLE {WORKDIR_SNAPSHOTS_WITH_DOWNLOAD} (
+    {SESSION_ID} TEXT NOT NULL,
+    {KIND} TEXT NOT NULL CHECK ({KIND} IN ('changes', 'list', 'file', 'log', 'download')),
+    {PATH} TEXT NOT NULL,
+    {RESULT} TEXT NOT NULL CHECK (json_valid({RESULT})),
+    PRIMARY KEY ({SESSION_ID}, {KIND}, {PATH})
 );
-INSERT INTO workdir_snapshots_with_download (session_id, kind, path, result)
-    SELECT session_id, kind, path, result FROM workdir_snapshots;
-DROP TABLE workdir_snapshots;
-ALTER TABLE workdir_snapshots_with_download RENAME TO workdir_snapshots;
-"#),
+INSERT INTO {WORKDIR_SNAPSHOTS_WITH_DOWNLOAD} ({SESSION_ID}, {KIND}, {PATH}, {RESULT})
+    SELECT {SESSION_ID}, {KIND}, {PATH}, {RESULT} FROM {WORKDIR_SNAPSHOTS};
+DROP TABLE {WORKDIR_SNAPSHOTS};
+ALTER TABLE {WORKDIR_SNAPSHOTS_WITH_DOWNLOAD} RENAME TO {WORKDIR_SNAPSHOTS};
+"#
+        )
+    }),
     // The non-image files a draft or a queued message carries (`OutboxFile`,
     // `Store::attach_file_to_draft`). Each one's copy is its file under the
     // data dir (`attachment_path`). `replace` is the hash of the file the user
@@ -494,69 +627,89 @@ ALTER TABLE workdir_snapshots_with_download RENAME TO workdir_snapshots;
     // at `name`. Like `draft_attachments`, the draft's rows keep their order by
     // `position`. `IF NOT EXISTS` as the attachment tables above: a rewind that
     // only sets `user_version` leaves these tables in place.
-    Sql(r#"
-CREATE TABLE IF NOT EXISTS draft_files (
-    session_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    sha256 TEXT NOT NULL,
-    name TEXT NOT NULL,
-    size INTEGER NOT NULL,
-    replace TEXT,
-    PRIMARY KEY (session_id, position),
-    UNIQUE (session_id, name)
+    Sql(|| {
+        format!(
+            r#"
+CREATE TABLE IF NOT EXISTS {DRAFT_FILES} (
+    {SESSION_ID} TEXT NOT NULL,
+    {POSITION} INTEGER NOT NULL,
+    {SHA256} TEXT NOT NULL,
+    {NAME} TEXT NOT NULL,
+    {SIZE} INTEGER NOT NULL,
+    {REPLACE} TEXT,
+    PRIMARY KEY ({SESSION_ID}, {POSITION}),
+    UNIQUE ({SESSION_ID}, {NAME})
 );
-CREATE TABLE IF NOT EXISTS outbox_files (
-    command_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    sha256 TEXT NOT NULL,
-    name TEXT NOT NULL,
-    size INTEGER NOT NULL,
-    replace TEXT,
-    existing TEXT,
-    PRIMARY KEY (command_id, position)
+CREATE TABLE IF NOT EXISTS {OUTBOX_FILES} (
+    {COMMAND_ID} TEXT NOT NULL,
+    {POSITION} INTEGER NOT NULL,
+    {SHA256} TEXT NOT NULL,
+    {NAME} TEXT NOT NULL,
+    {SIZE} INTEGER NOT NULL,
+    {REPLACE} TEXT,
+    {EXISTING} TEXT,
+    PRIMARY KEY ({COMMAND_ID}, {POSITION})
 );
-"#),
+"#
+        )
+    }),
     // `SessionSummary::safety_check`: on if the session's newest
     // `SafetyCheckSet` turned it on, off if it has none. Backfilled from the
     // stored log.
-    Sql(r#"
-ALTER TABLE sessions ADD COLUMN safety_check INTEGER NOT NULL DEFAULT 0;
-UPDATE sessions SET safety_check = COALESCE((SELECT json_extract(event, '$.kind.on') FROM events
-    WHERE session_id = sessions.id
-        AND json_extract(event, '$.kind.type') = 'safety_check_set'
-    ORDER BY seq DESC
+    Sql(|| {
+        format!(
+            r#"
+ALTER TABLE {SESSIONS} ADD COLUMN {SAFETY_CHECK} INTEGER NOT NULL DEFAULT 0;
+UPDATE {SESSIONS} SET {SAFETY_CHECK} = COALESCE((SELECT json_extract({EVENT}, '$.kind.on') FROM {EVENTS}
+    WHERE {SESSION_ID} = {SESSIONS}.{ID}
+        AND json_extract({EVENT}, '$.kind.type') = 'safety_check_set'
+    ORDER BY {SEQ} DESC
     LIMIT 1), 0);
-"#),
+"#
+        )
+    }),
     // `SafetyRuleSet`: one row per distinct `words` (JSON array text), holding
     // the newest event's switch, the session it was logged in and its seq.
     // Backfilled from the stored log.
-    Sql(r#"
-CREATE TABLE safety_rules (
-    words TEXT PRIMARY KEY,
-    active INTEGER NOT NULL,
-    session_id TEXT NOT NULL,
-    seq INTEGER NOT NULL
+    Sql(|| {
+        format!(
+            r#"
+CREATE TABLE {SAFETY_RULES} (
+    {WORDS} TEXT PRIMARY KEY,
+    {ACTIVE} INTEGER NOT NULL,
+    {SESSION_ID} TEXT NOT NULL,
+    {SEQ} INTEGER NOT NULL
 );
-INSERT INTO safety_rules (words, active, session_id, seq)
-SELECT json_extract(event, '$.kind.words'), json_extract(event, '$.kind.on'), session_id, seq
-FROM events
-WHERE json_extract(event, '$.kind.type') = 'safety_rule_set'
-    AND seq IN (SELECT MAX(seq) FROM events
-        WHERE json_extract(event, '$.kind.type') = 'safety_rule_set'
-        GROUP BY json_extract(event, '$.kind.words'));
-"#),
+INSERT INTO {SAFETY_RULES} ({WORDS}, {ACTIVE}, {SESSION_ID}, {SEQ})
+SELECT json_extract({EVENT}, '$.kind.words'), json_extract({EVENT}, '$.kind.on'), {SESSION_ID}, {SEQ}
+FROM {EVENTS}
+WHERE json_extract({EVENT}, '$.kind.type') = 'safety_rule_set'
+    AND {SEQ} IN (SELECT MAX({SEQ}) FROM {EVENTS}
+        WHERE json_extract({EVENT}, '$.kind.type') = 'safety_rule_set'
+        GROUP BY json_extract({EVENT}, '$.kind.words'));
+"#
+        )
+    }),
     // `ServerFacts::screen_enabled`. A replica migrated from before reads
     // "off" until the next `hello` rewrites the row.
-    Sql(r#"
-ALTER TABLE server_facts ADD COLUMN screen_enabled INTEGER NOT NULL DEFAULT 0
-    CHECK (screen_enabled IN (0, 1));
-"#),
+    Sql(|| {
+        format!(
+            r#"
+ALTER TABLE {SERVER_FACTS} ADD COLUMN {SCREEN_ENABLED} INTEGER NOT NULL DEFAULT 0
+    CHECK ({SCREEN_ENABLED} IN (0, 1));
+"#
+        )
+    }),
     // `ServerFacts::transcribe_offered` (protocol v46). A replica migrated
     // from before reads "off" until the next `hello` rewrites the row.
-    Sql(r#"
-ALTER TABLE server_facts ADD COLUMN transcribe_offered INTEGER NOT NULL DEFAULT 0
-    CHECK (transcribe_offered IN (0, 1));
-"#),
+    Sql(|| {
+        format!(
+            r#"
+ALTER TABLE {SERVER_FACTS} ADD COLUMN {TRANSCRIBE_OFFERED} INTEGER NOT NULL DEFAULT 0
+    CHECK ({TRANSCRIBE_OFFERED} IN (0, 1));
+"#
+        )
+    }),
 ];
 
 /// Rewrites the stored server addresses to their canonical form
@@ -568,9 +721,11 @@ ALTER TABLE server_facts ADD COLUMN transcribe_offered INTEGER NOT NULL DEFAULT 
 /// lose duplicates and the current address.
 fn canonicalize_server_addresses(tx: &Transaction<'_>) -> Result<(), StoreError> {
     let stored = |key: &str| -> rusqlite::Result<Option<Option<String>>> {
-        tx.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
-            Ok(row.get_ref(0)?.as_str().ok().map(str::to_owned))
-        })
+        tx.query_row(
+            &format!("SELECT {VALUE} FROM {SETTINGS} WHERE {KEY} = ?1"),
+            [key],
+            |row| Ok(row.get_ref(0)?.as_str().ok().map(str::to_owned)),
+        )
         .optional()
     };
     let parse = |text: &str| {
@@ -814,28 +969,32 @@ fn v43_to_v44(_tx: &Transaction<'_>) -> Result<(), StoreError> {
 /// minting a new one there would orphan the logged session.
 fn v44_to_v45(tx: &Transaction<'_>) -> Result<(), StoreError> {
     let command_ids = {
-        let mut stmt = tx.prepare(
-            "SELECT command_id FROM outbox
-             WHERE json_extract(command, '$.kind.type') = 'create_session'
-               AND json_extract(command, '$.kind.session_id') IS NULL",
-        )?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT {COMMAND_ID} FROM {OUTBOX}
+             WHERE json_extract({COMMAND}, '$.kind.type') = 'create_session'
+               AND json_extract({COMMAND}, '$.kind.session_id') IS NULL"
+        ))?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<String>>>()?
     };
     for command_id in command_ids {
         let logged: Option<Uuid> = tx
             .query_row(
-                "SELECT session_id FROM events
-                 WHERE json_extract(event, '$.command_id') = ?1
-                 LIMIT 1",
+                &format!(
+                    "SELECT {SESSION_ID} FROM {EVENTS}
+                 WHERE json_extract({EVENT}, '$.command_id') = ?1
+                 LIMIT 1"
+                ),
                 [&command_id],
                 |row| uuid_col(row, 0),
             )
             .optional()?;
         let session_id = logged.unwrap_or_else(|| SessionId::new().0);
         tx.execute(
-            "UPDATE outbox SET command = json_set(command, '$.kind.session_id', ?2)
-             WHERE command_id = ?1",
+            &format!(
+                "UPDATE {OUTBOX} SET {COMMAND} = json_set({COMMAND}, '$.kind.session_id', ?2)
+             WHERE {COMMAND_ID} = ?1"
+            ),
             params![command_id, session_id.to_string()],
         )?;
     }
@@ -913,7 +1072,7 @@ pub(super) fn migrate_in(tx: &Transaction<'_>, stamp: Stamp) -> Result<(), Store
     let start = usize::try_from(found).unwrap_or(0);
     for migration in &MIGRATIONS[start..] {
         match migration {
-            Sql(script) => tx.execute_batch(script)?,
+            Sql(script) => tx.execute_batch(&script())?,
             Code(step) => step(tx)?,
         }
     }
@@ -922,7 +1081,7 @@ pub(super) fn migrate_in(tx: &Transaction<'_>, stamp: Stamp) -> Result<(), Store
     }
     // A fresh replica, or one from before the stamp, gets this build's.
     tx.execute(
-        "INSERT OR IGNORE INTO protocol_stamp (id, version) VALUES (1, ?1)",
+        &format!("INSERT OR IGNORE INTO {PROTOCOL_STAMP} ({ID}, {VERSION}) VALUES (1, ?1)"),
         [PROTOCOL_VERSION],
     )?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -943,7 +1102,7 @@ fn migrate_protocol(
         step(tx)?;
     }
     tx.execute(
-        "UPDATE protocol_stamp SET version = ?1 WHERE id = 1",
+        &format!("UPDATE {PROTOCOL_STAMP} SET {VERSION} = ?1 WHERE {ID} = 1"),
         [MIGRATED_SINCE + steps.len() as u32],
     )?;
     Ok(())
@@ -951,9 +1110,11 @@ fn migrate_protocol(
 
 fn stamped_protocol(conn: &Connection) -> Result<Option<u32>, StoreError> {
     Ok(conn
-        .query_row("SELECT version FROM protocol_stamp WHERE id = 1", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            &format!("SELECT {VERSION} FROM {PROTOCOL_STAMP} WHERE {ID} = 1"),
+            [],
+            |r| r.get(0),
+        )
         .optional()?)
 }
 

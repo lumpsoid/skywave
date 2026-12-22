@@ -378,6 +378,7 @@ pub(crate) fn write_legacy_identity(data_dir: &Path, credentials: &PairedCredent
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::schema::*;
     use crate::store::{DB_FILE, SCHEMA_VERSION};
 
     fn credentials(tag: &str) -> PairedCredentials {
@@ -400,7 +401,7 @@ mod tests {
         let conn = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
         for (key, value) in rows {
             conn.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                &format!("INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES (?1, ?2)"),
                 [key, value],
             )
             .unwrap();
@@ -410,8 +411,10 @@ mod tests {
     fn legacy_rows(dir: &Path) -> i64 {
         let conn = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
         conn.query_row(
-            "SELECT COUNT(*) FROM settings
-             WHERE key IN ('server_address', 'other_server_addresses')",
+            &format!(
+                "SELECT COUNT(*) FROM {SETTINGS}
+             WHERE {KEY} IN ('server_address', 'other_server_addresses')"
+            ),
             [],
             |row| row.get(0),
         )
@@ -523,14 +526,14 @@ mod tests {
         let creds = credentials("a");
         older_build(dir.path(), &[("server_address", " MyHost ")]);
         let conn = rusqlite::Connection::open(dir.path().join(DB_FILE)).unwrap();
-        conn.execute_batch(
-            "DROP TABLE safety_rules;
-             ALTER TABLE server_facts DROP COLUMN transcribe_offered;
-             ALTER TABLE server_facts DROP COLUMN screen_enabled;
-             ALTER TABLE sessions DROP COLUMN safety_check;
-             ALTER TABLE sessions DROP COLUMN worktree_removed;
-             ALTER TABLE sessions DROP COLUMN worktree;",
-        )
+        conn.execute_batch(&format!(
+            "DROP TABLE {SAFETY_RULES};
+             ALTER TABLE {SERVER_FACTS} DROP COLUMN {TRANSCRIBE_OFFERED};
+             ALTER TABLE {SERVER_FACTS} DROP COLUMN {SCREEN_ENABLED};
+             ALTER TABLE {SESSIONS} DROP COLUMN {SAFETY_CHECK};
+             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE_REMOVED};
+             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE};"
+        ))
         .unwrap();
         conn.pragma_update(None, "user_version", SCHEMA_VERSION - 11)
             .unwrap();
