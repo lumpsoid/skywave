@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:57:49.780995+00:00",
+      "status": "2026-12-22T17:57:49.780995+00:00",
+      "title": "2026-12-22T17:57:49.780995+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:57:49.780995+00:00",
+        false
+      ],
+      "meta": [
+        "2026-12-22T17:57:49.780995+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "**Context:** the GUI is built on D2/D23/D24: a core that pushes one\napp-wide `ViewState`, a stateful hub (`Head`, 2,700 lines) that runs\n`skywave-present`'s policies, one `GuiIntent` enum, and Dart holders per\nsignal. We are moving it to the core \u2192 hub \u2192 head architecture of\n`ARCH-CORE-HEAD.md`: one page controller per page in the core, one\n`<Page>Intent`/`<Page>Shown` pair per page, a hub that only maps, a worker\nthread that owns every module, failures shown on their page. The audit\nof 2026-12-22 that started the track is in task 01.\n\nIndex only. Each task holds its own detail (`git task show <id>`).\nOnly decisions that cross tasks are kept here.\n\n**Keeping this current:** after any progress on a task of this track, and\nwhen one finishes, the agent that did the work updates this meta (the\ntask's entry and result, Cross-task decisions, Follow-ups) and every task\nthe change touches (their Decided, Open and Non-goals), in the same\nsitting. Write the whole body to `.scratch/`, then `git task edit <id> -F`.\n\n## References\n- Target architecture - `ARCH-CORE-HEAD.md` (with `CODE-PRINCIPLES.md`)\n- Decisions it replaces or amends - `docs/decisions.md` D2, D16, D23, D24\n- Today's code: hub `gui/native/hub/src/head.rs`, `run.rs`; core\n  `crates/skywave-core/src/client.rs`, `view.rs`, `store.rs`; Dart\n  `gui/lib/holders.dart`, `screen/screen_navigator.dart`\n\n## Cross-task decisions\n- The target is `ARCH-CORE-HEAD.md`, the whole GUI stack - (user, 2026-12-22)\n\n## Tasks\nTASKS\n\n## Not planned yet\n- Splitting `skywave-core` into crates once a second front end needs part\n  of it (ARCH-CORE-HEAD, Layout).\n\n## Follow-ups\nOpen items left by finished tasks. Each names its source task.",
+  "created": "2026-12-22T17:57:49.780995+00:00",
+  "id": "8b472f",
+  "status": "open",
+  "tags": [
+    "corehead",
+    "meta"
+  ],
+  "title": "corehead: meta",
+  "updated": "2026-12-22T17:57:49.780995+00:00"
+}
