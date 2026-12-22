@@ -13,7 +13,8 @@
 //! - [`model`]: the value types the replica and the pages share.
 //! - [`store`]: the local replica (SQLite) — events, session projection,
 //!   outbox, cursor, blobs, settings.
-//! - [`projection`]: the pure fold from events to session summaries.
+//! - [`engine`]: the pure rules, such as the fold from events to session
+//!   summaries.
 //! - [`identity`]: the device's pairing — its credentials behind
 //!   [`Identity`] and the server's addresses — as one stored record.
 //! - [`transport`]: the [`Transport`] trait to the server and its typed
@@ -34,6 +35,7 @@ mod client;
 mod completion;
 mod conversations;
 mod encoding;
+pub mod engine;
 mod https;
 pub mod identity;
 mod limits;
@@ -42,7 +44,6 @@ pub mod lock;
 mod login;
 pub mod model;
 pub mod pairing;
-pub mod projection;
 pub mod seam;
 pub mod search;
 mod shell_history;
@@ -68,14 +69,14 @@ pub use lines::LineIndex;
 pub use lock::LockError;
 pub use login::LoginCode;
 pub use model::{
-    AddressError, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus, ComposerMode,
-    DEFAULT_PORT, Draft, OutboxEntry, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
-    ServerAddress, ServerAddresses, ServerFacts, Settings, Snippet, SnippetId,
+    AddressError, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus, ComposerMode,
+    ContextFill, DEFAULT_PORT, Draft, OutboxEntry, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
+    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage, Settings, Snippet,
+    SnippetId, TurnRecord,
 };
 pub use pairing::{
     PairError, PairUri, Paired, normalize_code, pair, pair_and_report, parse_pair_uri,
 };
-pub use projection::{BlobFate, ContextFill, SessionSummary, SessionUsage, TurnRecord};
 pub use seam::{Request, Seam};
 pub use search::Query;
 pub use skywave_proto::PROTOCOL_VERSION;

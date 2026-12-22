@@ -4,219 +4,14 @@
 //! pure: the store persists its result in the same transaction that stores
 //! the events, so the projection never runs ahead of or behind the log.
 
-use std::collections::BTreeMap;
-
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use skywave_proto::{
-    AgentSettings, AgentWork, ApprovalId, BlobId, BlobRef, ContextId, DeviceId, Event, EventKind,
-    ImportedItem, LineSpan, Seq, SessionId, SessionOrigin, SessionState, TurnUsage, Worktree,
+    AgentSettings, AgentWork, BlobId, BlobRef, ContextId, Event, EventKind, ImportedItem, Seq,
+    SessionOrigin, SessionState,
 };
 
-/// What the session list needs to know about one session.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SessionSummary {
-    pub id: SessionId,
-    /// Server directory the session runs in (D14). `None` only if the
-    /// session's events arrived without its `SessionCreated`, which a
-    /// contiguous log replayed from seq 1 never does.
-    pub workdir: Option<String>,
-    /// Last state the server recorded for the agent.
-    pub state: SessionState,
-    /// Approvals requested and not yet resolved or cancelled, oldest first.
-    pub pending_approvals: Vec<ApprovalId>,
-    /// Time of the session's newest event.
-    pub last_activity: DateTime<Utc>,
-    /// Seq of the session's newest event.
-    pub last_seq: Seq,
-    /// Seq of the session's newest `UserMessage`, else of its first seen
-    /// event: the session list's order. The agent's own activity does not
-    /// move it, so a session moves up only when someone writes to it.
-    pub last_message_seq: Seq,
-    /// The agent was stopped on request and no message has come since.
-    pub stopped: bool,
-    /// How many of the session's events are [notable](is_notable): what
-    /// unread counts subtract a read mark from.
-    pub notable: u64,
-    /// The name the newest `SessionRenamed` gave it; `None` for the default
-    /// title.
-    pub name: Option<String>,
-    /// First line of the session's first message, at most
-    /// [`FIRST_PROMPT_MAX_CHARS`]; the default title's first choice.
-    pub first_prompt: Option<String>,
-    /// Hidden from the active list, as the log's last
-    /// [`archived_effect`](EventKind::archived_effect) left it: archived by
-    /// `SessionArchived`, back with the next message.
-    pub archived: bool,
-    /// What the session's turns took, as their agent reported it; `None`
-    /// until a turn reports anything.
-    pub usage: Option<SessionUsage>,
-    /// The agent's permission mode and model, folded with
-    /// [`AgentSettings::apply`].
-    pub agent: AgentSettings,
-    /// The agent's background tasks and schedules, folded with
-    /// [`AgentWork::apply`]: each set as its last event left it.
-    pub work: AgentWork,
-    /// The session's current context: its first (which has the session's
-    /// id) until a `ContextStarted` or `ContextSwitched` names another.
-    pub context: ContextId,
-    /// The session adopted an outside conversation (`SessionCreated` from
-    /// `SessionOrigin::Agent`) and its `ImportFinished` is not in the
-    /// replica yet: an import too long for one pull is still arriving.
-    pub importing: bool,
-    /// The agent's id of the outside conversation the session adopted (its
-    /// `SessionCreated` came from `SessionOrigin::Agent`): what the
-    /// conversation picker's `continued_in` looks up.
-    pub adopted: Option<String>,
-    /// The git worktree the session runs in, from its `SessionCreated`.
-    pub worktree: Option<Worktree>,
-    /// The session's worktree was removed (`WorktreeRemoved`); its work is refused.
-    pub worktree_removed: bool,
-    /// Skywave's safety check is on: the newest `SafetyCheckSet`.
-    pub safety_check: bool,
-}
-
-/// What a session's turns took: the newest turn's figures and the sums over
-/// every turn that reported any. Agent-agnostic (D3); folded from
-/// `TurnUsage` events, which hold per-turn figures, so this only adds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionUsage {
-    /// The newest turn that reported usage, as reported.
-    pub last_turn: TurnUsage,
-    /// Each figure summed over the turns that reported it; `None` while no
-    /// turn has. `model` is the newest one named. The context figures are
-    /// never summed and stay `None` here.
-    pub total: TurnUsage,
-    /// How full the current context is, as of the newest turn's end that
-    /// reported a fill (D46). `None` (unknown) in a context no turn has
-    /// reported a fill for, and after a turn that compacted it, until a turn
-    /// reports one.
-    #[serde(default)]
-    pub context: Option<ContextFill>,
-    /// Each context's last known fill, by the turns stamped with it: what
-    /// `context` shows again once the session switches back to one.
-    #[serde(default)]
-    pub fills: BTreeMap<ContextId, ContextFill>,
-    /// Each context's limit, as its newest `ContextLimitChanged` gave it:
-    /// where its agent compacts. Kept across turns and compactions, since
-    /// the agent reports it only when it changes.
-    #[serde(default)]
-    pub limits: BTreeMap<ContextId, u64>,
-}
-
-/// How full a context is: what its next request will read, of what it can
-/// hold before the agent compacts it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextFill {
-    pub tokens: u64,
-    /// The context's limit when the agent reported one, capped at the
-    /// turn's model window, else that window; `None` when the agent said
-    /// neither.
-    pub window: Option<u64>,
-}
-
-impl ContextFill {
-    /// The fill `turn` reported, if any, measured against `limit`, the
-    /// context's last reported limit. A model switched to a smaller window
-    /// caps a limit reported before the switch.
-    fn of(turn: &TurnUsage, limit: Option<u64>) -> Option<ContextFill> {
-        let window = match (limit, turn.context_window) {
-            (Some(limit), Some(window)) => Some(limit.min(window)),
-            (limit, window) => limit.or(window),
-        };
-        Some(ContextFill {
-            tokens: turn.context_tokens?,
-            window,
-        })
-    }
-}
-
-impl SessionUsage {
-    /// Usage after a first `turn`, which ran in `context`.
-    pub fn new(context: ContextId, turn: &TurnUsage) -> Self {
-        let mut usage = SessionUsage {
-            last_turn: turn.clone(),
-            total: TurnUsage {
-                context_tokens: None,
-                context_window: None,
-                context_compacted: false,
-                ..turn.clone()
-            },
-            context: None,
-            fills: BTreeMap::new(),
-            limits: BTreeMap::new(),
-        };
-        usage.note_fill(context, turn);
-        usage
-    }
-
-    /// Folds in the next `turn`, which ran in `context`.
-    pub fn add(&mut self, context: ContextId, turn: &TurnUsage) {
-        fn sum<T: std::ops::Add<Output = T> + Copy>(
-            total: Option<T>,
-            turn: Option<T>,
-        ) -> Option<T> {
-            match (total, turn) {
-                (Some(total), Some(turn)) => Some(total + turn),
-                (total, turn) => total.or(turn),
-            }
-        }
-        self.last_turn = turn.clone();
-        self.note_fill(context, turn);
-        let total = &mut self.total;
-        total.duration_ms = sum(total.duration_ms, turn.duration_ms);
-        total.tokens_in = sum(total.tokens_in, turn.tokens_in);
-        total.tokens_out = sum(total.tokens_out, turn.tokens_out);
-        total.cost_usd = sum(total.cost_usd, turn.cost_usd);
-        if turn.model.is_some() {
-            total.model.clone_from(&turn.model);
-        }
-    }
-
-    /// The agent reported `limit` for `context`: its known fill, and the
-    /// fills of its turns to come, are measured against it.
-    pub fn set_limit(&mut self, context: ContextId, current: ContextId, limit: u64) {
-        self.limits.insert(context, limit);
-        if let Some(fill) = self.fills.get_mut(&context) {
-            fill.window = Some(limit);
-            if context == current {
-                self.context = Some(*fill);
-            }
-        }
-    }
-
-    /// The session made `context` current: its last known fill, if any.
-    pub fn switch_to(&mut self, context: ContextId) {
-        self.context = self.fills.get(&context).copied();
-    }
-
-    /// Applies the fill of a turn that ran in `context`. A reported fill is
-    /// the context's last known one. A turn that compacted the context
-    /// reports none and leaves it unknown; any other keeps the last known.
-    fn note_fill(&mut self, context: ContextId, turn: &TurnUsage) {
-        let limit = self.limits.get(&context).copied();
-        if let Some(fill) = ContextFill::of(turn, limit) {
-            self.fills.insert(context, fill);
-            self.context = Some(fill);
-        } else if turn.context_compacted {
-            self.fills.remove(&context);
-            self.context = None;
-        }
-    }
-}
-
-/// One turn's usage as its `TurnUsage` event logged it: what the usage
-/// screen totals across sessions. The store keeps these beside the log, so
-/// totals need no replay.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TurnRecord {
-    /// Seq of the `TurnUsage` event.
-    pub seq: Seq,
-    pub session_id: SessionId,
-    /// When the server logged it.
-    pub at: DateTime<Utc>,
-    pub usage: TurnUsage,
-}
+use crate::model::{
+    BlobFate, FIRST_PROMPT_MAX_CHARS, SessionSummary, SessionUsage, TurnRecord, first_line,
+};
 
 impl TurnRecord {
     /// The record of `event` at `seq`, if it reports a turn's usage.
@@ -232,11 +27,6 @@ impl TurnRecord {
         }
     }
 }
-
-/// Longest [`SessionSummary::first_prompt`] kept, in chars. The store's
-/// backfill migration cuts at the same length, and the server cuts a shell
-/// run's `command_line` to it.
-pub const FIRST_PROMPT_MAX_CHARS: usize = skywave_proto::limits::FIRST_PROMPT_MAX_CHARS;
 
 impl SessionSummary {
     /// Summary of a session whose first seen event is `event` at `seq`.
@@ -266,34 +56,6 @@ impl SessionSummary {
         };
         summary.apply(seq, event);
         summary
-    }
-
-    /// A session this device asked for that is not logged yet: its page
-    /// shows, and messages queue for it.
-    pub fn creating(id: SessionId, workdir: String) -> Self {
-        SessionSummary {
-            id,
-            workdir: Some(workdir),
-            state: SessionState::Idle,
-            pending_approvals: Vec::new(),
-            last_activity: DateTime::<Utc>::UNIX_EPOCH,
-            last_seq: Seq::ZERO,
-            last_message_seq: Seq::ZERO,
-            stopped: false,
-            notable: 0,
-            name: None,
-            first_prompt: None,
-            archived: false,
-            usage: None,
-            agent: AgentSettings::default(),
-            work: AgentWork::default(),
-            context: ContextId::first_of(id),
-            importing: false,
-            adopted: None,
-            worktree: None,
-            worktree_removed: false,
-            safety_check: false,
-        }
     }
 
     /// Folds one event of this session into the summary.
@@ -486,52 +248,6 @@ impl SessionSummary {
             | EventKind::Erased => {}
         }
     }
-
-    /// The approval the session is blocked on, if any (the oldest one).
-    pub fn pending_approval(&self) -> Option<ApprovalId> {
-        self.pending_approvals.first().copied()
-    }
-
-    /// Whether the agent is working for the idle alert: a turn, a pending
-    /// approval or a task that is not ambient. Schedules and ambient tasks
-    /// are not work.
-    pub fn busy(&self) -> bool {
-        matches!(self.state, SessionState::AgentWorking)
-            || !self.pending_approvals.is_empty()
-            || self.work.tasks.iter().any(|task| !task.ambient)
-    }
-
-    /// What to call the session wherever it is shown: its name, else the
-    /// [default title](Self::default_title).
-    pub fn title(&self) -> String {
-        self.name.clone().unwrap_or_else(|| self.default_title())
-    }
-
-    /// The title of an unnamed session: the first line of its first
-    /// message, whole (each head fits it to its room), else the last
-    /// component of its directory, else the end of its id.
-    pub fn default_title(&self) -> String {
-        if let Some(prompt) = self.first_prompt.as_deref()
-            && let Some(line) = first_line(prompt, usize::MAX)
-        {
-            return line;
-        }
-        self.workdir
-            .as_deref()
-            .and_then(|dir| dir.trim_end_matches('/').rsplit('/').next())
-            .filter(|name| !name.is_empty())
-            .map_or_else(
-                || self.id.0.simple().to_string()[24..].to_owned(),
-                str::to_owned,
-            )
-    }
-}
-
-/// The first line of `text` with leading blank lines skipped, trimmed and
-/// cut to `max` chars; `None` if `text` is blank.
-pub(crate) fn first_line(text: &str, max: usize) -> Option<String> {
-    let line = text.trim_start().lines().next()?.trim_end();
-    Some(line.chars().take(max).collect())
 }
 
 /// Whether an event is news for whoever was away: the agent's output (a
@@ -614,27 +330,6 @@ pub(crate) fn blob_refs(kind: &EventKind) -> impl Iterator<Item = &BlobRef> {
     kind.blobs().map(|(_, blob)| blob)
 }
 
-/// What the server did to a blob's content, as its `BlobDeleted` or
-/// `BlobCropped` says. Every replica keeps it by the blob it names, so an
-/// event's `BlobRef` resolves through it to what is left: nothing, or the
-/// cropped blob (which may have a fate of its own: a crop of a crop).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum BlobFate {
-    Deleted {
-        by: DeviceId,
-    },
-    Cropped {
-        /// The blob holding what was kept.
-        into: BlobRef,
-        /// The line spans kept, as the command sent them.
-        kept: Vec<LineSpan>,
-        /// The line count of the cropped blob.
-        lines: u32,
-        by: DeviceId,
-    },
-}
-
 impl BlobFate {
     /// The blob `kind` decides the fate of, with that fate.
     fn of(kind: &EventKind) -> Option<(BlobId, BlobFate)> {
@@ -678,8 +373,11 @@ impl BlobFate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
-    use skywave_proto::{Decision, DeviceId, Full, ToolCall};
+    use crate::model::ContextFill;
+    use chrono::{TimeZone, Utc};
+    use skywave_proto::{
+        ApprovalId, Decision, DeviceId, Full, SessionId, ToolCall, TurnUsage, Worktree,
+    };
 
     fn event(session_id: SessionId, minute: u32, kind: EventKind) -> Event {
         Event {

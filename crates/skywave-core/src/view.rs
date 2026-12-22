@@ -29,8 +29,7 @@ pub use skywave_proto::{
 };
 pub use skywave_proto::{LimitSeverity, LimitWindow, UsageLimit, UsageLimitsResult};
 
-pub use crate::model::{ComposerMode, Draft, Snippet, SnippetId};
-pub use crate::projection::{SessionUsage, TurnRecord};
+pub use crate::model::{ComposerMode, Draft, SessionUsage, Snippet, SnippetId, TurnRecord};
 
 use crate::model::{
     AttachedFile, AttachedImage, AttachmentRefusal, BlobPolicy, OutboxEntry, OutboxFile,

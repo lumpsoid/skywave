@@ -29,12 +29,13 @@ use skywave_proto::{
 use uuid::Uuid;
 
 use crate::attachment;
+use crate::engine::projection::blob_refs;
 use crate::model::{
-    AttachedFile, AttachedImage, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus,
+    AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus,
     ComposerMode, Draft, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
-    ServerAddress, ServerAddresses, ServerFacts, Settings, Snippet, SnippetId,
+    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, Settings, Snippet, SnippetId,
+    TurnRecord,
 };
-use crate::projection::{BlobFate, SessionSummary, TurnRecord, blob_refs};
 use crate::shell_history::SHELL_HISTORY_MAX;
 use crate::view::{DeviceSessionStorage, DeviceStorage, RunWhen};
 use crate::workdir::{WorkdirAnswer, WorkdirAsk};

@@ -10,7 +10,7 @@
 
 use skywave_proto::{ConversationsResult, OutsideConversation};
 
-use crate::projection::SessionSummary;
+use crate::model::SessionSummary;
 use crate::seam::Request;
 use crate::transport::TransportError;
 use crate::view::{

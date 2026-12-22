@@ -23,16 +23,14 @@ use skywave_proto::{
 use crate::action::{Action, Route};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
+use crate::engine::projection::{blob_refs, is_notable};
 use crate::identity::{Identity, Pairing};
 use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
 use crate::model::{
-    AttachedFile, AttachedImage, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus,
-    OutboxEntry, OutboxFile, OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses,
-    ServerFacts, Settings,
-};
-use crate::projection::{
-    BlobFate, FIRST_PROMPT_MAX_CHARS, SessionSummary, TurnRecord, blob_refs, first_line, is_notable,
+    AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus,
+    FIRST_PROMPT_MAX_CHARS, OutboxEntry, OutboxFile, OutboxStatus, ReadMark, SafetyRule,
+    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, Settings, TurnRecord, first_line,
 };
 use crate::seam::Request;
 use crate::shell_history::ShellHistory;
