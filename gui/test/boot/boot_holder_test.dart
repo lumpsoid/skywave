@@ -93,13 +93,33 @@ void main() {
     expect(holder.status, isA<BootReady>());
   });
 
+  test('a hub crash moves the epoch pages open with', () {
+    final answered = <GuiIntent>[];
+    final holder = BootHolder(send: answered.add);
+    final seen = <int>[];
+    holder.epoch.addListener(() => seen.add(holder.epoch.value));
+    expect(holder.epoch.value, 0);
+
+    holder
+      ..booted()
+      ..crashed('first', epoch: 1)
+      ..booted()
+      ..crashed('second', epoch: 2);
+    expect(seen, [1, 2]);
+  });
+
   testWidgets('shows the startup page, then the failure, then the app', (
     tester,
   ) async {
     final holder = BootHolder();
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
-      SkywaveApp(boot: holder, holders: fakeHolders(), send: sent.add),
+      SkywaveApp(
+        boot: holder,
+        holders: fakeHolders(),
+        channels: silentChannels(),
+        send: sent.add,
+      ),
     );
     expect(find.byType(StartupPage), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -128,7 +148,12 @@ void main() {
     final answered = <GuiIntent>[];
     final holder = BootHolder(send: answered.add);
     await tester.pumpWidget(
-      SkywaveApp(boot: holder, holders: fakeHolders(), send: (_) {}),
+      SkywaveApp(
+        boot: holder,
+        holders: fakeHolders(),
+        channels: silentChannels(),
+        send: (_) {},
+      ),
     );
     holder.booted();
     await tester.pump();
@@ -159,7 +184,12 @@ void main() {
   ) async {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
-      SkywaveApp(boot: BootHolder(), holders: fakeHolders(), send: sent.add),
+      SkywaveApp(
+        boot: BootHolder(),
+        holders: fakeHolders(),
+        channels: silentChannels(),
+        send: sent.add,
+      ),
     );
 
     // Away: through inactive and hidden to paused.
@@ -193,6 +223,7 @@ void main() {
       SkywaveApp(
         boot: BootHolder(),
         holders: fakeHolders(),
+        channels: silentChannels(),
         send: sent.add,
         finalize: () => finalized++,
         onReattach: () => reattached++,
@@ -243,6 +274,7 @@ void main() {
       SkywaveApp(
         boot: BootHolder(),
         holders: fakeHolders(),
+        channels: silentChannels(),
         send: (_) {},
         finalize: () => finalized++,
       ),

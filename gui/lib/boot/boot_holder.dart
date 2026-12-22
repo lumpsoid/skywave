@@ -50,6 +50,11 @@ class BootHolder extends ChangeNotifier {
   BootStatus get status => _status;
   BootStatus _status = const BootPending();
 
+  /// The epoch of the last [HubFailed], 0 before any: what each page's
+  /// `Open` carries.
+  ValueListenable<int> get epoch => _epoch;
+  final _epoch = ValueNotifier<int>(0);
+
   /// Subscribes to Rust's answers, then sends the first [Boot].
   Future<void> connect() async {
     _booted = Booted.rustSignalStream.listen((_) => booted());
@@ -94,6 +99,7 @@ class BootHolder extends ChangeNotifier {
   /// the core itself and answers [Booted] (or [BootFailed]) unasked.
   void crashed(String panic, {required int epoch}) {
     _send(GuiIntentHubFailedSeen(epoch: epoch));
+    _epoch.value = epoch;
     _set(
       BootError(
         'Skywave stopped after an internal error: $panic',
@@ -112,6 +118,7 @@ class BootHolder extends ChangeNotifier {
     unawaited(_booted?.cancel());
     unawaited(_failed?.cancel());
     unawaited(_crashed?.cancel());
+    _epoch.dispose();
     super.dispose();
   }
 }

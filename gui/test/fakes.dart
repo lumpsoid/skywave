@@ -1,5 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/holders.dart';
+import 'package:skywave_gui/home/page_channels.dart';
+import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Records every effect it is asked to carry out, as `kind: text`.
@@ -41,6 +44,17 @@ class FakeEffectSink implements EffectSink {
 /// Holders that are never connected: tests feed them with `apply`.
 Holders fakeHolders([EffectSink? effects]) =>
     Holders(effects: effects ?? FakeEffectSink());
+
+/// A channel for a page the test doesn't drive: it never shows anything and
+/// drops what is sent.
+PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
+  shown: const Stream.empty(),
+  send: (_) {},
+  epoch: ValueNotifier(0),
+);
+
+/// Every page's channel, silent.
+PageChannels silentChannels() => PageChannels(epoch: ValueNotifier(0));
 
 /// A plain agent message row keyed [key].
 TimelineRow row(String key, String text) => TimelineRow(

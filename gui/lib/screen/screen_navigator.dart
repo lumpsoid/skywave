@@ -3,6 +3,7 @@ import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
 import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/holders.dart';
+import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_banner.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
@@ -27,9 +28,17 @@ import 'package:skywave_gui/worktrees/worktrees_page.dart';
 /// page over its session's. System back is `Back` while Rust says it goes
 /// somewhere; otherwise it leaves the app.
 class ScreenNavigator extends StatelessWidget {
-  const ScreenNavigator({required this.holders, required this.send, super.key});
+  const ScreenNavigator({
+    required this.holders,
+    required this.channels,
+    required this.send,
+    super.key,
+  });
 
   final Holders holders;
+
+  /// The channels of the pages that left [holders].
+  final PageChannels channels;
   final SendIntent send;
 
   @override

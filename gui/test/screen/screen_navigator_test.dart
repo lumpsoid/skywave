@@ -54,7 +54,11 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: sent.add),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: sent.add,
+        ),
       ),
     );
     expect(find.byType(StartupPage), findsOneWidget);
@@ -87,7 +91,11 @@ void main() {
     final holders = fakeHolders();
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: (_) {}),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: (_) {},
+        ),
       ),
     );
     holders.screen.apply(
@@ -110,7 +118,11 @@ void main() {
       MaterialApp(
         home: MediaQuery(
           data: const MediaQueryData(padding: EdgeInsets.only(top: 24)),
-          child: ScreenNavigator(holders: holders, send: (_) {}),
+          child: ScreenNavigator(
+            holders: holders,
+            channels: silentChannels(),
+            send: (_) {},
+          ),
         ),
       ),
     );
@@ -149,7 +161,11 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: sent.add),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: sent.add,
+        ),
       ),
     );
     holders.screen.apply(sessionScreen());
@@ -166,7 +182,11 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: sent.add),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: sent.add,
+        ),
       ),
     );
     final list = listScreen();
@@ -194,7 +214,11 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: sent.add),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: sent.add,
+        ),
       ),
     );
     holders.screen.apply(sessionScreen());
@@ -239,7 +263,11 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: sent.add),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: sent.add,
+        ),
       ),
     );
     holders.screen.apply(settingsScreen());
@@ -275,7 +303,11 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: sent.add),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: sent.add,
+        ),
       ),
     );
     holders.screen.apply(settingsScreen());
@@ -297,7 +329,11 @@ void main() {
       final sent = <GuiIntent>[];
       await tester.pumpWidget(
         MaterialApp(
-          home: ScreenNavigator(holders: holders, send: sent.add),
+          home: ScreenNavigator(
+            holders: holders,
+            channels: silentChannels(),
+            send: sent.add,
+          ),
         ),
       );
       holders.screen.apply(settingsScreen(canGoBack: false));
@@ -318,7 +354,11 @@ void main() {
     final holders = fakeHolders();
     await tester.pumpWidget(
       MaterialApp(
-        home: ScreenNavigator(holders: holders, send: (_) {}),
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
+          send: (_) {},
+        ),
       ),
     );
     holders.screen.apply(settingsScreen());
@@ -352,7 +392,11 @@ void main() {
       MaterialApp(
         home: LinkShortcuts(
           send: sent.add,
-          child: ScreenNavigator(holders: holders, send: sent.add),
+          child: ScreenNavigator(
+            holders: holders,
+            channels: silentChannels(),
+            send: sent.add,
+          ),
         ),
       ),
     );
@@ -372,7 +416,11 @@ void main() {
       MaterialApp(
         home: LinkShortcuts(
           send: sent.add,
-          child: ScreenNavigator(holders: holders, send: sent.add),
+          child: ScreenNavigator(
+            holders: holders,
+            channels: silentChannels(),
+            send: sent.add,
+          ),
         ),
       ),
     );
@@ -397,7 +445,11 @@ void main() {
       MaterialApp(
         home: LinkShortcuts(
           send: sent.add,
-          child: ScreenNavigator(holders: holders, send: sent.add),
+          child: ScreenNavigator(
+            holders: holders,
+            channels: silentChannels(),
+            send: sent.add,
+          ),
         ),
       ),
     );
@@ -419,7 +471,11 @@ void main() {
       MaterialApp(
         home: LinkShortcuts(
           send: sent.add,
-          child: ScreenNavigator(holders: holders, send: sent.add),
+          child: ScreenNavigator(
+            holders: holders,
+            channels: silentChannels(),
+            send: sent.add,
+          ),
         ),
       ),
     );

@@ -10,6 +10,7 @@ import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/effects/notifications.dart';
 import 'package:skywave_gui/holders.dart';
+import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -36,6 +37,7 @@ Future<void> main() async {
     SkywaveApp(
       boot: boot,
       holders: holders,
+      channels: PageChannels(epoch: boot.epoch),
       send: sendToRust,
       messenger: messenger,
       onReattach: () => unawaited(notifications.openLaunching()),

@@ -513,7 +513,11 @@ void main() {
       holders.screen.apply(sessionScreen());
       await tester.pumpWidget(
         MaterialApp(
-          home: ScreenNavigator(holders: holders, send: sent.add),
+          home: ScreenNavigator(
+            holders: holders,
+            channels: silentChannels(),
+            send: sent.add,
+          ),
         ),
       );
       await tester.pumpAndSettle();

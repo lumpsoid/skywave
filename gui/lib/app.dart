@@ -7,6 +7,7 @@ import 'package:skywave_gui/boot/boot_failure_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
 import 'package:skywave_gui/holders.dart';
+import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_banner.dart';
 import 'package:skywave_gui/link/link_status.dart';
@@ -21,6 +22,7 @@ class SkywaveApp extends StatefulWidget {
   const SkywaveApp({
     required this.boot,
     required this.holders,
+    required this.channels,
     required this.send,
     this.messenger,
     this.finalize = finalizeRust,
@@ -30,6 +32,7 @@ class SkywaveApp extends StatefulWidget {
 
   final BootHolder boot;
   final Holders holders;
+  final PageChannels channels;
   final SendIntent send;
 
   /// Where effects show snackbars.
@@ -129,7 +132,11 @@ class _SkywaveAppState extends State<SkywaveApp> {
             ),
           BootReady() => LinkShortcuts(
             send: widget.send,
-            child: ScreenNavigator(holders: widget.holders, send: widget.send),
+            child: ScreenNavigator(
+              holders: widget.holders,
+              channels: widget.channels,
+              send: widget.send,
+            ),
           ),
         },
       ),
