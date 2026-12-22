@@ -775,7 +775,7 @@ impl Seam {
 
     /// The answer to [`Request::DeviceStorage`] `req`. Kept in memory only;
     /// an answer to an older request than the latest is ignored.
-    pub fn device_storage_read(&self, req: u64, result: Result<DeviceStorage, StoreError>) {
+    pub fn device_storage_read(&self, req: u64, result: Result<DeviceStorage, String>) {
         blocking(|| {
             self.core.shared.update::<(), Infallible>(|state, _| {
                 state.model.device_storage_read(req, result);
@@ -918,7 +918,7 @@ impl Seam {
     /// The answer to [`Request::CountLines`] `req`, an error when the file
     /// could not be read. Kept in memory only; an answer to any request but
     /// the one the crop page on screen waits on is ignored.
-    pub fn lines_counted(&self, req: u64, result: std::io::Result<u64>) {
+    pub fn lines_counted(&self, req: u64, result: Result<u64, String>) {
         blocking(|| {
             self.core.shared.update::<(), Infallible>(|state, _| {
                 state.model.lines_counted(req, result);

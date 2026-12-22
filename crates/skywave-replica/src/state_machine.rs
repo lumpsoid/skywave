@@ -36,8 +36,8 @@ use crate::seam::Request;
 use crate::shell_history::ShellHistory;
 use crate::snippets::Snippets;
 use crate::storage::Storage;
+use crate::store::Snapshot;
 use crate::store::WorkdirStored;
-use crate::store::{Snapshot, StoreError};
 use crate::tls;
 use crate::transcription::Transcriptions;
 use crate::transport::TransportError;
@@ -3120,11 +3120,7 @@ impl Model {
         self.storage.reported(req, result);
     }
 
-    pub(crate) fn device_storage_read(
-        &mut self,
-        req: u64,
-        result: Result<DeviceStorage, StoreError>,
-    ) {
+    pub(crate) fn device_storage_read(&mut self, req: u64, result: Result<DeviceStorage, String>) {
         self.storage.device_read(req, result);
     }
 
@@ -3634,7 +3630,7 @@ impl Model {
 
     /// The answer to [`Request::CountLines`] `req`; any but the one the
     /// page waits on is ignored.
-    pub(crate) fn lines_counted(&mut self, req: u64, result: std::io::Result<u64>) {
+    pub(crate) fn lines_counted(&mut self, req: u64, result: Result<u64, String>) {
         let Place::Crop(page) = &mut self.place else {
             return;
         };
@@ -3644,7 +3640,7 @@ impl Model {
         page.lines = match result.map(u32::try_from) {
             Ok(Ok(lines)) => LineCount::Counted(lines),
             Ok(Err(_)) => LineCount::Failed("too many lines".to_owned()),
-            Err(error) => LineCount::Failed(error.to_string()),
+            Err(error) => LineCount::Failed(error),
         };
     }
 
@@ -19868,7 +19864,8 @@ mod tests {
                 live.seam.lines_counted(req + 1, Ok(99));
                 assert_eq!(page(&live).content, CropContent::Counting, "a stale count");
                 let counted = skywave_proto::crop::count(std::fs::File::open(&path).unwrap());
-                live.seam.lines_counted(req, counted);
+                live.seam
+                    .lines_counted(req, counted.map_err(|e| e.to_string()));
                 assert_eq!(
                     page(&live).content,
                     CropContent::Ready {

@@ -7,14 +7,23 @@
 //! hashes. Every command handed over with `Send` gets exactly one `Sent`,
 //! unless the connection ends first. `Failed` answers whatever the replica
 //! could not take, and ends the connection.
+//!
+//! What a page asked for ([`PageAnswer`]) belongs to no connection and gets
+//! no order back.
 
 use std::fmt;
 use std::sync::Arc;
 
-use skywave_proto::{Command, CommandResult, ContentHash, EventBatch, HelloResponse, RunId};
+use skywave_proto::{
+    Command, CommandResult, ContentHash, ConversationsResult, DirsResult, EventBatch,
+    HelloResponse, LoginFinishResult, LoginStartResult, RunId, StorageReport, UsageLimitsResult,
+    WorktreeList,
+};
 
 use crate::model::{AttachmentRefusal, OutboxFile};
-use crate::view::{CommandId, PairedLink, Seq};
+use crate::transport::TransportError;
+use crate::view::{CommandId, DeviceStorage, PairedLink, Seq};
+use crate::workdir::{WorkdirAnswer, WorkdirAsk};
 
 /// One connection attempt of the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +51,42 @@ pub(crate) enum SyncReport {
     LinkStopped { number: u64 },
     /// The user queued a command or took one back.
     OutboxChanged,
+    /// What came of the core's request `req`, for the page that asked. It
+    /// belongs to no connection, and is dropped unless the page still waits
+    /// for `req`.
+    Answer { req: u64, answer: PageAnswer },
+}
+
+/// What the engine read for a page, or why it could not. A failure to read
+/// this device's own disk is text.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PageAnswer {
+    /// To [`Request::ListDirs`](crate::Request::ListDirs).
+    Dirs(Result<DirsResult, TransportError>),
+    /// To [`Request::ListConversations`](crate::Request::ListConversations).
+    Conversations(Result<ConversationsResult, TransportError>),
+    /// To [`Request::Storage`](crate::Request::Storage).
+    Storage(Result<StorageReport, TransportError>),
+    /// To [`Request::ReclaimStorage`](crate::Request::ReclaimStorage).
+    StorageReclaimed(Result<StorageReport, TransportError>),
+    /// To [`Request::DeviceStorage`](crate::Request::DeviceStorage) and
+    /// [`Request::ReclaimDeviceStorage`](crate::Request::ReclaimDeviceStorage).
+    DeviceStorage(Result<DeviceStorage, String>),
+    /// To [`Request::Worktrees`](crate::Request::Worktrees).
+    Worktrees(Result<WorktreeList, TransportError>),
+    /// To [`Request::UsageLimits`](crate::Request::UsageLimits).
+    UsageLimits(Result<UsageLimitsResult, TransportError>),
+    /// To [`Request::LoginStart`](crate::Request::LoginStart).
+    LoginStarted(Result<LoginStartResult, TransportError>),
+    /// To [`Request::LoginFinish`](crate::Request::LoginFinish).
+    LoginFinished(Result<LoginFinishResult, TransportError>),
+    /// To [`Request::Workdir`](crate::Request::Workdir), which asked `ask`.
+    Workdir {
+        ask: WorkdirAsk,
+        result: Result<WorkdirAnswer, TransportError>,
+    },
+    /// To [`Request::CountLines`](crate::Request::CountLines).
+    Lines(Result<u64, String>),
 }
 
 /// Where the engine's reports go: to the replica's owner, in the order they

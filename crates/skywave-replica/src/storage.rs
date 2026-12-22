@@ -10,7 +10,6 @@
 use skywave_proto::StorageReport;
 
 use crate::seam::Request;
-use crate::store::StoreError;
 use crate::transport::TransportError;
 use crate::view::{DeviceStorage, StorageStatus, StorageUnavailable};
 
@@ -144,7 +143,7 @@ impl Storage {
 
     /// This device's answer to device request `req`; a stale one is ignored.
     /// A failed read is logged and keeps the report before it.
-    pub(crate) fn device_read(&mut self, req: u64, result: Result<DeviceStorage, StoreError>) {
+    pub(crate) fn device_read(&mut self, req: u64, result: Result<DeviceStorage, String>) {
         if self.device_waiting != Some(req) {
             return;
         }
@@ -334,7 +333,7 @@ mod tests {
         let first = device_req(storage.open(true));
         storage.device_read(first, Ok(device(1)));
         let second = device_req(storage.refresh(true));
-        storage.device_read(second, Err(StoreError::Corrupt("test")));
+        storage.device_read(second, Err("corrupt".to_owned()));
         assert_eq!(storage.shown().2, Some(device(1)));
     }
 
@@ -368,7 +367,7 @@ mod tests {
         let first = device_req(storage.open(true));
         storage.device_read(first, Ok(device(1)));
         let reclaim = device_reclaim_req(storage.reclaim_device());
-        storage.device_read(reclaim, Err(StoreError::Corrupt("test")));
+        storage.device_read(reclaim, Err("corrupt".to_owned()));
         assert_eq!(storage.shown().2, Some(device(1)));
         assert!(!storage.device_reclaiming());
         assert!(storage.reclaim_device().is_some());

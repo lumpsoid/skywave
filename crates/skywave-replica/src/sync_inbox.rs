@@ -11,7 +11,9 @@ use crate::client::CoreError;
 use crate::engine::outbox::{HandOver, Step};
 use crate::seam::{Request, Seam};
 use crate::store::LogCheck;
-use crate::sync_messages::{ConnectionId, LinkOrder, LinkReport, SendOutcome, SyncReport};
+use crate::sync_messages::{
+    ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport,
+};
 use crate::view::{CommandId, DeviceId, PairedLink};
 
 /// The one writer of what sync brings. Its orders go out as
@@ -62,7 +64,33 @@ impl SyncInbox {
                     self.fail(connection, &error);
                 }
             }
+            SyncReport::Answer { req, answer } => {
+                if let Err(error) = self.answered(req, answer) {
+                    tracing::warn!(%error, req, "cannot keep a page's answer");
+                }
+            }
         }
+    }
+
+    /// Gives the answer to the core's request `req` to the page that asked,
+    /// storing what is kept. One the page no longer waits for changes
+    /// nothing.
+    fn answered(&self, req: u64, answer: PageAnswer) -> Result<(), CoreError> {
+        let seam = &self.seam;
+        match answer {
+            PageAnswer::Dirs(result) => seam.dirs_listed(req, result),
+            PageAnswer::Conversations(result) => seam.conversations_listed(req, result),
+            PageAnswer::Storage(result) => seam.storage_reported(req, result),
+            PageAnswer::StorageReclaimed(result) => seam.storage_reclaimed(req, result),
+            PageAnswer::DeviceStorage(result) => seam.device_storage_read(req, result),
+            PageAnswer::Worktrees(result) => seam.worktrees_listed(req, result),
+            PageAnswer::UsageLimits(result) => seam.usage_limits_answered(req, result)?,
+            PageAnswer::LoginStarted(result) => seam.login_started(req, result),
+            PageAnswer::LoginFinished(result) => seam.login_finished(req, result)?,
+            PageAnswer::Workdir { ask, result } => seam.workdir_answered(req, ask, result)?,
+            PageAnswer::Lines(result) => seam.lines_counted(req, result),
+        }
+        Ok(())
     }
 
     /// Whether connection `number` is the newest heard of. A newer one than
@@ -246,15 +274,18 @@ mod tests {
 
     use skywave_proto::{
         BlobRef, CommandKind, CommandResult, ContentHash, ContextId, DeviceInfo, Event, EventKind,
-        Full, LogId, LogRun, PROTOCOL_VERSION, RunId, RunsSince, ServerId, ToolResult,
+        Full, LogId, LogRun, LoginFlowId, LoginStartResult, PROTOCOL_VERSION, RunId, RunsSince,
+        ServerId, ToolResult, UsageLimitsResult,
     };
 
     use super::*;
-    use crate::Action;
     use crate::client::{Core, lock};
     use crate::identity::PairedCredentials;
     use crate::model::{AttachmentRefusal, OutboxEntry, OutboxStatus};
+    use crate::transport::TransportError;
     use crate::view::{BlobId, Link, LinkRejection, Seq, SessionId};
+    use crate::workdir::WorkdirAsk;
+    use crate::{Action, Route};
 
     /// An inbox over a paired core nobody else serves.
     struct Fixture {
@@ -729,5 +760,124 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.report(1, LinkReport::DraftImages);
         assert_eq!(fixture.orders(), [LinkOrder::DraftImages(Vec::new())]);
+    }
+
+    /// Dispatches `actions`, the last of which makes the page ask what
+    /// `asked` picks out: that request's id.
+    fn ask(
+        fixture: &Fixture,
+        actions: impl IntoIterator<Item = Action>,
+        asked: impl Fn(&Request) -> Option<u64>,
+    ) -> u64 {
+        for action in actions {
+            fixture.seam.core.dispatch(action).unwrap();
+        }
+        let requests: Vec<Request> = fixture.requests.try_iter().collect();
+        requests.iter().filter_map(asked).next_back().unwrap()
+    }
+
+    /// `answer` changes nothing as the answer to an older request than
+    /// `req`, and is shown as the answer to `req`.
+    fn taken_only_for(fixture: &mut Fixture, req: u64, answer: &PageAnswer) {
+        let waiting = fixture.seam.core.view();
+        for (req, dropped) in [(req - 1, true), (req, false)] {
+            fixture.inbox.take(SyncReport::Answer {
+                req,
+                answer: answer.clone(),
+            });
+            let unchanged = fixture.seam.core.view() == waiting;
+            assert_eq!(unchanged, dropped, "request {req}: {answer:?}");
+        }
+    }
+
+    macro_rules! asks {
+        ($request:ident) => {
+            |request: &Request| match request {
+                Request::$request { req, .. } => Some(*req),
+                _ => None,
+            }
+        };
+    }
+
+    #[test]
+    fn a_page_takes_only_the_answer_it_waits_for() {
+        const DOWN: TransportError = TransportError::BadStatus(503);
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        f.seam.set_link(PairedLink::Online { latency_ms: 5 });
+        let session = SessionId::new();
+        let events = vec![created(session, None)];
+        let from = Seq(1);
+        f.seam.apply_events(&EventBatch { from, events }).unwrap();
+
+        let input = "/srv/".into();
+        let req = ask(f, [Action::CompleteWorkdir { input }], asks!(ListDirs));
+        taken_only_for(f, req, &PageAnswer::Dirs(Err(DOWN)));
+
+        let req = ask(f, [Action::ListConversations], asks!(ListConversations));
+        taken_only_for(f, req, &PageAnswer::Conversations(Err(DOWN)));
+
+        let storage = || [Action::Navigate(Route::Storage)];
+        let req = ask(f, storage(), asks!(Storage));
+        taken_only_for(f, req, &PageAnswer::Storage(Err(DOWN)));
+
+        let req = ask(f, [Action::ReclaimServerSpace], asks!(ReclaimStorage));
+        taken_only_for(f, req, &PageAnswer::StorageReclaimed(Err(DOWN)));
+
+        let device = crate::store::read_device_storage(&f.seam.data_dir()).unwrap();
+        let req = ask(f, [Action::RefreshStorage], asks!(DeviceStorage));
+        taken_only_for(f, req, &PageAnswer::DeviceStorage(Ok(device)));
+
+        let worktrees = [Action::Navigate(Route::Worktrees)];
+        let req = ask(f, worktrees, asks!(Worktrees));
+        taken_only_for(f, req, &PageAnswer::Worktrees(Err(DOWN)));
+
+        let limits = [Action::Navigate(Route::UsageLimits)];
+        let req = ask(f, limits, asks!(UsageLimits));
+        taken_only_for(f, req, &PageAnswer::UsageLimits(Err(DOWN)));
+
+        let login = [Action::Navigate(Route::Settings), Action::StartAgentLogin];
+        let req = ask(f, login, asks!(LoginStart));
+        let open = LoginStartResult::Open {
+            flow: LoginFlowId::random(),
+            url: "https://login.example".into(),
+        };
+        taken_only_for(f, req, &PageAnswer::LoginStarted(Ok(open)));
+
+        let code = crate::LoginCode::new("code#state");
+        let req = ask(f, [Action::FinishAgentLogin { code }], asks!(LoginFinish));
+        taken_only_for(f, req, &PageAnswer::LoginFinished(Err(DOWN)));
+
+        let session_id = session;
+        let req = ask(f, [Action::OpenWorkdir { session_id }], asks!(Workdir));
+        let answer = PageAnswer::Workdir {
+            ask: WorkdirAsk::Changes { session },
+            result: Err(DOWN),
+        };
+        taken_only_for(f, req, &answer);
+    }
+
+    /// The answer that is kept goes to disk too, a stale one doesn't.
+    #[test]
+    fn only_the_awaited_usage_limits_are_stored() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        f.seam.set_link(PairedLink::Online { latency_ms: 5 });
+        let stored = |f: &Fixture| {
+            let state = lock(&f.seam.core.shared.state);
+            state.store.usage_limits().unwrap()
+        };
+        let limits = [Action::Navigate(Route::UsageLimits)];
+        let req = ask(f, limits, asks!(UsageLimits));
+        let read = UsageLimitsResult::Read {
+            at: chrono::Utc::now(),
+            limits: Vec::new(),
+        };
+        let answer = PageAnswer::UsageLimits(Ok(read.clone()));
+        for (req, kept) in [(req - 1, None), (req, Some(read))] {
+            let answer = answer.clone();
+            f.inbox.take(SyncReport::Answer { req, answer });
+            assert_eq!(stored(f), kept);
+        }
     }
 }

@@ -19,23 +19,14 @@
 //!   task and connections, so blobs never hold up the pull or the sender.
 //! - `ListDirs` lists a server directory on its own task within
 //!   [`DIRS_TIMEOUT`], on a side transport kept for listings and workdir
-//!   reads, and answers with [`Seam::dirs_listed`]; unpaired, suspended or
-//!   rejected, it fails at once. A failure never touches the link.
-//! - `ListConversations` lists the agent's conversations the same way,
-//!   within [`CONVERSATIONS_TIMEOUT`], and answers with
-//!   [`Seam::conversations_listed`].
-//! - `Storage` asks for the server's storage report the same way, within
-//!   [`STORAGE_TIMEOUT`], and answers with [`Seam::storage_reported`].
-//! - `Worktrees` asks for the server's worktree list the same way, within
-//!   [`WORKTREES_TIMEOUT`], and answers with [`Seam::worktrees_listed`].
-//! - `UsageLimits` asks for the agent's usage limits the same way, within
-//!   [`USAGE_LIMITS_TIMEOUT`], and answers with
-//!   [`Seam::usage_limits_answered`].
-//! - `LoginStart` and `LoginFinish` start and finish logging the server's
-//!   agent in the same way, each within [`LOGIN_TIMEOUT`], and answer with
-//!   [`Seam::login_started`] and [`Seam::login_finished`].
-//! - `Workdir` reads a session's workdir the same way, within
-//!   [`WORKDIR_TIMEOUT`], and answers with [`Seam::workdir_answered`].
+//!   reads, and reports the answer to the replica's owner
+//!   ([`SyncReport::Answer`]); unpaired, suspended or rejected, it fails at
+//!   once. A failure never touches the link.
+//! - `ListConversations`, `Storage`, `ReclaimStorage`, `Worktrees`,
+//!   `UsageLimits`, `LoginStart`, `LoginFinish` and `Workdir` ask the server
+//!   the same way, each within its own timeout.
+//! - `DeviceStorage`, `ReclaimDeviceStorage` and `CountLines` read this
+//!   device's disk on a blocking thread and report the same way.
 //!
 //! **The link** runs while the device is paired, not rejected and not
 //! suspended. It never touches the replica: it reports what it brings to the
@@ -148,7 +139,7 @@ use crate::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
 use crate::pairing::pair_and_report;
 use crate::seam::{Bound, Request, Seam};
 use crate::sync_messages::{
-    ConnectionId, LinkOrder, LinkReport, SendOutcome, SyncReport, SyncReports,
+    ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport, SyncReports,
 };
 use crate::transport::{ExpectedRun, StagedUpload, Transport, TransportError, UploadFile};
 use crate::view::{CommandId, LinkRejection, PairedLink};
@@ -493,160 +484,94 @@ impl Engine {
                 });
                 self.blobs.set_policy(policy, &blobs);
             }
-            Request::ListDirs { req, dir } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    seam.dirs_listed(req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a directory listing", async move {
-                    let result = tokio::time::timeout(DIRS_TIMEOUT, transport.list_dirs(&dir))
-                        .await
-                        .unwrap_or(Err(TransportError::Timeout));
-                    seam.dirs_listed(req, result);
-                });
-            }
-            Request::ListConversations { req } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    seam.conversations_listed(req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a conversation listing", async move {
-                    let result =
-                        tokio::time::timeout(CONVERSATIONS_TIMEOUT, transport.list_conversations())
-                            .await
-                            .unwrap_or(Err(TransportError::Timeout));
-                    seam.conversations_listed(req, result);
-                });
-            }
-            Request::Storage { req } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    seam.storage_reported(req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a storage report", async move {
-                    let result = tokio::time::timeout(STORAGE_TIMEOUT, transport.storage_report())
-                        .await
-                        .unwrap_or(Err(TransportError::Timeout));
-                    seam.storage_reported(req, result);
-                });
-            }
+            Request::ListDirs { req, dir } => self.ask(
+                "a directory listing",
+                DIRS_TIMEOUT,
+                req,
+                |transport| async move { transport.list_dirs(&dir).await },
+                PageAnswer::Dirs,
+            ),
+            Request::ListConversations { req } => self.ask(
+                "a conversation listing",
+                CONVERSATIONS_TIMEOUT,
+                req,
+                |transport| async move { transport.list_conversations().await },
+                PageAnswer::Conversations,
+            ),
+            Request::Storage { req } => self.ask(
+                "a storage report",
+                STORAGE_TIMEOUT,
+                req,
+                |transport| async move { transport.storage_report().await },
+                PageAnswer::Storage,
+            ),
+            // The scan of the events can take seconds.
             Request::DeviceStorage { req } => {
-                let seam = self.seam.clone();
                 let data_dir = self.seam.data_dir();
-                self.seam.spawn("a device storage report", async move {
-                    // Off the async workers: the scan of the events can take seconds.
-                    match tokio::task::spawn_blocking(move || {
-                        crate::store::read_device_storage(&data_dir)
-                    })
-                    .await
-                    {
-                        Ok(result) => seam.device_storage_read(req, result),
-                        Err(error) => tracing::warn!(%error, "cannot read this device's storage"),
-                    }
-                });
+                self.read_device(
+                    "a device storage report",
+                    req,
+                    move || crate::store::read_device_storage(&data_dir),
+                    PageAnswer::DeviceStorage,
+                );
             }
+            // `VACUUM` holds the state lock for seconds.
             Request::ReclaimDeviceStorage { req } => {
                 let seam = self.seam.clone();
-                let data_dir = self.seam.data_dir();
-                self.seam.spawn("a device storage reclaim", async move {
-                    let reclaiming = seam.clone();
-                    // Off the async workers: VACUUM holds the state lock for seconds.
-                    match tokio::task::spawn_blocking(move || {
-                        reclaiming.reclaim_device_space()?;
-                        crate::store::read_device_storage(&data_dir)
-                    })
-                    .await
-                    {
-                        Ok(result) => seam.device_storage_read(req, result),
-                        Err(error) => {
-                            tracing::warn!(%error, "cannot reclaim this device's storage")
-                        }
-                    }
-                });
+                self.read_device(
+                    "a device storage reclaim",
+                    req,
+                    move || {
+                        seam.reclaim_device_space()?;
+                        crate::store::read_device_storage(&seam.data_dir())
+                    },
+                    PageAnswer::DeviceStorage,
+                );
             }
-            Request::ReclaimStorage { req } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    seam.storage_reclaimed(req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a storage reclaim", async move {
-                    let result = tokio::time::timeout(RECLAIM_TIMEOUT, transport.storage_reclaim())
-                        .await
-                        .unwrap_or(Err(TransportError::Timeout));
-                    seam.storage_reclaimed(req, result);
-                });
-            }
-            Request::Worktrees { req } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    seam.worktrees_listed(req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a worktree list", async move {
-                    let result = tokio::time::timeout(WORKTREES_TIMEOUT, transport.worktrees())
-                        .await
-                        .unwrap_or(Err(TransportError::Timeout));
-                    seam.worktrees_listed(req, result);
-                });
-            }
-            Request::UsageLimits { req } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    answer_usage_limits(&seam, req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a usage limits read", async move {
-                    let result =
-                        tokio::time::timeout(USAGE_LIMITS_TIMEOUT, transport.usage_limits())
-                            .await
-                            .unwrap_or(Err(TransportError::Timeout));
-                    answer_usage_limits(&seam, req, result);
-                });
-            }
-            Request::LoginStart { req } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    seam.login_started(req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a login start", async move {
-                    let result = tokio::time::timeout(LOGIN_TIMEOUT, transport.login_start())
-                        .await
-                        .unwrap_or(Err(TransportError::Timeout));
-                    seam.login_started(req, result);
-                });
-            }
-            Request::LoginFinish { req, finish } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    answer_login_finish(&seam, req, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a login finish", async move {
-                    let result =
-                        tokio::time::timeout(LOGIN_TIMEOUT, transport.login_finish(&finish))
-                            .await
-                            .unwrap_or(Err(TransportError::Timeout));
-                    answer_login_finish(&seam, req, result);
-                });
-            }
+            Request::ReclaimStorage { req } => self.ask(
+                "a storage reclaim",
+                RECLAIM_TIMEOUT,
+                req,
+                |transport| async move { transport.storage_reclaim().await },
+                PageAnswer::StorageReclaimed,
+            ),
+            Request::Worktrees { req } => self.ask(
+                "a worktree list",
+                WORKTREES_TIMEOUT,
+                req,
+                |transport| async move { transport.worktrees().await },
+                PageAnswer::Worktrees,
+            ),
+            Request::UsageLimits { req } => self.ask(
+                "a usage limits read",
+                USAGE_LIMITS_TIMEOUT,
+                req,
+                |transport| async move { transport.usage_limits().await },
+                PageAnswer::UsageLimits,
+            ),
+            Request::LoginStart { req } => self.ask(
+                "a login start",
+                LOGIN_TIMEOUT,
+                req,
+                |transport| async move { transport.login_start().await },
+                PageAnswer::LoginStarted,
+            ),
+            Request::LoginFinish { req, finish } => self.ask(
+                "a login finish",
+                LOGIN_TIMEOUT,
+                req,
+                |transport| async move { transport.login_finish(&finish).await },
+                PageAnswer::LoginFinished,
+            ),
             Request::Workdir { req, ask } => {
-                let seam = self.seam.clone();
-                let Some(transport) = self.side_transport() else {
-                    answer_workdir(&seam, req, ask, Err(not_connected()));
-                    return;
-                };
-                self.seam.spawn("a workdir read", async move {
-                    let result =
-                        tokio::time::timeout(WORKDIR_TIMEOUT, read_workdir(&*transport, &ask))
-                            .await
-                            .unwrap_or(Err(TransportError::Timeout));
-                    answer_workdir(&seam, req, ask, result);
-                });
+                let asked = ask.clone();
+                self.ask(
+                    "a workdir read",
+                    WORKDIR_TIMEOUT,
+                    req,
+                    |transport| async move { read_workdir(&*transport, &asked).await },
+                    |result| PageAnswer::Workdir { ask, result },
+                );
             }
             Request::PushWorkdirFile {
                 req,
@@ -707,18 +632,67 @@ impl Engine {
                             .await;
                 });
             }
-            Request::CountLines { req, path } => {
-                let seam = self.seam.clone();
-                self.seam.spawn("a line count", async move {
-                    let result = tokio::task::spawn_blocking(move || {
-                        skywave_proto::crop::count(std::fs::File::open(path)?)
-                    })
-                    .await
-                    .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())));
-                    seam.lines_counted(req, result);
-                });
-            }
+            Request::CountLines { req, path } => self.read_device(
+                "a line count",
+                req,
+                || skywave_proto::crop::count(std::fs::File::open(path)?),
+                PageAnswer::Lines,
+            ),
         }
+    }
+
+    /// Asks the server over the side transport, for at most `limit`, on a
+    /// task of its own, and reports what came of it as the answer to `req`.
+    /// Without a transport it fails at once.
+    fn ask<T, F>(
+        &mut self,
+        what: &'static str,
+        limit: Duration,
+        req: u64,
+        call: impl FnOnce(Arc<dyn Transport>) -> F + Send + 'static,
+        answer: impl FnOnce(Result<T, TransportError>) -> PageAnswer + Send + 'static,
+    ) where
+        F: Future<Output = Result<T, TransportError>> + Send,
+    {
+        let Some(transport) = self.side_transport() else {
+            let answer = answer(Err(not_connected()));
+            self.reports.send(SyncReport::Answer { req, answer });
+            return;
+        };
+        let reports = self.reports.clone();
+        self.seam.spawn(what, async move {
+            let result = tokio::time::timeout(limit, call(transport))
+                .await
+                .unwrap_or(Err(TransportError::Timeout));
+            let answer = answer(result);
+            reports.send(SyncReport::Answer { req, answer });
+        });
+    }
+
+    /// Runs `read`, which blocks on this device's disk, off the async
+    /// workers, and reports what came of it as the answer to `req`.
+    fn read_device<T, E>(
+        &self,
+        what: &'static str,
+        req: u64,
+        read: impl FnOnce() -> Result<T, E> + Send + 'static,
+        answer: impl FnOnce(Result<T, String>) -> PageAnswer + Send + 'static,
+    ) where
+        T: Send + 'static,
+        E: fmt::Display + Send + 'static,
+    {
+        let reports = self.reports.clone();
+        self.seam.spawn(what, async move {
+            let result = match tokio::task::spawn_blocking(read).await {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => {
+                    tracing::warn!(%error, "{what} did not finish");
+                    Err(error.to_string())
+                }
+            };
+            let answer = answer(result);
+            reports.send(SyncReport::Answer { req, answer });
+        });
     }
 
     /// Starts (or restarts) the task sending transcription `req`, on the
@@ -884,17 +858,6 @@ async fn read_workdir(
     }
 }
 
-fn answer_workdir(
-    seam: &Seam,
-    req: u64,
-    ask: WorkdirAsk,
-    result: Result<WorkdirAnswer, TransportError>,
-) {
-    if let Err(error) = seam.workdir_answered(req, ask, result) {
-        tracing::warn!(%error, "cannot keep a workdir answer");
-    }
-}
-
 fn answer_push(
     seam: &Seam,
     req: u64,
@@ -904,26 +867,6 @@ fn answer_push(
 ) {
     if let Err(error) = seam.workdir_pushed(req, session, path, result) {
         tracing::warn!(%error, "cannot keep a workdir push");
-    }
-}
-
-fn answer_usage_limits(
-    seam: &Seam,
-    req: u64,
-    result: Result<skywave_proto::UsageLimitsResult, TransportError>,
-) {
-    if let Err(error) = seam.usage_limits_answered(req, result) {
-        tracing::warn!(%error, "cannot keep the usage limits");
-    }
-}
-
-fn answer_login_finish(
-    seam: &Seam,
-    req: u64,
-    result: Result<skywave_proto::LoginFinishResult, TransportError>,
-) {
-    if let Err(error) = seam.login_finished(req, result) {
-        tracing::warn!(%error, "cannot keep the agent's login");
     }
 }
 
@@ -2891,6 +2834,49 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    /// While the link may not run, what a page asks the server fails at
+    /// once; what it asks of this device is read, and its failure is an
+    /// answer too.
+    #[tokio::test]
+    async fn a_page_is_answered_while_suspended() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let (reported, mut reports) = mpsc::unbounded_channel();
+        let sink = SyncReports::new(move |report| drop(reported.send(report)));
+        let (requests, requests_rx) = mpsc::unbounded_channel();
+        let (_suspended, suspended_rx) = watch::channel(true);
+        let engine = Engine::new(
+            seam,
+            sink,
+            EngineConfig::default(),
+            requests_rx,
+            suspended_rx,
+        );
+        let engine = tokio::spawn(engine.run());
+
+        requests.send(Request::Worktrees { req: 7 }).unwrap();
+        let answer = PageAnswer::Worktrees(Err(not_connected()));
+        assert_eq!(
+            reports.recv().await,
+            Some(SyncReport::Answer { req: 7, answer })
+        );
+
+        let path = dir.path().join("missing");
+        requests.send(Request::CountLines { req: 8, path }).unwrap();
+        let answered = reports.recv().await;
+        assert!(
+            matches!(
+                answered,
+                Some(SyncReport::Answer {
+                    req: 8,
+                    answer: PageAnswer::Lines(Err(_)),
+                })
+            ),
+            "{answered:?}"
+        );
+        engine.abort();
     }
 
     /// A finish the server never answers gives up at `LOGIN_TIMEOUT`, one

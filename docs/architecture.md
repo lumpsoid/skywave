@@ -1065,8 +1065,9 @@ D9. The server owns a CA; every device holds a certificate it signed.
 `subscribe(ViewState)` and `search(text, scope)` (blocking, see **Search page**
 below), on its own tokio runtime. The state machine
 (`Model`) does no I/O: the network tasks receive `Request`s and report
-results, the link and the outbox to `SyncInbox` (see **Sync engine**), the
-others through `core.seam()`, and every report is persisted, then pushed as
+results, the link, the outbox and what a page asked for to `SyncInbox` (see
+**Sync engine**), the others (pairing, blob downloads, workdir pushes,
+transcriptions) through `core.seam()`, and every report is persisted, then pushed as
 a new `ViewState`.
 
 The core runs its engine (and every task it spawns: link, blob
@@ -1207,8 +1208,12 @@ no longer decodes rather than failing.
   the engine is done with it (`engine::outbox::HandOver`), and nothing while
   no connection is open: one command in flight, so the server sees commands
   in the order they were made. A command to be sent again is claimed and
-  handed over anew. Page answers and blob downloads still write through
-  `Seam` themselves. A pulled event naming an unanswered command settles it as
+  handed over anew. What a page asked for (listings, storage, worktrees,
+  usage limits, login, workdir reads, a crop's line count) is reported the
+  same way, as a `SyncReport::Answer` with the request's `req`: it belongs to
+  no connection, and the inbox drops one the page no longer waits for.
+  Pairing, blob downloads, workdir pushes, transcriptions and this device's
+  `VACUUM` still write through `Seam` themselves. A pulled event naming an unanswered command settles it as
   `Accepted` at its seq; a reply that stays unreadable is settled from the
   log, or failed as undeliverable once the replica has passed the log head
   read after it, so it is never resent into a duplicate. A refusal (4xx),
@@ -1921,7 +1926,7 @@ no longer decodes rather than failing.
   progress. Once the blob is held the core asks `Request::CountLines`
   once (checked after every core update, so a download, a local crop or
   opening the page all lead to it); the engine runs `crop::count` on a
-  blocking task and answers `Seam::lines_counted`, a stale `req` dropped.
+  blocking task and reports the count (`PageAnswer::Lines`), a stale `req` dropped.
   Meanwhile the page is `Counting`, then `Ready { path, lines }` (or
   `Unreadable` if the file could not be read). A fate for the blob, or
   its purge, makes it `Gone`. The selection is `SetCropKeep`, stored as
