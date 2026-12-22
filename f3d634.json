@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:40.216062+00:00",
+      "status": "2026-12-22T17:59:40.216062+00:00",
+      "title": "2026-12-22T17:59:40.216062+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:40.216062+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 01 (its engine decision), 02.\n\n## Why\nC5 and C7: the core has no async runtime and one worker owns every\nmodule. Today `Core::open` starts a tokio engine inside the core that\nwrites the replica from its own tasks, behind `Arc<Shared>` locks.\n\n## Goal\nThe engine runs where 01 decided, and the worker is the only writer of\nevery module (or the exception 01 wrote down holds).\n\n## Decided\n- (from 01)\n\n## Open (decide first)\n- How server requests that answer a page (worktrees, storage, usage\n  limits, conversations, login) come back: as `Request::<X>Done` with an\n  id, dropped when stale (C9).\n- What `Core::suspend`/`resume` become (lifecycle, D21), and who\n  decides them (today `hub/src/lifecycle.rs`).\n\n## Acceptance criteria\n- [ ] The core crate's concepts compile without tokio outside the\n      engine's module (or the crate split 01 chose).\n- [ ] Every replica write is made on the worker, or 01's exception is\n      written in the code where it holds.\n- [ ] Engine reports reach the worker as `Request`s and are tested by\n      driving `Worker::answer` (no timing).\n- [ ] `docs/architecture.md` \"Client core\" updated in the same commit.\n- [ ] `agent-ci`: CI PASSED.\n\n## Non-goals\nMoving any page.\n\n## Log\n",
+  "created": "2026-12-22T17:59:40.216062+00:00",
+  "id": "f3d634",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-03-sync-engine",
+  "updated": "2026-12-22T17:59:40.216062+00:00"
+}

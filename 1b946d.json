@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:43.052543+00:00",
+      "status": "2026-12-22T17:59:43.052543+00:00",
+      "title": "2026-12-22T17:59:43.052543+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:43.052543+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 05, and 01's answer on the banner.\n\n## Why\nThe link state (banner, status, retry, re-pair notice) shows on every\npage. Its wording lives in the hub (`hub/src/link.rs`: `offline_label`,\n`connection_label`, `sentence_case`) and `skywave-present::link`.\n\n## Goal\nThe link is one shared concept with its own channel pair, read by the\nbanner, and its wording is the core's.\n\n## Decided\n- (from 01)\n\n## Acceptance criteria\n- [ ] No wording left in `hub/src/link.rs`.\n- [ ] `LinkUpdate` replaced by the new pair; `LinkHolder` gone.\n- [ ] `agent-ci`: CI PASSED.\n\n## Non-goals\nNotifications (23).\n\n## Log\n",
+  "created": "2026-12-22T17:59:43.052543+00:00",
+  "id": "1b946d",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-07-link",
+  "updated": "2026-12-22T17:59:43.052543+00:00"
+}

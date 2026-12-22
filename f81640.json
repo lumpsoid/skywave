@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:42.334298+00:00",
+      "status": "2026-12-22T17:59:42.334298+00:00",
+      "title": "2026-12-22T17:59:42.334298+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:42.334298+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 05.\n\n## Why\nC11: navigation is the head's. Today the core owns it (`Route`,\n`Action::Navigate`, `Back`, `can_go_back`, `Screen`), and\n`screen_navigator.dart` follows `ScreenView`. Once one page is out of\n`ScreenView`, the two have to coexist.\n\n## Goal\nDart owns the route stack and tabs; opening a page is a Dart navigation\nplus that page's `Open` (with an id where it shows one item); the core's\nnavigation shrinks as pages leave it and is gone with the last one.\n\n## Decided\n- (from 01: page lifetime, C8)\n\n## Open (decide first)\n- \"The app reopens where the user left off\" (DESIGN rule 3): today the\n  core restores the screen. Where is the last route kept now: a value the\n  core stores and `Booted { start_tab }` returns (C6), or Dart state.\n- Notification taps (`session_id` on `Notify`) and the next-approval jump\n  (`OpenNextApproval`): Dart navigates, then sends the page's intent.\n\n## Acceptance criteria\n- [ ] Moving between a moved page and an unmoved one works both ways.\n- [ ] Back, notification taps and restart-where-left-off still work\n      (widget tests).\n- [ ] `agent-ci`: CI PASSED.\n\n## Non-goals\nMoving pages.\n\n## Log\n",
+  "created": "2026-12-22T17:59:42.334298+00:00",
+  "id": "f81640",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-06-navigation",
+  "updated": "2026-12-22T17:59:42.334298+00:00"
+}

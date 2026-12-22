@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:51.288478+00:00",
+      "status": "2026-12-22T17:59:51.288478+00:00",
+      "title": "2026-12-22T17:59:51.288478+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:51.288478+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 05, 06.\n\n## Why\nThe session page is the largest: `SessionHead` in `head.rs:212` and most\nof `Head::intent`. This task moves its frame: open/close, view tabs, the\nnow strip, stop and interrupt, agent settings (mode, model, effort,\nsafety check), contexts, subagents, the approval and question panels.\n`ask_strip.dart` decides `_oneTap`/`_complete` and sorts answers;\n`approvalPreviewLines` is a Dart limit (C1).\n\n## Goal\nA session page controller and `SessionIntent`/`SessionShown` carry the\nframe; the composer, timeline, shell and app screen follow in 19-22 on\nthe same channel (or the exception 01 allowed).\n\n## Open (decide first)\n- Where the question-answering draft lives (`skywave-present::question`\n  says \"the draft a head keeps\"): page state in the core.\n\n## Acceptance criteria\n- [ ] No rule left in `ask_strip.dart`; `approvalPreviewLines` from the\n      screen.\n- [ ] `ScreenView::Session` gone once 19-22 land (this task removes what\n      it moved).\n- [ ] `agent-ci`: CI PASSED.\n\n## Non-goals\nComposer (19), timeline (20), shell (21), app screen (22).\n\n## Log\n",
+  "created": "2026-12-22T17:59:51.288478+00:00",
+  "id": "2472af",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-18-session-page",
+  "updated": "2026-12-22T17:59:51.288478+00:00"
+}

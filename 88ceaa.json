@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:54.327752+00:00",
+      "status": "2026-12-22T17:59:54.327752+00:00",
+      "title": "2026-12-22T17:59:54.327752+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:54.327752+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 18.\n\n## Why\nThe app screen pane comes through `AppScreenUpdate`; the hub keeps\n`app_screen`, `app_screen_device`, `app_screen_text(_seq)`; Dart limits\nrows (`appScreenRequestRows = 5`) and the hub has `MAX_REQUESTS`.\n\n## Goal\nThe app screen is part of the session page in the core; text sends name\nwhat they answer instead of a sequence tag.\n\n## Acceptance criteria\n- [ ] `AppScreenUpdate`/`AppScreenHolder` gone; one row limit, in the\n      core.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:54.327752+00:00",
+  "id": "88ceaa",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-22-app-screen",
+  "updated": "2026-12-22T17:59:54.327752+00:00"
+}

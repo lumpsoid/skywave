@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T18:00:10.899306+00:00",
+      "status": "2026-12-22T17:57:49.780995+00:00",
+      "title": "2026-12-22T17:57:49.780995+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:57:49.780995+00:00",
+        false
+      ],
+      "meta": [
+        "2026-12-22T17:57:49.780995+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "**Context:** the GUI is built on D2/D23/D24: a core that pushes one\napp-wide `ViewState`, a stateful hub (`Head`, 2,700 lines) that runs\n`skywave-present`'s policies, one `GuiIntent` enum, and Dart holders per\nsignal. We are moving it to the core \u2192 hub \u2192 head architecture of\n`ARCH-CORE-HEAD.md`: one page controller per page in the core, one\n`<Page>Intent`/`<Page>Shown` pair per page, a hub that only maps, a worker\nthread that owns every module, failures shown on their page. The audit\nof 2026-12-22 that started the track is in task 01.\n\nIndex only. Each task holds its own detail (`git task show <id>`).\nOnly decisions that cross tasks are kept here.\n\n**Keeping this current:** after any progress on a task of this track, and\nwhen one finishes, the agent that did the work updates this meta (the\ntask's entry and result, Cross-task decisions, Follow-ups) and every task\nthe change touches (their Decided, Open and Non-goals), in the same\nsitting. Write the whole body to `.scratch/`, then `git task edit <id> -F`.\n\n## References\n- Target architecture - `ARCH-CORE-HEAD.md` (with `CODE-PRINCIPLES.md`)\n- Decisions it replaces or amends - `docs/decisions.md` D2, D16, D23, D24\n- Today's code: hub `gui/native/hub/src/head.rs`, `run.rs`; core\n  `crates/skywave-core/src/client.rs`, `view.rs`, `store.rs`; Dart\n  `gui/lib/holders.dart`, `screen/screen_navigator.dart`\n\n## Cross-task decisions\n- The target is `ARCH-CORE-HEAD.md`, the whole GUI stack - (user, 2026-12-22)\n\n## Tasks\nOrder: 01 first; 02, then 03 and 04 (side by side); 05; 06; then 07-17\nin any order and 18 \u2192 19-22; 23 after 10; 24 after the pages; 25; 26.\n\n1. `ffb8f9` `corehead-01-decide`: settle the three clashes (ordering\n   across channels, the sync engine, timeline diffs), present, TUI,\n   migration strategy; adopt the file in docs\n   Open it for: the audit findings with file:line, every open question\n2. `5da9b2` `corehead-02-core-layout`: `model/`, `engine/`, `store::Db`,\n   schema consts, migrations\n3. `f3d634` `corehead-03-sync-engine`: engine off the worker, the worker\n   the only writer\n4. `e2e768` `corehead-04-hub-worker`: worker skeleton beside `Head`,\n   `PageChannel` in Dart\n5. `48cd7c` `corehead-05-reference-page`: first page end to end\n   (proposal: worktrees)\n6. `f81640` `corehead-06-navigation`: Dart owns navigation\n7. `1b946d` `corehead-07-link`: link concept and banner, wording out of\n   the hub\n8. `d5c20f` `corehead-08-pairing`\n9. `96fc29` `corehead-09-session-list`: list, create prompt, rename,\n   delete\n10. `40a5cf` `corehead-10-settings`: + sub-pages, prefs into the core\n11. `ee86d0` `corehead-11-usage`: usage and usage limits\n12. `5e3163` `corehead-12-storage`\n13. `f4f670` `corehead-13-session-info`\n14. `ff18ec` `corehead-14-workdir`: + workdir text, jobs per C9\n15. `cafc40` `corehead-15-crop`: + crop lines\n16. `15d3b5` `corehead-16-approvals`\n17. `a701b7` `corehead-17-global-search`\n18. `2472af` `corehead-18-session-page`: the frame, approval and question\n    panels\n19. `658e0c` `corehead-19-composer`\n20. `7f1df9` `corehead-20-timeline`\n21. `59197d` `corehead-21-shell`\n22. `88ceaa` `corehead-22-app-screen`\n23. `a03b2b` `corehead-23-notifications`: alert decisions into the core\n24. `fa8472` `corehead-24-no-snackbars`: failures on their page, `Error`\n    and `Notice` effects gone\n25. `76e2b6` `corehead-25-retire-legacy`: `Head`, `GuiIntent`,\n    `ScreenView`, `Holders`, old `Core` facade; docs\n26. `bb2546` `corehead-26-tui`: the TUI builds on the new core\n\n## Not planned yet\n- Splitting `skywave-core` into crates once a second front end needs part\n  of it (ARCH-CORE-HEAD, Layout).\n\n## Follow-ups\nOpen items left by finished tasks. Each names its source task.",
+  "created": "2026-12-22T17:57:49.780995+00:00",
+  "id": "8b472f",
+  "status": "open",
+  "tags": [
+    "corehead",
+    "meta"
+  ],
+  "title": "corehead: meta",
+  "updated": "2026-12-22T18:00:10.899306+00:00"
+}

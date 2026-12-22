@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:55.858718+00:00",
+      "status": "2026-12-22T17:59:55.858718+00:00",
+      "title": "2026-12-22T17:59:55.858718+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:55.858718+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: the page tasks that used `PlatformEffect::Error` and `Notice`.\n\n## Why\nC10: a failure stays on its page. Today `PlatformEffect::Error` and\n`Notice` go to a global SnackBar (`effects.dart` `_show`), and Dart adds\nits own for open-file failures.\n\n## Goal\nNo snackbar or dialog for a failure anywhere; `Error` and `Notice` are\ngone from `PlatformEffect`; open-file failures go back to the page that\nasked.\n\n## Acceptance criteria\n- [ ] `grep -rn showSnackBar gui/lib` is empty.\n- [ ] `PlatformEffect::Error`/`Notice` removed; `rinf gen` clean.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:55.858718+00:00",
+  "id": "fa8472",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-24-no-snackbars",
+  "updated": "2026-12-22T17:59:55.858718+00:00"
+}

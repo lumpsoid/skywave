@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:39.488746+00:00",
+      "status": "2026-12-22T17:59:39.488746+00:00",
+      "title": "2026-12-22T17:59:39.488746+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:39.488746+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 01.\n\n## Why\nARCH-CORE-HEAD's Layout and C5 expect `model/`, `engine/`, `store/` with\none `Db`, schema `const`s and an append-only migration list. Today\n`skywave-core/src` is flat, with `store.rs` (~3,000+ lines) and `view.rs`\nas single files. Page tasks need the primitives first.\n\n## Goal\nThe core has the module layout and storage primitives every page and\nconcept builds on, with no behaviour change.\n\n## Decided\n- (none yet)\n\n## Open (decide first)\n- How much of `store.rs` moves now vs. with the concept that owns it\n  (C3: extract a concept when a second page needs it). Proposal: only\n  `store::Db`, `schema`, migrations now; queries move with their pages.\n- Does the existing `user_version` migration list already meet C5 (append\n  only, newer database refused)? Check, don't rewrite.\n\n## Acceptance criteria\n- [ ] `store::Db` (`Arc<Mutex<Connection>>`), `Db::open_in_memory()`, and\n      a test-only `Db::refuse_writes()`.\n- [ ] Table and column names are `const`s in one schema module; no bare\n      table literal in SQL (grep shows none).\n- [ ] `model/` and `engine/` exist; value types that pages will share sit\n      one per file.\n- [ ] No behaviour change; `agent-ci` on the branch: CI PASSED.\n\n## Non-goals\nPages, the hub, the sync engine (03).\n\n## Log\n",
+  "created": "2026-12-22T17:59:39.488746+00:00",
+  "id": "5da9b2",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-02-core-layout",
+  "updated": "2026-12-22T17:59:39.488746+00:00"
+}

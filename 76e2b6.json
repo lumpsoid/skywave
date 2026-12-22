@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:56.637973+00:00",
+      "status": "2026-12-22T17:59:56.637973+00:00",
+      "title": "2026-12-22T17:59:56.637973+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:56.637973+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 07-24.\n\n## Why\nOnce every page has moved, the old stack is dead weight: `Head`,\n`head_tests.rs`, `GuiIntent`, `ActionIntent`, `ScreenUpdate`/`ScreenView`,\n`Holders`, `screen_navigator.dart`'s core-driven switch, `Dispatcher`\n(if the worker replaced it), `ViewState`/`Core::subscribe` (per 01's TUI\nanswer), and `skywave-present` (per 01).\n\n## Goal\nOne architecture in the GUI stack, and the docs say so.\n\n## Acceptance criteria\n- [ ] The types above are gone or kept with the reason 01 gave.\n- [ ] No `_ =>` arm on workspace enums in the hub or core pages.\n- [ ] `docs/architecture.md`, `docs/decisions.md`, `CLAUDE.md` Layout and\n      `README.md` match the code.\n- [ ] `agent-ci`: CI PASSED.\n\n## Non-goals\nThe TUI's UI (26).\n\n## Log\n",
+  "created": "2026-12-22T17:59:56.637973+00:00",
+  "id": "76e2b6",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-25-retire-legacy",
+  "updated": "2026-12-22T17:59:56.637973+00:00"
+}

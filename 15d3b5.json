@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:49.773539+00:00",
+      "status": "2026-12-22T17:59:49.773539+00:00",
+      "title": "2026-12-22T17:59:49.773539+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:49.773539+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 05, 06.\n\n## Why\nThe approvals list is in `ScreenView::Approvals`; the next-approval jump\nis a core navigation (`OpenNextApproval`).\n\n## Goal\nApprovals is a core page; resolving an approval names the approval on\nscreen, so a second device's answer makes a late tap harmless (C4).\n\n## Acceptance criteria\n- [ ] Its variants gone from `ScreenView`, `ActionIntent`.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:49.773539+00:00",
+  "id": "15d3b5",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-16-approvals",
+  "updated": "2026-12-22T17:59:49.773539+00:00"
+}
