@@ -54,8 +54,8 @@ use tokio_rustls::TlsConnector;
 
 use crate::address::ServerAddress;
 use crate::encoding::{self, ZstdBody};
-use crate::engine::{RECLAIM_TIMEOUT, WORKTREES_TIMEOUT};
 use crate::identity::Identity;
+use crate::sync::{RECLAIM_TIMEOUT, WORKTREES_TIMEOUT};
 use crate::tls;
 use crate::transcription::TRANSCRIBE_TIMEOUT;
 use crate::transport::{

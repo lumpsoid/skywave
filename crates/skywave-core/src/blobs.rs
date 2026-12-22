@@ -171,10 +171,10 @@ use tokio::sync::{Notify, OnceCell};
 
 use crate::address::ServerAddress;
 use crate::client::{BlobLease, CoreError, blocking, lock};
-use crate::engine::EngineConfig;
 use crate::identity::Identity;
 use crate::seam::Seam;
 use crate::store::{BlobPolicy, BlobRecord, BlobStatus, PendingCrop, io_disk_full};
+use crate::sync::EngineConfig;
 use crate::transport::{ExpectedRun, Transport, TransportError};
 use crate::view::BlobId;
 
@@ -1641,8 +1641,8 @@ mod tests {
 
     use super::*;
     use crate::backoff::{Backoff, Jitter};
-    use crate::engine::Connector;
     use crate::identity::PairedCredentials;
+    use crate::sync::Connector;
     use crate::transport::{BlobBody, BlobDownload, BoxFuture};
     use crate::view::{BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem};
     use crate::{Action, Core};

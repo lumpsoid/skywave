@@ -278,7 +278,7 @@ impl From<TransportError> for Retry {
 /// kept without sending the recording again (the server drops it once
 /// transcribed).
 async fn attempt(transport: &dyn Transport, path: &Path) -> Result<TranscribeResult, Retry> {
-    let (audio, len) = match crate::engine::hash_file(path).await {
+    let (audio, len) = match crate::sync::hash_file(path).await {
         Ok(hashed) => hashed,
         Err(error) => {
             return Ok(TranscribeResult::Failed {
@@ -300,7 +300,7 @@ async fn attempt(transport: &dyn Transport, path: &Path) -> Result<TranscribeRes
             len,
         };
         if let StagedUpload::Missing { held } = transport.attachment_staged(audio).await? {
-            match crate::engine::upload_resuming(transport, audio, file, held).await? {
+            match crate::sync::upload_resuming(transport, audio, file, held).await? {
                 UploadResult::Stored { .. } => {}
                 UploadResult::TooLarge => return Ok(TranscribeResult::TooLarge),
                 UploadResult::DiskLow => {

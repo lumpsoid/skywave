@@ -22,13 +22,13 @@ use tokio::sync::{mpsc as async_mpsc, watch};
 use crate::action::Action;
 use crate::address::ServerAddresses;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
-use crate::engine::{Engine, EngineConfig};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
-use crate::model::{Effect, Model, Paired};
 use crate::seam::{Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
+use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Store, StoreError};
+use crate::sync::{Engine, EngineConfig};
 use crate::view::{BlobId, SessionId, ViewState};
 
 #[derive(Debug, thiserror::Error)]

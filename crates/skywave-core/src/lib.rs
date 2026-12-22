@@ -34,22 +34,22 @@ mod client;
 mod completion;
 mod conversations;
 mod encoding;
-mod engine;
 mod https;
 pub mod identity;
 mod limits;
 mod lines;
 pub mod lock;
 mod login;
-mod model;
 pub mod pairing;
 pub mod projection;
 pub mod seam;
 pub mod search;
 mod shell_history;
 mod snippets;
+mod state_machine;
 mod storage;
 pub mod store;
+mod sync;
 mod tls;
 pub mod transcription;
 pub mod transport;
@@ -62,11 +62,6 @@ pub use address::{AddressError, DEFAULT_PORT, ServerAddress, ServerAddresses};
 pub use backoff::{Backoff, Jitter};
 pub use blobs::{blob_dir, read_head};
 pub use client::{Core, CoreError, ShutdownError, SubscriptionId};
-pub use engine::{
-    CONVERSATIONS_TIMEOUT, Connector, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT,
-    MAX_SERVER_ERRORS, RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WALL_CHECK,
-    WORKTREES_TIMEOUT, WallClock, default_device_name,
-};
 pub use https::{HttpsTransport, TransportConfig};
 pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
 pub use lines::LineIndex;
@@ -87,6 +82,11 @@ pub use store::{
     Applied, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus, LogCheck, OutboxEntry,
     OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerFacts, Settings, Snapshot, Store,
     StoreError,
+};
+pub use sync::{
+    CONVERSATIONS_TIMEOUT, Connector, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT,
+    MAX_SERVER_ERRORS, RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WALL_CHECK,
+    WORKTREES_TIMEOUT, WallClock, default_device_name,
 };
 pub use transport::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
