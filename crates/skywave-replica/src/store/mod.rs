@@ -387,6 +387,11 @@ impl Store {
         Ok(Store { db })
     }
 
+    /// Another handle on this store's one connection.
+    pub(crate) fn db(&self) -> Db {
+        self.db.clone()
+    }
+
     /// Makes the replica in `data_dir` a fresh one for the same server,
     /// for a replica this build cannot read ([`StoreError::unreadable`]):
     /// the event log, session summaries, cursor, outbox, blob rows, stored

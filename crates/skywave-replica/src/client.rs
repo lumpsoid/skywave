@@ -27,7 +27,7 @@ use crate::model::ServerAddresses;
 use crate::seam::{Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
-use crate::store::{Store, StoreError};
+use crate::store::{Db, Store, StoreError};
 use crate::sync::{Engine, EngineConfig};
 use crate::view::{BlobId, SessionId, ViewState};
 
@@ -419,6 +419,14 @@ impl Core {
             .retain(|s| s.id != id);
         // Snapshots published while we held the list are still waiting.
         self.shared.deliver_inline();
+    }
+
+    /// The core's one database connection, for the modules that keep their
+    /// own tables in it. [`shutdown`](Core::shutdown) can't see who holds a
+    /// clone: whoever took one drops every clone first, or the database
+    /// stays open after the data dir's lock is released.
+    pub fn db(&self) -> Db {
+        lock(&self.shared.state).store.db()
     }
 
     /// The current snapshot, for heads that poll instead of subscribing.
@@ -1130,6 +1138,23 @@ mod tests {
             assert!(shared.upgrade().is_none());
             assert!(!wal_exists(dir.path()));
         }
+    }
+
+    #[test]
+    fn every_db_handed_out_is_the_cores_one_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_detached(dir.path()).unwrap();
+        // A temporary table is seen only by the connection that made it.
+        core.db()
+            .lock()
+            .execute_batch("CREATE TEMP TABLE mine (n INTEGER)")
+            .unwrap();
+        core.db()
+            .lock()
+            .execute_batch("INSERT INTO mine VALUES (1)")
+            .unwrap();
+        // Handed out, not held: the core still works through it.
+        core.dispatch(Action::RetryNow).unwrap();
     }
 
     #[test]
