@@ -8,7 +8,8 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use skywave_core::attachment::{self, AttachedFile, AttachedImage};
+use skywave_core::attachment;
+use skywave_core::model::{AttachedFile, AttachedImage};
 use skywave_proto::ImageType;
 
 /// Where an attachment's bytes come from.

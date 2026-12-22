@@ -14,7 +14,6 @@ use skywave_proto::{
     CaptureFormat, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenOutcome, Worktree,
     WorktreeList,
 };
-use uuid::Uuid;
 
 pub use skywave_proto::{
     AgentWork, ApprovalId, BackgroundTask, BlobId, BodyFormat, CallId, ChangeSet, ChangedFile,
@@ -30,11 +29,13 @@ pub use skywave_proto::{
 };
 pub use skywave_proto::{LimitSeverity, LimitWindow, UsageLimit, UsageLimitsResult};
 
+pub use crate::model::{ComposerMode, Draft, Snippet, SnippetId};
 pub use crate::projection::{SessionUsage, TurnRecord};
 
-use crate::address::ServerAddress;
-use crate::attachment::{AttachedFile, AttachedImage};
-use crate::store::{AttachmentRefusal, BlobPolicy, OutboxEntry, OutboxFile, OutboxStatus};
+use crate::model::{
+    AttachedFile, AttachedImage, AttachmentRefusal, BlobPolicy, OutboxEntry, OutboxFile,
+    OutboxStatus, ServerAddress,
+};
 use crate::workdir::PushOutcome;
 
 pub use crate::transcription::TranscriptionState;
@@ -1847,68 +1848,6 @@ pub enum PendingChange {
         name: String,
     },
     Setting(AgentSetting),
-}
-
-/// What a session's composer writes on this device: a message to the agent
-/// or a shell command for the server. Never synced (D5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ComposerMode {
-    #[default]
-    Agent,
-    Shell,
-}
-
-/// A message or shell command being written on this device, kept in the
-/// local store and never synced (D5). A session has one per
-/// [`ComposerMode`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Draft {
-    pub text: String,
-    /// Position in `text`, counted in Unicode scalar values (`char`s), so it
-    /// means the same on both sides of the FFI.
-    pub cursor: usize,
-    /// The condition the shell command runs on once sent. Only a shell
-    /// draft has one; an agent draft's is always [`RunWhen::Always`].
-    pub when: RunWhen,
-}
-
-/// Identifies a [`Snippet`]; made on this device and never sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SnippetId(pub Uuid);
-
-impl SnippetId {
-    /// A fresh, time-ordered (UUIDv7) id.
-    pub fn new() -> SnippetId {
-        SnippetId(Uuid::now_v7())
-    }
-}
-
-impl Default for SnippetId {
-    fn default() -> SnippetId {
-        SnippetId::new()
-    }
-}
-
-impl From<Uuid> for SnippetId {
-    fn from(uuid: Uuid) -> SnippetId {
-        SnippetId(uuid)
-    }
-}
-
-/// A prompt saved on this device to use again in any session, kept in the
-/// local store and never synced (D5).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Snippet {
-    pub id: SnippetId,
-    /// What the user called it; `None` shows its text's first line.
-    pub name: Option<String>,
-    pub text: String,
-    /// The composer it is for: a prompt or a shell command. A text is
-    /// saved once per kind.
-    pub kind: ComposerMode,
-    /// Orders snippets by when they were last saved or used: higher is
-    /// later.
-    pub used: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -22,19 +22,21 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use skywave_proto::{
     ApprovalId, BlobId, BlobRef, Command, CommandId, CommandKind, CommandResult, ContentHash,
-    ContextId, DeviceId, DeviceInfo, Event, EventBatch, EventKind, HelloResponse, ImageType, LogId,
-    LogRun, MIGRATED_SINCE, ModelChoice, PROTOCOL_VERSION, PermissionMode, RunId, RunsSince, Seq,
+    ContextId, DeviceId, DeviceInfo, Event, EventBatch, EventKind, ImageType, LogId, LogRun,
+    MIGRATED_SINCE, ModelChoice, PROTOCOL_VERSION, PermissionMode, RunId, RunsSince, Seq,
     SessionId, UsageLimitsResult,
 };
 use uuid::Uuid;
 
-use crate::address::{ServerAddress, ServerAddresses};
-use crate::attachment::{self, AttachedFile, AttachedImage};
+use crate::attachment;
+use crate::model::{
+    AttachedFile, AttachedImage, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus,
+    ComposerMode, Draft, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
+    ServerAddress, ServerAddresses, ServerFacts, Settings, Snippet, SnippetId,
+};
 use crate::projection::{BlobFate, SessionSummary, TurnRecord, blob_refs};
 use crate::shell_history::SHELL_HISTORY_MAX;
-use crate::view::{
-    ComposerMode, DeviceSessionStorage, DeviceStorage, Draft, RunWhen, Snippet, SnippetId,
-};
+use crate::view::{DeviceSessionStorage, DeviceStorage, RunWhen};
 use crate::workdir::{WorkdirAnswer, WorkdirAsk};
 
 /// File name of the database inside the core's data directory.
@@ -1018,76 +1020,6 @@ pub(crate) fn io_disk_full(error: &std::io::Error) -> bool {
     )
 }
 
-/// Whether blobs download alongside metadata or on explicit intent (D6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BlobPolicy {
-    Eager,
-    #[default]
-    OnDemand,
-}
-
-/// User settings kept in the replica. The server addresses are not among
-/// them: they belong to the pairing ([`Pairing`](crate::Pairing)).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Settings {
-    pub blob_policy: BlobPolicy,
-    /// The permission mode this device's new sessions start in; `None`: the
-    /// agent's own (D67).
-    pub default_mode: Option<PermissionMode>,
-    /// Whether this device's new sessions start with the safety check on
-    /// (D67).
-    pub default_safety_check: bool,
-    /// What the server's last `hello` said of itself
-    /// ([`Store::set_server_facts`]); the default until one did, and again
-    /// once the replica is cleared.
-    pub server: ServerFacts,
-}
-
-/// What the server's `hello` says of itself, kept so it shows offline too.
-/// One unit, stored as one row: each `hello` replaces all of it, and
-/// clearing the replica drops all of it, so nothing one server said
-/// survives pairing with another. The default is what is assumed before
-/// any `hello`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ServerFacts {
-    /// Whether the server runs shell commands.
-    pub shell_enabled: bool,
-    /// Whether the server drives screens (`[screen] enabled`).
-    pub screen_enabled: bool,
-    /// Whether the server allows bypass mode.
-    pub bypass_allowed: bool,
-    /// When the agent's login expires; `None` when none was reported.
-    pub login_expires: Option<DateTime<Utc>>,
-    /// Whether a device may log the server's agent in.
-    pub agent_login_offered: bool,
-    /// Whether the server's agent is logged out.
-    pub agent_logged_out: bool,
-    /// Whether the server transcribes recordings (`[transcribe]`).
-    pub transcribe_offered: bool,
-}
-
-impl ServerFacts {
-    /// What `hello` says.
-    pub fn of(hello: &HelloResponse) -> Self {
-        ServerFacts {
-            shell_enabled: hello.shell,
-            screen_enabled: hello.screen,
-            bypass_allowed: hello.bypass,
-            login_expires: hello.login_expires,
-            agent_login_offered: hello.agent_login_offered,
-            agent_logged_out: hello.agent_logged_out,
-            transcribe_offered: hello.transcribe,
-        }
-    }
-
-    /// A login from this device ended `LoggedIn`, expiring at `expires`:
-    /// what a `hello` would say now.
-    pub fn logged_in(&mut self, expires: Option<DateTime<Utc>>) {
-        self.agent_logged_out = false;
-        self.login_expires = expires;
-    }
-}
-
 impl Settings {
     /// Takes in the stored row `key` = `value`; an error if this build
     /// cannot read the value. Keys written by a newer build are left alone,
@@ -1148,50 +1080,6 @@ pub enum LogCheck {
     Lost { seen: Seq },
 }
 
-/// Why the outbox gave up on a message's image or file before posting it:
-/// the server refused the upload, the local file is gone, or the workdir
-/// refused a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttachmentRefusal {
-    /// The server refused the upload as larger than it takes.
-    TooLarge,
-    /// The server did not read the upload as an image. Since protocol v36 the
-    /// server no longer answers this; kept for outbox entries stored before.
-    NotAnImage,
-    /// The server's hash of the upload differs from the one asked for.
-    HashMismatch,
-    /// The local file under the attachments directory is gone or unreadable.
-    Missing,
-    /// A file of the message is already in the workdir with other content;
-    /// its hash is the file's `existing`.
-    FileExists,
-    /// The workdir refused a file of the message.
-    FileNotWritten,
-    /// The server was low on disk for a file of the message.
-    ServerDiskLow,
-}
-
-/// Delivery state of a queued command.
-#[derive(Debug, Clone, PartialEq)]
-pub enum OutboxStatus {
-    /// Persisted locally, not yet handed to the transport.
-    Queued,
-    /// Handed to the transport, no result yet.
-    Sending,
-    /// The server's answer; final.
-    Done(CommandResult),
-    /// The server refused the request without an answer
-    /// ([`TransportError::refuses_command`](crate::TransportError::refuses_command)),
-    /// or the log shows it never applied after an unreadable reply or
-    /// [`MAX_SERVER_ERRORS`](crate::MAX_SERVER_ERRORS) server errors;
-    /// final, never sent again.
-    Undeliverable,
-    /// The message was never posted: its image or file could not be staged
-    /// ([`AttachmentRefusal`]). Final, never sent again.
-    AttachmentRefused(AttachmentRefusal),
-}
-
 /// What the outbox `result` column holds once a command is settled: the
 /// server's answer, or a marker the core wrote itself. Both are objects
 /// tagged `result`, so `json_extract(result, '$.result')` tells them apart.
@@ -1207,144 +1095,6 @@ enum Settled {
 enum LocalResult {
     Undeliverable,
     AttachmentRefused { reason: AttachmentRefusal },
-}
-
-impl OutboxStatus {
-    /// Whether the command has its final outcome: the server's answer, or
-    /// given up on as [`Undeliverable`](OutboxStatus::Undeliverable) or
-    /// [`AttachmentRefused`](OutboxStatus::AttachmentRefused). Only
-    /// an unsettled command (the outbox's `result IS NULL`) is still sent,
-    /// claimed ([`Store::claim_send`]) or settled ([`Store::record_result`],
-    /// [`Store::record_undeliverable`], [`Store::record_attachment_refused`]).
-    pub fn is_settled(&self) -> bool {
-        match self {
-            OutboxStatus::Queued | OutboxStatus::Sending => false,
-            OutboxStatus::Done(_) | OutboxStatus::Undeliverable => true,
-            OutboxStatus::AttachmentRefused(_) => true,
-        }
-    }
-}
-
-/// One command in the outbox. The full [`Command`] is kept so a resend uses
-/// the same [`CommandId`] (D7).
-#[derive(Debug, Clone, PartialEq)]
-pub struct OutboxEntry {
-    pub command: Command,
-    pub status: OutboxStatus,
-    /// How often the command was claimed for sending. 0 proves it never
-    /// reached the server: a claim is durable before the request leaves.
-    pub tries: u32,
-    /// When the first claim was made.
-    pub first_sent_at: Option<DateTime<Utc>>,
-    /// When the server's answer, or its refusal of the request, was recorded.
-    pub answered_at: Option<DateTime<Utc>>,
-    /// Non-image files the sender writes into the workdir root before
-    /// posting, in order.
-    pub files: Vec<OutboxFile>,
-}
-
-/// A non-image file a queued message carries.
-#[derive(Debug, Clone, PartialEq)]
-pub struct OutboxFile {
-    pub file: AttachedFile,
-    /// The hash of the file the sender found at `file.name`, when it found
-    /// one.
-    pub existing: Option<ContentHash>,
-}
-
-impl OutboxEntry {
-    /// Whether the user may take the command back ([`Store::withdraw`]): a
-    /// message, shell run, screen action, session creation, context move,
-    /// blob delete or crop, or safety rule change the server has not
-    /// answered, or refused; a context clear or switch, or a mode, model or
-    /// effort switch, only once refused or undeliverable, since messages
-    /// queued after one on its way were written for what it changes.
-    ///
-    /// One already sent may have reached the server, and withdrawing cannot
-    /// stop it there; it only stops the resends, so a command whose request
-    /// keeps failing no longer holds back every later one. If the server took
-    /// it, its event shows it in the log like any other, and its answer, if
-    /// one still comes, settles nothing.
-    pub fn discardable(&self) -> bool {
-        let kind = matches!(
-            self.command.kind,
-            CommandKind::SendMessage { .. }
-                | CommandKind::RunShell { .. }
-                | CommandKind::Screen { .. }
-                | CommandKind::CreateSession { .. }
-                | CommandKind::MoveContext { .. }
-                | CommandKind::DeleteBlob { .. }
-                | CommandKind::CropBlob { .. }
-                | CommandKind::SetSafetyRule { .. }
-        );
-        let switch = matches!(
-            self.command.kind,
-            CommandKind::ClearContext { .. }
-                | CommandKind::SwitchContext { .. }
-                | CommandKind::SetPermissionMode { .. }
-                | CommandKind::SetModel { .. }
-                | CommandKind::SetEffort { .. }
-        );
-        let failed = matches!(
-            &self.status,
-            OutboxStatus::Done(CommandResult::Rejected { .. })
-                | OutboxStatus::Undeliverable
-                | OutboxStatus::AttachmentRefused(_)
-        );
-        (kind
-            && match &self.status {
-                OutboxStatus::Done(result) => matches!(result, CommandResult::Rejected { .. }),
-                OutboxStatus::Undeliverable | OutboxStatus::AttachmentRefused(_) => true,
-                OutboxStatus::Queued | OutboxStatus::Sending => true,
-            })
-            || (switch && failed)
-    }
-}
-
-/// Local state of one blob.
-#[derive(Debug, Clone, PartialEq)]
-pub enum BlobStatus {
-    NotDownloaded,
-    /// Not downloaded: the download was given up for `reason`. It stays
-    /// so, across restarts and whatever the [`BlobPolicy`], until it is
-    /// asked for again.
-    Failed {
-        reason: String,
-    },
-    /// `got` bytes of the content are in the partial file at `path`.
-    Downloading {
-        got: u64,
-        path: PathBuf,
-    },
-    /// Not downloaded, nor downloading: a download nobody asked for,
-    /// stopped when the policy went back to `OnDemand`. The `got` bytes it
-    /// paid for stay in the partial file at `path`, so asking for the blob
-    /// (or `Eager`) resumes from them; a restart under `OnDemand` leaves
-    /// it (`crate::blobs`, "What gets downloaded"). Stored as
-    /// `not_downloaded` with `got` and `path` set, which no other status
-    /// writes, so the `blobs` CHECK and the schema stay.
-    Stopped {
-        got: u64,
-        path: PathBuf,
-    },
-    /// Complete content is at `path`.
-    Available {
-        path: PathBuf,
-    },
-}
-
-/// A blob the replica knows of, registered when an event or a stored
-/// workdir answer ([`Store::put_workdir`]) references it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BlobRecord {
-    pub id: BlobId,
-    pub size: u64,
-    /// What the content must hash to before it is available.
-    pub sha256: ContentHash,
-    pub status: BlobStatus,
-    /// A stored workdir answer names it: it downloads only when asked for,
-    /// whatever the [`BlobPolicy`].
-    pub workdir: bool,
 }
 
 /// Result of a [`Store::put_workdir`] that wrote.
@@ -1385,37 +1135,6 @@ pub struct Applied {
     /// in this batch, dropped as a local delete drops them, with the blobs
     /// whose files the caller removes.
     pub dropped: Vec<(SessionId, Vec<BlobId>)>,
-}
-
-/// A server crop this device makes itself from the bytes it holds: `from`
-/// (the cropped blob, `Available` here or itself a pending crop's `into`)
-/// keeps its row until the device made `into` from it. Not stored on its
-/// own: a `Cropped` fate whose blob still has a row is one
-/// ([`Store::pending_crops`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PendingCrop {
-    pub into: BlobId,
-    pub from: BlobId,
-}
-
-/// How far this device has read a session: through `seq`, when the session
-/// had `notable` notable events (D5: per device, never synced).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReadMark {
-    pub seq: Seq,
-    pub notable: u64,
-}
-
-/// A shell command prefix the safety check trusts (`on`), as the newest
-/// `SafetyRuleSet` for its `words` left it. Kept in every session's replica,
-/// off rules included.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SafetyRule {
-    pub words: Vec<String>,
-    pub on: bool,
-    /// The session the newest `SafetyRuleSet` was logged in; a removal is
-    /// sent there.
-    pub session_id: SessionId,
 }
 
 /// Everything the replica holds except the events themselves, as read on

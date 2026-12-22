@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use skywave_core::attachment::{self, AttachedFile, AttachedImage};
+use skywave_core::attachment;
+use skywave_core::model::{AttachedFile, AttachedImage};
 use skywave_core::search::{BlobText, SessionsFound};
 use skywave_core::{
     Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,

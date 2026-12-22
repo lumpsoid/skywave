@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use skywave_proto::{DeviceId, Fingerprint};
 
-use crate::address::{ServerAddress, ServerAddresses};
 use crate::client::CoreError;
+use crate::model::{ServerAddress, ServerAddresses};
 use crate::store::Store;
 use crate::tls;
 

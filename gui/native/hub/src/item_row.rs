@@ -12,8 +12,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use skywave_core::attachment::{AttachedImage, attachment_path};
-use skywave_core::store::OutboxFile;
+use skywave_core::attachment::attachment_path;
+use skywave_core::model::{AttachedImage, OutboxFile};
 use skywave_core::{
     Answer, ApprovalStatus, AttachmentRefusal, BlobId, BlobState, BlobView, BodyFormat, CallId,
     Decision, DeviceRef, Entry, FailReason, FullView, ImportedEntry, MessageImage, Outgoing,
@@ -1190,7 +1190,7 @@ pub fn content_lines(text: &str) -> Vec<&str> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub(crate) mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::attachment::AttachedFile;
+    use skywave_core::model::AttachedFile;
     use skywave_core::{
         AgentSetting, AgentView, CommandId, ContentHash, ContextId, DeviceId, FullView, ImageType,
         Pause, PermissionMode, SessionId, SessionState,

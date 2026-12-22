@@ -133,16 +133,16 @@ use skywave_proto::{
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::address::ServerAddress;
-use crate::attachment::{AttachedFile, attachment_path};
+use crate::attachment::attachment_path;
 use crate::backoff::Backoff;
 use crate::blobs::{BlobCtx, BlobQueue, run_downloader};
 use crate::client::CoreError;
 use crate::https::{HttpsTransport, TransportConfig};
 use crate::identity::Identity;
+use crate::model::{AttachedFile, AttachmentRefusal, OutboxEntry, ServerAddress};
 use crate::pairing::pair_and_report;
 use crate::seam::{Request, Seam};
-use crate::store::{AttachmentRefusal, LogCheck, OutboxEntry, StoreError};
+use crate::store::{LogCheck, StoreError};
 use crate::transport::{ExpectedRun, StagedUpload, Transport, TransportError, UploadFile};
 use crate::view::{CommandId, LinkFailure, LinkRejection, PairedLink};
 use crate::workdir::{
@@ -1925,11 +1925,12 @@ mod tests {
 
     use super::*;
     use crate::Core;
-    use crate::attachment::{AttachedImage, attachment_dir};
+    use crate::attachment::attachment_dir;
     use crate::backoff::Jitter;
     use crate::blobs::blob_dir;
     use crate::identity::PairedCredentials;
-    use crate::store::{BlobStatus, OutboxStatus, Store};
+    use crate::model::{AttachedImage, BlobStatus, OutboxStatus};
+    use crate::store::Store;
     use crate::transport::{BlobDownload, BoxFuture};
     use crate::view::{DeviceId, FailReason, Link, Outgoing, Screen};
 

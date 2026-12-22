@@ -6,10 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
-use skywave_core::attachment::{
-    AttachedFile, AttachedImage, attachment_dir, attachment_path, store_file,
-};
-use skywave_core::store::{OutboxFile, read_device_storage};
+use skywave_core::attachment::{attachment_dir, attachment_path, store_file};
+use skywave_core::model::{AttachedFile, AttachedImage, OutboxFile};
+use skywave_core::store::read_device_storage;
 use skywave_core::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_core::{
     Action, AttachmentRefusal, BlobFate, BlobPolicy, BlobStatus, ComposerMode, ContextFill, Core,

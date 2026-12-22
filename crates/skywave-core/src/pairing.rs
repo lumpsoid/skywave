@@ -18,9 +18,9 @@ use hyper::{Method, StatusCode, header};
 use rcgen::{CertificateParams, DistinguishedName, KeyPair};
 use skywave_proto::{Fingerprint, PairRequest, PairResponse, path};
 
-use crate::address::{AddressError, ServerAddress};
 use crate::https::{Http, TransportConfig};
 use crate::identity::PairedCredentials;
+use crate::model::{AddressError, ServerAddress};
 use crate::seam::Seam;
 use crate::tls;
 use crate::transport::TransportError;

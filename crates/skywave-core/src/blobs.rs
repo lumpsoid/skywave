@@ -169,11 +169,11 @@ use skywave_proto::ContentHash;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Notify, OnceCell};
 
-use crate::address::ServerAddress;
 use crate::client::{BlobLease, CoreError, blocking, lock};
 use crate::identity::Identity;
+use crate::model::{BlobPolicy, BlobRecord, BlobStatus, PendingCrop, ServerAddress};
 use crate::seam::Seam;
-use crate::store::{BlobPolicy, BlobRecord, BlobStatus, PendingCrop, io_disk_full};
+use crate::store::io_disk_full;
 use crate::sync::EngineConfig;
 use crate::transport::{ExpectedRun, Transport, TransportError};
 use crate::view::BlobId;

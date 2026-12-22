@@ -10,6 +10,7 @@
 //! - [`view`]: the snapshot types heads render.
 //! - [`action`]: the user intents heads dispatch.
 //! - [`seam`]: the engine-side API for transport, sync and blob downloads.
+//! - [`model`]: the value types the replica and the pages share.
 //! - [`store`]: the local replica (SQLite) — events, session projection,
 //!   outbox, cursor, blobs, settings.
 //! - [`projection`]: the pure fold from events to session summaries.
@@ -26,7 +27,6 @@
 //!   URI parsing for heads.
 
 pub mod action;
-mod address;
 pub mod attachment;
 mod backoff;
 mod blobs;
@@ -40,6 +40,7 @@ mod limits;
 mod lines;
 pub mod lock;
 mod login;
+pub mod model;
 pub mod pairing;
 pub mod projection;
 pub mod seam;
@@ -58,7 +59,6 @@ pub mod workdir;
 mod worktrees;
 
 pub use action::{Action, Route};
-pub use address::{AddressError, DEFAULT_PORT, ServerAddress, ServerAddresses};
 pub use backoff::{Backoff, Jitter};
 pub use blobs::{blob_dir, read_head};
 pub use client::{Core, CoreError, ShutdownError, SubscriptionId};
@@ -67,6 +67,11 @@ pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairin
 pub use lines::LineIndex;
 pub use lock::LockError;
 pub use login::LoginCode;
+pub use model::{
+    AddressError, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus, ComposerMode,
+    DEFAULT_PORT, Draft, OutboxEntry, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
+    ServerAddress, ServerAddresses, ServerFacts, Settings, Snippet, SnippetId,
+};
 pub use pairing::{
     PairError, PairUri, Paired, normalize_code, pair, pair_and_report, parse_pair_uri,
 };
@@ -78,11 +83,7 @@ pub use skywave_proto::{
     CaptureFormat, ContentHash, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenImage,
     ScreenKey, ScreenOutcome, ScreenShot,
 };
-pub use store::{
-    Applied, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus, LogCheck, OutboxEntry,
-    OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerFacts, Settings, Snapshot, Store,
-    StoreError,
-};
+pub use store::{Applied, LogCheck, Snapshot, Store, StoreError};
 pub use sync::{
     CONVERSATIONS_TIMEOUT, Connector, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT,
     MAX_SERVER_ERRORS, RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WALL_CHECK,
@@ -98,21 +99,20 @@ pub use view::{
     ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, Attention, BackgroundTask, BlobChange,
     BlobCommand, BlobId, BlobPending, BlobState, BlobView, BodyFormat, BodyView, CallId, Candidate,
     CandidateSource, CommandId, CompactionOutcome, CompactionTrigger, Completion, CompletionStatus,
-    ComposerMode, ContextId, ContextView, ConversationItem, ConversationPicker,
-    ConversationsStatus, ConversationsUnavailable, CropContent, CropView, Decision, Delivery,
-    DeviceId, DeviceRef, Draft, Effort, Entry, ErrorInfo, FailReason, FeedbackSent, FullView,
-    IdleAlert, ImportOutcome, ImportedEntry, Link, LinkFailure, LinkRejection, ListKind,
-    MessageImage, ModelChoice, Outgoing, PairedInfo, PairedLink, PairingStatus, PairingView, Pause,
-    PendingApprovalRef, PendingChange, PendingSafetyRule, PendingSession, PermissionMode,
-    PushState, QUESTION_TOOL, Question, QuestionAnswer, QuestionOption, QuestionPrompt, Refusal,
-    RejectReason, RuleScope, RuleSuggestion, RunWhen, SHELL_ALERT_AFTER, SafetyFeedbackView,
-    SafetyJudgment, SafetyRuleView, Schedule, ScheduleId, Screen, ScreenRequest,
-    ScreenRequestState, Seq, ServerAddressesView, SessionId, SessionListView, SessionRef,
-    SessionRow, SessionState, SessionView, SettingChange, SettingsView, ShellAlert, ShellEnd,
-    ShellRun, ShellRunState, ShellView, Snippet, SnippetId, SubagentHeader, SubagentStatus,
-    SubagentUsage, TaskId, TaskKind, TimelineItem, ToolApproval, ToolKind, ToolOutcome, ToolView,
-    TurnUsage, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody, WorkdirDownload,
-    WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
+    ContextId, ContextView, ConversationItem, ConversationPicker, ConversationsStatus,
+    ConversationsUnavailable, CropContent, CropView, Decision, Delivery, DeviceId, DeviceRef,
+    Effort, Entry, ErrorInfo, FailReason, FeedbackSent, FullView, IdleAlert, ImportOutcome,
+    ImportedEntry, Link, LinkFailure, LinkRejection, ListKind, MessageImage, ModelChoice, Outgoing,
+    PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
+    PendingSafetyRule, PendingSession, PermissionMode, PushState, QUESTION_TOOL, Question,
+    QuestionAnswer, QuestionOption, QuestionPrompt, Refusal, RejectReason, RuleScope,
+    RuleSuggestion, RunWhen, SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyJudgment, SafetyRuleView,
+    Schedule, ScheduleId, Screen, ScreenRequest, ScreenRequestState, Seq, ServerAddressesView,
+    SessionId, SessionListView, SessionRef, SessionRow, SessionState, SessionView, SettingChange,
+    SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, SubagentHeader,
+    SubagentStatus, SubagentUsage, TaskId, TaskKind, TimelineItem, ToolApproval, ToolKind,
+    ToolOutcome, ToolView, TurnUsage, UsageSession, UsageView, ViewState, WaitingApproval,
+    WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
 };
 pub use view::{
     BlobStorage, BlobUse, DeviceSessionStorage, DeviceStorage, LineSpan, SessionStorage,

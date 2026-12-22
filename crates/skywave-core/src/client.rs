@@ -20,10 +20,10 @@ use tokio::runtime::Runtime;
 use tokio::sync::{mpsc as async_mpsc, watch};
 
 use crate::action::Action;
-use crate::address::ServerAddresses;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
+use crate::model::ServerAddresses;
 use crate::seam::{Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};

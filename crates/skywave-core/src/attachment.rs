@@ -40,6 +40,7 @@ use skywave_proto::{ContentHash, ImageType};
 use uuid::Uuid;
 
 use crate::identity::{sync_dir, write_private};
+use crate::model::AttachedImage;
 
 /// The longest side, in pixels, an attached image keeps.
 pub const MAX_SIDE: u32 = 1568;
@@ -74,28 +75,6 @@ impl Prepared {
             height: self.height,
         }
     }
-}
-
-/// An image in a draft: what the store and the model keep of a prepared
-/// image; its bytes are the file at [`attachment_path`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttachedImage {
-    pub sha256: ContentHash,
-    pub media_type: ImageType,
-    pub size: u64,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// A non-image file a draft or a queued message carries; its copy is at
-/// [`attachment_path`]. The sender writes it into the workdir root as `name`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttachedFile {
-    pub sha256: ContentHash,
-    pub name: String,
-    pub size: u64,
-    /// The hash of the file at `name` the user agreed to replace.
-    pub replace: Option<ContentHash>,
 }
 
 /// Why an image cannot be attached.

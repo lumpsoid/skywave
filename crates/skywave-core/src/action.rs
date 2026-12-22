@@ -4,9 +4,8 @@ use std::path::PathBuf;
 
 use skywave_proto::{ContentHash, SafetyJudgment, ScreenAction};
 
-use crate::attachment::{AttachedFile, AttachedImage};
 use crate::login::LoginCode;
-use crate::store::BlobPolicy;
+use crate::model::{AttachedFile, AttachedImage, BlobPolicy};
 use crate::view::{
     ApprovalId, BlobId, BlobUse, CallId, CommandId, ComposerMode, ContextId, Decision, Effort,
     LineSpan, PermissionMode, QuestionAnswer, RunWhen, Seq, SessionId, SnippetId, TaskId,

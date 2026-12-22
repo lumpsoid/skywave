@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use chrono::{TimeZone, Utc};
-use skywave_core::attachment::{AttachedFile, AttachedImage};
+use skywave_core::model::{AttachedFile, AttachedImage};
 use skywave_core::search::{HitKind, ItemHit, SEARCH_HITS_MAX, SessionsFound};
 use skywave_core::{
     Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,

@@ -52,9 +52,9 @@ use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
 use tokio_rustls::TlsConnector;
 
-use crate::address::ServerAddress;
 use crate::encoding::{self, ZstdBody};
 use crate::identity::Identity;
+use crate::model::ServerAddress;
 use crate::sync::{RECLAIM_TIMEOUT, WORKTREES_TIMEOUT};
 use crate::tls;
 use crate::transcription::TRANSCRIBE_TIMEOUT;

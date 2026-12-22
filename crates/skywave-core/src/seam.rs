@@ -19,16 +19,16 @@ use skywave_proto::{
     TranscribeResult, WorktreeList,
 };
 
-use crate::address::ServerAddress;
 use crate::attachment::attachment_path;
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files};
 use crate::client::{BlobLease, Core, CoreError, State, blocking, failing_on_panic, lock};
 use crate::identity::{PairedCredentials, Pairing};
-use crate::projection::{BlobFate, blob_refs};
-use crate::store::{
-    Applied, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus, LogCheck, OutboxEntry,
-    PendingCrop, ServerFacts, Settings, StoreError,
+use crate::model::{
+    AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus, OutboxEntry, PendingCrop, ServerAddress,
+    ServerFacts, Settings,
 };
+use crate::projection::{BlobFate, blob_refs};
+use crate::store::{Applied, LogCheck, StoreError};
 use crate::transport::TransportError;
 use crate::view::{
     ApprovalId, BlobId, CommandId, DeviceId, DeviceStorage, PairedLink, Seq, SessionId,

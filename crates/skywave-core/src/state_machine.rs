@@ -21,13 +21,16 @@ use skywave_proto::{
 };
 
 use crate::action::{Action, Route};
-use crate::address::{ServerAddress, ServerAddresses};
-use crate::attachment::{AttachedFile, AttachedImage};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
 use crate::identity::{Identity, Pairing};
 use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
+use crate::model::{
+    AttachedFile, AttachedImage, AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus,
+    OutboxEntry, OutboxFile, OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses,
+    ServerFacts, Settings,
+};
 use crate::projection::{
     BlobFate, FIRST_PROMPT_MAX_CHARS, SessionSummary, TurnRecord, blob_refs, first_line, is_notable,
 };
@@ -36,10 +39,7 @@ use crate::shell_history::ShellHistory;
 use crate::snippets::Snippets;
 use crate::storage::Storage;
 use crate::store::WorkdirStored;
-use crate::store::{
-    AttachmentRefusal, BlobPolicy, BlobRecord, BlobStatus, OutboxEntry, OutboxFile, OutboxStatus,
-    ReadMark, SafetyRule, ServerFacts, Settings, Snapshot, StoreError,
-};
+use crate::store::{Snapshot, StoreError};
 use crate::tls;
 use crate::transcription::Transcriptions;
 use crate::transport::TransportError;
@@ -19477,7 +19477,7 @@ mod tests {
         /// store and the model agree at every step.
         #[test]
         fn blob_fates_a_held_blob_waits_for_its_local_crop() {
-            use crate::store::PendingCrop;
+            use crate::model::PendingCrop;
 
             let live = Live::new();
             let by = DeviceId::new();
