@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "deleted": null,
+    "fields": {
+      "body": "2026-12-22T17:59:55.093926+00:00",
+      "status": "2026-12-22T17:59:55.093926+00:00",
+      "title": "2026-12-22T17:59:55.093926+00:00"
+    },
+    "tags": {
+      "corehead": [
+        "2026-12-22T17:59:55.093926+00:00",
+        false
+      ]
+    },
+    "v": 2
+  },
+  "body": "Meta: `8b472f` \u00b7 Commits: none yet\nDepends on: 10 (notification preferences), 01's answer on where they live.\n\n## Why\n`Head::on_view` decides system notifications (`AlertWatcher`,\n`ShellAlertWatcher`, `IdleWatcher`, `NotificationIds`, prefs checks,\n`head.rs:531-592`).\n\n## Goal\nWhat to notify and dismiss is decided in the core from its own concepts;\nthe hub maps the value to `PlatformEffect::Notify`/`Dismiss`, which Dart\nperforms (C1: a platform effect is the head's).\n\n## Acceptance criteria\n- [ ] No watcher or prefs check left in the hub.\n- [ ] Tests for each alert kind in the core.\n- [ ] `agent-ci`: CI PASSED.\n\n## Log\n",
+  "created": "2026-12-22T17:59:55.093926+00:00",
+  "id": "a03b2b",
+  "status": "open",
+  "tags": [
+    "corehead"
+  ],
+  "title": "corehead-23-notifications",
+  "updated": "2026-12-22T17:59:55.093926+00:00"
+}
