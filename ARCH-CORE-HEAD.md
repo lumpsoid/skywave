@@ -62,7 +62,8 @@ shows the latest screen the core sent and sends what the user did.**
     names a value enum's label; it says "that mode", so the two can't drift.
   - A platform effect is the head's. The core puts the value in the screen
     (a URL, text to copy); the head acts on it. A file picker's result goes
-    back to the core as an intent carrying the path.
+    back to the core as an intent carrying the path. An effect that must
+    happen with no page open has its own signal (C2).
 
 ### C2. One page, one controller, one channel pair
 
@@ -86,6 +87,14 @@ shows the latest screen the core sent and sends what the user did.**
   - Controllers never call each other. Two pages that need the same thing
     share a concept (C3); one page that changes what another shows is a
     link (C8).
+  - A big page starts as one controller with one channel pair. Split it only
+    once its state is big, its parts update unrelatedly, and a clean cut
+    shows. Diffs come after that, as a measured optimization, and the
+    project names each one.
+  - An output that belongs to no page (a system notification, which fires
+    with none open) is decided by a shared concept and sent on that
+    concept's own signal, `<Concept>Shown`, with no intent beside it. The
+    head performs it and keeps nothing. The project names each one.
 
 ### C3. Shared concepts: one owner each, lent per call
 
@@ -120,6 +129,9 @@ calls a rule, writes, and answers with the screen. Named after the intent.**
     double tap, an answer to a card already replaced) changes nothing and
     answers with the screen as it is. Not an error, so the head keeps its
     buttons enabled and keeps no "in flight" flag.
+  - Text the core can also rewrite carries a revision. An edit names the
+    revision its field was filled at, and an edit on an older one changes
+    nothing, so a late keystroke can't overwrite a refill.
   - Fetching never decides, deciding never fetches (principle 5): a store
     function has no business `if`; the engine has no I/O.
   - A change is made on a copy, saved, then taken into memory. A refused
@@ -151,7 +163,11 @@ Storage is concrete.**
     literals in SQL. Migrations are an append-only list of functions;
     `PRAGMA user_version` records the step reached, and a database from a
     newer version is refused, not misread.
-  - The core has no async runtime and spawns nothing.
+  - Rules, concepts and pages have no async runtime and spawn nothing. The
+    one exception is a sync engine, a process that lives as long as the
+    app: its own module may run a runtime and its own HTTP transport behind
+    a trait. The hub's composition root starts and stops it, and nothing
+    else in the core names the runtime.
 
 ### C6. The hub maps, never decides
 
@@ -190,6 +206,20 @@ concept and page and answers one request at a time.**
     `Pages` (every controller) and answers each request with `Vec<Out>`.
   - The rinf runtime is the hub's: a `current_thread` tokio `main` that
     only receives and forwards. The worker is a plain `std::thread`.
+  - One exception to the single owner: a replica that a sync engine (C5)
+    also writes. It is a concept behind its own lock (`&self` methods, the
+    `Mutex` inside, shared as `Arc`), because the engine's steps read back
+    what they just wrote and must not wait on a page. The lock is held for
+    one operation, never across an `.await`. After each change the engine
+    sends the worker `Request::Synced { version }`, and the worker re-sends
+    the open pages it moves (C8). The engine writes no other concept.
+  - Channels are ordered only within themselves. Two intents whose order
+    matters go on one channel, or the later one is guarded so that either
+    order is harmless (C4).
+  - When the hub can fail and restart while Dart lives on, each failure has
+    an epoch. Every page still on screen sends `Open` again with the epoch
+    Dart last saw, and each `forward` task drops its channel's intents until
+    an `Open` of the current epoch.
   - When Dart goes away, the worker is told (`Request::Stop`), cancels
     what runs, saves what it must, and ends once no sender is left.
 
@@ -211,8 +241,8 @@ in `worker/follow.rs` and nowhere else.**
     A request that failed changed nothing, and the re-sent screens are the
     same.
   - A page that is closed answers nothing (`screen` returns `Option`), or
-    the project keeps every page open for the app's lifetime (tabs in an
-    `IndexedStack`) and says so.
+    the project keeps some or all pages open for the app's lifetime (tabs
+    in an `IndexedStack`, a banner in the frame) and says which.
 
 ### C9. Long work runs off the worker and reports back as requests
 
@@ -221,7 +251,8 @@ and sends its progress and result to the worker as requests.**
 
 - *Think:* a sync or import that holds the worker holds up every page. A
   job that writes modules from its own thread brings back the locks and
-  merge rules C7 removed.
+  merge rules C7 removed. (A sync engine that never ends is C7's exception,
+  not a job; an answer it brings a page still reports back as a request.)
 - *Apply:*
   - `begin_<job>` on the page checks the tap against the screen, records
     the job on the concept it will change (checked and marked in one step,
