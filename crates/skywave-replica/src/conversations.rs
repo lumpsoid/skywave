@@ -17,11 +17,12 @@ use crate::view::{
     ConversationItem, ConversationPicker, ConversationsStatus, ConversationsUnavailable,
 };
 
-/// The picker while the session list is on screen; the list's place holds
-/// it, so leaving the list drops it. Request ids come from the model,
-/// which keeps them unused across visits.
+/// The picker, held by whoever shows it: the list's place for the TUI, the
+/// GUI's session list page. Request ids come from the holder, which keeps them
+/// unused across openings. What it lists now is
+/// [`Core::conversation_picker`](crate::Core::conversation_picker).
 #[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct Conversations {
+pub struct Conversations {
     /// The open picker; `None` while it is closed.
     open: Option<Listing>,
 }
@@ -39,7 +40,7 @@ impl Conversations {
     /// Opens (or reopens) the picker; returns the listing to ask the
     /// server for, its id taken from `last_req` (the latest id handed out,
     /// never reused). Offline (`online` false) it is unavailable at once.
-    pub(crate) fn list(&mut self, online: bool, last_req: &mut u64) -> Option<Request> {
+    pub fn list(&mut self, online: bool, last_req: &mut u64) -> Option<Request> {
         if !online {
             self.open = Some(Listing {
                 req: None,
@@ -59,12 +60,12 @@ impl Conversations {
     }
 
     /// The picker closed: forget its listing.
-    pub(crate) fn end(&mut self) {
+    pub fn end(&mut self) {
         self.open = None;
     }
 
     /// The server's answer to request `req`; a stale one is ignored.
-    pub(crate) fn listed(&mut self, req: u64, result: Result<ConversationsResult, TransportError>) {
+    pub fn listed(&mut self, req: u64, result: Result<ConversationsResult, TransportError>) {
         let Some(listing) = self.open.as_mut().filter(|l| l.req == Some(req)) else {
             return;
         };

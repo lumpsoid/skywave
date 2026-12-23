@@ -46,11 +46,11 @@ use crate::view::{
     AgentSetting, AgentView, Answer, AppCapture, AppScreenView, ApprovalId, ApprovalPrompt,
     ApprovalStatus, ApprovalsView, Asks, Attention, BlobChange, BlobCommand, BlobId, BlobPending,
     BlobState, BlobUse, BlobView, BodyView, CallId, ChangedFile, ChangesResult, CommandId,
-    ComposerMode, ContextId, ContextView, CropContent, CropView, Decision, Delivery, DeviceId,
-    DeviceRef, DeviceStorage, DiffBody, Draft, Entry, ErrorInfo, FailReason, FeedbackSent,
-    FileBody, FileChange, FileResult, FullView, IdleAlert, ImportedEntry, LineSpan, Link,
-    LinkRejection, ListKind, LoginView, MessageImage, ModelChoice, Outgoing, PairedInfo,
-    PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
+    Completion, ComposerMode, ContextId, ContextView, ConversationPicker, CropContent, CropView,
+    Decision, Delivery, DeviceId, DeviceRef, DeviceStorage, DiffBody, Draft, Entry, ErrorInfo,
+    FailReason, FeedbackSent, FileBody, FileChange, FileResult, FullView, IdleAlert, ImportedEntry,
+    LineSpan, Link, LinkRejection, ListKind, LoginView, MessageImage, ModelChoice, Outgoing,
+    PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
     ScreenRequestState, SearchScope, SearchView, Seq, ServerAddressesView, SessionId,
@@ -3762,6 +3762,19 @@ impl Model {
         }
     }
 
+    /// What `completer` offers, from the sessions' workdirs and its listing.
+    pub(crate) fn completion(&self, completer: &Completer) -> Option<Completion> {
+        completer.view(self.sessions.iter().filter_map(|s| s.workdir.as_deref()))
+    }
+
+    /// What `conversations` lists, resolved against the sessions.
+    pub(crate) fn conversation_picker(
+        &self,
+        conversations: &Conversations,
+    ) -> Option<ConversationPicker> {
+        conversations.view(&self.sessions)
+    }
+
     /// The `kind` list, wherever the head is.
     pub(crate) fn sessions_of(&self, kind: ListKind) -> SessionListView {
         self.session_list(kind, None)
@@ -3824,17 +3837,14 @@ impl Model {
             .iter()
             .filter_map(|e| self.pending_session(e))
             .collect();
-        let completion = page.and_then(|page| {
-            page.completer
-                .view(self.sessions.iter().filter_map(|s| s.workdir.as_deref()))
-        });
+        let completion = page.and_then(|page| self.completion(&page.completer));
         SessionListView {
             kind,
             sessions,
             other_count: other.len(),
             creating,
             completion,
-            conversations: page.and_then(|page| page.conversations.view(&self.sessions)),
+            conversations: page.and_then(|page| self.conversation_picker(&page.conversations)),
         }
     }
 

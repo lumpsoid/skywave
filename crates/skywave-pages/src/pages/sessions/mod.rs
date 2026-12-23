@@ -1,9 +1,14 @@
 //! The session list: the active, the archived or all sessions, those this
-//! device is still creating, and what the menu of a row does.
+//! device is still creating, what the menu of a row does, and the prompt for
+//! a new session over the active list.
 //!
-//! Everything is read from the replica for every screen. Every change is a
+//! The lists are read from the replica for every screen. Every change is a
 //! command stored on this device before the operation returns.
+//!
+//! - [`new_session`]: the prompt, and the picker of outside conversations
+//!   over it: their state and their operations on the page.
 
+mod new_session;
 mod rows;
 mod wording;
 
@@ -11,6 +16,11 @@ use chrono::{DateTime, Local, Utc};
 use skywave_present::text::clean_line;
 use skywave_replica::{Action, CommandId, Core, ListKind, SessionId, SessionRow};
 
+use new_session::Prompt;
+
+pub use new_session::{
+    Directories, Directory, NewSession, OutsideConversation, OutsideConversations,
+};
 pub use rows::{Creating, Group, Note, Row, RowState};
 
 /// What the session list shows.
@@ -29,6 +39,8 @@ pub struct SessionsScreen {
     pub can_create: bool,
     /// Rows say which of them are archived: only a list that mixes them.
     pub marks_archived: bool,
+    /// The prompt for a new session, while it is open over the active list.
+    pub new_session: Option<NewSession>,
 }
 
 /// Where a session is deleted from.
@@ -76,6 +88,17 @@ pub struct SessionsModules<'a> {
 #[derive(Debug, Default)]
 pub struct SessionsPage {
     state: State,
+    counters: Counters,
+}
+
+/// The latest numbers handed out, kept over a closed prompt and never used
+/// twice: what still comes for an earlier prompt fits no later one.
+#[derive(Debug, Default)]
+struct Counters {
+    /// Of what the page itself wrote into the prompt's fields.
+    rev: u32,
+    /// Of the listings asked of the server.
+    req: u64,
 }
 
 #[derive(Debug, Default)]
@@ -90,6 +113,8 @@ struct Opened {
     /// The `Open` that showed the page; only its own `Close` ends it.
     visit: u32,
     list: ListKind,
+    /// The open prompt for a new session; only over the active list.
+    prompt: Option<Box<Prompt>>,
     /// The screen last answered with.
     shown: Box<SessionsScreen>,
 }
@@ -105,10 +130,11 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> SessionsScreen {
-        let screen = screen(modules.core, list, now);
+        let screen = screen(modules.core, list, None, now);
         self.state = State::Open(Opened {
             visit,
             list,
+            prompt: None,
             shown: Box::new(screen.clone()),
         });
         screen
@@ -126,7 +152,8 @@ impl SessionsPage {
         matches!(self.state, State::Open(_))
     }
 
-    /// Shows `list` instead. `None` while closed.
+    /// Shows `list` instead; the prompt for a new session goes with the active
+    /// one. `None` while closed.
     pub fn show(
         &mut self,
         list: ListKind,
@@ -135,6 +162,9 @@ impl SessionsPage {
     ) -> Option<SessionsScreen> {
         if let State::Open(opened) = &mut self.state {
             opened.list = list;
+            if list != ListKind::Active {
+                opened.prompt = None;
+            }
         }
         self.answer(modules, now)
     }
@@ -303,7 +333,10 @@ impl SessionsPage {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        let screen = screen(modules.core, opened.list, now);
+        if let Some(prompt) = &mut opened.prompt {
+            prompt.synced(modules.core, &mut self.counters);
+        }
+        let screen = screen(modules.core, opened.list, opened.prompt.as_deref(), now);
         if screen == *opened.shown {
             return None;
         }
@@ -316,7 +349,7 @@ impl SessionsPage {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        let screen = screen(modules.core, opened.list, now);
+        let screen = screen(modules.core, opened.list, opened.prompt.as_deref(), now);
         *opened.shown = screen.clone();
         Some(screen)
     }
@@ -349,7 +382,7 @@ fn save(
     })
 }
 
-fn screen(core: &Core, list: ListKind, now: i64) -> SessionsScreen {
+fn screen(core: &Core, list: ListKind, prompt: Option<&Prompt>, now: i64) -> SessionsScreen {
     let view = core.sessions(list);
     let now = DateTime::<Utc>::from_timestamp(now, 0).unwrap_or_default();
     SessionsScreen {
@@ -364,6 +397,7 @@ fn screen(core: &Core, list: ListKind, now: i64) -> SessionsScreen {
         empty: wording::empty(&view),
         can_create: list == ListKind::Active,
         marks_archived: list == ListKind::All,
+        new_session: prompt.map(|prompt| prompt.view(core, now)),
     }
 }
 
@@ -378,30 +412,33 @@ mod tests {
 
     use super::*;
 
+    pub(super) fn credentials(device_id: DeviceId) -> PairedCredentials {
+        PairedCredentials {
+            device_id,
+            device_key_pem: "KEY".into(),
+            device_cert_pem: "CERT".into(),
+            ca_cert_pem: "CA".into(),
+        }
+    }
+
     /// A paired, online core with no engine, and the page over it.
-    struct Fixture {
+    pub(super) struct Fixture {
         _dir: tempfile::TempDir,
-        core: Core,
-        seam: Seam,
+        pub(super) core: Core,
+        pub(super) seam: Seam,
         me: DeviceId,
         page: SessionsPage,
         /// The time of the next logged event, and of what the page is asked.
-        now: i64,
+        pub(super) now: i64,
     }
 
     impl Fixture {
-        fn new() -> Fixture {
+        pub(super) fn new() -> Fixture {
             let dir = tempfile::tempdir().unwrap();
             let core = Core::open_detached(dir.path()).unwrap();
             let seam = core.seam();
             let me = DeviceId::new();
-            let credentials = PairedCredentials {
-                device_id: me,
-                device_key_pem: "KEY".into(),
-                device_cert_pem: "CERT".into(),
-                ca_cert_pem: "CA".into(),
-            };
-            seam.pairing_succeeded(&"srv:7443".parse().unwrap(), credentials)
+            seam.pairing_succeeded(&"srv:7443".parse().unwrap(), credentials(me))
                 .unwrap();
             seam.set_link(PairedLink::Online { latency_ms: 5 });
             Fixture {
@@ -432,7 +469,7 @@ mod tests {
         }
 
         /// A session in `workdir`, in a worktree of `/srv/app` on `branch`.
-        fn session(&mut self, workdir: &str, branch: Option<&str>) -> SessionId {
+        pub(super) fn session(&mut self, workdir: &str, branch: Option<&str>) -> SessionId {
             let id = SessionId::new();
             let created = EventKind::SessionCreated {
                 workdir: workdir.into(),
@@ -452,18 +489,18 @@ mod tests {
             self.log(session, EventKind::SessionArchived { archived: true, by });
         }
 
-        fn open(&mut self, list: ListKind) -> SessionsScreen {
+        pub(super) fn open(&mut self, list: ListKind) -> SessionsScreen {
             let modules = SessionsModules { core: &self.core };
             self.page.open(1, list, modules, self.now)
         }
 
-        fn synced(&mut self) -> Option<SessionsScreen> {
+        pub(super) fn synced(&mut self) -> Option<SessionsScreen> {
             let modules = SessionsModules { core: &self.core };
             self.page.synced(modules, self.now)
         }
 
         /// What `operation` of the page answers.
-        fn does(
+        pub(super) fn does(
             &mut self,
             operation: impl FnOnce(&mut SessionsPage, SessionsModules<'_>, i64) -> Answer,
         ) -> Answer {
@@ -475,7 +512,7 @@ mod tests {
         }
 
         /// The commands waiting to be sent, oldest first.
-        fn queued(&self) -> Vec<CommandKind> {
+        pub(super) fn queued(&self) -> Vec<CommandKind> {
             let outbox = self.seam.pending_outbox().unwrap();
             outbox.into_iter().map(|e| e.command.kind).collect()
         }

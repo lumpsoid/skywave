@@ -20,11 +20,12 @@ use crate::seam::Request;
 use crate::transport::TransportError;
 use crate::view::{Candidate, CandidateSource, Completion, CompletionStatus};
 
-/// The prompt's completion while the session list is on screen; the
-/// list's place holds it, so leaving the list drops it. Request ids come
-/// from the model, which keeps them unused across visits.
+/// The prompt's completion, held by whoever shows the prompt: the list's place
+/// for the TUI, the GUI's session list page. Request ids come from the holder,
+/// which keeps them unused across prompts. What it offers now is
+/// [`Core::completion`](crate::Core::completion).
 #[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct Completer {
+pub struct Completer {
     /// The input being completed; `None` while no prompt completes.
     input: Option<String>,
     listing: Option<Listing>,
@@ -49,12 +50,7 @@ impl Completer {
     /// Completes `input`; returns the listing to ask the server for, if
     /// any, its id taken from `last_req` (the latest id handed out, never
     /// reused). Nothing is asked while the link is down (`online` false).
-    pub(crate) fn complete(
-        &mut self,
-        input: String,
-        online: bool,
-        last_req: &mut u64,
-    ) -> Option<Request> {
+    pub fn complete(&mut self, input: String, online: bool, last_req: &mut u64) -> Option<Request> {
         let dir = dir_of(&input).to_owned();
         let repeated = self.input.as_deref() == Some(input.as_str());
         let previous = self.input.replace(input);
@@ -101,14 +97,14 @@ impl Completer {
     }
 
     /// The prompt closed: forget the input and the listing.
-    pub(crate) fn end(&mut self) {
+    pub fn end(&mut self) {
         self.input = None;
         self.listing = None;
         self.stale = None;
     }
 
     /// The server's answer to request `req`; a stale one is ignored.
-    pub(crate) fn listed(&mut self, req: u64, result: Result<DirsResult, TransportError>) {
+    pub fn listed(&mut self, req: u64, result: Result<DirsResult, TransportError>) {
         let Some(listing) = self.listing.as_mut().filter(|l| l.req == req) else {
             return;
         };

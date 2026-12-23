@@ -16,6 +16,8 @@ use chrono::Utc;
 
 use crate::action::Action;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
+use crate::completion::Completer;
+use crate::conversations::Conversations;
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
@@ -24,7 +26,10 @@ use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
-use crate::view::{BlobId, ListKind, PairingView, SessionId, SessionListView, ViewState};
+use crate::view::{
+    BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionListView,
+    ViewState,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -294,6 +299,20 @@ impl Core {
     /// those are the shown list's.
     pub fn sessions(&self, kind: ListKind) -> SessionListView {
         lock(&self.shared.state).model.sessions_of(kind)
+    }
+
+    /// What `completer` offers as of now, the replica's workdirs as the recent
+    /// ones; `None` while it completes nothing.
+    pub fn completion(&self, completer: &Completer) -> Option<Completion> {
+        lock(&self.shared.state).model.completion(completer)
+    }
+
+    /// What `conversations` lists as of now, with the replica's sessions that
+    /// have each; `None` while it is closed.
+    pub fn conversation_picker(&self, conversations: &Conversations) -> Option<ConversationPicker> {
+        lock(&self.shared.state)
+            .model
+            .conversation_picker(conversations)
     }
 
     /// The link and what else is said on every page, as of now.

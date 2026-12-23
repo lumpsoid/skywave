@@ -2,7 +2,10 @@
 
 use skywave_present::format::{adopting_note, dir_name, fail_reason, outgoing_label};
 use skywave_present::text::clean_line;
-use skywave_replica::{ListKind, Outgoing, PendingSession, SessionListView};
+use skywave_replica::{
+    Candidate, CandidateSource, CompletionStatus, Link, ListKind, Outgoing, PendingSession,
+    SessionListView,
+};
 
 use super::rows::Note;
 
@@ -53,6 +56,39 @@ pub(super) fn approvals(pending: usize) -> Option<String> {
         n => Some(format!("{n} approvals pending")),
     }
 }
+
+/// The text a completion's row shows. One the server listed under the input's
+/// directory (everything up to its last `/`, for an absolute input) shows the
+/// name past that directory; any other shows its full path.
+pub(super) fn directory_label(input: &str, candidate: &Candidate) -> String {
+    let dir = input
+        .rfind('/')
+        .filter(|_| input.starts_with('/'))
+        .map_or("", |end| &input[..=end]);
+    let name = match candidate.source {
+        CandidateSource::Server => candidate.path.strip_prefix(dir),
+        CandidateSource::Recent => None,
+    };
+    clean_line(name.unwrap_or(&candidate.path))
+}
+
+/// What a completion says beside its rows; `None` while it loads, which is
+/// shown without words.
+pub(super) fn directories_status(status: CompletionStatus, link: &Link) -> Option<&'static str> {
+    match status {
+        CompletionStatus::Loading | CompletionStatus::Ready { truncated: false } => None,
+        CompletionStatus::Ready { truncated: true } => Some("more not shown · keep typing"),
+        CompletionStatus::Unavailable => Some(match link {
+            Link::Reconnecting { .. } | Link::Rejected(_) => "offline · recent only",
+            Link::Unpaired | Link::Connecting | Link::Online { .. } | Link::CatchingUp { .. } => {
+                "unavailable · recent only"
+            }
+        }),
+    }
+}
+
+/// Under a workdir field that Create found blank.
+pub(super) const NO_WORKDIR: &str = "Enter a directory on the server, or choose one below.";
 
 /// Why an archived session with something still open can't be deleted.
 pub(super) fn delete_blocked(title: &str) -> String {

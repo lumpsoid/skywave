@@ -62,6 +62,8 @@ pub mod workdir;
 pub use action::{Action, Route};
 pub use blobs::{blob_dir, part_path, read_head, remove_blob_files};
 pub use client::{Core, CoreError, Deliverer, StillInUse, SubscriptionId};
+pub use completion::Completer;
+pub use conversations::Conversations;
 pub use engine::backoff::Backoff;
 pub use engine::downloads::{BlobFacts, BlobQueueChange};
 pub use engine::link::WALL_CHECK;
