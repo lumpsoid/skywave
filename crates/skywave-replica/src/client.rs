@@ -28,10 +28,10 @@ use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
-    ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind,
-    PairingView, SessionAskView, SessionContextsView, SessionFrameView, SessionId, SessionInfoView,
-    SessionListView, SessionNowView, SessionSettingsView, StorageView, UsageLimitsView, UsageView,
-    ViewState, WorkdirPane, WorkdirView,
+    AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
+    ListKind, PairingView, SessionAskView, SessionContextsView, SessionFrameView, SessionId,
+    SessionInfoView, SessionListView, SessionNowView, SessionScopeView, SessionSettingsView,
+    StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane, WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -371,6 +371,20 @@ impl Core {
     /// core's screen has loaded.
     pub fn session_contexts(&self, id: SessionId) -> Option<SessionContextsView> {
         lock(&self.shared.state).model.session_contexts(id)
+    }
+
+    /// Which view of session `id` the core's screen shows, and what others the
+    /// server offers; `None` for one the replica does not hold. It moves no
+    /// screen and reads no events from the store: the subagent shown comes from
+    /// those the core's screen has loaded.
+    pub fn session_scope(&self, id: SessionId) -> Option<SessionScopeView> {
+        lock(&self.shared.state).model.session_scope(id)
+    }
+
+    /// Session `id`'s app screen, from the events the core's screen has loaded:
+    /// empty until it has. It moves no screen.
+    pub fn session_app_screen(&self, id: SessionId) -> AppScreenView {
+        lock(&self.shared.state).model.session_app_screen(id)
     }
 
     /// What session `id`'s agent does now, or the subagent's that the core's

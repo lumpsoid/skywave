@@ -1,19 +1,22 @@
-//! The session page. So far its header, the session panel, its contexts, the Now
-//! strip with what the agent asks the user, and how the session's agent is set,
-//! with what the user can do in each; the rest of the page is still the head's.
+//! The session page. So far its header, which view of the session it shows, the
+//! session panel, its contexts, the Now strip with what the agent asks the user,
+//! and how the session's agent is set, with what the user can do in each; the rest
+//! of the page is still the head's.
 
 mod ask;
 mod contexts;
 mod frame;
 mod now;
 mod settings;
+mod views;
 
 use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::policy::question_unanswered;
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    Action, AgentView, ApprovalId, ContextId, Core, Decision, Effort, PermissionMode,
-    QuestionPrompt, SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
+    Action, AgentView, ApprovalId, CallId, ComposerMode, ContextId, Core, Decision, Effort,
+    PermissionMode, QuestionPrompt, ScreenAction, SessionAskView, SessionContextsView,
+    SessionFrameView, SessionId, TaskId,
 };
 
 pub use ask::{
@@ -29,12 +32,15 @@ pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
 use now::{can_interrupt, now};
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
+pub use views::{Shown, ShownSubagent, ViewKind, ViewTab};
+use views::{can_show, needs_devices, shown};
 
 /// What the page shows of its session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionScreen {
     pub session: SessionId,
     pub frame: Frame,
+    pub shown: Shown,
     pub work: BackgroundWork,
     pub contexts: Contexts,
     pub now: Now,
@@ -83,6 +89,11 @@ pub enum SessionPageError {
     MoveNotDiscarded { context: String },
     #[error("The view was not changed: this device could not read its own data. Try again.")]
     ViewNotChanged,
+    #[error(
+        "The app screen was not opened: this device could not save the request for its devices. \
+         Try again."
+    )]
+    AppScreenNotOpened,
     #[error("The link was not retried: this device could not read its own data. Try again.")]
     LinkNotRetried,
     #[error("Your answer could not be saved on this device. Answer again.")]
@@ -113,6 +124,8 @@ enum State {
         /// The `Open` that showed the page; only its own `Close` ends it.
         visit: u32,
         session: SessionId,
+        /// The user opened the app screen, in place of the timeline or the shell.
+        app_screen: bool,
         /// The last screen given; `None` while the replica does not hold the
         /// session.
         shown: Box<Option<SessionScreen>>,
@@ -125,18 +138,23 @@ pub type Answer = Result<Option<SessionScreen>, SessionPageError>;
 
 impl SessionPage {
     /// Opens the page for `visit` on `session`, in place of the session it was
-    /// open on. `None` while the replica does not hold `session`: the screen
-    /// comes once it does.
+    /// open on. On the same session the app screen stays open. `None` while the
+    /// replica does not hold `session`: the screen comes once it does.
     pub fn open(
         &mut self,
         visit: u32,
         session: SessionId,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
-        let shown = look(session, self.picks.as_ref(), modules);
+        let app_screen = matches!(
+            &self.state,
+            State::Open { session: open, app_screen: true, .. } if *open == session
+        );
+        let shown = look(session, app_screen, self.picks.as_ref(), modules);
         self.state = State::Open {
             visit,
             session,
+            app_screen,
             shown: Box::new(shown.clone()),
         };
         shown
@@ -402,6 +420,80 @@ impl SessionPage {
         })
     }
 
+    /// Shows `view`, one of `session`'s tabs: Chat and Shell put the composer in
+    /// their mode; the app screen leaves the mode as it is, and asks which devices
+    /// there are if that is not known or asked yet. The tab already on (a second
+    /// tap), and one not offered, change nothing, as for a session the page is not
+    /// open on.
+    pub fn show_view(
+        &mut self,
+        session: SessionId,
+        view: ViewKind,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let mut action = None;
+        let mut was = None;
+        if let State::Open {
+            session: open,
+            app_screen,
+            ..
+        } = &mut self.state
+            && *open == session
+            && let Some(scope) = modules.core.session_scope(session)
+            && can_show(&scope, *app_screen, view)
+        {
+            let set_mode = |mode| {
+                let action = Action::SetComposerMode {
+                    session_id: session,
+                    mode,
+                };
+                (scope.mode != mode).then_some((action, SessionPageError::ViewNotChanged))
+            };
+            action = match view {
+                ViewKind::Chat => set_mode(ComposerMode::Agent),
+                ViewKind::Shell => set_mode(ComposerMode::Shell),
+                ViewKind::Screen => {
+                    let action = Action::Screen {
+                        session_id: session,
+                        action: ScreenAction::Devices,
+                    };
+                    needs_devices(&modules.core.session_app_screen(session))
+                        .then_some((action, SessionPageError::AppScreenNotOpened))
+                }
+            };
+            was = Some(std::mem::replace(app_screen, view == ViewKind::Screen));
+        }
+        let answer = self.run(session, modules, || action);
+        // A refused write leaves the view that showed.
+        if answer.is_err()
+            && let Some(was) = was
+            && let State::Open { app_screen, .. } = &mut self.state
+        {
+            *app_screen = was;
+        }
+        answer
+    }
+
+    /// Shows the own steps of the subagent that `call` started, over what shows;
+    /// back leaves them. The one already shown (a second tap), and a call that
+    /// started none, change nothing, as for a session the page is not open on.
+    pub fn view_subagent(
+        &mut self,
+        session: SessionId,
+        call: CallId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.run(session, modules, || {
+            let on = modules.core.session_scope(session)?.subagent;
+            let action = Action::ViewSubagent {
+                session_id: session,
+                call: Some(call),
+            };
+            on.is_none_or(|on| on.call != call)
+                .then_some((action, SessionPageError::ViewNotChanged))
+        })
+    }
+
     /// Queues interrupting the turn of `session`'s agent, stored before this
     /// returns. An agent with no turn, or an interrupt on its way (a second
     /// tap), changes nothing, as for a session the page is not open on.
@@ -546,10 +638,16 @@ impl SessionPage {
     /// The screen after the replica changed; `None` while closed, and when it
     /// is the one already shown.
     pub fn synced(&mut self, modules: SessionModules<'_>) -> Option<SessionScreen> {
-        let State::Open { session, shown, .. } = &mut self.state else {
+        let State::Open {
+            session,
+            app_screen,
+            shown,
+            ..
+        } = &mut self.state
+        else {
             return None;
         };
-        let next = look(*session, self.picks.as_ref(), modules);
+        let next = look(*session, *app_screen, self.picks.as_ref(), modules);
         if **shown == next {
             return None;
         }
@@ -658,6 +756,7 @@ impl SessionPage {
     ) -> Answer {
         let State::Open {
             session: open,
+            app_screen,
             shown,
             ..
         } = &mut self.state
@@ -674,7 +773,7 @@ impl SessionPage {
                 }
             }
         }
-        **shown = look(*open, self.picks.as_ref(), modules);
+        **shown = look(*open, *app_screen, self.picks.as_ref(), modules);
         Ok((**shown).clone())
     }
 }
@@ -686,14 +785,17 @@ fn waits(prompt: &QuestionPrompt, asked: ApprovalId) -> bool {
 
 fn look(
     session: SessionId,
+    app_screen: bool,
     picks: Option<&Picks>,
     modules: SessionModules<'_>,
 ) -> Option<SessionScreen> {
     let settings = modules.core.session_settings(session)?;
     let view = modules.core.session_frame(session)?;
     let work = background_work(&view);
+    let scope = modules.core.session_scope(session)?;
     Some(SessionScreen {
         session,
+        shown: shown(&scope, app_screen, &view.title),
         frame: frame(&view, settings.agent.model.is_none()),
         contexts: contexts(
             &modules.core.session_contexts(session)?,

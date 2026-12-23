@@ -54,13 +54,13 @@ use crate::view::{
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
     ScreenRequestState, Seq, SessionAskView, SessionContextsView, SessionFrameView, SessionId,
-    SessionInfoView, SessionListView, SessionNowView, SessionRef, SessionRow, SessionSettingsView,
-    SessionState, SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState,
-    ShellView, Snippet, SnippetId, StepView, StorageReport, StorageSession, StorageView,
-    SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome,
-    ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView,
-    ViewState, WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane,
-    WorkdirView,
+    SessionInfoView, SessionListView, SessionNowView, SessionRef, SessionRow, SessionScopeView,
+    SessionSettingsView, SessionState, SessionView, SettingChange, SettingsView, ShellAlert,
+    ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StepView, StorageReport,
+    StorageSession, StorageView, SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem,
+    ToolApproval, ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable,
+    UsageLimitsView, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
+    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -4641,6 +4641,30 @@ impl Model {
         }
     }
 
+    /// Which view of session `id` the screen shows, wherever the head is; a
+    /// subagent only from loaded events, folded from the outermost call it runs
+    /// under: this is asked for on every event.
+    pub(crate) fn session_scope(&self, id: SessionId) -> Option<SessionScopeView> {
+        self.session_or_creating(id)?;
+        let events = self.events(id);
+        let subagent = self.scope_of(id).subagent.and_then(|call| {
+            let start = outermost_call_at(events, call)?;
+            let (items, _) = self.timeline(id, &events[start..]);
+            subagent_header(&items, call)
+        });
+        Some(SessionScopeView {
+            mode: self.composer_mode(id),
+            shell_enabled: self.settings.server.shell_enabled,
+            screen_enabled: self.settings.server.screen_enabled,
+            subagent,
+        })
+    }
+
+    /// Session `id`'s app screen, wherever the head is; only from loaded events.
+    pub(crate) fn session_app_screen(&self, id: SessionId) -> AppScreenView {
+        self.app_screen_view(id, self.events(id))
+    }
+
     /// What session `id`'s agent does now, in the scope the screen shows of it.
     /// The timeline is folded for a subagent's view only, and from its call on:
     /// this is asked for on every event.
@@ -6551,6 +6575,23 @@ fn call_at(events: &[(Seq, Event)], call: CallId, kind: Option<ToolKind>) -> Opt
                 && kind.is_none_or(|kind| kind == tool.display.kind)
         )
     })
+}
+
+/// Where `events` log the first of `call` and the calls it runs under; `None`
+/// when they do not hold `call`.
+fn outermost_call_at(events: &[(Seq, Event)], call: CallId) -> Option<usize> {
+    let mut first = call_at(events, call, None)?;
+    let mut at = first;
+    let mut seen = HashSet::from([call]);
+    while let EventKind::ToolCall(tool) = &events[at].1.kind
+        && let Some(outer) = tool.parent
+        && seen.insert(outer)
+        && let Some(outer_at) = call_at(events, outer, None)
+    {
+        first = first.min(outer_at);
+        at = outer_at;
+    }
+    Some(first)
 }
 
 /// From where on `events` tell all of what `asked` is about: its call, and the
@@ -17773,6 +17814,20 @@ mod tests {
             c,
             m,
             ap,
+        }
+    }
+
+    /// A page of the head's own gets the subagent the screen shows, though it
+    /// folds only from the outermost call on.
+    #[test]
+    fn the_scope_lent_to_a_page_is_the_screens() {
+        let mut f = Fixture::paired();
+        let n = nested(&mut f);
+        for call in [Some(n.a), Some(n.b), None] {
+            f.dispatch(view_subagent(n.sid, call));
+            let screen = f.session_view().subagent;
+            assert_eq!(screen.as_ref().map(|header| header.call), call);
+            assert_eq!(f.model.session_scope(n.sid).unwrap().subagent, screen);
         }
     }
 

@@ -1811,6 +1811,21 @@ pub struct SessionFrameView {
     pub rules: Vec<RuleSuggestion>,
 }
 
+/// Which view of a session the core's screen shows, and what others the server
+/// offers, for a head's page of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionScopeView {
+    /// As [`SessionView::mode`].
+    pub mode: ComposerMode,
+    /// As [`ShellView::enabled`].
+    pub shell_enabled: bool,
+    /// As [`SessionView::screen_enabled`].
+    pub screen_enabled: bool,
+    /// As [`SessionView::subagent`]; `None` until the core's screen has loaded
+    /// the session's events.
+    pub subagent: Option<SubagentHeader>,
+}
+
 /// The contexts of a session, for a head's page of its own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionContextsView {

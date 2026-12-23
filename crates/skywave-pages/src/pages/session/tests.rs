@@ -80,6 +80,12 @@ impl Fixture {
 
     /// The server's `hello`, which says whether it allows bypass.
     fn hello(&self, bypass: bool) {
+        self.hello_offering(bypass, false);
+    }
+
+    /// The server's `hello`; `views` says whether it runs shell commands and
+    /// drives screens.
+    fn hello_offering(&self, bypass: bool, views: bool) {
         self.seam
             .hello_received(&skywave_proto::HelloResponse {
                 protocol_version: skywave_proto::PROTOCOL_VERSION,
@@ -92,8 +98,8 @@ impl Fixture {
                     since: None,
                 },
                 devices: Vec::new(),
-                shell: false,
-                screen: false,
+                shell: views,
+                screen: views,
                 bypass,
                 login_expires: None,
                 agent_login_offered: false,
@@ -1383,4 +1389,144 @@ fn a_change_of_the_contexts_that_can_t_be_saved_names_the_context() {
         })
     );
     assert_eq!(f.synced(), None);
+}
+
+impl Fixture {
+    fn show_view(&mut self, view: ViewKind) -> Answer {
+        let session = self.session;
+        self.call(|page, modules| page.show_view(session, view, modules))
+    }
+
+    fn view_subagent(&mut self, call: CallId) -> Shown {
+        let session = self.session;
+        self.call(|page, modules| page.view_subagent(session, call, modules))
+            .unwrap()
+            .unwrap()
+            .shown
+    }
+
+    /// How often this device asked which devices there are.
+    fn listings(&self) -> usize {
+        self.queued()
+            .iter()
+            .filter(|kind| matches!(kind, CommandKind::Screen { .. }))
+            .count()
+    }
+}
+
+/// The view on and the tabs offered.
+fn tabs_of(shown: &Shown) -> (ViewKind, Vec<ViewKind>) {
+    match shown {
+        Shown::Session { view, tabs } => (*view, tabs.iter().map(|tab| tab.kind).collect()),
+        Shown::Subagent(_) => panic!("a subagent's view: {shown:?}"),
+    }
+}
+
+fn subagent_of(shown: Shown) -> ShownSubagent {
+    match shown {
+        Shown::Subagent(subagent) => subagent,
+        Shown::Session { .. } => panic!("the session's view: {shown:?}"),
+    }
+}
+
+#[test]
+fn the_tabs_are_what_the_server_offers() {
+    use ViewKind::{Chat, Screen, Shell};
+    let mut f = Fixture::new();
+    assert_eq!(tabs_of(&f.on_screen().shown), (Chat, vec![Chat]));
+    for view in [Shell, Screen] {
+        let shown = f.show_view(view).unwrap().unwrap().shown;
+        assert_eq!(tabs_of(&shown), (Chat, vec![Chat]), "not offered");
+    }
+    f.hello_offering(false, true);
+    let all = vec![Chat, Shell, Screen];
+    assert_eq!(tabs_of(&f.synced().unwrap().shown), (Chat, all.clone()));
+    let shown = f.show_view(Shell).unwrap().unwrap().shown;
+    assert_eq!(tabs_of(&shown), (Shell, all));
+
+    // The server stopped running commands: shell mode can still be left.
+    f.hello_offering(false, false);
+    let shown = f.synced().unwrap().shown;
+    assert_eq!(tabs_of(&shown), (Shell, vec![Chat, Shell]));
+    let shown = f.show_view(Chat).unwrap().unwrap().shown;
+    assert_eq!(tabs_of(&shown), (Chat, vec![Chat]));
+}
+
+#[test]
+fn the_app_screen_lies_over_the_mode_and_asks_for_the_devices_once() {
+    use ViewKind::{Chat, Screen, Shell};
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.hello_offering(false, true);
+    let on = |answer: Answer| tabs_of(&answer.unwrap().unwrap().shown).0;
+    assert_eq!(on(f.show_view(Shell)), Shell);
+    assert_eq!(on(f.show_view(Screen)), Screen);
+    assert_eq!(on(f.show_view(Screen)), Screen);
+    assert_eq!(f.listings(), 1);
+    // Another page of the session was over this one, and went.
+    assert_eq!(tabs_of(&f.open().shown).0, Screen);
+    assert_eq!(on(f.show_view(Shell)), Shell);
+    assert_eq!(on(f.show_view(Screen)), Screen);
+    assert_eq!(f.listings(), 1, "the first one still waits");
+    assert_eq!(on(f.show_view(Chat)), Chat);
+
+    // Leaving the session closes it.
+    assert_eq!(on(f.show_view(Screen)), Screen);
+    f.call(|page, _| page.close(1));
+    assert_eq!(tabs_of(&f.open().shown).0, Chat);
+}
+
+#[test]
+fn an_app_screen_that_can_t_be_opened_leaves_the_view_shown() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.hello_offering(false, true);
+    f.synced();
+    f.core.db().refuse_writes().unwrap();
+    assert_eq!(
+        f.show_view(ViewKind::Screen),
+        Err(SessionPageError::AppScreenNotOpened)
+    );
+    assert_eq!(tabs_of(&f.open().shown).0, ViewKind::Chat);
+}
+
+#[test]
+fn a_subagents_view_says_whose_it_is_and_has_no_tabs() {
+    let mut f = Fixture::new();
+    f.hello_offering(false, true);
+    f.on_screen();
+    f.state_is(LogState::AgentWorking);
+    let outer = f.calls(None, "Agent", ToolKind::Subagent, "Review");
+    f.log(EventKind::BackgroundTasksChanged {
+        tasks: vec![BackgroundTask {
+            call: Some(outer),
+            kind: TaskKind::Subagent,
+            ..task("t1", None, false)
+        }],
+    });
+    let inner = f.calls(Some(outer), "Agent", ToolKind::Subagent, "Explore");
+    let shell = f.calls(None, "Bash", ToolKind::Shell, "ls");
+    f.show_view(ViewKind::Shell).unwrap();
+
+    let title = f.open().frame.title;
+    let shown = subagent_of(f.view_subagent(outer));
+    assert_eq!((shown.call, shown.title.as_str()), (outer, "Review"));
+    assert_eq!(shown.trail, title);
+    assert!(shown.live);
+    assert_eq!(shown.task, Some(TaskId("t1".into())));
+
+    let shown = subagent_of(f.view_subagent(inner));
+    assert_eq!((shown.call, shown.title.as_str()), (inner, "Explore"));
+    assert_eq!(shown.trail, format!("{title} › Review"));
+    assert_eq!(shown.task, None, "it ends with the turn");
+
+    // A call that started none, and a tab, change nothing here.
+    assert_eq!(subagent_of(f.view_subagent(shell)).call, inner);
+    let shown = f.show_view(ViewKind::Chat).unwrap().unwrap().shown;
+    assert_eq!(subagent_of(shown).call, inner);
+
+    f.core.dispatch(Action::Back).unwrap();
+    assert_eq!(subagent_of(f.open().shown).call, outer);
+    f.core.dispatch(Action::Back).unwrap();
+    assert_eq!(tabs_of(&f.open().shown).0, ViewKind::Shell);
 }
