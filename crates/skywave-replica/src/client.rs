@@ -29,9 +29,9 @@ use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
-    BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind, PairingView,
-    SessionId, SessionInfoView, SessionListView, StorageView, UsageLimitsView, UsageView,
-    ViewState, WorkdirPane, WorkdirView,
+    ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind,
+    PairingView, SessionId, SessionInfoView, SessionListView, StorageView, UsageLimitsView,
+    UsageView, ViewState, WorkdirPane, WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -347,6 +347,26 @@ impl Core {
         let state = lock(&self.shared.state);
         let stored = || state.store.session_events(id);
         Ok(state.model.session_info(id, stored)?)
+    }
+
+    /// Every approval this device can answer, from every session, oldest
+    /// first. For a head with a page of its own: unlike
+    /// [`Route::Approvals`](crate::Route::Approvals), it moves no screen. It
+    /// reads the events of a session with an approval not seen before; one
+    /// whose events can't be read asks [`Asks::Unknown`](crate::Asks::Unknown)
+    /// and is read again next time.
+    pub fn approvals(&self) -> ApprovalsView {
+        let mut state = lock(&self.shared.state);
+        let State { store, model, .. } = &mut *state;
+        for id in model.approvals_unread() {
+            match store.session_events(id) {
+                Ok(events) => model.approvals_loaded(id, events),
+                Err(error) => {
+                    tracing::warn!(session = %id.0, %error, "a session's approvals not read");
+                }
+            }
+        }
+        model.approvals_view()
     }
 
     /// The agent account's usage limits as last read, and where a read of them

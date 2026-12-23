@@ -2599,15 +2599,20 @@ impl Model {
         approvals
     }
 
-    /// The sessions whose events the Approvals screen must read: those with
-    /// a pending approval not cached yet, each once, in the order of the
-    /// pending approvals' ids, oldest first. Pending rather than waiting, so
-    /// an approval this device answered, then refused for a retry, has its
-    /// facts when it waits again. None unless that screen is on show.
+    /// The sessions whose events the Approvals screen must read
+    /// ([`Model::approvals_unread`]); none unless that screen is on show.
     pub(crate) fn approvals_to_load(&self) -> Vec<SessionId> {
         if self.place != Place::Approvals {
             return Vec::new();
         }
+        self.approvals_unread()
+    }
+
+    /// The sessions with a pending approval not cached yet, each once, in the
+    /// order of the pending approvals' ids, oldest first. Pending rather than
+    /// waiting, so an approval this device answered, then refused for a retry,
+    /// has its facts when it waits again.
+    pub(crate) fn approvals_unread(&self) -> Vec<SessionId> {
         let mut pending: Vec<(SessionId, ApprovalId)> =
             self.pending_approvals().map(|(s, id)| (s.id, id)).collect();
         pending.sort_by_key(|(_, id)| *id);
@@ -3530,7 +3535,7 @@ impl Model {
     /// The Approvals screen: every approval this device can answer, oldest
     /// first, from the facts cached for it. Answers and inputs are read
     /// now, as the live state they are.
-    fn approvals_view(&self) -> ApprovalsView {
+    pub(crate) fn approvals_view(&self) -> ApprovalsView {
         let items = self
             .waiting_approvals()
             .into_iter()

@@ -3,15 +3,15 @@
 //! worded here as the TUI words it without its key hints.
 
 use skywave_pages::link::{can_retry, offline_label};
+use skywave_present::approval::{always_label, answer_label, full_input_label, rule_text};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
     StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_effort_level, agent_mode_label,
-    agent_model_label, answer_words, approval_origin, background_rows, blob_size, bytes,
-    context_moved_label, context_row, delivery_label, dir_name, effort_label, effort_refusal,
-    fail_reason, mode_detail, mode_label, mode_needs_confirmation, mode_refusal, model_refusal,
-    move_refusal, offered_modes, on_off, outgoing_label, repeat_word, safety_check_label,
-    scope_label, stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint,
-    work_summary,
+    agent_model_label, approval_origin, background_rows, context_moved_label, context_row,
+    delivery_label, dir_name, effort_label, effort_refusal, fail_reason, mode_detail, mode_label,
+    mode_needs_confirmation, mode_refusal, model_refusal, move_refusal, offered_modes, on_off,
+    outgoing_label, repeat_word, safety_check_label, stop_heading, stop_warning, subagent_status,
+    task_kind_word, trail, viewing_hint, work_summary,
 };
 use skywave_present::now::{current_step, resting_usage};
 use skywave_present::policy::{question_unanswered, unanswered};
@@ -22,8 +22,8 @@ use skywave_present::sections::{
 use skywave_present::session_info;
 use skywave_replica::{
     AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, Effort, Entry,
-    Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen, SessionId,
-    SessionState, SessionView, Snippet, SubagentHeader, TimelineItem, ViewState, WaitingApproval,
+    Link, Outgoing, PermissionMode, QuestionPrompt, Screen, SessionId, SessionState, SessionView,
+    Snippet, SubagentHeader, TimelineItem, ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
@@ -780,45 +780,17 @@ fn approval_panel(prompt: &ApprovalPrompt, session: Option<&SessionView>) -> App
         .is_none()
         .then(|| sections.iter().filter(|s| !s.asked).find_map(Section::blob))
         .flatten()
-        .map(|blob| {
-            blob_size(&blob.state).map_or_else(
-                || "full input".to_owned(),
-                |size| format!("full input {}", bytes(size)),
-            )
-        });
+        .map(full_input_label);
     let can_answer = unanswered(prompt);
-    let (always_label, always_link) = match prompt.suggestions.as_slice() {
-        _ if !can_answer => (None, None),
-        [] => (None, None),
-        [rule] => (
-            Some(format!("always allow · {}", rule_text(rule))),
-            Some(format!("Always allow {}", rule_text(rule))),
-        ),
-        rules => (
-            Some(format!(
-                "always allow · choose one of {} rules",
-                rules.len()
-            )),
-            Some("Always allow…".to_owned()),
-        ),
+    let always_label = can_answer
+        .then(|| always_label(&prompt.suggestions))
+        .flatten();
+    let always_link = match prompt.suggestions.as_slice() {
+        _ if !can_answer => None,
+        [] => None,
+        [rule] => Some(format!("Always allow {}", rule_text(rule))),
+        _ => Some("Always allow…".to_owned()),
     };
-    let answer_label = prompt.answer.as_ref().map(|answer| {
-        // On its way: how long it has waited says more than "queued".
-        let label = match (&answer.outgoing, &answer.delivery) {
-            (Outgoing::Queued | Outgoing::Sending, Some(delivery)) => {
-                delivery_label(delivery, &answer.outgoing)
-            }
-            _ => outgoing_label(&answer.outgoing),
-        };
-        let rule = answer
-            .rule
-            .as_ref()
-            .map_or_else(String::new, |rule| format!(" · {}", rule_text(rule)));
-        format!(
-            "you {}{rule} · {label}",
-            answer_words(answer.decision, answer.rule.as_ref())
-        )
-    });
     ApprovalPanel {
         approval_id: prompt.id.0.to_string(),
         from: prompt
@@ -852,7 +824,7 @@ fn approval_panel(prompt: &ApprovalPrompt, session: Option<&SessionView>) -> App
         always_picks: can_answer && prompt.suggestions.len() > 1,
         always_label,
         always_link,
-        answer_label,
+        answer_label: answer_label(prompt),
         answer: prompt.answer.as_ref().map(|a| outgoing_view(&a.outgoing)),
     }
 }
@@ -942,11 +914,6 @@ fn info_field(field: session_info::Field) -> InfoFieldView {
     }
 }
 
-/// A rule as listed: its label, then how far it reaches.
-fn rule_text(rule: &RuleSuggestion) -> String {
-    format!("{} ({})", clean_line(&rule.label), scope_label(rule.scope))
-}
-
 fn agent_state(state: &SessionState) -> AgentState {
     match state {
         SessionState::Idle => AgentState::Idle,
@@ -975,8 +942,8 @@ fn badge(state: &SessionState) -> &'static str {
 mod tests {
     use skywave_present::sections::INPUT_LOST;
     use skywave_replica::{
-        AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, RuleScope, Schedule,
-        ScheduleId, Seq, TaskId, TaskKind,
+        AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, RuleScope, RuleSuggestion,
+        Schedule, ScheduleId, Seq, TaskId, TaskKind,
     };
 
     use super::*;

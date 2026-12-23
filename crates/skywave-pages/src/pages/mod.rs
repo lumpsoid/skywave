@@ -1,5 +1,6 @@
 //! One module per page.
 
+pub mod approvals;
 pub mod crop;
 pub mod link;
 pub mod notifications;

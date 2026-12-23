@@ -11,6 +11,8 @@ publish.workspace = true
 skywave-replica.workspace = true
 # The wording and the display filter every head shares.
 skywave-present.workspace = true
+# The simple commands of a shell approval, each a rule to trust.
+skywave-safety.workspace = true
 # What the server answers a page's own requests with.
 skywave-proto.workspace = true
 # The login's expiry and the days left to it.

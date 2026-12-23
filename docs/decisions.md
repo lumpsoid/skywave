@@ -2242,8 +2242,8 @@ replaces most of D24; each says how.
   from the wire); `image` (image attachments; it runs in a plain test, so it
   needs no adapter); `uuid` (command ids).
 - `skywave-pages`: `skywave-proto` (the answers of a page's own server
-  requests), `chrono` (when the agent's login expires), `thiserror`,
-  `tracing`.
+  requests), `skywave-safety` (the simple commands of a shell approval),
+  `chrono` (when the agent's login expires), `thiserror`, `tracing`.
 - `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`
   (durations and ages).
 - `hub`: `skywave-safety` (the simple commands of a call), `skywave-version`

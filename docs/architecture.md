@@ -1903,7 +1903,9 @@ no longer decodes rather than failing.
   those events is cached `Unknown`, so it is not read again. Facts are cached
   raw: the input's blob state and this device's answer are read at view time.
   An answered approval leaves the list at once (`can_answer`). The TUI's
-  screen only counts them.
+  screen only counts them. `Core::approvals` gives a head with a page of its
+  own the same list and moves no screen: it reads the sessions it lacks facts
+  for on each call.
 - **Search page** (`Action::OpenSearch(scope)`, `Screen::Search(SearchView)`,
   D66): not a `Route`. The scope is every session (`None`) or one session
   (`SearchScope`); an id the replica does not hold opens nothing, and a scope
