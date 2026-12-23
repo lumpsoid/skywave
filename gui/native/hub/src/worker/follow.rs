@@ -4,15 +4,15 @@
 use skywave_replica::SyncReport;
 
 use crate::signals::{
-    ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, ServerAddressesIntent,
-    SessionInfoIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent,
-    UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
+    ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, SearchIntent,
+    ServerAddressesIntent, SessionInfoIntent, SessionsIntent, SettingsIntent, StorageIntent,
+    UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
-    Clock, Out, Pages, Request, Shared, approvals, crop, link, pairing, server_addresses,
+    Clock, Out, Pages, Request, Shared, approvals, crop, link, pairing, search, server_addresses,
     session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
 };
 use crate::head::HeadPreferences;
@@ -27,6 +27,7 @@ pub(crate) struct Followers {
     crop: bool,
     link: bool,
     pairing: bool,
+    search: bool,
     server_addresses: bool,
     session_info: bool,
     sessions: bool,
@@ -84,6 +85,9 @@ pub(crate) struct Followers {
 ///   that is gone. An answer given there leaves the link page's bell and joins
 ///   its queue, and can bring a trusted command to the settings page. The
 ///   session list counts what waits in the log, which only sync changes.
+/// - The search page says how long ago each hit was, and names the one session
+///   it searches; once that is gone it searches every session. Its hits stay
+///   those of its last search.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -91,6 +95,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             approvals: true,
             crop: true,
             link: true,
+            search: true,
             sessions: true,
             settings: true,
             storage: true,
@@ -106,6 +111,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             ..Followers::default()
         },
         Request::Tick => Followers {
+            search: true,
             sessions: true,
             settings: true,
             usage: true,
@@ -142,6 +148,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         ) => Followers {
             approvals: true,
             link: true,
+            search: true,
             sessions: true,
             usage: true,
             worktrees: true,
@@ -183,6 +190,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionsIntent::Delete { .. },
         ) => Followers {
             approvals: true,
+            search: true,
             session_info: true,
             link: true,
             storage: true,
@@ -295,6 +303,12 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | CropIntent::Download,
         )
         | Request::Approvals(ApprovalsIntent::Open { .. } | ApprovalsIntent::Close { .. })
+        | Request::Search(
+            SearchIntent::Open { .. }
+            | SearchIntent::Close { .. }
+            | SearchIntent::Search { .. }
+            | SearchIntent::SearchEverywhere,
+        )
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
@@ -325,13 +339,15 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// server can't be asked. A session's workdir page shows what its reads and
 /// pushes came to, and how far each download is; the crop page, how far its
 /// output's is, and whether it is still there to crop. The approvals page lists
-/// what waits in the log and is not answered in the outbox.
+/// what waits in the log and is not answered in the outbox. The search page
+/// names the session it searches.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
             approvals: true,
             crop: true,
             link: true,
+            search: true,
             sessions: true,
             settings: true,
             storage: true,
@@ -347,6 +363,7 @@ fn synced(report: &SyncReport) -> Followers {
             crop: true,
             link: true,
             pairing: true,
+            search: true,
             server_addresses: true,
             sessions: true,
             settings: true,
@@ -397,6 +414,9 @@ pub(crate) fn refresh(
     }
     if followers.pairing {
         outs.extend(pairing::refresh(shared, &mut pages.pairing));
+    }
+    if followers.search {
+        outs.extend(search::refresh(shared, &mut pages.search, clock));
     }
     if followers.server_addresses {
         outs.extend(server_addresses::refresh(

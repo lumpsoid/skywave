@@ -41,8 +41,8 @@ use crate::panics::panic_message;
 use crate::signals::{
     ApprovalsIntent, Boot, Booted, CropIntent, GuiIntent, HubFailed, LinkIntent,
     NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, ScreenUpdate, ScreenView,
-    ServerAddressesIntent, SessionInfoIntent, SessionsIntent, SettingsIntent, StorageIntent,
-    UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
+    SearchIntent, ServerAddressesIntent, SessionInfoIntent, SessionsIntent, SettingsIntent,
+    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -107,6 +107,7 @@ struct PageIntents {
     link: SignalReceiver<DartSignalPack<LinkIntent>>,
     notifications: SignalReceiver<DartSignalPack<NotificationsIntent>>,
     pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
+    search: SignalReceiver<DartSignalPack<SearchIntent>>,
     server_addresses: SignalReceiver<DartSignalPack<ServerAddressesIntent>>,
     session_info: SignalReceiver<DartSignalPack<SessionInfoIntent>>,
     sessions: SignalReceiver<DartSignalPack<SessionsIntent>>,
@@ -126,6 +127,7 @@ impl PageIntents {
             link: LinkIntent::get_dart_signal_receiver(),
             notifications: NotificationsIntent::get_dart_signal_receiver(),
             pairing: PairingIntent::get_dart_signal_receiver(),
+            search: SearchIntent::get_dart_signal_receiver(),
             server_addresses: ServerAddressesIntent::get_dart_signal_receiver(),
             session_info: SessionInfoIntent::get_dart_signal_receiver(),
             sessions: SessionsIntent::get_dart_signal_receiver(),
@@ -152,6 +154,7 @@ impl PageIntents {
                 Request::Notifications
             ),
             forward(&self.pairing, epoch, worker.clone(), Request::Pairing),
+            forward(&self.search, epoch, worker.clone(), Request::Search),
             forward(
                 &self.server_addresses,
                 epoch,
@@ -1056,6 +1059,7 @@ mod tests {
         let (_link_dart, link) = rinf::signal_channel();
         let (_notifications_dart, notifications) = rinf::signal_channel();
         let (_pairing_dart, pairing) = rinf::signal_channel();
+        let (_search_dart, search) = rinf::signal_channel();
         let (_server_addresses_dart, server_addresses) = rinf::signal_channel();
         let (_session_info_dart, session_info) = rinf::signal_channel();
         let (_sessions_dart, sessions) = rinf::signal_channel();
@@ -1081,6 +1085,7 @@ mod tests {
             link,
             notifications,
             pairing,
+            search,
             server_addresses,
             session_info,
             sessions,

@@ -22,6 +22,7 @@ mod notifications;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
+mod search;
 mod server_addresses;
 mod session_info;
 mod sessions;
@@ -43,6 +44,7 @@ use skywave_pages::pages::crop::CropPage;
 use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::notifications::NotificationsPage;
 use skywave_pages::pages::pairing::PairingPage;
+use skywave_pages::pages::search::SearchPage;
 use skywave_pages::pages::server_addresses::ServerAddressesPage;
 use skywave_pages::pages::session_info::SessionInfoPage;
 use skywave_pages::pages::sessions::SessionsPage;
@@ -60,10 +62,10 @@ use crate::head::HeadPreferences;
 use crate::signals::{
     ApprovalsIntent, ApprovalsShown, CropIntent, CropShown, LinkIntent, LinkShown,
     NotificationsIntent, NotificationsShown, PairingIntent, PairingShown, PlatformEffect,
-    ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent, SessionInfoShown,
-    SessionsIntent, SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown,
-    UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown,
-    WorktreesIntent, WorktreesShown,
+    SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent,
+    SessionInfoShown, SessionsIntent, SessionsShown, SettingsIntent, SettingsShown, StorageIntent,
+    StorageShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent,
+    WorkdirShown, WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -92,6 +94,7 @@ pub(crate) enum Request {
     Link(LinkIntent),
     Notifications(NotificationsIntent),
     Pairing(PairingIntent),
+    Search(SearchIntent),
     ServerAddresses(ServerAddressesIntent),
     SessionInfo(SessionInfoIntent),
     Sessions(SessionsIntent),
@@ -116,6 +119,7 @@ pub(crate) enum Out {
     Link(LinkShown),
     Notifications(NotificationsShown),
     Pairing(PairingShown),
+    Search(SearchShown),
     ServerAddresses(ServerAddressesShown),
     SessionInfo(SessionInfoShown),
     Sessions(SessionsShown),
@@ -144,6 +148,7 @@ impl Out {
             Out::Link(shown) => shown.send_signal_to_dart(),
             Out::Notifications(shown) => shown.send_signal_to_dart(),
             Out::Pairing(shown) => shown.send_signal_to_dart(),
+            Out::Search(shown) => shown.send_signal_to_dart(),
             Out::ServerAddresses(shown) => shown.send_signal_to_dart(),
             Out::SessionInfo(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
@@ -186,6 +191,7 @@ pub(crate) struct Pages {
     link: LinkPage,
     notifications: NotificationsPage,
     pairing: PairingPage,
+    search: SearchPage,
     server_addresses: ServerAddressesPage,
     session_info: SessionInfoPage,
     sessions: SessionsPage,
@@ -288,6 +294,12 @@ impl Worker {
             }) => crop::lines_read(shared, &mut pages.crop, req, result)
                 .into_iter()
                 .collect(),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Searched(result),
+            }) => search::searched(shared, &mut pages.search, req, result, self.clock)
+                .into_iter()
+                .collect(),
             Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
                 storage::reclaim_step(shared, &mut pages.storage, req)
             }
@@ -305,6 +317,11 @@ impl Worker {
                 notifications::handle(shared, &mut pages.notifications, intent)
             }
             Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
+            Request::Search(intent) => {
+                search::handle(shared, &mut pages.search, intent, self.clock)
+                    .into_iter()
+                    .collect()
+            }
             Request::ServerAddresses(intent) => {
                 server_addresses::handle(shared, &mut pages.server_addresses, intent)
             }

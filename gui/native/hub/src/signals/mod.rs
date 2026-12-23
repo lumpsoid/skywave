@@ -30,6 +30,8 @@
 //!   `StorageShown` out).
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
+//! - [`search_page`]: the search page's own channel (`SearchIntent` in,
+//!   `SearchShown` out).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
 //! - [`usage`]: the usage page's own channel (`UsageIntent` in, `UsageShown`
 //!   out).
@@ -54,6 +56,7 @@ mod notifications;
 mod pairing;
 mod screen;
 mod search;
+mod search_page;
 mod server_addresses;
 mod session_info;
 mod session_list;
@@ -98,6 +101,7 @@ pub use screen::{
     StopTarget, SubagentHeaderView, TaskRow, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
+pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session_info::{
     ConversationIdView, InfoSectionView, SessionInfoIntent, SessionInfoShown, SubagentRowView,
