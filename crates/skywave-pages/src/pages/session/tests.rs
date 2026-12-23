@@ -2715,6 +2715,85 @@ fn a_message_refused_for_a_found_file_is_resent_replacing_it_once() {
 }
 
 #[test]
+fn a_message_on_its_way_is_taken_back_into_the_composer_after_what_was_typed() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let rev = f.open().composer.rev;
+    f.type_in(rev, "hi", false, Instant::now());
+    let screen = f.send(rev);
+    let command = screen
+        .rows
+        .iter()
+        .find(|row| row.kind == RowKind::PendingMessage)
+        .and_then(|row| row.command_id)
+        .unwrap();
+    let rev = screen.composer.rev;
+    f.type_in(rev, "and more", false, Instant::now());
+    assert_ne!(
+        f.saved_draft().as_deref(),
+        Some("and more"),
+        "typing pauses"
+    );
+
+    f.edit_queued(CommandId::new());
+    assert_eq!(f.messages(), ["hi"], "no row offers that");
+    let composer = f.edit_queued(command).unwrap().composer;
+    assert_eq!(f.messages(), Vec::<String>::new());
+    assert_eq!(
+        (composer.text.as_str(), composer.cursor),
+        ("hi\n\nand more", 2)
+    );
+    assert_ne!(composer.rev, rev, "the field is set");
+    assert_eq!(f.saved_draft().as_deref(), Some("hi\n\nand more"));
+
+    f.edit_queued(command);
+    assert_eq!(f.shown_composer().text, "hi\n\nand more", "taken back once");
+}
+
+#[test]
+fn a_message_rows_text_is_kept_as_a_snippet_and_no_other_rows() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.asks("run the tests");
+    f.says("done");
+    let rows = f.open().rows;
+    let key = |kind: RowKind| match rows.iter().find(|row| row.kind == kind).unwrap().key {
+        RowKey::Item(key) => key,
+        RowKey::Steps(_) | RowKey::Creating => panic!("not an item"),
+    };
+
+    f.save_snippet(key(RowKind::AgentMessage), "agent");
+    f.save_snippet(ItemKey::Logged(Seq(9_999)), "gone");
+    assert!(f.open().composer.snippets.is_empty(), "no message row");
+
+    let composer = f
+        .save_snippet(key(RowKind::UserMessage), "tests")
+        .unwrap()
+        .composer;
+    let snippets: Vec<_> = composer
+        .snippets
+        .iter()
+        .map(|s| (s.label.as_str(), s.text.as_str()))
+        .collect();
+    assert_eq!(snippets, [("tests", "run the tests")]);
+}
+
+impl Fixture {
+    fn edit_queued(&mut self, command: CommandId) -> Option<SessionScreen> {
+        let session = self.session;
+        self.call(|page, modules| page.edit_queued(session, command, Instant::now(), modules))
+            .unwrap()
+    }
+
+    fn save_snippet(&mut self, key: ItemKey, name: &str) -> Option<SessionScreen> {
+        let session = self.session;
+        let name = name.to_owned();
+        self.call(|page, modules| page.save_snippet(session, key, name, modules))
+            .unwrap()
+    }
+}
+
+#[test]
 fn feedback_and_a_trusted_command_go_only_from_a_row_that_offers_them() {
     let mut f = Fixture::new();
     f.on_screen();

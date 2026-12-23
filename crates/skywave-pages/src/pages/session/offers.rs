@@ -6,7 +6,7 @@
 use skywave_present::sections::ItemKey;
 use skywave_replica::{BlobId, CallId, CommandId, SafetyJudgment, Seq};
 
-use super::timeline::{RowKey, SafetyJudgmentView, TimelineRow, can_download};
+use super::timeline::{RowKey, RowKind, SafetyJudgmentView, TimelineRow, can_download};
 use super::{Ask, SessionScreen};
 
 /// Logged item `seq` shows, with more to show: a tap on it may download.
@@ -60,6 +60,23 @@ pub(super) fn discard(screen: &SessionScreen, command: CommandId) -> bool {
                 .blob_target
                 .as_ref()
                 .is_some_and(|target| target.discard_id == Some(command))
+    })
+}
+
+/// A row offers to take `command`, this device's message on its way, back
+/// into the composer.
+pub(super) fn edit_queued(screen: &SessionScreen, command: CommandId) -> bool {
+    screen.rows.iter().any(|row| {
+        row.kind == RowKind::PendingMessage && row.discardable && row.command_id == Some(command)
+    })
+}
+
+/// The row `key` names is a message the user wrote, whose text can be kept as
+/// a snippet.
+pub(super) fn snippet(screen: &SessionScreen, key: ItemKey) -> bool {
+    screen.rows.iter().any(|row| {
+        row.key == RowKey::Item(key)
+            && matches!(row.kind, RowKind::UserMessage | RowKind::PendingMessage)
     })
 }
 

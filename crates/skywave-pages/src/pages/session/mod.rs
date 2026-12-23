@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::policy::question_unanswered;
+use skywave_present::sections::ItemKey;
 use skywave_present::text::clean_line;
 use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{
@@ -147,6 +148,8 @@ pub enum SessionPageError {
     NotDiscarded,
     #[error("The message was not sent again: this device could not save that. Try again.")]
     NotResent,
+    #[error("The message was not taken back to edit: this device could not save that. Try again.")]
+    NotEdited,
     #[error(
         "Your feedback on the safety check was not sent: this device could not save it. Send it \
          again."
@@ -1056,6 +1059,67 @@ impl SessionPage {
                 on: true,
             };
             Some((action, failure))
+        })
+    }
+
+    /// Takes `command`, this device's message on its way, back into the
+    /// composer, stored before this returns: what was written is saved first,
+    /// the message's text goes in before it, and the field takes the two under
+    /// a new `rev`. One no row offers to edit (taken back already, or sent)
+    /// changes nothing.
+    pub fn edit_queued(
+        &mut self,
+        session: SessionId,
+        command: CommandId,
+        now: Instant,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.follow_composer(now, modules);
+        let offered = match &self.state {
+            State::Open {
+                session: open,
+                shown,
+                ..
+            } if *open == session => (**shown)
+                .as_ref()
+                .is_some_and(|screen| offers::edit_queued(screen, command)),
+            State::Open { .. } | State::Closed => false,
+        };
+        if offered {
+            // The core puts the message before its draft: typing not saved
+            // yet would be lost.
+            self.save_now(now, modules);
+            if let Err(error) = modules.core.dispatch(Action::EditQueued(command)) {
+                tracing::warn!(session = %session.0, %error, "message not taken back");
+                return Err(SessionPageError::NotEdited);
+            }
+            self.follow_composer(now, modules);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Keeps the text of the message the row `key` names, logged or this
+    /// device's on its way, as a snippet named `name` (a blank one is named by
+    /// its first line), stored before this returns. A key that names no
+    /// message row on the screen changes nothing.
+    pub fn save_snippet(
+        &mut self,
+        session: SessionId,
+        key: ItemKey,
+        name: String,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            if !offers::snippet(screen, key) {
+                return None;
+            }
+            let text = timeline::message_text(&modules.core.session_timeline(session)?, key)?;
+            let action = Action::SaveSnippet {
+                name,
+                text,
+                kind: ComposerMode::Agent,
+            };
+            Some((action, SessionPageError::SnippetNotSaved))
         })
     }
 

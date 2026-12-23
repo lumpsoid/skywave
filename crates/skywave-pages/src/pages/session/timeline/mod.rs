@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use skywave_present::policy::ExpandFetch;
-use skywave_present::sections::{sections, starts_turn, wanted_blob};
+use skywave_present::sections::{ItemKey, sections, starts_turn, wanted_blob};
 use skywave_present::steps;
 use skywave_replica::{Action, Entry, Seq, SessionId, SessionTimelineView, TimelineItem};
 
@@ -178,6 +178,20 @@ impl Timeline {
 pub(super) fn item_download(view: &SessionTimelineView, seq: Seq) -> Option<Action> {
     let blob = wanted_blob(logged(view, seq)?)?;
     Some(Action::DownloadBlob(blob.id))
+}
+
+/// The text the user wrote in the message `key` names in `view`, logged or
+/// this device's on its way; `None` for an item of another kind.
+pub(super) fn message_text(view: &SessionTimelineView, key: ItemKey) -> Option<String> {
+    let item = view.timeline.iter().find(|item| ItemKey::of(item) == key)?;
+    match item {
+        TimelineItem::Pending { text, .. }
+        | TimelineItem::Logged {
+            entry: Entry::UserMessage { text, .. },
+            ..
+        } => Some(text.clone()),
+        TimelineItem::Logged { .. } | TimelineItem::Change { .. } => None,
+    }
 }
 
 /// The entry of logged item `seq` in `view`.
