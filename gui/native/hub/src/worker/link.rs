@@ -131,12 +131,13 @@ mod tests {
     /// The agent's login expires in two days.
     const WARNING: &str = "agent login expires in 2 days · log in again on the server";
 
-    /// An online worker whose server's agent login expires soon.
+    /// An online worker whose server's agent login expires soon, by the test
+    /// clock, which counts from 1970.
     fn expiring() -> Synced {
         let mut synced = Synced::new();
         synced.report(LinkReport::Hello(hello()));
         synced.report(LinkReport::Devices(HelloResponse {
-            login_expires: Some(Utc::now() + TimeDelta::hours(47)),
+            login_expires: Some(chrono::DateTime::UNIX_EPOCH + TimeDelta::hours(47)),
             ..hello()
         }));
         synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
