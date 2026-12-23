@@ -21,8 +21,9 @@ use skywave_present::steps;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
 use skywave_replica::attachment;
+use skywave_replica::engine::search::SessionsFound;
 use skywave_replica::model::{AttachedFile, AttachedImage};
-use skywave_replica::search::{BlobText, SessionsFound};
+use skywave_replica::searched_text;
 use skywave_replica::{
     Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,
     RunWhen, Screen, ScreenAction, Seq, SessionId, SessionView, SnippetId, TimelineItem,
@@ -566,13 +567,13 @@ impl Head {
                 _ => session.transcript_taken = false,
             }
             if let Some(search) = &mut session.search {
-                search.refresh(view, old_match, BlobText::read);
+                search.refresh(view, old_match, searched_text);
             }
             // A search hit opened this session: its query, marked, with the
             // item jumped to once the events are loaded.
             if let Some(reveal) = self.global_search.take_reveal(view) {
                 let mut search = TimelineSearch::new();
-                search.edit(view, |text| *text = reveal.query, BlobText::read);
+                search.edit(view, |text| *text = reveal.query, searched_text);
                 if let Some(index) = find(view, ItemKey::Logged(reveal.seq))
                     && let Some(jump) = search.jump(view, None, index)
                 {

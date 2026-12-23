@@ -15,15 +15,17 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 use chrono::Utc;
 
 use crate::action::Action;
-use crate::blobs::{remove_all_blob_files, remove_blob_files};
+use crate::blobs::{remove_all_blob_files, remove_blob_files, searched_text};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
+use crate::engine::search::{
+    BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit,
+};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
 use crate::pairing::PairUri;
 use crate::seam::{EngineStart, LinkServer, Request, Seam};
-use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
@@ -514,7 +516,7 @@ impl Core {
             };
             let mut texts: HashMap<BlobId, BlobText> = HashMap::new();
             let result = find(&timeline, &query, &mut |blob| {
-                let text = BlobText::read(blob)?;
+                let text = searched_text(blob)?;
                 texts.insert(blob.id, text.clone());
                 Some(text)
             });

@@ -25,7 +25,7 @@
 //!   [`BlobPolicy`], apart from event sync.
 //! - [`workdir`]: reads of a session's workdir and the answers the replica
 //!   keeps.
-//! - [`search`]: what a search of the open session's timeline matches.
+//! - [`engine::search`]: what a search of the open session's timeline matches.
 //! - [`pairing`]: code, fingerprint and pairing URI parsing, and what an
 //!   attempt to pair came to.
 
@@ -46,7 +46,6 @@ mod login;
 pub mod model;
 pub mod pairing;
 pub mod seam;
-pub mod search;
 mod shell_history;
 mod snippets;
 mod state_machine;
@@ -60,7 +59,7 @@ pub mod view;
 pub mod workdir;
 
 pub use action::{Action, Route};
-pub use blobs::{blob_dir, part_path, read_head, remove_blob_files};
+pub use blobs::{blob_dir, part_path, read_head, remove_blob_files, searched_text};
 pub use client::{Core, CoreError, Deliverer, StillInUse, SubscriptionId};
 pub use completion::Completer;
 pub use conversations::Conversations;
@@ -68,6 +67,7 @@ pub use engine::backoff::Backoff;
 pub use engine::downloads::{BlobFacts, BlobQueueChange};
 pub use engine::link::WALL_CHECK;
 pub use engine::outbox::MAX_SERVER_ERRORS;
+pub use engine::search::Query;
 pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
 pub use lines::LineIndex;
 pub use lock::LockError;
@@ -81,7 +81,6 @@ pub use model::{
 };
 pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_fingerprint, parse_pair_uri};
 pub use seam::{EngineStart, LinkServer, Request, Seam};
-pub use search::Query;
 pub use skywave_proto::PROTOCOL_VERSION;
 pub use skywave_proto::{
     CaptureFormat, ContentHash, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenImage,

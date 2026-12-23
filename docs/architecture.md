@@ -1923,10 +1923,10 @@ no longer decodes rather than failing.
   it, so sync is not stalled by a long search. One hit per item, from the main
   timeline's `Logged` items only (no subagent items, no pending ones); a
   session hit when its name (one the user gave) or workdir matches. At most
-  `search::SEARCH_HITS_MAX` (200) item hits, and `more` says the search stopped
+  `engine::search::SEARCH_HITS_MAX` (200) item hits, and `more` says the search stopped
   there. The cap keeps each session's newest hits, walking the sessions most
   recently written first. A long matching line is cut to a window of
-  `LINE_MAX_BYTES` (2 KiB, `crates/skywave-replica/src/search.rs`) round its first
+  `LINE_MAX_BYTES` (2 KiB, `crates/skywave-replica/src/engine/search.rs`) round its first
   match, with `…` marking each cut. Session hits come first, items newest
   first. Back returns to the
   scoped session, else the session list. The TUI has inert arms for the

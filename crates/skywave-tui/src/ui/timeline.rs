@@ -30,7 +30,7 @@ use skywave_present::sections::{
     selectable, starts_turn, unseen_blob,
 };
 use skywave_present::text::clean;
-use skywave_replica::search::BlobLine;
+use skywave_replica::engine::search::BlobLine;
 use skywave_replica::{
     Answer, ApprovalStatus, BlobId, BlobState, BodyFormat, Decision, DeviceRef, Entry,
     ImportedEntry, Outgoing, QUESTION_TOOL, Query, RuleSuggestion, SessionView, TimelineItem,

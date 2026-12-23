@@ -1,12 +1,12 @@
 //! A search through the open session's timeline. What matches is the
-//! core's ([`skywave_replica::search`]); the query, which match is current,
+//! core's ([`skywave_replica::engine::search`]); the query, which match is current,
 //! stepping round the ends, and the downloaded blobs read so far are kept
 //! here. Where a match is on screen is the head's.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use skywave_replica::search::{self, BlobLine, BlobText, Found, HEAD_BYTES, Hit};
+use skywave_replica::engine::search::{self, BlobLine, BlobText, Found, HEAD_BYTES, Hit};
 use skywave_replica::{BlobId, BlobState, BlobView, Query, Seq, SessionView, TimelineItem};
 
 use crate::format::bytes;
@@ -32,7 +32,7 @@ pub struct Jump {
 /// A search through a session's timeline: the query, its matches, and the
 /// current one. Reading a downloaded blob is the head's: the methods that
 /// search take `read`, called for each downloaded blob the search does not
-/// keep from an earlier pass (e.g. [`BlobText::read`]).
+/// keep from an earlier pass (e.g. [`skywave_replica::searched_text`]).
 #[derive(Debug, Clone)]
 pub struct TimelineSearch {
     /// The query; change it through [`TimelineSearch::edit`].

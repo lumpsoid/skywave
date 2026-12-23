@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
 use skywave_replica::SessionId;
-use skywave_replica::search::SessionsFound;
+use skywave_replica::engine::search::SessionsFound;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::{Instant as TokioInstant, sleep, sleep_until};

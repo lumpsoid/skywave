@@ -28,7 +28,7 @@ use skywave_present::sections::{
 };
 use skywave_present::storage::{Grouping as StorageGrouping, row_target, rows as storage_rows};
 use skywave_present::usage::{Grouping, Span};
-use skywave_replica::search::BlobText;
+use skywave_replica::searched_text;
 use skywave_replica::{
     Action, AgentView, ApprovalId, BlobId, BlobPolicy, BlobState, BlobView, CallId, CommandId,
     Completion, ComposerMode, ContextId, ConversationItem, ConversationPicker, CoreError, Decision,
@@ -979,13 +979,13 @@ impl Search {
 
     /// Edits the query and finds its matches again.
     fn edit(&mut self, view: &SessionView, edit: impl FnOnce(&mut String)) {
-        self.search.edit(view, edit, BlobText::read);
+        self.search.edit(view, edit, searched_text);
         self.pin = false;
     }
 
     /// Finds the matches in a new snapshot; see [`TimelineSearch::refresh`].
     fn refresh(&mut self, view: &SessionView, old: Option<usize>) {
-        self.search.refresh(view, old, BlobText::read);
+        self.search.refresh(view, old, searched_text);
     }
 }
 

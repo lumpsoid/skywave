@@ -6,7 +6,8 @@
 //! tool names, titles, details, statuses, the bounded previews and the
 //! whole outputs that came inline in their events. So is
 //! the content of the blobs behind the timeline that are already
-//! downloaded, as far as the head reads them ([`BlobText`]); a search
+//! downloaded, as far as the caller reads them
+//! ([`searched_text`](crate::searched_text)); a search
 //! never downloads one, and says how many it could not search. A timeline
 //! narrowed to one context is searched as shown.
 
@@ -16,7 +17,6 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
-use crate::blobs::read_head;
 use crate::view::{
     AgentSetting, BlobId, BlobState, BlobView, Effort, Entry, FullView, ImportedEntry, Seq,
     SessionId, TimelineItem, ToolOutcome, ToolView,
@@ -128,22 +128,6 @@ pub struct BlobText {
     pub text: Arc<str>,
     /// The content goes on past `text`: only its head was searched.
     pub cut: bool,
-}
-
-impl BlobText {
-    /// A downloaded blob's head as a search reads it, at most
-    /// [`HEAD_BYTES`]; `None` if it is not downloaded or its file cannot be
-    /// read.
-    pub fn read(blob: &BlobView) -> Option<BlobText> {
-        let BlobState::Available { path } = &blob.state else {
-            return None;
-        };
-        let (text, size) = read_head(path, HEAD_BYTES).ok()?;
-        Some(BlobText {
-            text: text.into(),
-            cut: size > HEAD_BYTES,
-        })
-    }
 }
 
 /// A line of a blob's content where a query matches.
@@ -982,27 +966,6 @@ mod tests {
         // The call's own input blob over again is not searched twice.
         view.approval = Some(approval(&input));
         assert_eq!(blobs(&Entry::Tool(Box::new(view))), vec![&input]);
-    }
-
-    #[test]
-    fn a_blob_is_read_up_to_its_head() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("blob");
-        std::fs::write(&path, "x".repeat(HEAD_BYTES as usize + 1)).unwrap();
-        let text = BlobText::read(&blob(BlobState::Available { path: path.clone() })).unwrap();
-        assert_eq!((text.text.len() as u64, text.cut), (HEAD_BYTES, true));
-        std::fs::write(&path, "short").unwrap();
-        let text = BlobText::read(&blob(BlobState::Available { path })).unwrap();
-        assert_eq!((&*text.text, text.cut), ("short", false));
-        let gone = dir.path().join("gone");
-        assert_eq!(
-            BlobText::read(&blob(BlobState::Available { path: gone })),
-            None
-        );
-        assert_eq!(
-            BlobText::read(&blob(BlobState::NotDownloaded { size: 5 })),
-            None
-        );
     }
 
     #[test]

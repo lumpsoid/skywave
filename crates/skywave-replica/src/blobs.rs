@@ -14,8 +14,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::engine::search::{BlobText, HEAD_BYTES};
 use crate::model::{BlobRecord, BlobStatus};
-use crate::view::BlobId;
+use crate::view::{BlobId, BlobState, BlobView};
 
 /// Where a data directory keeps blob files.
 pub fn blob_dir(data_dir: &Path) -> PathBuf {
@@ -33,6 +34,19 @@ pub fn read_head(path: &Path, max: u64) -> std::io::Result<(String, u64)> {
     let mut head = Vec::new();
     file.take(max).read_to_end(&mut head)?;
     Ok((String::from_utf8_lossy(&head).into_owned(), size))
+}
+
+/// A downloaded blob's head as a search reads it, at most [`HEAD_BYTES`];
+/// `None` if it is not downloaded or its file cannot be read.
+pub fn searched_text(blob: &BlobView) -> Option<BlobText> {
+    let BlobState::Available { path } = &blob.state else {
+        return None;
+    };
+    let (text, size) = read_head(path, HEAD_BYTES).ok()?;
+    Some(BlobText {
+        text: text.into(),
+        cut: size > HEAD_BYTES,
+    })
 }
 
 /// Where the bytes a download of `id` got so far are, in the blob directory
@@ -191,6 +205,33 @@ mod tests {
     use super::*;
     use crate::Core;
     use crate::model::BlobPolicy;
+
+    #[test]
+    fn a_search_reads_a_blob_up_to_its_head() {
+        let blob = |state| BlobView {
+            id: BlobId::new(),
+            state,
+            change: None,
+            pending: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blob");
+        std::fs::write(&path, "x".repeat(HEAD_BYTES as usize + 1)).unwrap();
+        let text = searched_text(&blob(BlobState::Available { path: path.clone() })).unwrap();
+        assert_eq!((text.text.len() as u64, text.cut), (HEAD_BYTES, true));
+        std::fs::write(&path, "short").unwrap();
+        let text = searched_text(&blob(BlobState::Available { path })).unwrap();
+        assert_eq!((&*text.text, text.cut), ("short", false));
+        let gone = dir.path().join("gone");
+        assert_eq!(
+            searched_text(&blob(BlobState::Available { path: gone })),
+            None
+        );
+        assert_eq!(
+            searched_text(&blob(BlobState::NotDownloaded { size: 5 })),
+            None
+        );
+    }
 
     #[test]
     fn read_head_reads_at_most_max_bytes_lossily() {
