@@ -38,12 +38,12 @@ use crate::item_row::{BlobHeads, Rows, RuleCandidates, parse_key};
 use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
-use crate::screen::{RecreateUi, Ui, rename_initial};
+use crate::screen::{RecreateUi, Ui};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, GuiIntent, HistoryRowView,
-    HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate, SearchUpdate,
-    SessionViewKind, ShellRunRow, ShellUpdate, TimelineRow, TimelineUpdate, Utf16Range,
+    HistorySearchView, NotifyKind, PlatformEffect, ScreenUpdate, SearchUpdate, SessionViewKind,
+    ShellRunRow, ShellUpdate, TimelineRow, TimelineUpdate, Utf16Range,
 };
 
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -137,8 +137,6 @@ enum Purpose {
     Draft,
     /// The prompt that recreates this refused session.
     Recreate(SessionId),
-    /// The rename prompt's name.
-    Rename,
     /// Anything else; only a failure matters.
     Plain,
 }
@@ -392,8 +390,6 @@ pub struct Head {
     /// The number of the newest typed text; only its answer is kept.
     app_screen_text_seq: Option<u32>,
     recreate: Option<RecreateUi>,
-    rename: Option<RenamePrompt>,
-    rename_tag: Option<Tag>,
     /// The search hit opened last, until its session shows it.
     reveal: Option<Reveal>,
     session: Option<SessionHead>,
@@ -512,17 +508,18 @@ impl Head {
                 self.recreate = None;
             }
         }
-        if let Some(rename) = &self.rename {
-            let fits = matches!(&view.screen, Screen::Session(session)
-                if session.id.0.to_string() == rename.session_id);
-            if !fits {
-                self.rename = None;
-            }
-        }
         let old_match = open_session(&self.view)
             .zip(self.session.as_ref())
             .and_then(|(view, session)| find(view, session.search.as_ref()?.current?));
         self.view = Some(view);
+        let left = self.session.as_ref().is_some_and(|session| {
+            open_session(&self.view).is_none_or(|view| view.id != session.id)
+        });
+        if left {
+            // The worker can move the core itself (the session page's new
+            // session): no action of this head's saved the draft first.
+            self.save_draft(clock, true, &mut out);
+        }
         self.follow_session();
         let mut transcribed = None;
         let switched = open_session(&self.view)
@@ -641,11 +638,6 @@ impl Head {
                     && self.recreate.as_ref().is_some_and(|r| r.session == session)
                 {
                     self.recreate = None;
-                }
-            }
-            Purpose::Rename => {
-                if done.result.is_ok() && self.rename_tag == Some(done.tag) {
-                    self.rename = None;
                 }
             }
             Purpose::Plain => {}
@@ -1301,31 +1293,6 @@ impl Head {
                 }
             }
             GuiIntent::Recreate { intent } => self.recreate(intent, clock, out),
-            GuiIntent::RenameOpen { session_id } => {
-                let id: SessionId = intents::id("session", &session_id)?;
-                let initial = match self.view.as_ref().map(|v| &v.screen) {
-                    Some(Screen::Session(view)) if view.id == id => {
-                        Some(rename_initial(view.named, &view.title))
-                    }
-                    _ => None,
-                };
-                self.rename = initial.map(|initial| RenamePrompt {
-                    session_id,
-                    initial,
-                });
-            }
-            GuiIntent::RenameSubmit { name } => {
-                let Some(rename) = &self.rename else {
-                    return Ok(());
-                };
-                let action = Action::RenameSession {
-                    session_id: intents::id("session", &rename.session_id)?,
-                    name,
-                };
-                let tag = self.dispatch_user(action, Purpose::Rename, clock, out);
-                self.rename_tag = Some(tag);
-            }
-            GuiIntent::RenameCancel => self.rename = None,
             GuiIntent::AppBackgrounded => self.moved(Moved::Backgrounded, clock, out),
             GuiIntent::AppForegrounded => self.moved(Moved::Foregrounded, clock, out),
             GuiIntent::BackgroundService { running } => {
@@ -1591,7 +1558,6 @@ impl Head {
         });
         let ui = Ui {
             recreate: self.recreate.as_ref(),
-            rename: self.rename.as_ref(),
             composer: composer.as_ref(),
             app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
         };

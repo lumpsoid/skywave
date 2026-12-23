@@ -5,6 +5,7 @@ use skywave_pages::pages::session_info::{
     NO_CONVERSATION, NO_SUBAGENTS, SessionInfoModules, SessionInfoPage, SessionInfoPageError,
     SessionInfoScreen,
 };
+use skywave_present::session_info::Field;
 
 use super::forward::PageIntent;
 use super::usage_limits::limits_view;
@@ -91,14 +92,7 @@ fn shown(screen: SessionInfoScreen) -> SessionInfoShown {
             .into_iter()
             .map(|section| InfoSectionView {
                 title: section.title.to_owned(),
-                fields: section
-                    .fields
-                    .into_iter()
-                    .map(|field| InfoFieldView {
-                        label: field.label,
-                        value: field.value,
-                    })
-                    .collect(),
+                fields: section.fields.into_iter().map(info_field).collect(),
             })
             .collect(),
         limits: limits_view(screen.limits),
@@ -114,6 +108,13 @@ fn shown(screen: SessionInfoScreen) -> SessionInfoShown {
                 live: row.live,
             })
             .collect(),
+    }
+}
+
+pub(super) fn info_field(field: Field) -> InfoFieldView {
+    InfoFieldView {
+        label: field.label,
+        value: field.value,
     }
 }
 

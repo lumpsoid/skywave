@@ -90,7 +90,12 @@ pub(crate) struct Followers {
 ///   it searches; once that is gone it searches every session. Its hits stay
 ///   those of its last search.
 /// - A switch of the agent's settings on the session page joins the link page's
-///   queue, and the session's info page lists the settings.
+///   queue, and the session's info page lists the settings. Stopping the agent
+///   or one of its tasks there joins the queue too.
+/// - The session page shows its session's name and whether it is archived, which
+///   the session list and the storage page change. Changed on the page, they
+///   move the list, and what the list's own change of them moves. A session
+///   made there joins the list and the queue.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -153,6 +158,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             approvals: true,
             link: true,
             search: true,
+            session: true,
             sessions: true,
             usage: true,
             worktrees: true,
@@ -195,6 +201,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         ) => Followers {
             approvals: true,
             search: true,
+            session: true,
             session_info: true,
             link: true,
             storage: true,
@@ -202,6 +209,30 @@ pub(crate) fn followers(request: &Request) -> Followers {
             workdir: true,
             ..Followers::default()
         },
+        Request::Session(SessionIntent::Rename { .. } | SessionIntent::SetArchived { .. }) => {
+            Followers {
+                approvals: true,
+                link: true,
+                search: true,
+                session_info: true,
+                sessions: true,
+                storage: true,
+                usage: true,
+                workdir: true,
+                ..Followers::default()
+            }
+        }
+        Request::Session(SessionIntent::CreateLike { .. }) => Followers {
+            link: true,
+            sessions: true,
+            ..Followers::default()
+        },
+        Request::Session(SessionIntent::StopAgent { .. } | SessionIntent::StopTask { .. }) => {
+            Followers {
+                link: true,
+                ..Followers::default()
+            }
+        }
         Request::UsageLimits(UsageLimitsIntent::Open { .. } | UsageLimitsIntent::Refresh) => {
             Followers {
                 session_info: true,

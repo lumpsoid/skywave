@@ -564,6 +564,26 @@ fn leaving_saves_the_draft_first() {
 }
 
 #[test]
+fn a_session_the_worker_opens_leaves_the_draft_typed_just_before() {
+    let mut rig = Rig::new();
+    let left = rig.session;
+    rig.edit("unsent");
+    assert!(rig.actions.is_empty(), "still within the debounce");
+    // As the session page's "New session here" does, past the head.
+    rig.core.dispatch(Action::CreateSessionLike(left)).unwrap();
+    rig.view();
+    assert!(matches!(
+        &rig.actions[..],
+        [Action::SaveDraft { session_id, text, .. }] if *session_id == left && text == "unsent"
+    ));
+    assert_eq!(rig.text(), "", "the new session's own composer");
+    rig.results();
+    rig.core.dispatch(Action::OpenSession(left)).unwrap();
+    rig.view();
+    assert_eq!(rig.text(), "unsent");
+}
+
+#[test]
 fn backgrounding_saves_an_unsaved_draft_at_once_before_any_suspend() {
     let mut rig = Rig::new();
     rig.edit("unsent");
@@ -2483,7 +2503,7 @@ fn a_creating_session_opens_at_once_with_its_creating_row() {
     let ScreenView::Session { session } = sent_screen(&rig) else {
         panic!("the new session's page opens at once");
     };
-    assert_eq!(session.state, AgentState::Creating);
+    assert_eq!(session.now.state, AgentState::Creating);
     assert_eq!(rig.rows()[0].kind, RowKind::Creating);
     assert!(rig.rows()[0].text.starts_with("Creating session · "));
 }
@@ -2850,7 +2870,7 @@ impl Rig {
 }
 
 #[test]
-fn the_footer_shows_the_context_fill_and_a_finished_subagent_its_own_figures() {
+fn the_session_shows_its_context_fill_and_a_finished_subagent_its_own_figures() {
     use skywave_proto::{CallId, SubagentUsage, ToolKind, ToolResult, TurnUsage};
     let mut rig = Rig::new();
     let agent = CallId::new();
@@ -2881,8 +2901,9 @@ fn the_footer_shows_the_context_fill_and_a_finished_subagent_its_own_figures() {
     ]);
     let status = "finished · 1 step · 4.3s · ctx 12k";
     assert_eq!(rig.tool_row("Agent").status.as_deref(), Some(status));
-    // The two numbers stay apart: the footer shows the main thread's only.
-    let usage = rig.open_session().usage;
+    // The two numbers stay apart: the session's are the main thread's only.
+    let frame = rig.core.session_frame(rig.session).unwrap();
+    let usage = skywave_present::session_info::panel_usage(&frame.usage.unwrap(), false);
     assert!(
         usage
             .iter()
@@ -2969,7 +2990,7 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
 }
 
 #[test]
-fn a_background_subagent_opens_from_its_task_and_says_where_its_approval_is() {
+fn a_background_subagent_says_where_its_approval_is_and_has_a_task_to_stop() {
     use skywave_proto::{ApprovalId, CallId, TaskId, TaskKind, ToolKind, ToolResult};
     let mut rig = Rig::new();
     let (agent, step) = (CallId::new(), CallId::new());
@@ -3021,12 +3042,6 @@ fn a_background_subagent_opens_from_its_task_and_says_where_its_approval_is() {
         },
     ]);
     let session = rig.open_session();
-    let calls: Vec<_> = session
-        .tasks
-        .iter()
-        .map(|t| (t.task_id.as_str(), t.call.clone()))
-        .collect();
-    assert_eq!(calls, [("t0", None), ("t1", Some(agent.0.to_string()))]);
     // The launch is done; the subagent still runs.
     let launch = rig.tool_row("Agent");
     assert_eq!(launch.state, crate::signals::ToolState::Running);
@@ -3043,7 +3058,6 @@ fn a_background_subagent_opens_from_its_task_and_says_where_its_approval_is() {
     rig.view_subagent(Some(agent));
     let session = rig.open_session();
     assert_eq!(session.subagent.unwrap().task_id.as_deref(), Some("t1"));
-    assert_eq!(session.stop_headings.stop_task, "Stop this subagent?");
     assert_eq!(
         session.approval.unwrap().from.as_deref(),
         Some("from subagent: Explore sync")
@@ -4258,7 +4272,7 @@ fn a_long_shell_run_of_this_devices_notifies() {
             _ => None,
         })
         .collect();
-    let title = rig.open_session().title;
+    let title = rig.core.session_title(rig.session).unwrap();
     assert_eq!(
         notified,
         [(
@@ -4312,7 +4326,7 @@ fn shown_kinds(outs: &[Out]) -> Vec<NotifyKind> {
 fn a_session_that_went_idle_notifies_once() {
     use skywave_proto::SessionState;
     let mut rig = Rig::new();
-    let title = rig.open_session().title;
+    let title = rig.core.session_title(rig.session).unwrap();
     rig.online_on_the_list();
     let session = rig.session;
     let working = rig.log(vec![EventKind::SessionStateChanged(

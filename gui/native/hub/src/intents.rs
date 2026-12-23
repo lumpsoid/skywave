@@ -1,9 +1,7 @@
 //! Plain intents as core [`Action`]s: ids parsed from the strings Dart
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
-use skywave_replica::{
-    Action, Decision, Effort, PermissionMode, QuestionAnswer, SafetyJudgment, TaskId,
-};
+use skywave_replica::{Action, Decision, Effort, PermissionMode, QuestionAnswer, SafetyJudgment};
 use uuid::Uuid;
 
 use crate::signals::{
@@ -48,25 +46,8 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::Interrupt { session_id } => Action::Interrupt {
             session_id: id("session", &session_id)?,
         },
-        ActionIntent::StopSession { session_id } => Action::StopSession {
-            session_id: id("session", &session_id)?,
-        },
-        ActionIntent::CreateSessionLike { session_id } => {
-            Action::CreateSessionLike(id("session", &session_id)?)
-        }
         ActionIntent::ClearContext { session_id } => Action::ClearContext {
             session_id: id("session", &session_id)?,
-        },
-        ActionIntent::StopTask {
-            session_id,
-            task_id,
-        } => Action::StopTask {
-            session_id: id("session", &session_id)?,
-            // The agent's own opaque id; only an empty one is no task.
-            task: match task_id.as_str() {
-                "" => return Err("no task id".to_owned()),
-                _ => TaskId(task_id),
-            },
         },
         ActionIntent::SwitchContext {
             session_id,
@@ -114,13 +95,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             session_id: id("session", &session_id)?,
             words,
             on,
-        },
-        ActionIntent::SetSessionArchived {
-            session_id,
-            archived,
-        } => Action::SetSessionArchived {
-            session_id: id("session", &session_id)?,
-            archived,
         },
         ActionIntent::EditSnippet {
             snippet_id,
@@ -287,30 +261,6 @@ mod tests {
                 session_id: session,
                 context
             })
-        );
-        assert_eq!(
-            action(ActionIntent::StopTask {
-                session_id: session.0.to_string(),
-                task_id: "bg-1".into(),
-            }),
-            Ok(Action::StopTask {
-                session_id: session,
-                task: skywave_replica::TaskId("bg-1".into()),
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::StopTask {
-                session_id: "nope".into(),
-                task_id: "bg-1".into(),
-            }),
-            Err("not a session id: \"nope\"".to_owned())
-        );
-        assert_eq!(
-            action(ActionIntent::StopTask {
-                session_id: session.0.to_string(),
-                task_id: String::new(),
-            }),
-            Err("no task id".to_owned())
         );
         assert_eq!(
             action(ActionIntent::ViewContext {

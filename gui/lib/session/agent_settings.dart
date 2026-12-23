@@ -115,12 +115,11 @@ class AgentSettingsPill extends StatelessWidget {
 /// permission mode, the model, the effort, the safety check and the rules
 /// granted here. Each row says its setting and any refusal in the error
 /// colour; a tap runs [onLeave] (the sheet closes) and then the setting's
-/// callback. The rules, still the head's, are [screen]'s; their dialog opens
-/// over [page], whose context outlives the sheet.
+/// callback. The rules' dialog opens over [page], whose context outlives the
+/// sheet.
 class AgentSettingsSheet extends StatelessWidget {
   const AgentSettingsSheet({
     required this.settings,
-    required this.screen,
     required this.onMode,
     required this.onModel,
     required this.onEffort,
@@ -131,7 +130,6 @@ class AgentSettingsSheet extends StatelessWidget {
   });
 
   final SessionShownPage settings;
-  final SessionScreen screen;
   final VoidCallback onMode;
   final VoidCallback onModel;
   final VoidCallback onEffort;
@@ -143,13 +141,13 @@ class AgentSettingsSheet extends StatelessWidget {
     showDialog<void>(
       context: page,
       builder: (context) => AlertDialog(
-        title: Text(screen.rulesLabel ?? 'Rules'),
+        title: Text(settings.frame.rulesLabel ?? 'Rules'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final rule in screen.rules)
+              for (final rule in settings.frame.rules)
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -255,7 +253,7 @@ class AgentSettingsSheet extends StatelessWidget {
             value: check.on,
             onChanged: (_) => leaving(onSafetyCheck)(),
           ),
-          if (screen.rulesLabel case final rules?)
+          if (settings.frame.rulesLabel case final rules?)
             ListTile(
               key: const Key('agent-settings-rules'),
               leading: const Icon(Icons.verified_outlined),

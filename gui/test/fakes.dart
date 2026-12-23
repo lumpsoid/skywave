@@ -207,14 +207,6 @@ SettingsShownSettings settingsShown({
 /// The main view's one tab while the server runs no shell nor screens.
 const _chatTab = ViewTab(kind: SessionViewKind.chat, label: 'Chat');
 
-const _headings = StopHeadings(
-  stopAgent: 'Stop the agent?',
-  newContext: 'Start a new context?',
-  switchContext: 'Switch context?',
-  moveContext: 'Move this context to a new session?',
-  stopTask: 'Stop this subagent?',
-);
-
 /// The session [sessionId], in the view of [subagent] if given; its composer
 /// is always the one it opened with (rev 1, empty).
 ScreenUpdate sessionScreen({
@@ -224,9 +216,6 @@ ScreenUpdate sessionScreen({
   screen: ScreenViewSession(
     session: SessionScreen(
       sessionId: sessionId,
-      title: 'work',
-      state: AgentState.idle,
-      badgeLabel: 'idle',
       now: NowStrip(
         state: AgentState.idle,
         stateLabel: 'agent idle',
@@ -245,10 +234,6 @@ ScreenUpdate sessionScreen({
       canClear: false,
       view: SessionViewKind.chat,
       tabs: subagent == null ? const [_chatTab] : const [],
-      stopHeadings: _headings,
-      tasks: const [],
-      schedules: const [],
-      workEmptyLabel: 'Nothing is running in the background.',
       contexts: const [
         ContextRow(
           contextId: 'c1',
@@ -258,8 +243,6 @@ ScreenUpdate sessionScreen({
         ),
       ],
       contextId: 'c1',
-      rules: const [],
-      usage: const [],
       composer: _composer,
       snippets: const [],
       subagent: subagent,

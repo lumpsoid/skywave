@@ -182,13 +182,72 @@ const safetyCheckOff = SafetyCheckView(
   pending: false,
 );
 
-/// Rust's side of the session page's channel: it answers each `Open` with
-/// [agent] and [safetyCheck] once the frame that sent it is over, and records
-/// what the page [sent].
-class FakeSession {
-  FakeSession({AgentSettingsView? agent, this.safetyCheck = safetyCheckOff})
-    : agent = agent ?? askAgent;
+/// The header and panel of a session named `work`, active, its agent up.
+SessionFrameView frameWith({
+  String title = 'work',
+  String renameInitial = 'work',
+  NoteView? rename,
+  String? archivedLabel,
+  bool canCreateHere = true,
+  bool canStop = true,
+  String? stopLabel,
+  List<InfoFieldView> usage = const [],
+  List<String> rules = const [],
+  String? rulesLabel,
+}) => SessionFrameView(
+  title: title,
+  renameInitial: renameInitial,
+  rename: rename,
+  workdir: '/home/me/skywave',
+  workdirName: 'skywave',
+  archived: archivedLabel != null,
+  archivedLabel: archivedLabel,
+  canCreateHere: canCreateHere,
+  canStop: canStop,
+  stopLabel: stopLabel,
+  usage: usage,
+  rules: rules,
+  rulesLabel: rulesLabel,
+);
 
+/// The agent's background work, none unless given.
+BackgroundWorkView workWith({
+  String? label,
+  List<TaskRow> tasks = const [],
+  List<LoopRow> loops = const [],
+  String? stopWarning,
+}) => BackgroundWorkView(
+  label: label,
+  tasks: tasks,
+  loops: loops,
+  loopsNote: loops.isEmpty
+      ? null
+      : 'Loops as of the last turn; ask the agent to end one.',
+  emptyLabel: 'Nothing is running in the background.',
+  stopWarning: stopWarning,
+  stopHeadings: const StopHeadings(
+    stopAgent: 'Stop the agent?',
+    newContext: 'Start a new context?',
+    switchContext: 'Switch context?',
+    stopTask: 'Stop this subagent?',
+  ),
+);
+
+/// Rust's side of the session page's channel: it answers each `Open` with
+/// [frame], [work], [agent] and [safetyCheck] once the frame that sent it is
+/// over, and records what the page [sent].
+class FakeSession {
+  FakeSession({
+    SessionFrameView? frame,
+    BackgroundWorkView? work,
+    AgentSettingsView? agent,
+    this.safetyCheck = safetyCheckOff,
+  }) : frame = frame ?? frameWith(),
+       work = work ?? workWith(),
+       agent = agent ?? askAgent;
+
+  SessionFrameView frame;
+  BackgroundWorkView work;
   AgentSettingsView agent;
   SafetyCheckView safetyCheck;
 
@@ -202,8 +261,8 @@ class FakeSession {
     epoch: epoch,
   );
 
-  /// The switches the page asked for.
-  List<SessionIntent> get switches => [
+  /// What the user asked for: all but the page's own `Open` and `Close`.
+  List<SessionIntent> get asked => [
     for (final intent in sent)
       if (intent is! SessionIntentOpen && intent is! SessionIntentClose) intent,
   ];
@@ -215,12 +274,16 @@ class FakeSession {
     }
   }
 
-  /// Sends the settings as they change; what is not given stays.
+  /// Sends the page as it changes; what is not given stays.
   void show({
+    SessionFrameView? frame,
+    BackgroundWorkView? work,
     AgentSettingsView? agent,
     SafetyCheckView? safetyCheck,
     String sessionId = 's1',
   }) {
+    this.frame = frame ?? this.frame;
+    this.work = work ?? this.work;
     this.agent = agent ?? this.agent;
     this.safetyCheck = safetyCheck ?? this.safetyCheck;
     _show(sessionId);
@@ -231,6 +294,8 @@ class FakeSession {
   void _show(String sessionId) => _shown.add(
     SessionShownPage(
       sessionId: sessionId,
+      frame: frame,
+      work: work,
       agent: agent,
       safetyCheck: safetyCheck,
     ),
@@ -249,15 +314,14 @@ const _badges = {
 /// runs, so a test showing one pumps rather than settles. Its view is the
 /// composer's mode's unless [view] says (the hub's rule), and its tabs
 /// follow [shellEnabled] and [screenEnabled]; none in a subagent's view.
+/// [tasks] and [workLabel] are for the Now strip's count alone: the work
+/// itself is [workWith]'s.
 SessionScreen screenWith({
   ComposerView composer = composerAt1,
   List<SnippetView> snippets = const [],
   ApprovalPanel? approval,
   QuestionPanel? question,
-  List<InfoFieldView> usage = const [],
-  RenamePrompt? renamePrompt,
   CreatePrompt? create,
-  String? archivedLabel,
   AgentState state = AgentState.idle,
   bool canInterrupt = true,
   bool interruptBusy = false,
@@ -275,20 +339,13 @@ SessionScreen screenWith({
   String? clearLabel,
   String? switchLabel,
   String? workLabel,
-  String? stopWarning,
   List<TaskRow> tasks = const [],
-  List<ScheduleRow> schedules = const [],
   SubagentHeaderView? subagent,
   NowStep? step,
   String? usageLabel,
   NowOffline? offline,
 }) => SessionScreen(
   sessionId: 's1',
-  title: 'work',
-  workdir: '/home/me/skywave',
-  workdirName: 'skywave',
-  state: state,
-  badgeLabel: _badges[state]!,
   now: nowWith(
     state: state,
     canInterrupt: canInterrupt,
@@ -308,37 +365,18 @@ SessionScreen screenWith({
       ? null
       : 'Stop failed: $interruptRefusal',
   canClear: canClear,
-  workLabel: workLabel,
-  stopWarning: stopWarning,
-  stopHeadings: const StopHeadings(
-    stopAgent: 'Stop the agent?',
-    newContext: 'Start a new context?',
-    switchContext: 'Switch context?',
-    moveContext: 'Move this context to a new session?',
-    stopTask: 'Stop this subagent?',
-  ),
-  tasks: tasks,
-  schedules: schedules,
-  loopsNote: schedules.isEmpty
-      ? null
-      : 'Loops as of the last turn; ask the agent to end one.',
-  workEmptyLabel: 'Nothing is running in the background.',
   contexts: contexts,
   contextId: contextId,
   viewingId: viewingId,
   viewingHint: viewingHint,
   clearLabel: clearLabel,
   switchLabel: switchLabel,
-  rules: const [],
-  usage: usage,
   composer: composer,
   snippets: snippets,
   approval: approval,
   question: question,
   subagent: subagent,
-  renamePrompt: renamePrompt,
   create: create,
-  archivedLabel: archivedLabel,
   view: subagent != null
       ? SessionViewKind.chat
       : view ??
@@ -357,8 +395,8 @@ SessionScreen screenWith({
 );
 
 /// The session page over [timeline], [shell] and [search], recording what
-/// it sends. A test that pumps it again to change its settings, or looks at
-/// its switches, gives its own [session].
+/// it sends. A test that changes what the page's channel shows, or looks at
+/// what it asked for, gives its own [session].
 Future<void> pumpSession(
   WidgetTester tester, {
   required SessionScreen screen,

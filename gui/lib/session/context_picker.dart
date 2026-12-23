@@ -9,10 +9,12 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// and on the current one shows the whole session again. Move continues one
 /// as a session of its own, after a confirm; a moved one offers Open on that
 /// session instead of Switch, and a move of this device's that is refused or
-/// untried offers Discard move.
+/// untried offers Discard move. What stopping the agent for a switch or a
+/// move ends is [work]'s to say.
 Future<void> pickContext(
   BuildContext context,
   SessionScreen screen,
+  BackgroundWorkView work,
   SendIntent send,
 ) {
   return showDialog<void>(
@@ -30,10 +32,10 @@ Future<void> pickContext(
                 context: c,
                 viewing: c.contextId == screen.viewingId,
                 onSwitch: () async {
-                  if (screen.stopWarning case final warning?) {
+                  if (work.stopWarning case final warning?) {
                     final ok = await confirmStop(
                       context,
-                      heading: screen.stopHeadings.switchContext,
+                      heading: work.stopHeadings.switchContext,
                       warning: warning,
                       action: 'Switch',
                     );
@@ -54,7 +56,7 @@ Future<void> pickContext(
                   );
                 },
                 onMove: () async {
-                  final ok = await _confirmMove(context, c, screen);
+                  final ok = await _confirmMove(context, c, work);
                   if (ok != true || !context.mounted) return;
                   Navigator.of(context).pop();
                   send.act(
@@ -96,7 +98,7 @@ Future<void> pickContext(
 Future<bool?> _confirmMove(
   BuildContext context,
   ContextRow c,
-  SessionScreen screen,
+  BackgroundWorkView work,
 ) {
   return showDialog<bool>(
     context: context,
@@ -105,7 +107,7 @@ Future<bool?> _confirmMove(
       content: Text(
         [
           'It goes on there; here it stays as it was.',
-          if (c.current) ?screen.stopWarning,
+          if (c.current) ?work.stopWarning,
         ].join('\n\n'),
       ),
       actions: [

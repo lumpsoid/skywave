@@ -21,7 +21,8 @@
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
 //! - [`session`]: the session page's own channel (`SessionIntent` in,
-//!   `SessionShown` out), so far with the agent's settings.
+//!   `SessionShown` out), so far with its header, its panel and the agent's
+//!   settings.
 //! - [`session_info`]: a session's info page's own channel
 //!   (`SessionInfoIntent` in, `SessionInfoShown` out).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
@@ -97,20 +98,21 @@ pub use pairing::{
 pub use screen::{
     AgentState, ApprovalPanel, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, ContextRow, HistoryRowView, HistorySearchView,
-    InfoFieldView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, QuestionOptionView,
-    QuestionPanel, QuestionView, RenamePrompt, RuleOption, ScheduleRow, ScreenUpdate, ScreenView,
-    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
-    SubagentHeaderView, TaskRow, ViewTab,
+    NowBackground, NowOffline, NowStep, NowStop, NowStrip, QuestionOptionView, QuestionPanel,
+    QuestionView, RuleOption, ScreenUpdate, ScreenView, SessionScreen, SessionViewKind,
+    ShellPromptView, SnippetView, StopTarget, SubagentHeaderView, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
-    AgentSettingsView, EffortOption, EffortView, ModeOption, ModelOption, PermissionModeView,
-    SafetyCheckView, SessionIntent, SessionShown,
+    AgentSettingsView, BackgroundWorkView, EffortOption, EffortView, LoopRow, ModeOption,
+    ModelOption, PermissionModeView, SafetyCheckView, SessionFrameView, SessionIntent,
+    SessionShown, StopHeadings, TaskRow,
 };
 pub use session_info::{
-    ConversationIdView, InfoSectionView, SessionInfoIntent, SessionInfoShown, SubagentRowView,
+    ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,
+    SubagentRowView,
 };
 pub use session_list::{
     CandidateView, CompletionPopup, ConversationRowView, ConversationsView, CreatePrompt,

@@ -1,7 +1,6 @@
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::screen::InfoFieldView;
 use super::usage_limits::LimitsView;
 
 /// A session-info-page intent from Dart, answered with a [`SessionInfoShown`]
@@ -84,4 +83,11 @@ pub struct SubagentRowView {
     pub status_label: String,
     /// Still at work.
     pub live: bool,
+}
+
+/// One labelled figure: `Tokens in` `153k`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct InfoFieldView {
+    pub label: String,
+    pub value: String,
 }

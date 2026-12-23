@@ -2,16 +2,19 @@
 //! screen to [`SessionShown`].
 
 use skywave_pages::pages::session::{
-    AgentSettings, SafetyCheck, SessionModules, SessionPage, SessionScreen,
+    AgentSettings, BackgroundWork, Frame, SafetyCheck, SessionModules, SessionPage, SessionScreen,
 };
+use skywave_replica::TaskId;
 
 use super::forward::PageIntent;
+use super::session_info::info_field;
 use super::{Out, Shared};
 use crate::intents;
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
-    AgentSettingsView, EffortOption, ModeOption, ModelOption, SafetyCheckView, SessionIntent,
-    SessionShown,
+    AgentSettingsView, BackgroundWorkView, EffortOption, LoopRow, ModeOption, ModelOption,
+    NoteView, SafetyCheckView, SessionFrameView, SessionIntent, SessionShown, StopHeadings,
+    TaskRow, count,
 };
 
 impl PageIntent for SessionIntent {
@@ -22,7 +25,12 @@ impl PageIntent for SessionIntent {
             | SessionIntent::SetMode { .. }
             | SessionIntent::SetModel { .. }
             | SessionIntent::SetEffort { .. }
-            | SessionIntent::SetSafetyCheck { .. } => None,
+            | SessionIntent::SetSafetyCheck { .. }
+            | SessionIntent::Rename { .. }
+            | SessionIntent::SetArchived { .. }
+            | SessionIntent::CreateLike { .. }
+            | SessionIntent::StopAgent { .. }
+            | SessionIntent::StopTask { .. } => None,
         }
     }
 }
@@ -68,6 +76,21 @@ fn screen(
         SessionIntent::SetSafetyCheck { session_id, on } => {
             page.set_safety_check(session(&session_id)?, on, modules)
         }
+        SessionIntent::Rename { session_id, name } => {
+            page.rename(session(&session_id)?, &name, modules)
+        }
+        SessionIntent::SetArchived {
+            session_id,
+            archived,
+        } => page.set_archived(session(&session_id)?, archived, modules),
+        SessionIntent::CreateLike { session_id } => {
+            page.create_like(session(&session_id)?, modules)
+        }
+        SessionIntent::StopAgent { session_id } => page.stop_agent(session(&session_id)?, modules),
+        SessionIntent::StopTask {
+            session_id,
+            task_id,
+        } => page.stop_task(session(&session_id)?, &TaskId(task_id), modules),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -85,8 +108,70 @@ fn modules(shared: &Shared) -> SessionModules<'_> {
 fn shown(screen: SessionScreen) -> SessionShown {
     SessionShown::Page {
         session_id: screen.session.0.to_string(),
+        frame: Box::new(frame_view(screen.frame)),
+        work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
+    }
+}
+
+fn frame_view(frame: Frame) -> SessionFrameView {
+    SessionFrameView {
+        title: frame.title,
+        rename_initial: frame.rename_initial,
+        rename: frame.rename.map(|note| NoteView {
+            label: note.label,
+            failed: note.failed,
+        }),
+        workdir: frame.workdir,
+        workdir_name: frame.workdir_name,
+        archived: frame.archived,
+        archived_label: frame.archived_label,
+        can_create_here: frame.can_create_here,
+        can_stop: frame.can_stop,
+        stop_label: frame.stop_label,
+        usage: frame.usage.into_iter().map(info_field).collect(),
+        rules: frame.rules,
+        rules_label: frame.rules_label,
+    }
+}
+
+fn work_view(work: BackgroundWork) -> BackgroundWorkView {
+    BackgroundWorkView {
+        label: work.label,
+        tasks: work
+            .tasks
+            .into_iter()
+            .map(|task| TaskRow {
+                task_id: task.id.0,
+                depth: count(task.depth),
+                kind_label: task.kind_label.to_owned(),
+                title: task.title,
+                ambient_label: task.ambient_label.map(str::to_owned),
+                stop_label: task.stop_label,
+                can_stop: task.can_stop,
+                call: task.call.map(|call| call.0.to_string()),
+            })
+            .collect(),
+        loops: work
+            .loops
+            .into_iter()
+            .map(|row| LoopRow {
+                when: row.when,
+                repeat_label: row.repeat_label.to_owned(),
+                prompt: row.prompt,
+                saved_label: row.saved_label.map(str::to_owned),
+            })
+            .collect(),
+        loops_note: work.loops_note.map(str::to_owned),
+        empty_label: work.empty_label.to_owned(),
+        stop_warning: work.stop_warning,
+        stop_headings: StopHeadings {
+            stop_agent: work.stop_headings.stop_agent.to_owned(),
+            new_context: work.stop_headings.new_context.to_owned(),
+            switch_context: work.stop_headings.switch_context.to_owned(),
+            stop_task: work.stop_headings.stop_task.to_owned(),
+        },
     }
 }
 
@@ -152,12 +237,16 @@ fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{CommandKind, Effort, Event, EventBatch, EventKind, PermissionMode};
-    use skywave_replica::{ContextId, LinkReport, PairedLink, Seq, SessionId};
+    use skywave_replica::{
+        Action, BackgroundTask, ContextId, LinkReport, PairedLink, Seq, SessionId, TaskKind,
+    };
 
     use super::super::Request;
     use super::super::tests::{Synced, hello, linked};
     use super::*;
-    use crate::signals::{EffortView, PermissionModeView, SessionInfoIntent};
+    use crate::signals::{
+        EffortView, ListKindView, PermissionModeView, SessionInfoIntent, SessionsIntent,
+    };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
         synced.worker.answer(Request::Session(intent))
@@ -290,6 +379,100 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn the_frame_and_the_work_are_changed_from_the_page() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let tasks = EventKind::BackgroundTasksChanged {
+            tasks: vec![BackgroundTask {
+                id: TaskId("t1".into()),
+                kind: TaskKind::Shell,
+                title: "npm test".into(),
+                parent: None,
+                call: None,
+                ambient: false,
+            }],
+        };
+        synced.report(logged(session, 2, tasks));
+        synced
+            .replica
+            .core
+            .dispatch(Action::OpenSession(session))
+            .unwrap();
+        answer(&mut synced, open(session));
+
+        let page = |outs: &[Out]| match outs.first() {
+            Some(Out::Session(SessionShown::Page { frame, work, .. })) => {
+                (frame.clone(), work.clone())
+            }
+            _ => panic!("expected the page, got {outs:?}"),
+        };
+        let rename = SessionIntent::Rename {
+            session_id: session_id.clone(),
+            name: "better".into(),
+        };
+        let outs = answer(&mut synced, rename);
+        let (frame, _) = page(&outs);
+        assert_eq!(frame.title, "better");
+        assert_eq!(frame.rename.unwrap().label, "queued");
+
+        let archive = SessionIntent::SetArchived {
+            session_id: session_id.clone(),
+            archived: true,
+        };
+        let outs = answer(&mut synced, archive);
+        assert!(page(&outs).0.archived);
+
+        let stop_task = SessionIntent::StopTask {
+            session_id: session_id.clone(),
+            task_id: "t1".into(),
+        };
+        let outs = answer(&mut synced, stop_task);
+        let (_, work) = page(&outs);
+        assert_eq!(work.label.as_deref(), Some("1 background task"));
+        assert_eq!(work.tasks[0].stop_label.as_deref(), Some("queued"));
+        assert!(!work.tasks[0].can_stop);
+
+        let stop_agent = SessionIntent::StopAgent {
+            session_id: session_id.clone(),
+        };
+        let outs = answer(&mut synced, stop_agent);
+        assert_eq!(page(&outs).0.stop_label.as_deref(), Some("stop queued"));
+        answer(&mut synced, SessionIntent::CreateLike { session_id });
+        assert!(matches!(
+            &queued(&synced)[..],
+            [
+                CommandKind::RenameSession { .. },
+                CommandKind::SetSessionArchived { archived: true, .. },
+                CommandKind::StopTask { .. },
+                CommandKind::StopSession { .. },
+                CommandKind::CreateSession { .. },
+            ]
+        ));
+    }
+
+    #[test]
+    fn a_rename_on_the_session_list_reaches_the_page() {
+        let (mut synced, session) = synced();
+        synced
+            .worker
+            .answer(Request::Sessions(SessionsIntent::Open {
+                epoch: 0,
+                visit: 1,
+                list: ListKindView::Active,
+            }));
+        answer(&mut synced, open(session));
+        let rename = SessionsIntent::Rename {
+            session_id: session.0.to_string(),
+            name: "better".into(),
+        };
+        let outs = synced.worker.answer(Request::Sessions(rename));
+        assert!(outs.iter().any(|out| matches!(
+            out,
+            Out::Session(SessionShown::Page { frame, .. }) if frame.title == "better"
+        )));
     }
 
     #[test]

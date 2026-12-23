@@ -5,10 +5,9 @@
 use skywave_pages::link::{can_retry, offline_label};
 use skywave_present::approval::{always_label, answer_label, full_input_label, rule_text};
 use skywave_present::format::{
-    AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
-    StopAction, TRAIL_SEPARATOR, approval_origin, background_rows, context_moved_label,
-    context_row, delivery_label, dir_name, fail_reason, move_refusal, outgoing_label, repeat_word,
-    stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint, work_summary,
+    COMPACTING_LABEL, TRAIL_SEPARATOR, approval_origin, context_moved_label, context_row,
+    delivery_label, fail_reason, move_refusal, outgoing_label, subagent_status, trail,
+    viewing_hint, work_summary,
 };
 use skywave_present::now::{current_step, resting_usage};
 use skywave_present::policy::{question_unanswered, unanswered};
@@ -16,7 +15,6 @@ use skywave_present::question::reply_text;
 use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
 };
-use skywave_present::session_info;
 use skywave_replica::{
     ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, Link, Outgoing, PermissionMode,
     QuestionPrompt, Screen, SessionId, SessionState, SessionView, Snippet, SubagentHeader,
@@ -25,10 +23,10 @@ use skywave_replica::{
 
 use crate::signals::{
     AgentState, ApprovalPanel, ComposerModeView, ComposerView, ContextRow, CreatePrompt,
-    EffortView, InfoFieldView, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
-    PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption,
-    ScheduleRow, ScreenUpdate, ScreenView, SessionScreen, SessionViewKind, SnippetView,
-    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, ToolKindView, ViewTab, count,
+    EffortView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView,
+    QuestionOptionView, QuestionPanel, QuestionView, RuleOption, ScreenUpdate, ScreenView,
+    SessionScreen, SessionViewKind, SnippetView, StopTarget, SubagentHeaderView, ToolKindView,
+    ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -41,7 +39,6 @@ pub const APPROVAL_LINES: usize = 10;
 #[derive(Debug, Clone, Copy)]
 pub struct Ui<'a> {
     pub recreate: Option<&'a RecreateUi>,
-    pub rename: Option<&'a RenamePrompt>,
     /// The open session's composer.
     pub composer: Option<&'a ComposerView>,
     /// The open session's app screen is open (`ShowView`).
@@ -87,26 +84,6 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     }
 }
 
-/// What the rename prompt starts with: the name, or empty for a default
-/// title.
-pub fn rename_initial(named: bool, title: &str) -> String {
-    if named {
-        title.to_owned()
-    } else {
-        String::new()
-    }
-}
-
-/// A rename on its way: `queued`, `sending`; why it failed; `None` once
-/// settled.
-fn rename_label(rename: Option<&Outgoing>) -> Option<String> {
-    match rename? {
-        Outgoing::Accepted(_) => None,
-        Outgoing::Failed(reason) => Some(format!("rename failed: {}", fail_reason(*reason))),
-        pending => Some(outgoing_label(pending)),
-    }
-}
-
 /// The prompt that recreates a refused session. Nothing completes its workdir.
 fn recreate_prompt(recreate: &RecreateUi) -> CreatePrompt {
     CreatePrompt {
@@ -122,16 +99,6 @@ fn recreate_prompt(recreate: &RecreateUi) -> CreatePrompt {
 fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScreen {
     SessionScreen {
         session_id: session.id.0.to_string(),
-        title: clean_line(&session.title),
-        workdir: session.workdir.as_deref().map(clean_line),
-        workdir_name: session.workdir.as_deref().map(|w| clean_line(dir_name(w))),
-        state: session_agent_state(session),
-        badge_label: badge(&session.state).to_owned(),
-        rename: session.rename.as_ref().map(outgoing_view),
-        rename_label: rename_label(session.rename.as_ref()),
-        archived_label: session
-            .archived
-            .then(|| "archived · a message brings it back".to_owned()),
         now: now_strip(session, &view.link),
         can_interrupt: matches!(
             session.state,
@@ -145,10 +112,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             Some(Outgoing::Failed(reason)) => Some(stop_failed(reason)),
             _ => None,
         },
-        stop_label: session
-            .stop
-            .as_ref()
-            .map(|o| format!("stop {}", outgoing_label(o))),
         clear_label: session
             .clear
             .as_ref()
@@ -158,48 +121,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             .as_ref()
             .map(|o| format!("switch {}", outgoing_label(o))),
         can_clear: session.can_clear,
-        work_label: work_summary(&session.work),
-        stop_warning: stop_warning(&session.work),
-        stop_headings: StopHeadings {
-            stop_agent: stop_heading(StopAction::Agent).to_owned(),
-            new_context: stop_heading(StopAction::NewContext).to_owned(),
-            switch_context: stop_heading(StopAction::SwitchContext).to_owned(),
-            move_context: stop_heading(StopAction::MoveContext).to_owned(),
-            stop_task: stop_heading(StopAction::Task).to_owned(),
-        },
-        tasks: background_rows(&session.work)
-            .into_iter()
-            .filter_map(|row| match row {
-                BackgroundRow::Task(task, depth) => Some(TaskRow {
-                    task_id: task.id.0.clone(),
-                    depth: depth as u32,
-                    kind_label: task_kind_word(task.kind).to_owned(),
-                    title: clean_line(&task.title),
-                    ambient_label: task.ambient.then(|| AMBIENT_WORD.to_owned()),
-                    stop_label: session
-                        .task_stops
-                        .iter()
-                        .find(|(id, _)| *id == task.id)
-                        .map(|(_, outgoing)| outgoing_label(outgoing)),
-                    call: task.call.map(|call| call.0.to_string()),
-                }),
-                BackgroundRow::Loop(_) => None,
-            })
-            .collect(),
-        schedules: session
-            .work
-            .schedules
-            .iter()
-            .map(|s| ScheduleRow {
-                schedule_id: s.id.0.clone(),
-                when: clean_line(&s.when),
-                repeat_label: repeat_word(s.recurring).to_owned(),
-                prompt: clean_line(&s.prompt),
-                saved_label: (s.outlives_agent == Some(true)).then(|| SAVED_IN_FOLDER.to_owned()),
-            })
-            .collect(),
-        loops_note: (!session.work.schedules.is_empty()).then(|| LOOPS_NOTE.to_owned()),
-        work_empty_label: NOTHING_RUNNING.to_owned(),
         contexts: session
             .contexts
             .iter()
@@ -219,22 +140,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
         context_id: session.context.0.to_string(),
         viewing_id: session.viewing.map(|v| v.0.to_string()),
         viewing_hint: viewing_hint(session).map(|h| clean_line(&h)),
-        rules: session.rules.iter().map(rule_text).collect(),
-        rules_label: match session.rules.len() {
-            0 => None,
-            1 => Some("1 rule".to_owned()),
-            n => Some(format!("{n} rules")),
-        },
-        usage: session
-            .usage
-            .as_ref()
-            .map(|usage| {
-                session_info::panel_usage(usage, session.agent.model.is_none())
-                    .into_iter()
-                    .map(info_field)
-                    .collect()
-            })
-            .unwrap_or_default(),
         approval: session
             .pending_approval
             .as_ref()
@@ -270,10 +175,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             .filter(|s| s.kind == session.mode)
             .map(snippet_view)
             .collect(),
-        rename_prompt: ui
-            .rename
-            .filter(|r| r.session_id == session.id.0.to_string())
-            .cloned(),
         create: ui
             .recreate
             .filter(|recreate| recreate.session == session.id)
@@ -722,14 +623,6 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
     }
 }
 
-fn info_field(field: session_info::Field) -> InfoFieldView {
-    InfoFieldView {
-        label: clean_line(&field.label),
-        // A workdir is shown whole; nothing here is multi-line.
-        value: clean_line(&field.value),
-    }
-}
-
 fn agent_state(state: &SessionState) -> AgentState {
     match state {
         SessionState::Idle => AgentState::Idle,
@@ -741,43 +634,16 @@ fn agent_state(state: &SessionState) -> AgentState {
     }
 }
 
-/// A session state's short word.
-fn badge(state: &SessionState) -> &'static str {
-    match state {
-        SessionState::Idle => "idle",
-        SessionState::AgentWorking => "working",
-        SessionState::BackgroundWork => "working",
-        SessionState::AwaitingApproval(_) => "approval",
-        SessionState::Errored(_) => "error",
-        SessionState::Stopped => "stopped",
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_present::sections::INPUT_LOST;
     use skywave_replica::{
-        AgentView, AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, RuleScope,
-        RuleSuggestion, Schedule, ScheduleId, Seq, TaskId, TaskKind,
+        AgentView, AgentWork, Attention, FullView, Link, Outgoing, RuleScope, RuleSuggestion, Seq,
+        TaskId,
     };
 
     use super::*;
-
-    fn task(id: &str, parent: Option<&str>, ambient: bool) -> BackgroundTask {
-        BackgroundTask {
-            call: None,
-            id: TaskId(id.into()),
-            kind: TaskKind::Shell,
-            title: format!("run {id}"),
-            parent: parent.map(|p| TaskId(p.into())),
-            ambient,
-        }
-    }
-
-    fn session_screen(work: AgentWork, task_stops: Vec<(TaskId, Outgoing)>) -> SessionScreen {
-        screen_of(session_view(work, task_stops))
-    }
 
     /// The open session `session` as the screen the hub sends.
     fn screen_of(session: SessionView) -> SessionScreen {
@@ -795,7 +661,6 @@ mod tests {
         };
         let ui = Ui {
             recreate: None,
-            rename: None,
             composer: None,
             app_screen: false,
         };
@@ -1166,15 +1031,6 @@ mod tests {
         assert_eq!(panel(None).asked_label, None);
     }
 
-    #[test]
-    fn no_work_says_nothing() {
-        let screen = session_screen(AgentWork::default(), Vec::new());
-        assert_eq!(screen.work_label, None);
-        assert_eq!(screen.stop_warning, None);
-        assert!(screen.tasks.is_empty() && screen.schedules.is_empty());
-        assert_eq!(screen.loops_note, None);
-    }
-
     /// Background work on an idle turn shows as working, and offers no
     /// interrupt; a working turn is the control.
     #[test]
@@ -1182,8 +1038,7 @@ mod tests {
         let mut session = session_view(AgentWork::default(), Vec::new());
         session.state = SessionState::BackgroundWork;
         let screen = screen_of(session.clone());
-        assert_eq!(screen.state, AgentState::Working);
-        assert_eq!(screen.badge_label, "working");
+        assert_eq!(screen.now.state, AgentState::Working);
         assert_eq!(screen.now.state_label, "background work running");
         assert!(!screen.can_interrupt);
         assert_eq!(screen.now.stop, None);
@@ -1193,72 +1048,5 @@ mod tests {
         assert_eq!(screen.now.state_label, "agent working");
         assert!(screen.can_interrupt);
         assert!(screen.now.stop.is_some());
-    }
-
-    #[test]
-    fn work_rows_carry_depth_labels_and_this_devices_stop() {
-        let work = AgentWork {
-            tasks: vec![
-                task("child", Some("top"), false),
-                task("top", None, false),
-                task("watch", None, true),
-            ],
-            schedules: vec![
-                Schedule {
-                    id: ScheduleId("s1".into()),
-                    when: "*/5 * * * *".into(),
-                    recurring: true,
-                    prompt: "check".into(),
-                    outlives_agent: Some(true),
-                },
-                Schedule {
-                    id: ScheduleId("s2".into()),
-                    when: "in 1h".into(),
-                    recurring: false,
-                    prompt: "later".into(),
-                    outlives_agent: None,
-                },
-            ],
-        };
-        let screen = session_screen(work, vec![(TaskId("top".into()), Outgoing::Queued)]);
-        assert_eq!(
-            screen.work_label.as_deref(),
-            Some("2 background tasks · 2 loops")
-        );
-        assert!(screen.stop_warning.as_deref().is_some_and(|w| {
-            w.starts_with("Stopping ends 2 background tasks and pauses 2 loops.")
-        }));
-        let shape: Vec<(&str, u32)> = screen
-            .tasks
-            .iter()
-            .map(|t| (t.task_id.as_str(), t.depth))
-            .collect();
-        assert_eq!(shape, [("top", 0), ("child", 1), ("watch", 0)]);
-        assert_eq!(screen.tasks[0].kind_label, "shell");
-        assert_eq!(screen.tasks[0].stop_label.as_deref(), Some("queued"));
-        assert_eq!(screen.tasks[1].stop_label, None);
-        assert_eq!(screen.tasks[2].ambient_label.as_deref(), Some("watcher"));
-        assert_eq!(screen.tasks[0].ambient_label, None);
-        assert_eq!(screen.schedules[0].repeat_label, "repeats");
-        assert_eq!(
-            screen.schedules[0].saved_label.as_deref(),
-            Some("saved in this folder")
-        );
-        assert_eq!(screen.schedules[1].repeat_label, "once");
-        assert_eq!(screen.schedules[1].saved_label, None);
-        assert!(screen.loops_note.is_some());
-        assert_eq!(screen.stop_headings.stop_agent, "Stop the agent?");
-    }
-
-    #[test]
-    fn a_watcher_alone_needs_no_confirmation() {
-        let work = AgentWork {
-            tasks: vec![task("watch", None, true)],
-            schedules: Vec::new(),
-        };
-        let screen = session_screen(work, Vec::new());
-        assert_eq!(screen.stop_warning, None);
-        assert_eq!(screen.work_label, None);
-        assert_eq!(screen.tasks.len(), 1, "still listed");
     }
 }

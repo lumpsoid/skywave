@@ -2179,7 +2179,12 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   details`, the contexts, New session here, Archive, and Stop agent. A
   bottom sheet below 1260 dp (the timeline's 920 plus the panel's 340),
   beside the page from there, where a header button shows and hides it
-  (open when the page opens; held in memory, not stored).
+  (open when the page opens; held in memory, not stored). All of it but the
+  contexts, and the header's title, workdir and archived strip, come by the
+  session page's channel as `SessionShown`'s `frame` and `work`; they say
+  what can be done (`can_stop`, `can_create_here`) and Dart dims the rest. A
+  stop already on its way can't be asked again. New session here moves the
+  core past `Head`, which then saves the draft of the session it left.
 - **View tabs** (`SessionScreen::view`, `SessionScreen::tabs`): a row under
   the header, Chat, Shell (while the server runs shell commands, or in
   shell mode) and Screen (where the server drives screens), with
@@ -2228,14 +2233,15 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   opens a sheet with the permission mode, model, effort, the safety check
   switch and the rules granted here; each opens its own dialog. A refusal
   turns the pill and its row red (and is said once in a snack bar). The
-  pill hides in shell mode. All but the rules come by the session page's own
+  pill hides in shell mode. They come by the session page's own
   channel, `SessionIntent` and `SessionShown`
   (`skywave_pages::pages::session::SessionPage`, mapped in
-  `worker/session.rs`); the rest of the page is still `Head`'s
-  (`SessionScreen`). The page decides whether a pick switches anything: one
+  `worker/session.rs`), as do the header and the session panel; the rest of
+  the page is still `Head`'s (`SessionScreen`). The page decides whether a pick switches anything: one
   that asks for what the agent already is, or will be once a waiting switch
   lands, queues nothing, so the current option takes a waiting switch back
-  and Dart sends every pick. A switch that could not be saved is said over
+  and Dart sends every pick. A switch, or any other change on this channel,
+  that could not be saved is said over
   the composer until the next one. A session and its subagents' views are
   Dart pages of their own over the one controller: the page on top opens it,
   under a new `visit` each time it comes back there.

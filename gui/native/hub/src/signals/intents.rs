@@ -288,16 +288,6 @@ pub enum GuiIntent {
     Recreate {
         intent: CreatePromptIntent,
     },
-    /// Open the rename prompt for the open session.
-    RenameOpen {
-        session_id: String,
-    },
-    /// Rename to `name` (blank restores the default title); the prompt
-    /// closes once the core took it.
-    RenameSubmit {
-        name: String,
-    },
-    RenameCancel,
     /// The app went off screen (hidden or paused). Reported, not decided:
     /// the hub knows what that means on this platform.
     AppBackgrounded,
@@ -346,20 +336,6 @@ pub enum ActionIntent {
     Interrupt {
         session_id: String,
     },
-    StopSession {
-        session_id: String,
-    },
-    /// End one of the session's background tasks, the agent otherwise
-    /// running on.
-    StopTask {
-        session_id: String,
-        task_id: String,
-    },
-    /// Start a session in the session's workdir, from its page or the
-    /// session list, and open it once the server logged it.
-    CreateSessionLike {
-        session_id: String,
-    },
     /// Clear the session's agent context: a fresh conversation in the same
     /// workdir, in a new context.
     ClearContext {
@@ -405,10 +381,6 @@ pub enum ActionIntent {
         session_id: String,
         words: Vec<String>,
         on: bool,
-    },
-    SetSessionArchived {
-        session_id: String,
-        archived: bool,
     },
     /// Give a snippet `name` (blank for none) and `text`.
     EditSnippet {

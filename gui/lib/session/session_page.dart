@@ -37,15 +37,16 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// timeline, the shell runs or the app screen), the Now strip
 /// ([NowStripView]: the agent's state, its step and Stop, or the approval
 /// or question it waits on) in every view, and the composer; the rename
-/// prompt over it while open. A tap on the title opens the session panel
+/// dialog over it while open. A tap on the title opens the session panel
 /// ([SessionPanel]): a sheet, or beside the page on a window wide enough,
 /// where a header button shows and hides it. The Now strip's background
 /// count opens the background work alone, in a sheet on every width.
 ///
-/// How the agent is set (the composer's pill and its sheet) comes and goes by
-/// [channel]; the rest still by [screen] and [send]. A session and its
-/// subagents' views, each a page of its own, share the channel: the one
-/// [onTop] opens it.
+/// The session's name and place, what the panel says of it and does to it,
+/// its background work and how its agent is set come and go by [channel]; the
+/// contexts, a subagent's header, the Now strip, the asks, the composer and
+/// the views still by [screen] and [send]. A session and its subagents'
+/// views, each a page of its own, share the channel: the one [onTop] opens it.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
 /// selected: then it cuts; in the Shell tab it stops the shell), Ctrl+F
@@ -116,12 +117,15 @@ class _SessionPageState extends State<SessionPage> {
 
   late final StreamSubscription<SessionShown> _subscription;
 
-  /// The last settings Rust sent, for the page and for their sheet, which
-  /// stays open across updates; [_settings] once they are this session's.
+  /// The last page Rust sent, for this widget and for its sheets, which stay
+  /// open across updates; [_page] once it is this session's.
   final _shown = ValueNotifier<SessionShownPage?>(null);
 
-  /// Why the last switch was not made, shown until the user's next one.
+  /// Why the last intent failed, shown until the user's next one.
   String? _failure;
+
+  /// The session whose new name is asked for, as it was then.
+  SessionShownPage? _renaming;
 
   final _timelineView = GlobalKey<TimelineViewState>();
   final _composerFocus = FocusNode(debugLabel: 'composer');
@@ -144,10 +148,10 @@ class _SessionPageState extends State<SessionPage> {
 
   SessionScreen get _screen => widget.screen;
 
-  /// How this session's agent is set; null before Rust says.
-  SessionShownPage? get _settings => _settingsOf(_screen.sessionId);
+  /// What Rust last said of this session; null before it answers.
+  SessionShownPage? get _page => _pageOf(_screen.sessionId);
 
-  SessionShownPage? _settingsOf(String sessionId) => switch (_shown.value) {
+  SessionShownPage? _pageOf(String sessionId) => switch (_shown.value) {
     final shown? when shown.sessionId == sessionId => shown,
     _ => null,
   };
@@ -156,8 +160,7 @@ class _SessionPageState extends State<SessionPage> {
 
   bool get _chat => _screen.view == SessionViewKind.chat;
 
-  /// The screen for the session panel's sheet, which stays open across
-  /// updates.
+  /// The screen for the page's sheets, which stay open across updates.
   late final _work = ValueNotifier<SessionScreen>(widget.screen);
 
   /// Whether the session panel shows beside the page, on a window it fits
@@ -195,7 +198,7 @@ class _SessionPageState extends State<SessionPage> {
         if (widget.onTop) setState(() => _failure = message);
       case final SessionShownPage page:
         if (page.sessionId != _screen.sessionId) return;
-        final before = _settings;
+        final before = _page;
         setState(() => _shown.value = page);
         // Those of the first answer were not news here.
         if (before != null) {
@@ -210,9 +213,14 @@ class _SessionPageState extends State<SessionPage> {
     SessionIntent Function(T picked) intent,
   ) async {
     final picked = await picking;
-    if (picked == null || !mounted) return;
+    if (picked != null) _send(intent(picked));
+  }
+
+  void _send(SessionIntent intent) {
+    // The page may go while a dialog of its is open.
+    if (!mounted) return;
     setState(() => _failure = null);
-    widget.channel.send(intent(picked));
+    widget.channel.send(intent);
   }
 
   /// Listens to the search this page shows, as it is now: a search that
@@ -246,6 +254,8 @@ class _SessionPageState extends State<SessionPage> {
     super.didUpdateWidget(oldWidget);
     final moved = widget.screen.sessionId != oldWidget.screen.sessionId;
     if (moved) _failure = null;
+    // The rename goes with what it was asked over.
+    if (moved || !widget.onTop) _renaming = null;
     if (moved || (widget.onTop && !oldWidget.onTop)) _open();
     _listenToSearch();
     // After the frame: the sheet rebuilds from this, not during our build.
@@ -263,10 +273,10 @@ class _SessionPageState extends State<SessionPage> {
 
   /// What the agent or server refused, in words, of the switches: a mode, a
   /// model, the safety check.
-  static List<String?> _switchRefusals(SessionShownPage settings) => [
-    settings.agent.modeRefusal,
-    settings.agent.modelRefusal,
-    settings.safetyCheck.refusal,
+  static List<String?> _switchRefusals(SessionShownPage page) => [
+    page.agent.modeRefusal,
+    page.agent.modelRefusal,
+    page.safetyCheck.refusal,
   ];
 
   /// Says each refusal of [now] that [was] did not have at its place, once, in
@@ -311,16 +321,19 @@ class _SessionPageState extends State<SessionPage> {
   }
 
   /// Runs [go], after a confirmation naming what it ends when the agent has
-  /// background work an action that stops it would end or pause.
+  /// background work an action that stops it would end or pause. Nothing
+  /// before Rust has said whether it has.
   Future<void> _stopping(
     String Function(StopHeadings) heading,
     String action,
     VoidCallback go,
   ) async {
-    if (_screen.stopWarning case final warning?) {
+    final work = _page?.work;
+    if (work == null) return;
+    if (work.stopWarning case final warning?) {
       final ok = await confirmStop(
         context,
-        heading: heading(_screen.stopHeadings),
+        heading: heading(work.stopHeadings),
         warning: warning,
         action: action,
       );
@@ -329,18 +342,19 @@ class _SessionPageState extends State<SessionPage> {
     go();
   }
 
-  /// Stops the task of the subagent shown, once confirmed.
+  /// Stops the task of the subagent shown, once confirmed. Nothing before
+  /// Rust has worded the question.
   Future<void> _stopSubagent(SubagentHeaderView subagent, String task) async {
+    final page = _page;
+    if (page == null) return;
     final ok = await confirmStop(
       context,
-      heading: _screen.stopHeadings.stopTask,
+      heading: page.work.stopHeadings.stopTask,
       warning: subagent.title,
       action: 'Stop subagent',
     );
-    if (!ok || !mounted) return;
-    widget.send.act(
-      ActionIntentStopTask(sessionId: _screen.sessionId, taskId: task),
-    );
+    if (!ok) return;
+    _send(SessionIntentStopTask(sessionId: page.sessionId, taskId: task));
   }
 
   /// The Now strip's Stop: interrupts the turn, or stops the task of the
@@ -363,14 +377,21 @@ class _SessionPageState extends State<SessionPage> {
     widget.send.act(ActionIntentInterrupt(sessionId: _screen.sessionId));
   }
 
-  /// The session panel over [screen]; [onLeave] closes its sheet.
-  Widget _panel(SessionScreen screen, {VoidCallback? onLeave}) {
+  /// The session panel over [screen] and [page]; [onLeave] closes its sheet.
+  Widget _panel(
+    SessionScreen screen,
+    SessionShownPage page, {
+    VoidCallback? onLeave,
+  }) {
     return SessionPanel(
       screen: screen,
+      page: page,
       send: widget.send,
+      sendSession: _send,
+      onRename: () => setState(() => _renaming = page),
       stopping: _stopping,
       // The page's context: a sheet's is gone once it closes.
-      onPickContext: () => pickContext(context, screen, widget.send),
+      onPickContext: () => pickContext(context, screen, page.work, widget.send),
       onDetails: widget.onDetails,
       onWorkdir: widget.onWorkdir,
       onLeave: onLeave,
@@ -385,65 +406,66 @@ class _SessionPageState extends State<SessionPage> {
   }
 
   /// Opens the session panel: beside the page where it fits, else as a
-  /// sheet that follows the screen while open.
+  /// sheet that follows the page while open.
   void _openPanel() {
     if (fitsSidePanel(context)) {
       setState(() => _panelOpen = true);
       return;
     }
-    _openSheet((screen, leave) => _panel(screen, onLeave: leave));
+    _openSheet((screen, page, leave) => _panel(screen, page, onLeave: leave));
   }
 
   /// Opens the background work alone, as the Now strip's count asks: a
   /// sheet on every width, the side panel's other sections being no
   /// answer to the count.
   void _openWork() => _openSheet(
-    (screen, leave) =>
-        BackgroundWorkSheet(screen: screen, send: widget.send, onLeave: leave),
+    (_, page, leave) => BackgroundWorkSheet(
+      page: page,
+      send: widget.send,
+      sendSession: _send,
+      onLeave: leave,
+    ),
   );
 
   /// Opens the agent settings in a sheet; a setting's dialog opens over
   /// the page once it closes, and its switch is for the session it opened on.
-  void _openAgentSettings() => _openSheet(
-    (screen, leave) => ValueListenableBuilder(
-      valueListenable: _shown,
-      builder: (_, _, _) {
-        final settings = _settingsOf(screen.sessionId);
-        if (settings == null) return const SizedBox.shrink();
-        final SessionShownPage(:sessionId, :agent, :safetyCheck) = settings;
-        // The page's context: a sheet's is gone once it closes.
-        return AgentSettingsSheet(
-          settings: settings,
-          screen: screen,
-          onMode: () => _switch(
-            pickMode(context, agent),
-            (mode) => SessionIntentSetMode(sessionId: sessionId, mode: mode),
-          ),
-          onModel: () => _switch(
-            pickModel(context, agent),
-            (model) =>
-                SessionIntentSetModel(sessionId: sessionId, model: model),
-          ),
-          onEffort: () => _switch(
-            pickEffort(context, agent),
-            (effort) =>
-                SessionIntentSetEffort(sessionId: sessionId, effort: effort),
-          ),
-          onSafetyCheck: () => _switch(
-            pickSafetyCheck(context, safetyCheck),
-            (on) => SessionIntentSetSafetyCheck(sessionId: sessionId, on: on),
-          ),
-          page: context,
-          onLeave: leave,
-        );
-      },
-    ),
-  );
+  void _openAgentSettings() => _openSheet((_, page, leave) {
+    final SessionShownPage(:sessionId, :agent, :safetyCheck) = page;
+    // The page's context: a sheet's is gone once it closes.
+    return AgentSettingsSheet(
+      settings: page,
+      onMode: () => _switch(
+        pickMode(context, agent),
+        (mode) => SessionIntentSetMode(sessionId: sessionId, mode: mode),
+      ),
+      onModel: () => _switch(
+        pickModel(context, agent),
+        (model) => SessionIntentSetModel(sessionId: sessionId, model: model),
+      ),
+      onEffort: () => _switch(
+        pickEffort(context, agent),
+        (effort) =>
+            SessionIntentSetEffort(sessionId: sessionId, effort: effort),
+      ),
+      onSafetyCheck: () => _switch(
+        pickSafetyCheck(context, safetyCheck),
+        (on) => SessionIntentSetSafetyCheck(sessionId: sessionId, on: on),
+      ),
+      page: context,
+      onLeave: leave,
+    );
+  });
 
-  /// Opens a sheet built by [build] from the live screen, so it follows
-  /// the screen while open; the callback it gets closes it.
+  /// Opens a sheet built by [build] from the live screen and what Rust last
+  /// said of its session, so it follows both while open; empty until Rust has
+  /// answered. The callback [build] gets closes it.
   void _openSheet(
-    Widget Function(SessionScreen screen, VoidCallback leave) build,
+    Widget Function(
+      SessionScreen screen,
+      SessionShownPage page,
+      VoidCallback leave,
+    )
+    build,
   ) {
     showModalBottomSheet<void>(
       context: context,
@@ -454,10 +476,19 @@ class _SessionPageState extends State<SessionPage> {
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(sheet).height * 0.85,
           ),
-          child: ValueListenableBuilder<SessionScreen>(
-            valueListenable: _work,
-            builder: (_, screen, _) =>
-                build(screen, () => Navigator.of(sheet).pop()),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([_work, _shown]),
+            builder: (_, _) {
+              final screen = _work.value;
+              return switch (_pageOf(screen.sessionId)) {
+                final page? => build(
+                  screen,
+                  page,
+                  () => Navigator.of(sheet).pop(),
+                ),
+                null => const SizedBox.shrink(),
+              };
+            },
           ),
         ),
       ),
@@ -618,7 +649,7 @@ class _SessionPageState extends State<SessionPage> {
   Widget build(BuildContext context) {
     final screen = _screen;
     final theme = Theme.of(context);
-    final renamePrompt = screen.renamePrompt;
+    final shown = _page;
     final compact = isCompact(context);
     final side = fitsSidePanel(context);
 
@@ -642,7 +673,8 @@ class _SessionPageState extends State<SessionPage> {
                   borderRadius: BorderRadius.circular(8),
                   onTap: _openPanel,
                   child: _Title(
-                    screen: screen,
+                    frame: shown?.frame,
+                    subagent: screen.subagent,
                     compact: compact,
                     link: widget.link,
                   ),
@@ -681,7 +713,7 @@ class _SessionPageState extends State<SessionPage> {
                       onShow: _showView,
                       onSearch: widget.onSearch,
                     ),
-                  if (screen.archivedLabel case final archived?)
+                  if (shown?.frame.archivedLabel case final archived?)
                     Material(
                       color: theme.colorScheme.secondaryContainer,
                       child: Padding(
@@ -797,7 +829,6 @@ class _SessionPageState extends State<SessionPage> {
               ),
             ),
           ),
-          // By the pill that asked for the switch.
           if (_failure case final failure?)
             _Column(child: FailureNote(message: failure)),
           ColoredBox(
@@ -814,7 +845,7 @@ class _SessionPageState extends State<SessionPage> {
                 hint: _asked(screen) == null
                     ? null
                     : 'Message for after this turn',
-                settings: switch (_settings) {
+                settings: switch (shown) {
                   final settings? => AgentSettingsPill(
                     settings: settings,
                     onPressed: _openAgentSettings,
@@ -849,20 +880,32 @@ class _SessionPageState extends State<SessionPage> {
                   ),
                   child: Material(
                     type: MaterialType.transparency,
-                    child: SafeArea(left: false, child: _panel(screen)),
+                    child: SafeArea(
+                      left: false,
+                      child: shown == null
+                          ? const SizedBox.shrink()
+                          : _panel(screen, shown),
+                    ),
                   ),
                 ),
             ],
           ),
         ),
-        if (renamePrompt != null)
+        if (_renaming case final renaming?)
           Positioned.fill(
             child: RenameDialog(
-              key: ValueKey(renamePrompt.sessionId),
-              initial: renamePrompt.initial,
-              onSubmit: (name) =>
-                  widget.send(GuiIntentRenameSubmit(name: name)),
-              onCancel: () => widget.send(const GuiIntentRenameCancel()),
+              key: ValueKey(renaming.sessionId),
+              initial: renaming.frame.renameInitial,
+              onSubmit: (name) {
+                _renaming = null;
+                _send(
+                  SessionIntentRename(
+                    sessionId: renaming.sessionId,
+                    name: name,
+                  ),
+                );
+              },
+              onCancel: () => setState(() => _renaming = null),
             ),
           ),
         if (screen.create case final create?)
@@ -975,16 +1018,20 @@ class _ViewTabs extends StatelessWidget {
 /// The header's title: the session's name with its rename on the way,
 /// then the workdir, or the link's status line while the link is on its
 /// way back; in a subagent's view, the subagent's title with how it
-/// stands, then where it is (`work › outer`). The agent's state is on the
-/// Now strip.
+/// stands, then where it is (`work › outer`). Blank before Rust has named the
+/// session. The agent's state is on the Now strip.
 class _Title extends StatelessWidget {
   const _Title({
-    required this.screen,
+    required this.frame,
+    required this.subagent,
     required this.compact,
     required this.link,
   });
 
-  final SessionScreen screen;
+  final SessionFrameView? frame;
+
+  /// The subagent whose view this is; null in the session's own.
+  final SubagentHeaderView? subagent;
 
   /// Under the title the workdir's last component, not its path: the
   /// session panel shows the path whole.
@@ -1001,11 +1048,10 @@ class _Title extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final rename = screen.rename;
     final sub = theme.textTheme.labelMedium?.copyWith(color: colors.muted);
-    final subagent = screen.subagent;
+    final subagent = this.subagent;
     final under =
-        subagent?.trail ?? (compact ? screen.workdirName : screen.workdir);
+        subagent?.trail ?? (compact ? frame?.workdirName : frame?.workdir);
     return LinkTitle(
       link: link,
       // Retry lives in the Now strip while offline: one home for it.
@@ -1022,7 +1068,7 @@ class _Title extends StatelessWidget {
         children: [
           Flexible(
             child: Text(
-              subagent?.title ?? screen.title,
+              subagent?.title ?? frame?.title ?? '',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleMedium,
@@ -1036,13 +1082,13 @@ class _Title extends StatelessWidget {
                 subagent.live ? ToolState.running : ToolState.done,
               ),
             ),
-          ] else if (screen.renameLabel case final label?) ...[
+          ] else if (frame?.rename case final rename?) ...[
             const SizedBox(width: 8),
             StateBadge(
-              label: label,
-              color: rename == null
-                  ? colors.muted
-                  : colors.outgoing(rename.state),
+              label: rename.label,
+              color: rename.failed
+                  ? theme.colorScheme.error
+                  : theme.colorScheme.primary,
             ),
           ],
         ],

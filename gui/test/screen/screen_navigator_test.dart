@@ -1293,7 +1293,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               workdir: silentChannel(),
-              session: silentChannel(),
+              session: FakeSession().channel,
               sessionInfo: SessionInfoChannel(
                 shown: const Stream.empty(),
                 send: asked.add,
