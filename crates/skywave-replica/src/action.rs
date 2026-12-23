@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use skywave_proto::{ContentHash, SafetyJudgment, ScreenAction};
 
 use crate::login::LoginCode;
-use crate::model::{AttachedFile, AttachedImage, BlobPolicy};
+use crate::model::{AttachedFile, AttachedImage, BlobPolicy, ServerAddress};
 use crate::view::{
     ApprovalId, BlobId, BlobUse, CallId, CommandId, ComposerMode, ContextId, Decision, Effort,
     LineSpan, PermissionMode, QuestionAnswer, RunWhen, Seq, SessionId, SnippetId, TaskId,
@@ -28,7 +28,7 @@ pub enum Action {
     /// address can only fail to connect. The address it replaces is kept
     /// among the others ([`ServerAddresses::switch_to`](crate::ServerAddresses::switch_to)),
     /// to switch back to. Trimmed; a no-op when unpaired, unchanged or not
-    /// a [`ServerAddress`](crate::ServerAddress).
+    /// a [`ServerAddress`].
     SetServerAddress {
         address: String,
     },
@@ -36,6 +36,14 @@ pub enum Action {
     /// the current address included.
     ForgetServerAddress {
         address: String,
+    },
+    /// Put a forgotten address back among the server's others, at the
+    /// position `at` it had
+    /// ([`ServerAddresses::restore`](crate::ServerAddresses::restore)); a
+    /// no-op for one kept or in use.
+    RestoreServerAddress {
+        address: ServerAddress,
+        at: usize,
     },
     /// Start a session in a server directory under a configured root (D14).
     ///

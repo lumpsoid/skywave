@@ -4,7 +4,7 @@ use skywave_present::text::clean_line;
 use skywave_replica::{PairError, PairingStatus};
 
 use super::{Attempt, PairingField};
-use crate::text::sentence_case;
+use crate::text::{ADDRESS_MISSING, sentence};
 
 /// Where the last attempt stands, by what the replica holds of it.
 pub(super) fn attempt(status: &PairingStatus) -> Attempt {
@@ -25,13 +25,13 @@ pub(super) fn attempt(status: &PairingStatus) -> Attempt {
 
 /// Why `field` was refused, under it.
 pub(super) fn refused(error: &PairError) -> String {
-    format!("{}.", sentence_case(&clean_line(&error.to_string())))
+    sentence(error)
 }
 
 /// What an empty `field` asks for.
 pub(super) fn missing(field: PairingField) -> String {
     match field {
-        PairingField::Address => "Enter the server's address, e.g. myhost.local:7443.",
+        PairingField::Address => ADDRESS_MISSING,
         PairingField::Code => "Enter the code `skywaved pair` printed.",
         PairingField::Fingerprint => "Enter the fingerprint `skywaved pair` printed.",
     }

@@ -61,6 +61,18 @@ impl ServerAddresses {
         self.others.retain(|other| other != address);
         self.others.len() != before
     }
+
+    /// Puts a forgotten `address` back among the others, at the position `at`
+    /// it had, or last if they are fewer now; `false` if it is there or the
+    /// current one.
+    pub fn restore(&mut self, address: &ServerAddress, at: usize) -> bool {
+        if self.current == *address || self.others.contains(address) {
+            return false;
+        }
+        self.others
+            .insert(at.min(self.others.len()), address.clone());
+        true
+    }
 }
 
 #[cfg(test)]
@@ -84,6 +96,14 @@ mod tests {
         assert!(addresses.forget(&addr("vpn")));
         assert!(!addresses.forget(&addr("vpn")));
         assert_eq!(addresses.others(), [addr("public")]);
+
+        assert!(!addresses.restore(&addr("home"), 0), "the current one");
+        assert!(!addresses.restore(&addr("public"), 0), "never forgotten");
+        assert!(addresses.restore(&addr("vpn"), 0));
+        assert_eq!(addresses.others(), [addr("vpn"), addr("public")]);
+        addresses.forget(&addr("public"));
+        assert!(addresses.restore(&addr("public"), 7), "past the end");
+        assert_eq!(addresses.others(), [addr("vpn"), addr("public")]);
 
         let loaded = ServerAddresses::with_others(
             addr("home"),

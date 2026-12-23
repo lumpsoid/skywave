@@ -732,6 +732,15 @@ impl Model {
                 }
                 vec![Effect::SaveServerAddresses(paired.addresses.clone())]
             }
+            Action::RestoreServerAddress { address, at } => {
+                let Some(paired) = &mut self.paired else {
+                    return Vec::new();
+                };
+                if !paired.addresses.restore(&address, at) {
+                    return Vec::new();
+                }
+                vec![Effect::SaveServerAddresses(paired.addresses.clone())]
+            }
             Action::CreateSession {
                 workdir,
                 conversation,
