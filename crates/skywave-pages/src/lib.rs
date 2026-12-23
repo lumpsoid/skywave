@@ -3,8 +3,10 @@
 //! answers with the whole screen. The hub maps signals to these calls; no
 //! rule is there or in Dart.
 //!
-//! [`link`] is a shared concept: what more than one page says of the link.
+//! Two shared concepts, which more than one page uses: [`link`], what is said
+//! of the link, and [`preferences`], what the user chose on this device.
 
 pub mod link;
 pub mod pages;
+pub mod preferences;
 mod text;
