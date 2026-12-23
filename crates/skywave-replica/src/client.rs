@@ -12,7 +12,6 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 
 use chrono::Utc;
-use skywave_proto::ContentHash;
 
 use crate::action::Action;
 use crate::attachment::attachment_path;
@@ -437,10 +436,11 @@ impl Core {
         lock(&self.shared.state).model.session_timeline(id)
     }
 
-    /// Where the image or file `sha256`, attached to this device's draft or
-    /// message on its way, is kept.
-    pub fn attachment_file(&self, sha256: ContentHash) -> PathBuf {
-        attachment_path(&self.shared.data_dir, sha256)
+    /// Where the core keeps its data: under it, the images and files attached
+    /// to this device's drafts and messages on their way
+    /// ([`attachment_path`](crate::attachment::attachment_path)).
+    pub fn data_dir(&self) -> &Path {
+        &self.shared.data_dir
     }
 
     /// What session `id`'s agent waits on the user for, with this device's

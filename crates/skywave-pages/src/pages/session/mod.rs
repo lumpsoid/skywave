@@ -1,8 +1,8 @@
 //! The session page. So far its header, which view of the session it shows, the
 //! session panel, its contexts, the Now strip with what the agent asks the user,
-//! how the session's agent is set, and the composer with the next message's
-//! attachments, with what the user can do in each; the timeline is still the
-//! head's.
+//! how the session's agent is set, the Chat tab's rows, and the composer with the
+//! next message's attachments, with what the user can do in each; the shell runs
+//! and the app screen are still the head's.
 
 mod ask;
 mod attachments;
@@ -11,6 +11,7 @@ mod contexts;
 mod frame;
 mod now;
 mod settings;
+mod timeline;
 mod views;
 
 use std::time::Instant;
@@ -21,7 +22,7 @@ use skywave_present::text::clean_line;
 use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{
     Action, AgentView, ApprovalId, CallId, ComposerMode, ContentHash, ContextId, Core, Decision,
-    Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, SessionAskView,
+    Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, Seq, SessionAskView,
     SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
@@ -44,6 +45,13 @@ pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
 use now::{can_interrupt, now};
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
+use timeline::Timeline;
+pub use timeline::{
+    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
+    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
+    RowImage, RowKey, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
+    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+};
 pub use views::{Shown, ShownSubagent, ViewKind, ViewTab};
 use views::{can_show, needs_devices, shown};
 
@@ -63,6 +71,9 @@ pub struct SessionScreen {
     pub composer: ComposerScreen,
     pub agent: AgentSettings,
     pub safety_check: SafetyCheck,
+    /// The Chat tab's rows, in the view shown: empty until the core's screen
+    /// has loaded the session.
+    pub rows: Vec<TimelineRow>,
 }
 
 /// Why an intent was not carried out.
@@ -124,6 +135,8 @@ pub enum SessionPageError {
         "The recording was not sent to be transcribed: this device could not save that. Try again."
     )]
     NotTranscribed,
+    #[error("The download was not asked for: this device could not save the request. Try again.")]
+    NotDownloaded,
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -146,6 +159,10 @@ pub struct SessionPage {
     composer: Option<Composer>,
     /// The last `rev` the composer's field was given; each new one is higher.
     revs: u32,
+    /// What the page holds of the timeline of the session it was last open on,
+    /// kept over a close and the views of that session, and dropped when it
+    /// opens on another.
+    timeline: Option<Timeline>,
 }
 
 #[derive(Debug, Default)]
@@ -800,6 +817,58 @@ impl SessionPage {
         self.run(session, modules, || Some((action, failure)))
     }
 
+    /// Shows item `seq` of `session`'s timeline whole, and asks for the download
+    /// it needs first, again if it was asked for before: tapping again is how a
+    /// failed one is retried. An item with nothing more to show, or a session the
+    /// page is not open on, changes nothing.
+    pub fn expand_item(
+        &mut self,
+        session: SessionId,
+        seq: Seq,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let asked = match modules.core.session_timeline(session) {
+            Some(view) if self.is_open_on(session) => self.timeline_of(session).expand(seq, &view),
+            Some(_) | None => None,
+        };
+        if let Some(action) = asked
+            && let Err(error) = modules.core.dispatch(action)
+        {
+            tracing::warn!(session = %session.0, %error, "download not asked for");
+            return Err(SessionPageError::NotDownloaded);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Shows item `seq` of `session`'s timeline collapsed again.
+    pub fn collapse_item(
+        &mut self,
+        session: SessionId,
+        seq: Seq,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self.is_open_on(session) {
+            self.timeline_of(session).collapse(seq);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Shows the finished steps of the run that starts at `run` in `session`'s
+    /// timeline, each in its own row, or folds them into the run's row again, as
+    /// `unfold` says.
+    pub fn unfold_steps(
+        &mut self,
+        session: SessionId,
+        run: Seq,
+        unfold: bool,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self.is_open_on(session) {
+            self.timeline_of(session).unfold(run, unfold);
+        }
+        Ok(self.current(modules))
+    }
+
     fn is_open_on(&self, session: SessionId) -> bool {
         matches!(&self.state, State::Open { session: open, .. } if *open == session)
     }
@@ -811,14 +880,13 @@ impl SessionPage {
         let State::Open {
             session,
             app_screen,
-            shown,
             ..
-        } = &self.state
+        } = self.state
         else {
             return None;
         };
-        let next = self.look(*session, *app_screen, modules);
-        if **shown == next {
+        let next = self.look(session, app_screen, modules);
+        if matches!(&self.state, State::Open { shown, .. } if **shown == next) {
             return None;
         }
         self.show(next.clone());
@@ -924,15 +992,10 @@ impl SessionPage {
         modules: SessionModules<'_>,
         actions: impl FnOnce() -> Option<(Vec<Action>, SessionPageError)>,
     ) -> Answer {
-        let State::Open {
-            session: open,
-            app_screen,
-            ..
-        } = &self.state
-        else {
+        let State::Open { session: open, .. } = self.state else {
             return Ok(None);
         };
-        if *open == session
+        if open == session
             && let Some((actions, failure)) = actions()
         {
             for action in actions {
@@ -942,9 +1005,23 @@ impl SessionPage {
                 }
             }
         }
-        let next = self.look(*open, *app_screen, modules);
+        Ok(self.current(modules))
+    }
+
+    /// The screen of the session the page is open on, kept as the last one
+    /// given; `None` while closed.
+    fn current(&mut self, modules: SessionModules<'_>) -> Option<SessionScreen> {
+        let State::Open {
+            session,
+            app_screen,
+            ..
+        } = self.state
+        else {
+            return None;
+        };
+        let next = self.look(session, app_screen, modules);
         self.show(next.clone());
-        Ok(next)
+        next
     }
 
     /// Keeps `screen` as the last one given.
@@ -954,19 +1031,38 @@ impl SessionPage {
         }
     }
 
+    /// The screen of `session` as it is now. It asks for the downloads the
+    /// expanded items still need, as they need them while they show.
     fn look(
-        &self,
+        &mut self,
         session: SessionId,
         app_screen: bool,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
+        let timeline = self.timeline_of(session);
+        let view = modules.core.session_timeline(session)?;
+        for action in timeline.due(&view) {
+            dispatch_download(action, modules);
+        }
+        let rows = timeline.rows(&view, modules.core.data_dir());
         let page = Looked {
             picks: self.picks.as_ref(),
             preparations: &self.preparations,
             composer: self.composer.as_ref(),
             next_rev: self.revs + 1,
         };
-        look(session, app_screen, page, modules)
+        look(session, app_screen, page, rows, modules)
+    }
+
+    /// What the page holds of `session`'s timeline, in place of another
+    /// session's.
+    fn timeline_of(&mut self, session: SessionId) -> &mut Timeline {
+        let kept = self
+            .timeline
+            .take()
+            .filter(|kept| kept.session() == session);
+        self.timeline
+            .insert(kept.unwrap_or_else(|| Timeline::new(session)))
     }
 }
 
@@ -985,10 +1081,19 @@ fn waits(prompt: &QuestionPrompt, asked: ApprovalId) -> bool {
     prompt.id == asked && question_unanswered(prompt)
 }
 
+/// Asks for a download an expanded item needs. One that can't be saved is
+/// asked again by the item's next tap, as `ExpandFetch` keeps it asked.
+fn dispatch_download(action: Action, modules: SessionModules<'_>) {
+    if let Err(error) = modules.core.dispatch(action) {
+        tracing::warn!(%error, "download not asked for");
+    }
+}
+
 fn look(
     session: SessionId,
     app_screen: bool,
     page: Looked<'_>,
+    rows: Vec<TimelineRow>,
     modules: SessionModules<'_>,
 ) -> Option<SessionScreen> {
     let Looked {
@@ -1037,6 +1142,7 @@ fn look(
         ),
         agent: agent_settings(&settings.agent),
         safety_check: safety_check(&settings),
+        rows,
     })
 }
 

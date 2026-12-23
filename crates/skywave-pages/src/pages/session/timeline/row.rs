@@ -1,0 +1,1038 @@
+//! A timeline item as a [`TimelineRow`] on its own: what every list of rows
+//! shares. The list orders the rows and sets what depends on a row's
+//! neighbours. Every label is worded here, from present's sections and
+//! formatters, as the TUI words it without its key hints.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use skywave_present::blob_actions::{
+    BlobAction, BlobTarget, delete_confirmation, entry_target, pending_note,
+};
+use skywave_present::format::{
+    IMPORTED_MARK, adopted_line, agent_setting_line, agent_version_line, answer_words, asked_by,
+    bytes, change_state_label, compaction_line, context_moved_line, context_started_line,
+    context_switched_line, decision_label, delivery_label, dollars, download_state, fail_reason,
+    import_finished_line, moved_from_line, outgoing_label, pending_change_line,
+    safety_approval_label, session_created_line, subagent_status, took_label, turn_time,
+};
+use skywave_present::markdown as md;
+use skywave_present::sections::{
+    ItemKey, LineStyle as PresentLineStyle, PREVIEW_LINES, Section, change_note, content_lines,
+    delivery, line_style, more_note, sections, selectable, unseen_blob,
+};
+use skywave_present::text::{clean_line, clean_text};
+use skywave_replica::attachment::attachment_path;
+use skywave_replica::model::{AttachedImage, OutboxFile};
+use skywave_replica::{
+    Answer, ApprovalStatus, AttachmentRefusal, BlobId, BlobState, BlobView, BodyFormat, CallId,
+    Decision, DeviceRef, Entry, FailReason, FullView, ImportedEntry, MessageImage, Outgoing,
+    PendingChange, PendingSession, QUESTION_TOOL, RuleSuggestion, SafetyJudgment, Seq, SessionId,
+    TimelineItem, ToolKind, ToolOutcome, ToolView, read_head,
+};
+
+use super::model::{
+    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
+    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
+    RowImage, RowKey, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
+    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+};
+
+/// Most of a blob an expanded section shows.
+pub(super) const SHOW_BYTES: u64 = 64 * 1024;
+/// Most lines of a blob an expanded section shows.
+pub(super) const SHOW_LINES: usize = 400;
+
+/// What expanded sections showed of downloaded blobs, by blob, so a file
+/// is read once and not on every snapshot. A downloaded blob's file does
+/// not change.
+#[derive(Debug, Default)]
+pub(super) struct BlobHeads {
+    read: HashMap<BlobId, Result<Head, String>>,
+}
+
+/// The head of a blob's file, as an expanded section shows it.
+#[derive(Debug, Clone)]
+struct Head {
+    lines: Vec<String>,
+    /// More lines, or more bytes, than shown.
+    cut: Option<String>,
+}
+
+impl BlobHeads {
+    fn get(&mut self, id: BlobId, path: &Path) -> Result<Head, String> {
+        self.read.entry(id).or_insert_with(|| read(path)).clone()
+    }
+}
+
+/// Each shell call's rule candidates, by call, so its command is parsed once
+/// and not on every snapshot: rows are mapped on every publish, and parsing
+/// spawns a thread.
+#[derive(Debug, Default)]
+pub(super) struct RuleCandidates {
+    by_call: HashMap<CallId, Vec<Vec<String>>>,
+}
+
+impl RuleCandidates {
+    /// The literal words of each simple command in `command`, the shell
+    /// command of call `call`.
+    fn get(&mut self, call: CallId, command: &str) -> Vec<Vec<String>> {
+        self.by_call
+            .entry(call)
+            .or_insert_with(|| skywave_safety::simple_commands(command))
+            .clone()
+    }
+}
+
+fn read(path: &Path) -> Result<Head, String> {
+    let (text, size) = read_head(path, SHOW_BYTES)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    Ok(shown_head(&text, size))
+}
+
+/// What an expanded section shows of whole content kept inline: the same
+/// head and cut as a downloaded blob's.
+fn inline_head(whole: &str) -> Head {
+    let mut end = whole.len().min(SHOW_BYTES as usize);
+    while !whole.is_char_boundary(end) {
+        end -= 1;
+    }
+    shown_head(&whole[..end], whole.len() as u64)
+}
+
+/// The head shown of `text`, the first bytes of content `size` long.
+fn shown_head(text: &str, size: u64) -> Head {
+    let all = content_lines(text);
+    let cut = (all.len() > SHOW_LINES || size > SHOW_BYTES).then(|| {
+        let shown = if all.len() > SHOW_LINES {
+            format!("{SHOW_LINES} lines")
+        } else {
+            bytes(SHOW_BYTES)
+        };
+        format!("cut short: {shown} of {} shown", bytes(size))
+    });
+    Head {
+        lines: all.into_iter().take(SHOW_LINES).map(clean_line).collect(),
+        cut,
+    }
+}
+
+/// Whether `item` is expanded: its seq is in `expanded`.
+pub(super) fn is_expanded(item: &TimelineItem, expanded: &HashSet<Seq>) -> bool {
+    matches!(ItemKey::of(item), ItemKey::Logged(seq) if expanded.contains(&seq))
+}
+
+/// When `item` was logged, for its time label; `None` for one on its way.
+/// Imported history goes by when the agent recorded it.
+pub(super) fn logged_at(item: &TimelineItem) -> Option<DateTime<Utc>> {
+    match item {
+        TimelineItem::Logged {
+            entry: Entry::Imported { at, .. },
+            ..
+        }
+        | TimelineItem::Logged { at, .. } => Some(*at),
+        TimelineItem::Pending { .. } | TimelineItem::Change { .. } => None,
+    }
+}
+
+/// A creating session's first row: how its create stands. Its key is
+/// fixed: the session has no logged items yet, so no other key can clash.
+pub(super) fn creating_row(pending: &PendingSession) -> TimelineRow {
+    let workdir = clean_line(&pending.workdir);
+    let text = match pending.outgoing {
+        Outgoing::Queued | Outgoing::Sending => format!("Creating session · {workdir}"),
+        Outgoing::Accepted(_) => format!("Created, syncing… · {workdir}"),
+        Outgoing::Failed(reason) => format!("Session not created · {}", fail_reason(reason)),
+    };
+    TimelineRow {
+        key: RowKey::Creating,
+        kind: RowKind::Creating,
+        author: None,
+        own: false,
+        text,
+        markdown: Vec::new(),
+        readable: false,
+        mark: None,
+        time_label: None,
+        at_ms: None,
+        turn_start: false,
+        unread_rule: false,
+        selectable: false,
+        expandable: false,
+        expanded: false,
+        outgoing: Some(outgoing_view(&pending.outgoing)),
+        delivery_label: None,
+        discardable: pending.discardable,
+        command_id: Some(pending.command_id),
+        tool: None,
+        sections: Vec::new(),
+        blob_target: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        can_resend_replacing: false,
+        steps_label: None,
+        steps_state: None,
+    }
+}
+
+/// One item of `session`, `expanded` or not, without the facts that
+/// depend on its neighbours (time label, separators): the list that
+/// places it sets those.
+pub(super) fn row(
+    item: &TimelineItem,
+    session: SessionId,
+    expanded: bool,
+    heads: &mut BlobHeads,
+    candidates: &mut RuleCandidates,
+    data_dir: &Path,
+) -> TimelineRow {
+    let key = ItemKey::of(item);
+    let mut row = TimelineRow {
+        key: RowKey::Item(key),
+        kind: RowKind::PendingMessage,
+        author: None,
+        own: false,
+        text: String::new(),
+        markdown: Vec::new(),
+        readable: false,
+        mark: None,
+        time_label: None,
+        at_ms: None,
+        turn_start: false,
+        unread_rule: false,
+        selectable: selectable(item).is_some(),
+        expandable: false,
+        expanded: false,
+        outgoing: None,
+        delivery_label: delivery(item).map(|(o, d)| delivery_label(&d, &o)),
+        discardable: false,
+        command_id: None,
+        tool: None,
+        sections: Vec::new(),
+        blob_target: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        can_resend_replacing: false,
+        steps_label: None,
+        steps_state: None,
+    };
+    let (at, entry) = match item {
+        TimelineItem::Pending {
+            command_id,
+            text,
+            images,
+            files,
+            outgoing,
+            discardable,
+            ..
+        } => {
+            row.command_id = Some(*command_id);
+            row.author = Some("you".to_owned());
+            row.own = true;
+            row.text = clean_text(text);
+            row.outgoing = Some(outgoing_view(outgoing));
+            row.discardable = *discardable;
+            row.images = images
+                .iter()
+                .map(|image| pending_image(image, data_dir))
+                .collect();
+            row.files = files.iter().map(pending_file).collect();
+            row.can_resend_replacing = matches!(
+                outgoing,
+                Outgoing::Failed(FailReason::AttachmentRefused(AttachmentRefusal::FileExists))
+            ) && files.iter().any(|file| file.existing.is_some());
+            return row;
+        }
+        TimelineItem::Logged {
+            entry: entry @ Entry::Imported { at, .. },
+            ..
+        }
+        | TimelineItem::Logged { at, entry, .. } => (at, entry),
+        TimelineItem::Change {
+            command_id,
+            change,
+            outgoing,
+            discardable,
+        } => {
+            let kind = match change {
+                PendingChange::NewContext { .. } | PendingChange::SwitchContext { .. } => {
+                    RowKind::ContextDivider
+                }
+                PendingChange::Setting(_) => RowKind::AgentSetting,
+            };
+            set(&mut row, kind, clean_line(&pending_change_line(change)));
+            row.own = true;
+            row.command_id = Some(*command_id);
+            row.discardable = *discardable;
+            row.outgoing = Some(match outgoing {
+                Some(outgoing) => outgoing_view(outgoing),
+                None => OutgoingView {
+                    state: OutgoingState::Sending,
+                    label: change_state_label(None),
+                },
+            });
+            return row;
+        }
+    };
+    row.at_ms = Some(at.timestamp_millis());
+    match entry {
+        Entry::UserMessage {
+            text,
+            images,
+            from,
+            outgoing,
+            ..
+        } => {
+            set(&mut row, RowKind::UserMessage, clean_text(text));
+            row.own = from.me;
+            row.author = Some(if from.me {
+                "you".to_owned()
+            } else {
+                clean_line(&from.label())
+            });
+            row.outgoing = outgoing.as_ref().map(outgoing_view);
+            row.images = images.iter().map(logged_image).collect();
+        }
+        Entry::AgentMessage { text, .. } => {
+            set(&mut row, RowKind::AgentMessage, clean_text(text));
+            let blocks = md::blocks(text);
+            row.readable = md::readable(text, &blocks);
+            row.markdown = markdown_blocks(blocks);
+            row.author = Some("agent".to_owned());
+        }
+        Entry::AgentErrored { message } => {
+            set(&mut row, RowKind::AgentError, clean_text(message));
+            row.author = Some("agent error".to_owned());
+        }
+        Entry::AgentVersionUnconfirmed { version, confirmed } => set(
+            &mut row,
+            RowKind::AgentVersion,
+            clean_line(&agent_version_line(version, confirmed)),
+        ),
+        Entry::Interrupted => set(
+            &mut row,
+            RowKind::Interrupted,
+            "interrupted · the agent stopped its turn".to_owned(),
+        ),
+        Entry::Stopped => set(
+            &mut row,
+            RowKind::Stopped,
+            "stopped · the agent was shut down, a message restarts it".to_owned(),
+        ),
+        Entry::Compaction(outcome) => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&compaction_line(outcome)),
+        ),
+        Entry::ContextStarted { name, by } => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&context_started_line(name, by)),
+        ),
+        Entry::ContextSwitched { name, by } => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&context_switched_line(name, by)),
+        ),
+        Entry::ContextMoved { name, to, by } => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&context_moved_line(name, to, by)),
+        ),
+        Entry::MovedFrom { from, name } => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&moved_from_line(name, from)),
+        ),
+        Entry::Adopted { conversation } => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&adopted_line(conversation)),
+        ),
+        Entry::Created { workdir } => set(
+            &mut row,
+            RowKind::Created,
+            clean_line(&session_created_line(workdir)),
+        ),
+        Entry::Imported { entry: item, .. } => {
+            row.mark = Some(IMPORTED_MARK.to_owned());
+            match item {
+                ImportedEntry::UserMessage { text, .. } => {
+                    set(&mut row, RowKind::ImportedUserMessage, clean_text(text));
+                    row.author = Some("you".to_owned());
+                }
+                ImportedEntry::AgentMessage { text, .. } => {
+                    set(&mut row, RowKind::ImportedAgentMessage, clean_text(text));
+                    let blocks = md::blocks(text);
+                    row.readable = md::readable(text, &blocks);
+                    row.markdown = markdown_blocks(blocks);
+                    row.author = Some("agent".to_owned());
+                }
+                ImportedEntry::Tool(view) => {
+                    row.kind = RowKind::ImportedTool;
+                    row.tool = Some(tool_facts(view, candidates, expanded, entry));
+                }
+                ImportedEntry::ToolResult { .. } => {
+                    row.kind = RowKind::ImportedTool;
+                    row.tool = Some(plain_facts("result", "", expanded, entry));
+                }
+            }
+        }
+        Entry::ImportFinished { outcome } => set(
+            &mut row,
+            RowKind::ContextDivider,
+            clean_line(&import_finished_line(outcome)),
+        ),
+        Entry::Renamed { name, by } => set(
+            &mut row,
+            RowKind::Renamed,
+            match name {
+                Some(name) => format!("renamed to “{}” by {}", clean_line(name), who(by)),
+                None => format!("default title restored by {}", who(by)),
+            },
+        ),
+        Entry::Archived { archived, by } => set(
+            &mut row,
+            RowKind::Archived,
+            if *archived {
+                format!("archived by {}", who(by))
+            } else {
+                format!("brought back from the archive by {}", who(by))
+            },
+        ),
+        Entry::WorktreeRemoved { by } => set(
+            &mut row,
+            RowKind::Archived,
+            format!("worktree removed by {}", who(by)),
+        ),
+        Entry::FileWritten {
+            path, replaced, by, ..
+        } => set(
+            &mut row,
+            RowKind::Archived,
+            format!(
+                "{} {} by {}",
+                clean_line(path),
+                if *replaced { "replaced" } else { "written" },
+                who(by)
+            ),
+        ),
+        Entry::AgentSetting {
+            setting,
+            by,
+            refused,
+        } => {
+            let mut text = agent_setting_line(setting, refused.as_deref());
+            if let Some(by) = asked_by(by.as_ref()) {
+                text = format!("{text} {by}");
+            }
+            let kind = match refused {
+                Some(_) => RowKind::SettingRefused,
+                None => RowKind::AgentSetting,
+            };
+            set(&mut row, kind, clean_line(&text));
+        }
+        Entry::TurnUsage(usage) => {
+            let mut text = "turn".to_owned();
+            if let Some(ms) = usage.duration_ms {
+                text.push_str(&format!(" · {}", turn_time(ms)));
+            }
+            if let Some(cost) = usage.cost_usd {
+                text.push_str(&format!(" · {}", dollars(cost)));
+            }
+            set(&mut row, RowKind::TurnUsage, text);
+        }
+        Entry::Tool(view) => {
+            row.kind = RowKind::Tool;
+            row.tool = Some(tool_facts(view, candidates, expanded, entry));
+        }
+        Entry::ToolCall { name, summary, .. } => {
+            row.kind = RowKind::ToolCall;
+            row.tool = Some(plain_facts(name, summary, expanded, entry));
+        }
+        Entry::ToolResult { .. } => {
+            row.kind = RowKind::ToolResult;
+            row.tool = Some(plain_facts("result", "", expanded, entry));
+        }
+        Entry::Approval {
+            tool,
+            summary,
+            status,
+            answer,
+            ..
+        } => {
+            row.kind = RowKind::Approval;
+            let (state, mut label) = approval_state(status);
+            if tool == QUESTION_TOOL && *status == ApprovalStatus::Pending {
+                label = "needs an answer".to_owned();
+            }
+            if let Some(note) = unapplied(status, answer.as_ref()) {
+                label = format!("{label} · {note}");
+            }
+            row.tool = Some(ToolFacts {
+                state,
+                state_label: label,
+                ..plain_facts(tool, summary, expanded, entry)
+            });
+        }
+    }
+    let all = sections(entry);
+    row.expandable = !all.is_empty();
+    row.expanded = expanded && row.expandable;
+    row.sections = all
+        .iter()
+        .filter(|s| row.expanded || !s.hidden)
+        .filter_map(|s| section_view(s, row.expanded, heads))
+        .collect();
+    row.blob_target = entry_target(entry, session).as_ref().map(target_view);
+    row
+}
+
+fn set(row: &mut TimelineRow, kind: RowKind, text: String) {
+    row.kind = kind;
+    row.text = text;
+}
+
+/// A queued message's image: its own file, on this device.
+fn pending_image(image: &AttachedImage, data_dir: &Path) -> RowImage {
+    RowImage {
+        blob_id: None,
+        path: Some(attachment_path(data_dir, image.sha256)),
+        label: bytes(image.size),
+        can_download: false,
+    }
+}
+
+/// A queued message's non-image file: its name and size, and whether the
+/// sender found another file at that name.
+fn pending_file(file: &OutboxFile) -> RowFile {
+    RowFile {
+        name: file.file.name.clone(),
+        size_label: bytes(file.file.size),
+        found: file.existing.is_some(),
+    }
+}
+
+/// A logged message's image as its content stands. An image is a blob or
+/// deleted; inline or lost content is not expected for one, and reads as
+/// unavailable.
+fn logged_image(image: &MessageImage) -> RowImage {
+    match &image.content {
+        FullView::Blob(blob) => {
+            let facts = blob_facts(blob);
+            RowImage {
+                blob_id: Some(facts.blob_id),
+                path: match &blob.state {
+                    BlobState::Available { path } => Some(path.clone()),
+                    _ => None,
+                },
+                label: facts.label,
+                can_download: facts.can_download,
+            }
+        }
+        FullView::Deleted { .. } => RowImage {
+            blob_id: None,
+            path: None,
+            label: "image deleted".to_owned(),
+            can_download: false,
+        },
+        FullView::Inline(_) | FullView::Lost => RowImage {
+            blob_id: None,
+            path: None,
+            label: "image unavailable".to_owned(),
+            can_download: false,
+        },
+    }
+}
+
+/// A grouped call's head line.
+fn tool_facts(
+    view: &ToolView,
+    candidates: &mut RuleCandidates,
+    expanded: bool,
+    entry: &Entry,
+) -> ToolFacts {
+    let (state, mut label) = tool_state(view);
+    if let Some(note) = view
+        .approval
+        .as_ref()
+        .and_then(|a| unapplied(&a.status, a.answer.as_ref()))
+    {
+        label = format!("{label} · {note}");
+    }
+    let feedback = view.safety_feedback.as_ref().map(|f| SafetyFeedbackFacts {
+        call: view.call,
+        judgment: safety_judgment_view(f.judgment),
+    });
+    if let Some(facts) = &feedback
+        && let Some(sent) = view.safety_feedback.as_ref().and_then(|f| f.sent.as_ref())
+    {
+        label = format!("{label} · feedback: {}", feedback_words(facts.judgment));
+        if let Some(outgoing) = &sent.outgoing {
+            label = format!("{label} · {}", outgoing_label(outgoing));
+        }
+    }
+    let (state, status) = match subagent_state(view) {
+        Some((state, status)) => (state, Some(status)),
+        None => (state, None),
+    };
+    let rule_candidates = match &view.shell {
+        Some(command) => candidates.get(view.call, command),
+        None => Vec::new(),
+    };
+    ToolFacts {
+        kind: tool_kind(view.kind),
+        name: clean_line(&view.name),
+        title: clean_line(&view.title),
+        detail: view.detail.as_deref().map(clean_line),
+        state,
+        state_label: label,
+        aside: (!expanded).then(|| unseen_blob(entry)).flatten(),
+        opens: view.subagent.as_ref().map(|_| view.call),
+        status,
+        feedback,
+        rule_candidates,
+    }
+}
+
+/// The safety check's judgment as the head sends it.
+fn safety_judgment_view(judgment: SafetyJudgment) -> SafetyJudgmentView {
+    match judgment {
+        SafetyJudgment::ShouldApprove => SafetyJudgmentView::ShouldApprove,
+        SafetyJudgment::ShouldAsk => SafetyJudgmentView::ShouldAsk,
+    }
+}
+
+/// The words a sent feedback's row says it sent.
+fn feedback_words(judgment: SafetyJudgmentView) -> &'static str {
+    match judgment {
+        SafetyJudgmentView::ShouldApprove => "should have been approved",
+        SafetyJudgmentView::ShouldAsk => "should have asked",
+    }
+}
+
+/// How the subagent a call starts stands, where that says more than the
+/// call: its own state, not the launch's, as a background subagent's call
+/// is done long before it ends. Not while its approval is pending or the
+/// call failed: those the call says.
+fn subagent_state(view: &ToolView) -> Option<(ToolState, String)> {
+    let status = view.subagent.as_ref()?;
+    let pending = matches!(
+        view.approval.as_ref().map(|a| &a.status),
+        Some(ApprovalStatus::Pending)
+    );
+    let shows = matches!(
+        view.outcome,
+        ToolOutcome::Running { .. }
+            | ToolOutcome::Done {
+                is_error: false,
+                ..
+            }
+    );
+    (shows && !pending).then(|| {
+        let state = if status.live {
+            ToolState::Running
+        } else {
+            ToolState::Done
+        };
+        (state, clean_line(&subagent_status(status)))
+    })
+}
+
+/// A legacy call or result: its name and the first line of its summary.
+fn plain_facts(name: &str, summary: &str, expanded: bool, entry: &Entry) -> ToolFacts {
+    ToolFacts {
+        kind: ToolKindView::Other,
+        name: clean_line(name),
+        title: clean_line(summary),
+        detail: None,
+        state: ToolState::Plain,
+        state_label: String::new(),
+        aside: (!expanded).then(|| unseen_blob(entry)).flatten(),
+        opens: None,
+        status: None,
+        feedback: None,
+        rule_candidates: Vec::new(),
+    }
+}
+
+pub(super) fn tool_kind(kind: ToolKind) -> ToolKindView {
+    match kind {
+        ToolKind::FileWrite => ToolKindView::FileWrite,
+        ToolKind::FileEdit => ToolKindView::FileEdit,
+        ToolKind::FileRead => ToolKindView::FileRead,
+        ToolKind::Shell => ToolKindView::Shell,
+        ToolKind::Search => ToolKindView::Search,
+        ToolKind::Fetch => ToolKindView::Fetch,
+        ToolKind::Subagent => ToolKindView::Subagent,
+        ToolKind::Other => ToolKindView::Other,
+    }
+}
+
+/// How a grouped call stands. A denial or cancellation is said once, by
+/// the outcome.
+fn tool_state(view: &ToolView) -> (ToolState, String) {
+    let approval = view.approval.as_ref().map(|a| &a.status);
+    let answered = match approval {
+        Some(ApprovalStatus::Resolved { decision, by, rule }) => {
+            Some(resolved_label(*decision, by, rule.as_ref()))
+        }
+        Some(ApprovalStatus::Answered { by }) => Some(format!("answered {}", where_(by))),
+        Some(ApprovalStatus::Cancelled { .. }) => Some("approval cancelled".to_owned()),
+        Some(ApprovalStatus::Pending) | None => None,
+    };
+    // Skywave's own check approved it, when no human did: the same words'
+    // place as a human's answer, and a human's answer wins if both are set.
+    let answered = answered.or_else(|| {
+        view.safety_check
+            .as_deref()
+            .map(|reason| safety_approval_label(&clean_line(reason)))
+    });
+    let asks = view.approval.as_ref().is_some_and(|a| a.question);
+    match &view.outcome {
+        ToolOutcome::Running { .. } if approval == Some(&ApprovalStatus::Pending) => {
+            let words = if asks {
+                "needs an answer"
+            } else {
+                "needs approval"
+            };
+            (ToolState::NeedsApproval, words.to_owned())
+        }
+        ToolOutcome::Running { since } => {
+            // No running count: how long is read off the clock.
+            let parts: Vec<String> = answered
+                .into_iter()
+                .chain([format!("running since {}", since.format("%H:%M:%S"))])
+                .collect();
+            (ToolState::Running, parts.join(" · "))
+        }
+        ToolOutcome::Done {
+            is_error,
+            status,
+            took,
+            ..
+        } => {
+            let status = status
+                .clone()
+                .or_else(|| is_error.then(|| "error".to_owned()));
+            let parts: Vec<String> = status
+                .into_iter()
+                .chain(answered)
+                .chain([took_label(*took)])
+                .collect();
+            let state = if *is_error {
+                ToolState::Failed
+            } else {
+                ToolState::Done
+            };
+            (state, parts.join(" · "))
+        }
+        ToolOutcome::Denied { by } => (
+            ToolState::Denied,
+            format!("{} {}", decision_label(Decision::Deny), where_(by)),
+        ),
+        ToolOutcome::Cancelled { reason } => (
+            ToolState::Cancelled,
+            format!("cancelled: {}", clean_line(reason)),
+        ),
+        ToolOutcome::NoResult => {
+            let parts: Vec<String> = answered
+                .into_iter()
+                .chain(["no result".to_owned()])
+                .collect();
+            (ToolState::NoResult, parts.join(" · "))
+        }
+    }
+}
+
+/// A standalone approval's state.
+fn approval_state(status: &ApprovalStatus) -> (ToolState, String) {
+    match status {
+        ApprovalStatus::Pending => (ToolState::NeedsApproval, "needs approval".to_owned()),
+        ApprovalStatus::Resolved { decision, by, rule } => (
+            match decision {
+                Decision::Approve => ToolState::Done,
+                Decision::Deny => ToolState::Denied,
+            },
+            resolved_label(*decision, by, rule.as_ref()),
+        ),
+        ApprovalStatus::Answered { by } => (ToolState::Done, format!("answered {}", where_(by))),
+        ApprovalStatus::Cancelled { reason } => (
+            ToolState::Cancelled,
+            format!("cancelled: {}", clean_line(reason)),
+        ),
+    }
+}
+
+/// This device's answer to a settled approval, when it did not apply:
+/// `you approved · not applied: the approval was cancelled first`.
+fn unapplied(status: &ApprovalStatus, answer: Option<&Answer>) -> Option<String> {
+    let answer = answer?;
+    match (status, answer.outgoing) {
+        (
+            ApprovalStatus::Resolved { .. }
+            | ApprovalStatus::Answered { .. }
+            | ApprovalStatus::Cancelled { .. },
+            Outgoing::Failed(reason),
+        ) => Some(format!(
+            "you {} · not applied: {}",
+            answer_words(answer.decision, answer.rule.as_ref()),
+            fail_reason(reason)
+        )),
+        _ => None,
+    }
+}
+
+/// `approved always on <device> · <rule>`.
+fn resolved_label(decision: Decision, by: &DeviceRef, rule: Option<&RuleSuggestion>) -> String {
+    let words = answer_words(decision, rule);
+    let rule = rule.map_or_else(String::new, |rule| {
+        format!(" · {}", clean_line(&rule.label))
+    });
+    format!("{words} {}{rule}", where_(by))
+}
+
+/// Who answered: `here`, or `on <device>`.
+fn where_(by: &DeviceRef) -> String {
+    if by.me {
+        "here".to_owned()
+    } else {
+        format!("on {}", clean_line(&by.label()))
+    }
+}
+
+/// Who did something: `you`, or the other device.
+fn who(by: &DeviceRef) -> String {
+    if by.me {
+        "you".to_owned()
+    } else {
+        clean_line(&by.label())
+    }
+}
+
+pub(super) fn outgoing_view(outgoing: &Outgoing) -> OutgoingView {
+    OutgoingView {
+        state: match outgoing {
+            Outgoing::Queued => OutgoingState::Queued,
+            Outgoing::Sending => OutgoingState::Sending,
+            Outgoing::Accepted(_) => OutgoingState::Accepted,
+            Outgoing::Failed(_) => OutgoingState::Failed,
+        },
+        label: outgoing_label(outgoing),
+    }
+}
+
+/// One section as shown: collapsed, its preview's head and what more
+/// there is; expanded, all of it (the blob's head once here). `None` for
+/// a collapsed section with nothing to show.
+fn section_view(section: &Section, expanded: bool, heads: &mut BlobHeads) -> Option<SectionView> {
+    let preview = content_lines(section.text);
+    let mut note = None;
+    let mut cut_short = false;
+    let lines: Vec<String> = if expanded {
+        match section.blob().map(|blob| (blob.id, &blob.state)) {
+            Some((id, BlobState::Available { path })) => match heads.get(id, path) {
+                Ok(head) => {
+                    cut_short = head.cut.is_some();
+                    note = head.cut;
+                    head.lines
+                }
+                Err(err) => {
+                    note = Some(err);
+                    preview.into_iter().map(clean_line).collect()
+                }
+            },
+            // Where its download stands is the blob's label.
+            Some(_) => preview.into_iter().map(clean_line).collect(),
+            None => match section.inline() {
+                Some(whole) => {
+                    let head = inline_head(whole);
+                    cut_short = head.cut.is_some();
+                    note = head.cut;
+                    head.lines
+                }
+                None => {
+                    note = section.note().map(Cow::into_owned);
+                    preview.into_iter().map(clean_line).collect()
+                }
+            },
+        }
+    } else {
+        if preview.is_empty() && !section.message {
+            // Nothing worth a line, e.g. a write's output beside its status.
+            // A long message's whole still says where it stands, under the
+            // head the message shows.
+            return None;
+        }
+        let shown: Vec<String> = preview
+            .iter()
+            .take(PREVIEW_LINES)
+            .map(|l| clean_line(l))
+            .collect();
+        note = match (
+            more_note(section, preview.len(), shown.len()),
+            section.note(),
+        ) {
+            (Some(more), Some(lost)) => Some(format!("{more} · {lost}")),
+            (None, Some(lost)) => Some(format!("… {lost}")),
+            (more, None) => more,
+        };
+        shown
+    };
+    let whole = (expanded && section.message).then(|| markdown(&lines.join("\n")));
+    let mut view = view_of(section, lines, note, cut_short);
+    view.markdown = whole.unwrap_or_default();
+    Some(view)
+}
+
+/// How a section's lines read, for Dart.
+pub(super) fn format_view(format: BodyFormat) -> SectionFormat {
+    match format {
+        BodyFormat::Text => SectionFormat::Text,
+        BodyFormat::Diff => SectionFormat::Diff,
+    }
+}
+
+/// A line's colour, for Dart.
+pub(super) fn line_style_view(style: PresentLineStyle) -> LineStyle {
+    match style {
+        PresentLineStyle::Plain => LineStyle::Plain,
+        PresentLineStyle::Added => LineStyle::Added,
+        PresentLineStyle::Removed => LineStyle::Removed,
+        PresentLineStyle::FileHeader => LineStyle::FileHeader,
+        PresentLineStyle::Hunk => LineStyle::Hunk,
+        PresentLineStyle::Error => LineStyle::Error,
+    }
+}
+
+fn view_of(
+    section: &Section,
+    lines: Vec<String>,
+    note: Option<String>,
+    cut_short: bool,
+) -> SectionView {
+    SectionView {
+        format: format_view(section.format),
+        numbered: section.numbered,
+        first_line: 1,
+        input: section.input,
+        label: section.label().map(str::to_owned),
+        lines: lines
+            .into_iter()
+            .map(|text| SectionLine {
+                style: line_style_view(line_style(section, &text)),
+                text,
+            })
+            .collect(),
+        markdown: Vec::new(),
+        note,
+        blob: section.blob().map(blob_facts),
+        cut_short,
+    }
+}
+
+/// An agent message's `text` as the GUI's markdown blocks.
+fn markdown(text: &str) -> Vec<MarkdownBlock> {
+    markdown_blocks(md::blocks(text))
+}
+
+/// `blocks`, parsed from a message, as the GUI's markdown blocks.
+fn markdown_blocks(blocks: Vec<md::Block>) -> Vec<MarkdownBlock> {
+    let spans = |spans: Vec<md::Span>| spans.into_iter().map(span).collect();
+    blocks
+        .into_iter()
+        .map(|block| MarkdownBlock {
+            kind: match block.kind {
+                md::BlockKind::Paragraph(s) => MarkdownKind::Paragraph { spans: spans(s) },
+                md::BlockKind::Heading { level, spans: s } => MarkdownKind::Heading {
+                    level,
+                    spans: spans(s),
+                },
+                md::BlockKind::Code { lang, text } => MarkdownKind::Code { lang, text },
+                md::BlockKind::Rule => MarkdownKind::Rule,
+                md::BlockKind::Table { align, head, rows } => {
+                    let cells = |cells: Vec<Vec<md::Span>>| {
+                        cells
+                            .into_iter()
+                            .map(|s| MarkdownCell { spans: spans(s) })
+                            .collect()
+                    };
+                    MarkdownKind::Table {
+                        align: align
+                            .into_iter()
+                            .map(|a| match a {
+                                md::Align::Left => MarkdownAlign::Left,
+                                md::Align::Center => MarkdownAlign::Center,
+                                md::Align::Right => MarkdownAlign::Right,
+                            })
+                            .collect(),
+                        head: cells(head),
+                        rows: rows
+                            .into_iter()
+                            .map(|row| MarkdownRow { cells: cells(row) })
+                            .collect(),
+                    }
+                }
+            },
+            depth: block.depth,
+            quote: block.quote,
+            marker: block.marker,
+        })
+        .collect()
+}
+
+fn span(span: md::Span) -> MarkdownSpan {
+    MarkdownSpan {
+        text: span.text,
+        bold: span.style.bold,
+        italic: span.style.italic,
+        code: span.style.code,
+        strike: span.style.strike,
+        link: span.link,
+    }
+}
+
+/// A section's blob with where its download stands ([`download_state`]):
+/// `not downloaded · 4.0 KiB`, `downloading · 1.0 KiB of 4.0 KiB (25%)`.
+pub(super) fn blob_facts(blob: &BlobView) -> BlobFacts {
+    let state = match &blob.state {
+        BlobState::NotDownloaded { .. } => BlobStateKind::NotDownloaded,
+        BlobState::Requested { .. } => BlobStateKind::Requested,
+        BlobState::Downloading {
+            paused: Some(_), ..
+        } => BlobStateKind::Paused,
+        BlobState::Downloading { paused: None, .. } => BlobStateKind::Downloading,
+        BlobState::Failed { .. } => BlobStateKind::Failed,
+        BlobState::Available { .. } => BlobStateKind::Available,
+    };
+    let label = download_state(&blob.state);
+    // What the server did to it is said beside where it stands.
+    let label = match change_note(blob) {
+        Some(note) => format!("{label} · {note}"),
+        None => label,
+    };
+    BlobFacts {
+        blob_id: blob.id,
+        state,
+        label,
+        can_download: matches!(
+            blob.state,
+            BlobState::NotDownloaded { .. } | BlobState::Failed { .. }
+        ),
+    }
+}
+
+/// `target` as a row offers it.
+fn target_view(target: &BlobTarget) -> BlobTargetView {
+    let offered = |action| target.offers.contains(&action);
+    BlobTargetView {
+        blob_id: target.blob,
+        can_crop: offered(BlobAction::Crop),
+        delete_question: offered(BlobAction::Delete).then(|| delete_confirmation(target.holds)),
+        pending_note: target.pending.as_ref().map(pending_note),
+        discard_id: target.pending.filter(|p| p.discardable).map(|p| p.command),
+        title: clean_line(&target.title),
+    }
+}
