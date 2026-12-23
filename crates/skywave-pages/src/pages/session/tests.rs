@@ -1,6 +1,6 @@
 use skywave_proto::{
-    CommandKind, ContextId, Event, EventBatch, EventKind, ModelChoice, SessionState as LogState,
-    ToolCall, ToolDisplay, ToolKind,
+    BlobId, CommandKind, ContextId, Event, EventBatch, EventKind, ModelChoice,
+    SessionState as LogState, ToolCall, ToolDisplay, ToolKind,
 };
 use skywave_replica::{
     BackgroundTask, CallId, DeviceId, PairedCredentials, PairedLink, Schedule, ScheduleId, Seam,
@@ -2164,4 +2164,191 @@ fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
     // Synced again, it is not put in twice.
     f.synced();
     assert_eq!(f.open().composer.text, "please run the tests now");
+}
+
+impl Fixture {
+    /// Logs a finished call of the agent's titled `title`; with `blob`, the
+    /// whole of its display body is that blob, which no download asked for.
+    fn ran(&self, title: &str, blob: Option<BlobId>) {
+        let body = blob.map(|id| skywave_proto::Body {
+            format: skywave_proto::BodyFormat::Text,
+            preview: "line 1\n".into(),
+            lines: 400,
+            full: Some(skywave_proto::Full::Blob(skywave_proto::BlobRef {
+                id,
+                size: 4096,
+                sha256: ContentHash::of(title.as_bytes()),
+            })),
+        });
+        let call = CallId::new();
+        self.log(EventKind::ToolCall(ToolCall {
+            call: Some(call),
+            parent: None,
+            name: "Bash".into(),
+            display: ToolDisplay {
+                kind: ToolKind::Shell,
+                title: title.into(),
+                detail: None,
+                body,
+            },
+            input: None,
+        }));
+        self.log(EventKind::ToolResult(skywave_proto::ToolResult {
+            call: Some(call),
+            is_error: false,
+            status: Some("exit 0".into()),
+            preview: String::new(),
+            lines: 0,
+            output: None,
+        }));
+    }
+
+    /// The rows the page shows now.
+    fn rows(&mut self) -> Vec<TimelineRow> {
+        self.open().rows
+    }
+
+    fn expand(&mut self, seq: Seq) -> Answer {
+        let session = self.session;
+        self.call(|page, modules| page.expand_item(session, seq, modules))
+    }
+
+    fn unfold(&mut self, run: Seq, unfold: bool) -> Vec<TimelineRow> {
+        let session = self.session;
+        self.call(|page, modules| page.unfold_steps(session, run, unfold, modules))
+            .unwrap()
+            .unwrap()
+            .rows
+    }
+}
+
+/// The row of the call titled `title`, if it shows.
+fn row_of<'a>(rows: &'a [TimelineRow], title: &str) -> Option<&'a TimelineRow> {
+    rows.iter()
+        .find(|row| row.tool.as_ref().is_some_and(|tool| tool.title == title))
+}
+
+/// The seq of the logged item `row` stands for.
+fn seq_of(row: &TimelineRow) -> Seq {
+    match row.key {
+        RowKey::Item(skywave_present::sections::ItemKey::Logged(seq)) => seq,
+        RowKey::Item(_) | RowKey::Steps(_) | RowKey::Creating => {
+            panic!("not a logged item: {row:?}")
+        }
+    }
+}
+
+/// The run of the only `Steps` row of `rows`.
+fn run_of(rows: &[TimelineRow]) -> Seq {
+    let runs: Vec<Seq> = rows
+        .iter()
+        .filter_map(|row| match row.key {
+            RowKey::Steps(run) => Some(run),
+            RowKey::Item(_) | RowKey::Creating => None,
+        })
+        .collect();
+    assert_eq!(runs.len(), 1, "{rows:?}");
+    runs[0]
+}
+
+/// The blobs the engine was asked to download, in order.
+fn downloads(requests: &std::sync::mpsc::Receiver<Request>) -> Vec<BlobId> {
+    requests
+        .try_iter()
+        .filter_map(|request| match request {
+            Request::DownloadBlob(id) => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_run_of_steps_unfolds_and_folds_again() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.ran("cargo build", None);
+    f.ran("cargo test", None);
+
+    let rows = f.rows();
+    let run = run_of(&rows);
+    let steps = rows
+        .iter()
+        .find(|row| row.key == RowKey::Steps(run))
+        .unwrap();
+    assert_eq!(steps.steps_label.as_deref(), Some("2 steps"));
+    assert!(row_of(&rows, "cargo build").is_none(), "folded");
+
+    let rows = f.unfold(run, true);
+    assert!(row_of(&rows, "cargo build").is_some());
+    assert!(row_of(&rows, "cargo test").is_some());
+    let rows = f.unfold(run, false);
+    assert!(row_of(&rows, "cargo build").is_none());
+    assert!(row_of(&f.rows(), "cargo test").is_none(), "it stays folded");
+}
+
+#[test]
+fn an_expanded_item_downloads_what_it_needs_and_stays_so_over_a_subagents_view() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.on_screen();
+    let blob = BlobId::new();
+    f.ran("cargo test", Some(blob));
+    f.ran("cargo doc", None);
+    let run = run_of(&f.rows());
+    f.says("Done.");
+    let subagent = f.calls(None, "Agent", ToolKind::Subagent, "Review");
+    let rows = f.unfold(run, true);
+    let row = row_of(&rows, "cargo test").unwrap();
+    assert!(row.expandable && !row.expanded);
+    let seq = seq_of(row);
+    assert_eq!(downloads(&requests), Vec::new());
+
+    let rows = f.expand(seq).unwrap().unwrap().rows;
+    assert!(row_of(&rows, "cargo test").unwrap().expanded);
+    assert_eq!(downloads(&requests), vec![blob], "asked once");
+    f.synced();
+    assert_eq!(downloads(&requests), Vec::new(), "not again by itself");
+    f.expand(seq).unwrap();
+    assert_eq!(downloads(&requests), Vec::new(), "it waits for a slot");
+
+    f.view_subagent(subagent);
+    f.core.dispatch(Action::Back).unwrap();
+    let rows = f.rows();
+    assert!(
+        row_of(&rows, "cargo test").unwrap().expanded,
+        "still unfolded and expanded"
+    );
+
+    let session = f.session;
+    let rows = f
+        .call(|page, modules| page.collapse_item(session, seq, modules))
+        .unwrap()
+        .unwrap()
+        .rows;
+    assert!(!row_of(&rows, "cargo test").unwrap().expanded);
+}
+
+#[test]
+fn opening_another_session_drops_what_was_expanded_and_unfolded() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.ran("cargo test", Some(BlobId::new()));
+    f.ran("cargo doc", None);
+    let run = run_of(&f.rows());
+    let seq = seq_of(row_of(&f.unfold(run, true), "cargo test").unwrap());
+    f.expand(seq).unwrap();
+
+    let (first, other) = (f.session, SessionId::new());
+    f.create(other);
+    f.core.dispatch(Action::OpenSession(other)).unwrap();
+    f.call(|page, modules| page.open(2, other, Instant::now(), modules))
+        .unwrap();
+    f.core.dispatch(Action::OpenSession(first)).unwrap();
+    let rows = f
+        .call(|page, modules| page.open(3, first, Instant::now(), modules))
+        .unwrap()
+        .rows;
+    assert!(row_of(&rows, "cargo test").is_none(), "folded again");
+    let rows = f.unfold(run, true);
+    assert!(!row_of(&rows, "cargo test").unwrap().expanded);
 }

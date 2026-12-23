@@ -389,6 +389,9 @@ mod tests {
         let rows = folded(&view, &HashSet::from([Seq(2)]));
         assert_eq!(keys(&rows), [s(1), g(2), s(2), s(3)]);
         assert_eq!(rows[1].steps_state, None, "the step's own row shows it");
+        // Since when, never for how long: no label in a row ticks.
+        let label = rows[2].tool.as_ref().map(|tool| tool.state_label.as_str());
+        assert_eq!(label, Some("running since 12:01:00"));
     }
 
     #[test]

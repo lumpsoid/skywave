@@ -205,9 +205,9 @@ pub struct ToolFacts {
     /// The first line of its detail, if any.
     pub detail: Option<String>,
     pub state: ToolState,
-    /// How it stands: `needs approval`, `running 12s`, `exit 1 · 0.4s`,
-    /// `approved on phone · 2.1s`, `denied here`; empty for a legacy
-    /// call or result. Ticks while running.
+    /// How it stands: `needs approval`, `running since 14:02:11` (UTC),
+    /// `exit 1 · 0.4s`, `approved on phone · 2.1s`, `denied here`; empty for
+    /// a legacy call or result. Never ticks.
     pub state_label: String,
     /// While collapsed, the state of a blob no visible section shows:
     /// `input 4.2 KiB`, `output 1.0 MiB · requested`.
