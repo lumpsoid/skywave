@@ -977,7 +977,7 @@ class _SessionPageState extends State<SessionPage> {
               key: ValueKey(renaming.sessionId),
               initial: renaming.frame.renameInitial,
               onSubmit: (name) {
-                _renaming = null;
+                setState(() => _renaming = null);
                 _send(
                   SessionIntentRename(
                     sessionId: renaming.sessionId,
