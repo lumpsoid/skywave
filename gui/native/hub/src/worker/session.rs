@@ -81,7 +81,9 @@ impl PageIntent for SessionIntent {
             | SessionIntent::EndTranscription { .. }
             | SessionIntent::ExpandItem { .. }
             | SessionIntent::CollapseItem { .. }
-            | SessionIntent::UnfoldSteps { .. } => None,
+            | SessionIntent::UnfoldSteps { .. }
+            | SessionIntent::StepSearch { .. }
+            | SessionIntent::CloseSearch { .. } => None,
         }
     }
 }
@@ -331,6 +333,12 @@ fn screen(
             unfold,
             modules,
         ),
+        SessionIntent::StepSearch { session_id, older } => {
+            page.step_search(session(&session_id)?, older, modules)
+        }
+        SessionIntent::CloseSearch { session_id } => {
+            page.close_search(session(&session_id)?, modules)
+        }
     };
     answer.map_err(|error| error.to_string())
 }
@@ -391,6 +399,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
         rows: screen.rows.into_iter().map(Into::into).collect(),
+        search: screen.search.map(|search| Box::new(search.into())),
     }
 }
 
@@ -860,8 +869,9 @@ mod tests {
     use super::super::tests::{Synced, hello, linked};
     use super::*;
     use crate::signals::{
-        ApprovalsIntent, DecisionView, EffortView, LinkIntent, ListKindView, PermissionModeView,
-        RowKind, SessionInfoIntent, SessionsIntent, TimelineRow,
+        ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent, ListKindView,
+        PermissionModeView, RowKind, SearchHit, SessionInfoIntent, SessionsIntent, TimelineRow,
+        TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -1817,6 +1827,87 @@ mod tests {
             message: "not a steps key: \"s:2\"".into(),
         });
         assert_eq!(answer(&mut synced, unfold("s:2", true)), [failed]);
+    }
+
+    /// The search, of a page that is the first of `outs`.
+    fn search(outs: &[Out]) -> Option<&TimelineSearchView> {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { search, .. })) => search.as_deref(),
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    #[test]
+    fn each_search_intent_reaches_its_operation_and_a_bad_id_goes_out_as_failed() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let outs = answer(&mut synced, open(session));
+        assert_eq!(search(&outs), None);
+
+        let step = |session_id: &str| SessionIntent::StepSearch {
+            session_id: session_id.into(),
+            older: true,
+        };
+        let outs = answer(&mut synced, step(&session_id));
+        assert_eq!(search(&outs), None, "no search open to step");
+        let close = SessionIntent::CloseSearch {
+            session_id: session_id.clone(),
+        };
+        assert_eq!(search(&answer(&mut synced, close)), None);
+
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a session id: \"s1\"".into(),
+        });
+        assert_eq!(answer(&mut synced, step("s1")), [failed]);
+    }
+
+    #[test]
+    fn the_search_goes_out_with_its_rows_named_by_key() {
+        use skywave_pages::pages::session::{LineMarks, RowKey, RowMarks, TimelineSearchScreen};
+
+        let row = RowKey::Item(ItemKey::Logged(Seq(7)));
+        let screen = TimelineSearchScreen {
+            query: "needle".into(),
+            count_label: "1 of 2".into(),
+            wrapped: true,
+            partial_label: Some("1 output not downloaded".into()),
+            current: Some(row),
+            current_line: Some(3),
+            hits: vec![RowMarks {
+                key: row,
+                text: vec![0..6, 10..16],
+                title: Vec::new(),
+                detail: Vec::new(),
+                lines: vec![LineMarks {
+                    section: 1,
+                    line: 3,
+                    ranges: vec![4..10, 12..18],
+                }],
+            }],
+        };
+        let range = |start, end| Utf16Range { start, end };
+        assert_eq!(
+            TimelineSearchView::from(screen),
+            TimelineSearchView {
+                query: "needle".into(),
+                count_label: "1 of 2".into(),
+                wrapped: true,
+                partial_label: Some("1 output not downloaded".into()),
+                current_key: Some("s:7".into()),
+                current_line: Some(3),
+                hits: vec![SearchHit {
+                    key: "s:7".into(),
+                    text: vec![range(0, 6), range(10, 16)],
+                    title: Vec::new(),
+                    detail: Vec::new(),
+                    lines: vec![LineHit {
+                        section: 1,
+                        line: 3,
+                        ranges: vec![range(4, 10), range(12, 18)],
+                    }],
+                }],
+            }
+        );
     }
 
     fn composer(outs: &[Out]) -> &ComposerScreenView {

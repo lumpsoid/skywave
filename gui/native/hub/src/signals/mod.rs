@@ -107,7 +107,7 @@ pub use session::{
     PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView, SafetyCheckView,
     SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView, SessionShown,
     SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings, StopTarget,
-    SubagentHeaderView, TaskRow, ViewTab,
+    SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,

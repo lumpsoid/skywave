@@ -441,6 +441,7 @@ class FakeSession {
       agent: agent,
       safetyCheck: safetyCheck,
       rows: const [],
+      search: null,
     ),
   );
 }

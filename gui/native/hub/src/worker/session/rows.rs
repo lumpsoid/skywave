@@ -1,5 +1,6 @@
-//! The Chat tab's rows of the session page's screen, mapped to their signal
-//! twins, and a row key Dart sends back read into what the page names.
+//! The Chat tab's rows of the session page's screen and the search through
+//! them, mapped to their signal twins, and a row key Dart sends back read into
+//! what the page names.
 
 use skywave_pages::pages::session as page;
 use skywave_present::sections::ItemKey;
@@ -7,11 +8,13 @@ use skywave_replica::Seq;
 
 use crate::chat::{parse_steps_key, steps_key};
 use crate::item_row::{key_string, parse_key};
+use crate::search::utf16_range;
 use crate::signals::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
+    BlobFacts, BlobStateKind, BlobTargetView, LineHit, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
-    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+    RowImage, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SearchHit, SectionFormat,
+    SectionLine, SectionView, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView, ToolState,
+    Utf16Range, count,
 };
 
 /// The key a creating session's first row goes by.
@@ -73,6 +76,46 @@ impl From<page::TimelineRow> for TimelineRow {
             steps_state: row.steps_state.map(Into::into),
         }
     }
+}
+
+impl From<page::TimelineSearchScreen> for TimelineSearchView {
+    fn from(search: page::TimelineSearchScreen) -> Self {
+        Self {
+            query: search.query,
+            count_label: search.count_label,
+            wrapped: search.wrapped,
+            partial_label: search.partial_label,
+            current_key: search.current.map(key_view),
+            current_line: search.current_line.map(count),
+            hits: into_all(search.hits),
+        }
+    }
+}
+
+impl From<page::RowMarks> for SearchHit {
+    fn from(marks: page::RowMarks) -> Self {
+        Self {
+            key: key_view(marks.key),
+            text: ranges(marks.text),
+            title: ranges(marks.title),
+            detail: ranges(marks.detail),
+            lines: into_all(marks.lines),
+        }
+    }
+}
+
+impl From<page::LineMarks> for LineHit {
+    fn from(marks: page::LineMarks) -> Self {
+        Self {
+            section: count(marks.section),
+            line: count(marks.line),
+            ranges: ranges(marks.ranges),
+        }
+    }
+}
+
+fn ranges(ranges: Vec<std::ops::Range<u64>>) -> Vec<Utf16Range> {
+    ranges.into_iter().map(utf16_range).collect()
 }
 
 fn into_all<T, U: From<T>>(items: Vec<T>) -> Vec<U> {

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::intents::DecisionView;
 use super::screen::AgentState;
-use super::search::Utf16Range;
+use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
 use super::session_list::NoteView;
 use super::timeline::{OutgoingView, SectionView, TimelineRow};
@@ -278,6 +278,17 @@ pub enum SessionIntent {
         key: String,
         unfold: bool,
     },
+    /// Jump to the search's next `older` (else newer) match, round the ends,
+    /// and show it, expanded or unfolded as it needs. No search open changes
+    /// nothing.
+    StepSearch {
+        session_id: String,
+        older: bool,
+    },
+    /// Close the search through the timeline.
+    CloseSearch {
+        session_id: String,
+    },
 }
 
 /// An image as pasted. `Debug` prints its size: a picture can be megabytes.
@@ -321,10 +332,35 @@ pub enum SessionShown {
         /// The Chat tab's rows, oldest first. A row is named by its `key`,
         /// never its place: rows reorder.
         rows: Vec<TimelineRow>,
+        /// The search through the rows, while one is open.
+        search: Option<Box<TimelineSearchView>>,
     },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },
+}
+
+/// The search through the timeline, while one is open: how it stands and where
+/// its query matches in the rows. The query is edited on the search page; here
+/// it only shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct TimelineSearchView {
+    pub query: String,
+    /// `3 of 17`, `17 matches`, `no matches`.
+    pub count_label: String,
+    /// The last step went round an end of the timeline; said until the next
+    /// step.
+    pub wrapped: bool,
+    /// What the search could not look through: `3 outputs not downloaded`.
+    pub partial_label: Option<String>,
+    /// The row of the current match.
+    pub current_key: Option<String>,
+    /// For a current match inside a downloaded blob: the line of the blob's
+    /// content it is on, from 0.
+    pub current_line: Option<u32>,
+    /// Where the query matches, per matching row; a match in a folded step
+    /// has no row.
+    pub hits: Vec<SearchHit>,
 }
 
 /// A saved prompt, as the composer's picker lists it.

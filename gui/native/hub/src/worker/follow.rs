@@ -115,7 +115,8 @@ pub(crate) struct Followers {
 ///   it is back. Recalling, the history picker and the condition change only
 ///   the field until the save.
 /// - Which rows of the session page are expanded or unfolded shows on it alone,
-///   and so does the download an expand asks for, as the crop page's own.
+///   and so does the download an expand asks for, as the crop page's own. The
+///   search through its timeline, and what its jumps expand, too.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -411,7 +412,9 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::SaveAsSnippet { .. }
             | SessionIntent::ExpandItem { .. }
             | SessionIntent::CollapseItem { .. }
-            | SessionIntent::UnfoldSteps { .. },
+            | SessionIntent::UnfoldSteps { .. }
+            | SessionIntent::StepSearch { .. }
+            | SessionIntent::CloseSearch { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(

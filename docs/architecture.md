@@ -2248,8 +2248,11 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   with the contexts, and the Now strip; the rest of the page is still `Head`'s
   (`SessionScreen`). `SessionShown` carries the Chat tab's rows too (`rows`,
   whole on each change, no diff), with `ExpandItem`, `CollapseItem` and
-  `UnfoldSteps` on `SessionIntent`; Dart still draws the head's timeline
-  until corehead-55. The page decides whether a pick switches anything: one
+  `UnfoldSteps` on `SessionIntent`, and the search through them (`search`,
+  marks named by row key), with `StepSearch` and `CloseSearch`; a jump
+  expands and unfolds through the page's own rows. Dart still draws the
+  head's timeline and search until corehead-55, and a search page hit still
+  opens through `Head` until corehead-45 calls the page's `open_hit`. The page decides whether a pick switches anything: one
   that asks for what the agent already is, or will be once a waiting switch
   lands, queues nothing, so the current option takes a waiting switch back
   and Dart sends every pick. A switch, or any other change on this channel,
