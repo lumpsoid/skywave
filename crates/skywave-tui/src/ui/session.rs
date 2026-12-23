@@ -244,7 +244,7 @@ fn status_line(session: &SessionView, ui: &SessionUi, width: usize) -> Line<'sta
     }
     // While the prompt is open, the footer shows it instead.
     if let Some(search) = ui.shown.search.as_ref().filter(|s| !s.editing) {
-        spans.push(Span::raw(format!(" · {}", search.status(session))).yellow());
+        spans.push(Span::raw(format!(" · {}", search.status(&session.timeline))).yellow());
         if search.wrapped {
             spans.push(Span::raw(" · search wrapped").yellow().bold());
         }

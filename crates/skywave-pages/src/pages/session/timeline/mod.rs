@@ -12,6 +12,7 @@
 
 mod model;
 mod row;
+mod search;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -22,17 +23,19 @@ use skywave_present::steps;
 use skywave_replica::{Action, Entry, Seq, SessionId, SessionTimelineView, TimelineItem};
 
 pub use model::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
+    BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
-    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+    RowImage, RowKey, RowKind, RowMarks, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
+    SectionLine, SectionView, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView,
+    ToolState,
 };
 use row::{BlobHeads, RuleCandidates, creating_row, is_expanded, logged_at, row};
+use search::{Searching, Showing};
 
 /// What the page holds of one session's timeline besides the replica's: which
 /// items show whole and which runs show their steps, what the expanded items
 /// have asked to download, and what was read and parsed for the rows already,
-/// so a screen does not do it again.
+/// so a screen does not do it again, and the search through it.
 #[derive(Debug)]
 pub(super) struct Timeline {
     session: SessionId,
@@ -44,6 +47,7 @@ pub(super) struct Timeline {
     fetch: ExpandFetch,
     heads: BlobHeads,
     candidates: RuleCandidates,
+    searching: Searching,
 }
 
 impl Timeline {
@@ -56,6 +60,7 @@ impl Timeline {
             fetch: ExpandFetch::new(),
             heads: BlobHeads::default(),
             candidates: RuleCandidates::default(),
+            searching: Searching::Closed,
         }
     }
 
@@ -120,6 +125,49 @@ impl Timeline {
         } else {
             self.unfolded.remove(&run);
         }
+    }
+
+    /// Opens a search page hit: the matches of `query` in this timeline,
+    /// jumped to at logged item `at` and shown, from the first
+    /// [`Timeline::follow_search`] whose timeline holds `at`. It takes the
+    /// place of the search open, if any.
+    pub(super) fn open_hit(&mut self, query: String, at: Seq) {
+        self.searching = Searching::Revealing { query, at };
+    }
+
+    /// Follows `view` as it is now: a hit waiting for its item opens once
+    /// the item is there, and an open search finds its matches again.
+    pub(super) fn follow_search(&mut self, view: &SessionTimelineView) {
+        let showing = Showing {
+            expanded: &mut self.expanded,
+            unfolded: &mut self.unfolded,
+        };
+        self.searching.follow(&view.timeline, showing);
+    }
+
+    /// Jumps to the next `older` (else newer) match of the open search, round
+    /// the ends, and shows it. Nothing while no search is open.
+    pub(super) fn step_search(&mut self, older: bool, view: &SessionTimelineView) {
+        let showing = Showing {
+            expanded: &mut self.expanded,
+            unfolded: &mut self.unfolded,
+        };
+        self.searching.step(older, &view.timeline, showing);
+    }
+
+    /// Closes the search, and forgets a hit still waiting for its item.
+    pub(super) fn close_search(&mut self) {
+        self.searching = Searching::Closed;
+    }
+
+    /// The search as it shows over `rows`, the rows of `view`; `None` while
+    /// none is open.
+    pub(super) fn search_screen(
+        &self,
+        view: &SessionTimelineView,
+        rows: &[TimelineRow],
+    ) -> Option<TimelineSearchScreen> {
+        self.searching.screen(&view.timeline, rows)
     }
 }
 

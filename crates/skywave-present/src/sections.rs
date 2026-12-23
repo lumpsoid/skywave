@@ -62,16 +62,13 @@ pub fn selectable(item: &TimelineItem) -> Option<ItemKey> {
 
 /// The timeline index of the item `key` names. A pending message that is
 /// gone is found as the logged message it became.
-pub fn find(view: &SessionView, key: ItemKey) -> Option<usize> {
-    let here = view
-        .timeline
-        .iter()
-        .position(|item| ItemKey::of(item) == key);
+pub fn find(timeline: &[TimelineItem], key: ItemKey) -> Option<usize> {
+    let here = timeline.iter().position(|item| ItemKey::of(item) == key);
     here.or_else(|| {
         let ItemKey::Pending(command) = key else {
             return None;
         };
-        view.timeline.iter().position(|item| {
+        timeline.iter().position(|item| {
             matches!(
                 item,
                 TimelineItem::Logged {

@@ -47,10 +47,11 @@ pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyC
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
 use timeline::Timeline;
 pub use timeline::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
+    BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
-    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+    RowImage, RowKey, RowKind, RowMarks, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
+    SectionLine, SectionView, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView,
+    ToolState,
 };
 pub use views::{Shown, ShownSubagent, ViewKind, ViewTab};
 use views::{can_show, needs_devices, shown};
@@ -74,6 +75,8 @@ pub struct SessionScreen {
     /// The Chat tab's rows, in the view shown: empty until the core's screen
     /// has loaded the session.
     pub rows: Vec<TimelineRow>,
+    /// The search through the rows, while one is open.
+    pub search: Option<TimelineSearchScreen>,
 }
 
 /// Why an intent was not carried out.
@@ -869,6 +872,50 @@ impl SessionPage {
         Ok(self.current(modules))
     }
 
+    /// Opens a search page hit in `session`'s timeline: the matches of `query`
+    /// marked, and the one at logged item `at` current and shown, expanded or
+    /// unfolded as it needs, once the timeline shown holds `at`. It takes the
+    /// place of the search open. A session the page is not open on changes
+    /// nothing.
+    pub fn open_hit(
+        &mut self,
+        session: SessionId,
+        query: String,
+        at: Seq,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self.is_open_on(session) {
+            self.timeline_of(session).open_hit(query, at);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Jumps to the next `older` (else newer) match of the search open in
+    /// `session`'s timeline, round its ends, and shows it, expanded or unfolded
+    /// as it needs. No search open, or a session the page is not open on,
+    /// changes nothing.
+    pub fn step_search(
+        &mut self,
+        session: SessionId,
+        older: bool,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self.is_open_on(session)
+            && let Some(view) = modules.core.session_timeline(session)
+        {
+            self.timeline_of(session).step_search(older, &view);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Closes the search through `session`'s timeline; what it expanded stays.
+    pub fn close_search(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        if self.is_open_on(session) {
+            self.timeline_of(session).close_search();
+        }
+        Ok(self.current(modules))
+    }
+
     fn is_open_on(&self, session: SessionId) -> bool {
         matches!(&self.state, State::Open { session: open, .. } if *open == session)
     }
@@ -1031,7 +1078,8 @@ impl SessionPage {
         }
     }
 
-    /// The screen of `session` as it is now. It asks for the downloads the
+    /// The screen of `session` as it is now. Its search follows the timeline
+    /// first, so a jump it makes shows; then it asks for the downloads the
     /// expanded items still need, as they need them while they show.
     fn look(
         &mut self,
@@ -1041,17 +1089,19 @@ impl SessionPage {
     ) -> Option<SessionScreen> {
         let timeline = self.timeline_of(session);
         let view = modules.core.session_timeline(session)?;
+        timeline.follow_search(&view);
         for action in timeline.due(&view) {
             dispatch_download(action, modules);
         }
         let rows = timeline.rows(&view, modules.core.data_dir());
+        let search = timeline.search_screen(&view, &rows);
         let page = Looked {
             picks: self.picks.as_ref(),
             preparations: &self.preparations,
             composer: self.composer.as_ref(),
             next_rev: self.revs + 1,
         };
-        look(session, app_screen, page, rows, modules)
+        look(session, app_screen, page, (rows, search), modules)
     }
 
     /// What the page holds of `session`'s timeline, in place of another
@@ -1093,7 +1143,7 @@ fn look(
     session: SessionId,
     app_screen: bool,
     page: Looked<'_>,
-    rows: Vec<TimelineRow>,
+    (rows, search): (Vec<TimelineRow>, Option<TimelineSearchScreen>),
     modules: SessionModules<'_>,
 ) -> Option<SessionScreen> {
     let Looked {
@@ -1143,6 +1193,7 @@ fn look(
         agent: agent_settings(&settings.agent),
         safety_check: safety_check(&settings),
         rows,
+        search,
     })
 }
 

@@ -1,6 +1,7 @@
 //! The Chat tab's rows as the session page shows them: every label final,
 //! so a head lays them out and decides nothing.
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use skywave_present::sections::ItemKey;
@@ -440,4 +441,49 @@ pub struct BlobTargetView {
     pub discard_id: Option<CommandId>,
     /// What the crop page calls it.
     pub title: String,
+}
+
+/// The search through the timeline, while one is open: how it stands and
+/// where its query matches in the rows. The query is edited on the search
+/// page; here it only shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineSearchScreen {
+    pub query: String,
+    /// `3 of 17`, `17 matches`, `no matches`.
+    pub count_label: String,
+    /// The last step went round an end of the timeline; said until the next
+    /// step.
+    pub wrapped: bool,
+    /// What the search could not look through: `3 outputs not downloaded`.
+    pub partial_label: Option<String>,
+    /// The row of the current match.
+    pub current: Option<RowKey>,
+    /// For a current match inside a downloaded blob: the line of the blob's
+    /// content it is on, from 0.
+    pub current_line: Option<usize>,
+    /// Where the query matches, per matching row on screen; a match in a
+    /// folded step has no row.
+    pub hits: Vec<RowMarks>,
+}
+
+/// Where the query matches in one row's own strings, in UTF-16 code units.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowMarks {
+    pub key: RowKey,
+    /// In the row's `text`.
+    pub text: Vec<Range<u64>>,
+    /// In its tool facts' `title`.
+    pub title: Vec<Range<u64>>,
+    /// In its tool facts' `detail`.
+    pub detail: Vec<Range<u64>>,
+    /// In its sections' lines.
+    pub lines: Vec<LineMarks>,
+}
+
+/// Where the query matches in one line of a row's section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineMarks {
+    pub section: usize,
+    pub line: usize,
+    pub ranges: Vec<Range<u64>>,
 }

@@ -172,7 +172,7 @@ impl TimelineCache {
             .shown
             .search
             .as_ref()
-            .and_then(|search| search.current_line(session));
+            .and_then(|search| search.current_line(&session.timeline));
         let layout = Layout {
             ui,
             focused,
@@ -184,7 +184,7 @@ impl TimelineCache {
                 .shown
                 .search
                 .as_ref()
-                .and_then(|search| find(session, search.current?)),
+                .and_then(|search| find(&session.timeline, search.current?)),
             current_line: current_line.map(|(_, line)| line),
             matched: Cell::new(None),
             heads: RefCell::new(&mut self.heads),

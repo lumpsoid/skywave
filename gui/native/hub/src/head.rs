@@ -353,13 +353,13 @@ impl Head {
         }
         let old_match = open_session(&self.view)
             .zip(self.session.as_ref())
-            .and_then(|(view, session)| find(view, session.search.as_ref()?.current?));
+            .and_then(|(view, session)| find(&view.timeline, session.search.as_ref()?.current?));
         self.view = Some(view);
         self.follow_session();
         if let (Some(view), Some(session)) = (open_session(&self.view), &mut self.session)
             && let Some(search) = &mut session.search
         {
-            search.refresh(view, old_match, searched_text);
+            search.refresh(&view.timeline, old_match, searched_text);
         }
         self.reveal_hit();
         self.fetch_expanded(clock, &mut out);
@@ -619,7 +619,7 @@ impl Head {
             GuiIntent::SaveSnippet { key, name } => {
                 let key = parse_key(&key)?;
                 let text = open_session(&self.view)
-                    .and_then(|view| prompt(&view.timeline[find(view, key)?]))
+                    .and_then(|view| prompt(&view.timeline[find(&view.timeline, key)?]))
                     .map(str::to_owned);
                 if let Some(text) = text {
                     self.save_snippet(name, text, ComposerMode::Agent, clock, out);
@@ -643,7 +643,7 @@ impl Head {
             GuiIntent::ShowCall { key } => {
                 let item = parse_key(&key)?;
                 let run = open_session(&self.view).and_then(|view| {
-                    let index = find(view, item)?;
+                    let index = find(&view.timeline, item)?;
                     steps::runs(&view.timeline)
                         .into_iter()
                         .find(|run| run.folds(index))
@@ -726,7 +726,7 @@ impl Head {
             GuiIntent::Copy { key, what } => {
                 let key = parse_key(&key)?;
                 let content = open_session(&self.view).and_then(|view| {
-                    let item = &view.timeline[find(view, key)?];
+                    let item = &view.timeline[find(&view.timeline, key)?];
                     match what {
                         CopyWhat::Main => main_content(item),
                         CopyWhat::Call => call_content(item),
@@ -746,10 +746,10 @@ impl Head {
                     return Ok(());
                 };
                 let from = from
-                    .and_then(|key| find(view, key))
+                    .and_then(|key| find(&view.timeline, key))
                     .unwrap_or(view.timeline.len().saturating_sub(1));
                 search.wrapped = false;
-                if let Some(jump) = search.jump(view, older, from) {
+                if let Some(jump) = search.jump(&view.timeline, older, from) {
                     show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
                 }
             }
@@ -938,9 +938,13 @@ impl Head {
             return;
         }
         let mut search = TimelineSearch::new();
-        search.edit(view, |text| text.clone_from(&reveal.query), searched_text);
-        if let Some(index) = find(view, ItemKey::Logged(reveal.seq))
-            && let Some(jump) = search.jump(view, None, index)
+        search.edit(
+            &view.timeline,
+            |text| text.clone_from(&reveal.query),
+            searched_text,
+        );
+        if let Some(index) = find(&view.timeline, ItemKey::Logged(reveal.seq))
+            && let Some(jump) = search.jump(&view.timeline, None, index)
         {
             show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
         }

@@ -83,15 +83,17 @@ pub fn update(search: &TimelineSearch, view: &SessionView, rows: &[TimelineRow])
     SearchUpdate {
         open: true,
         query: search.query.as_str().to_owned(),
-        count_label: search.count(view),
+        count_label: search.count(&view.timeline),
         wrapped: search.wrapped,
         partial_label: search.partial(),
         current_key: search
             .current
-            .and_then(|key| skywave_present::sections::find(view, key))
+            .and_then(|key| skywave_present::sections::find(&view.timeline, key))
             .and_then(|i| view.timeline.get(i))
             .map(|item| key_string(ItemKey::of(item))),
-        current_line: search.current_line(view).map(|(_, line)| count(line.line)),
+        current_line: search
+            .current_line(&view.timeline)
+            .map(|(_, line)| count(line.line)),
         hits,
     }
 }

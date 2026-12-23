@@ -6452,7 +6452,7 @@ fn dismiss_refused_creation() {
 /// The delivery of the own message `key` names, as the core shows it.
 fn delivery_of(h: &Harness, key: ItemKey) -> Delivery {
     let (view, _) = h.app.session().unwrap();
-    let index = find(view, key).unwrap();
+    let index = find(&view.timeline, key).unwrap();
     delivery(&view.timeline[index]).unwrap().1
 }
 
@@ -6463,7 +6463,7 @@ fn with_delivery(h: &Harness, key: ItemKey, new: Delivery) -> ViewState {
     let Screen::Session(session) = &mut view.screen else {
         panic!("no session open");
     };
-    let index = find(session, key).unwrap();
+    let index = find(&session.timeline, key).unwrap();
     match &mut session.timeline[index] {
         TimelineItem::Pending { delivery, .. }
         | TimelineItem::Logged {
@@ -8706,7 +8706,7 @@ fn select_row(h: &mut Harness, title: &str) {
     for step in 0..8 {
         let selected = h.app.ui().session.as_ref().unwrap().shown.selected;
         let on_it = match (selected, h.app.session()) {
-            (Some(key), Some((view, _))) => skywave_present::sections::find(view, key)
+            (Some(key), Some((view, _))) => skywave_present::sections::find(&view.timeline, key)
                 .is_some_and(|i| format!("{:?}", view.timeline[i]).contains(title)),
             _ => false,
         };
@@ -8802,10 +8802,9 @@ fn leaving_a_subagent_selects_its_agent_row_and_keeps_the_main_composer() {
     // subagent view had selected.
     let (view, ui) = h.app.session().unwrap();
     assert!(view.subagent.is_none());
-    let row = ui
-        .shown
-        .selected
-        .and_then(|key| skywave_present::sections::find(view, key).map(|i| &view.timeline[i]));
+    let row = ui.shown.selected.and_then(|key| {
+        skywave_present::sections::find(&view.timeline, key).map(|i| &view.timeline[i])
+    });
     let Some(skywave_replica::TimelineItem::Logged {
         entry: skywave_replica::Entry::Tool(tool),
         ..

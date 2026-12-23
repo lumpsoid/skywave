@@ -794,7 +794,7 @@ fn footer_hint(app: &App) -> Cow<'static, str> {
             return format!(
                 "/{}▏ · {}{partial} · Enter jump · Esc cancel",
                 search.query.as_str(),
-                search.count(view)
+                search.count(&view.timeline)
             )
             .into();
         }

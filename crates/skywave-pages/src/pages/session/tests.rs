@@ -2352,3 +2352,151 @@ fn opening_another_session_drops_what_was_expanded_and_unfolded() {
     let rows = f.unfold(run, true);
     assert!(!row_of(&rows, "cargo test").unwrap().expanded);
 }
+
+impl Fixture {
+    /// Logs a finished call of the agent's titled `title`, whose display body
+    /// is `preview`, whole.
+    fn ran_showing(&self, title: &str, preview: &str) {
+        let call = CallId::new();
+        self.log(EventKind::ToolCall(ToolCall {
+            call: Some(call),
+            parent: None,
+            name: "Bash".into(),
+            display: ToolDisplay {
+                kind: ToolKind::Shell,
+                title: title.into(),
+                detail: None,
+                body: Some(skywave_proto::Body {
+                    format: skywave_proto::BodyFormat::Text,
+                    preview: preview.into(),
+                    lines: u32::try_from(preview.lines().count()).unwrap(),
+                    full: None,
+                }),
+            },
+            input: None,
+        }));
+        self.log(EventKind::ToolResult(skywave_proto::ToolResult {
+            call: Some(call),
+            is_error: false,
+            status: Some("exit 0".into()),
+            preview: String::new(),
+            lines: 0,
+            output: None,
+        }));
+    }
+
+    fn open_hit(&mut self, query: &str, at: Seq) -> SessionScreen {
+        let session = self.session;
+        self.call(|page, modules| page.open_hit(session, query.into(), at, modules))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn step_search(&mut self, older: bool) -> SessionScreen {
+        let session = self.session;
+        self.call(|page, modules| page.step_search(session, older, modules))
+            .unwrap()
+            .unwrap()
+    }
+}
+
+/// The key of the row whose text is `text`.
+fn key_of(rows: &[TimelineRow], text: &str) -> RowKey {
+    rows.iter()
+        .find(|row| row.text == text)
+        .map(|row| row.key)
+        .unwrap_or_else(|| panic!("no row {text:?} in {rows:?}"))
+}
+
+/// How the search stands: its count, whether it wrapped, and its current row.
+fn standing(screen: &SessionScreen) -> (&str, bool, Option<RowKey>) {
+    let search = screen.search.as_ref().expect("a search is open");
+    (search.count_label.as_str(), search.wrapped, search.current)
+}
+
+#[test]
+fn a_hit_marks_its_matches_and_steps_go_round_the_ends() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.says("needle one");
+    f.says("hay");
+    f.says("a needle two");
+    let rows = f.rows();
+    let (one, two) = (key_of(&rows, "needle one"), key_of(&rows, "a needle two"));
+    assert_eq!(f.open().search, None, "no search until one opens");
+
+    let screen = f.open_hit(
+        "needle",
+        seq_of(rows.iter().find(|r| r.key == two).unwrap()),
+    );
+    assert_eq!(standing(&screen), ("2 of 2", false, Some(two)));
+    let search = screen.search.unwrap();
+    assert_eq!(search.query, "needle");
+    let marked: Vec<_> = search
+        .hits
+        .iter()
+        .map(|hit| {
+            let text: Vec<_> = hit.text.iter().map(|r| (r.start, r.end)).collect();
+            (hit.key, text)
+        })
+        .collect();
+    assert_eq!(marked, [(one, vec![(0, 6)]), (two, vec![(2, 8)])]);
+
+    assert_eq!(standing(&f.step_search(true)), ("1 of 2", false, Some(one)));
+    assert_eq!(
+        standing(&f.step_search(true)),
+        ("2 of 2", true, Some(two)),
+        "older than the oldest: round to the newest, and it says so"
+    );
+    assert_eq!(standing(&f.step_search(false)), ("1 of 2", true, Some(one)));
+    assert_eq!(
+        standing(&f.step_search(false)),
+        ("2 of 2", false, Some(two))
+    );
+
+    // A match that arrives is marked; the current one stays on its row.
+    f.says("needle three");
+    let screen = f.synced().unwrap();
+    assert_eq!(standing(&screen), ("2 of 3", false, Some(two)));
+
+    let session = f.session;
+    let screen = f
+        .call(|page, modules| page.close_search(session, modules))
+        .unwrap()
+        .unwrap();
+    assert_eq!(screen.search, None);
+    assert_eq!(f.step_search(true).search, None, "no search to step");
+}
+
+#[test]
+fn a_hit_waits_for_its_item_and_its_jump_unfolds_and_expands_what_hides_the_match() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.says("start");
+    f.ran("cargo doc", None);
+    let start = seq_of(f.rows().iter().find(|r| r.text == "start").unwrap());
+    // The hit's call is logged after the doc's: its result, then it.
+    let at = Seq(start.0 + 3);
+    assert_eq!(
+        f.open_hit("needle", at).search,
+        None,
+        "its item is not here yet"
+    );
+
+    let long: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    f.ran_showing("cargo test", &format!("{long}the needle\n"));
+    f.says("Done.");
+    let screen = f.synced().unwrap();
+    let row = row_of(&screen.rows, "cargo test").expect("its run unfolded");
+    assert_eq!(seq_of(row), at);
+    assert!(row.expanded, "the match shows only expanded");
+    assert_eq!(standing(&screen), ("1 of 1", false, Some(row.key)));
+    let hit = &screen.search.as_ref().unwrap().hits[0];
+    assert_eq!((hit.key, hit.lines.len()), (row.key, 1));
+
+    // A hit that shows collapsed expands nothing, and takes the search's place.
+    let screen = f.open_hit("cargo doc", Seq(start.0 + 1));
+    let doc = row_of(&screen.rows, "cargo doc").unwrap();
+    assert!(!doc.expanded);
+    assert_eq!(screen.search.unwrap().query, "cargo doc");
+}

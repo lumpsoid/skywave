@@ -979,13 +979,13 @@ impl Search {
 
     /// Edits the query and finds its matches again.
     fn edit(&mut self, view: &SessionView, edit: impl FnOnce(&mut String)) {
-        self.search.edit(view, edit, searched_text);
+        self.search.edit(&view.timeline, edit, searched_text);
         self.pin = false;
     }
 
     /// Finds the matches in a new snapshot; see [`TimelineSearch::refresh`].
     fn refresh(&mut self, view: &SessionView, old: Option<usize>) {
-        self.search.refresh(view, old, searched_text);
+        self.search.refresh(&view.timeline, old, searched_text);
     }
 }
 
@@ -1576,10 +1576,10 @@ impl App {
             .and_then(|list| self.selected_index(list));
         let old_item = self
             .session()
-            .and_then(|(view, ui)| find(view, ui.shown.selected?));
+            .and_then(|(view, ui)| find(&view.timeline, ui.shown.selected?));
         let old_match = self
             .session()
-            .and_then(|(view, ui)| find(view, ui.shown.search.as_ref()?.current?));
+            .and_then(|(view, ui)| find(&view.timeline, ui.shown.search.as_ref()?.current?));
         // The question goes with the screen it was asked on.
         if std::mem::discriminant(&self.view.screen) != std::mem::discriminant(&view.screen) {
             self.ui.confirm = None;
@@ -2872,7 +2872,10 @@ impl App {
                     .and_then(wanted_blob)
                     .map(|blob| Action::DownloadBlob(blob.id)),
                 KeyCode::Char(c @ ('y' | 'Y')) => {
-                    let item = session.shown.selected.and_then(|key| find(view, key));
+                    let item = session
+                        .shown
+                        .selected
+                        .and_then(|key| find(&view.timeline, key));
                     let item = item.map(|index| &view.timeline[index]);
                     let content = if c == 'y' {
                         item.and_then(main_content)
@@ -3194,7 +3197,7 @@ impl SessionUi {
         let Some(key) = self.shown.selected else {
             return;
         };
-        let index = find(view, key).or_else(|| {
+        let index = find(&view.timeline, key).or_else(|| {
             let old = old?;
             let after =
                 (old..view.timeline.len()).find(|&i| selectable(&view.timeline[i]).is_some());
@@ -3209,7 +3212,7 @@ impl SessionUi {
     /// gone stays, for the renderer to fall back from.
     fn keep_scroll(&mut self, view: &SessionView) {
         if let Some(anchor) = &mut self.shown.scroll
-            && let Some(index) = find(view, anchor.key)
+            && let Some(index) = find(&view.timeline, anchor.key)
         {
             anchor.key = ItemKey::of(&view.timeline[index]);
         }
@@ -3351,7 +3354,7 @@ impl SessionUi {
         let Some(search) = &mut self.shown.search else {
             return;
         };
-        let Some(jump) = search.search.jump(view, older, from) else {
+        let Some(jump) = search.search.jump(&view.timeline, older, from) else {
             return;
         };
         let hidden = jump.expand.map(|seq| self.shown.expanded.insert(seq));
@@ -3379,7 +3382,7 @@ impl SessionUi {
     fn search_from(&self, view: &SessionView) -> usize {
         self.shown
             .selected
-            .and_then(|key| find(view, key))
+            .and_then(|key| find(&view.timeline, key))
             .or_else(|| {
                 let geometry = self.shown.geometry.borrow();
                 let bottom = geometry.top(self.shown.scroll) + geometry.height;
