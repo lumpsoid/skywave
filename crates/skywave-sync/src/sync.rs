@@ -270,7 +270,9 @@ pub(crate) struct Engine {
     numbers: ConnectionNumbers,
     /// The blob downloader, running while the link does.
     downloader: Option<JoinHandle<()>>,
-    /// The server refused the device; no link until the next `Connect`.
+    /// The server refused the device; no link until the next `Connect`. Each
+    /// `Connect` gets a flag of its own: a link reports its rejection before
+    /// it sets the flag, so one already replaced may set it late.
     rejected: watch::Sender<bool>,
     /// Blobs waiting for the downloader; outlives each downloader.
     blobs: Downloads,
@@ -392,7 +394,7 @@ impl Engine {
             }
             Request::Connect(server) => {
                 self.server = Some(server);
-                self.rejected.send_replace(false);
+                self.rejected = watch::Sender::new(false);
                 self.start_link();
             }
             Request::OutboxChanged => self.reports.send(SyncReport::OutboxChanged),
@@ -2513,6 +2515,65 @@ mod tests {
         );
         assert_eq!(links.lock().unwrap().first(), Some(&Link::Connecting));
         engine.task.abort();
+    }
+
+    /// A rejected link shows it before its task ends. A `Connect` that comes
+    /// in between starts a link the old one can no longer stop.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_replaced_as_it_reports_its_rejection_does_not_reject_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        // Holds the old link inside its report until told to go on.
+        let (shown, mut rejection_shown) = mpsc::unbounded_channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let sink = SyncReports::new(move |report| {
+            if let SyncReport::Link {
+                report: LinkReport::Shown(PairedLink::Rejected(_)),
+                ..
+            } = report
+            {
+                shown.send(()).unwrap();
+                let _ = held.lock().unwrap().recv();
+            }
+        });
+        let refused = AtomicBool::new(false);
+        let server = Arc::new(FlakyServer::default());
+        server.up.store(true, Ordering::SeqCst);
+        let config = EngineConfig {
+            connector: FakeConnector::answering(move || {
+                if refused.swap(true, Ordering::SeqCst) {
+                    Ok(server.clone())
+                } else {
+                    Err(TransportError::Unauthorized)
+                }
+            }),
+            ..EngineConfig::default()
+        };
+        let (_requests, requests_rx) = mpsc::unbounded_channel();
+        let (_suspended, suspended_rx) = watch::channel(false);
+        let mut engine = Engine::new(
+            seam.engine_start(),
+            sink,
+            EngineTasks::new(|_| {}),
+            config,
+            requests_rx,
+            suspended_rx,
+        );
+
+        engine.start_link();
+        let old = engine.link.as_ref().unwrap().task.abort_handle();
+        rejection_shown.recv().await.unwrap();
+        engine.handle(Request::Connect(seam.link_server().unwrap()));
+        go_on.send(()).unwrap();
+        while !old.is_finished() {
+            tokio::task::yield_now().await;
+        }
+
+        assert!(!*engine.rejected.borrow(), "only the old link was refused");
+        engine.start_link();
+        assert!(engine.link.is_some(), "the link may run");
+        engine.stop_link();
     }
 
     /// Without a pairing the engine has nothing to connect to.
