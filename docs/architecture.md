@@ -1030,8 +1030,8 @@ D9. The server owns a CA; every device holds a certificate it signed.
   same CA replaces, is kept among the server's other addresses
   (`ServerAddresses`, part of the pairing), to switch back to in one step
   or forget. Pairing with another server drops them.
-  The core parses an address once, where it comes in (`Action::Pair`,
-  `SetServerAddress`, the pairing URI), into a `ServerAddress`, and
+  An address is parsed once, where it comes in (`Action::Pair`, the GUI's
+  pairing page, `SetServerAddress`, the pairing URI), into a `ServerAddress`, and
   carries that type from there on: the pairing, the pairing request, the
   transport. Equality is on its canonical form (lowercase name, port
   filled in, IPv6 bracketed), so `MyHost` and `myhost:7443` are one
@@ -1802,6 +1802,19 @@ no longer decodes rather than failing.
   line opens it. The card leads with the branch, with the path under
   it. In Dart it goes over the session list (see Navigation, below). A session
   opened there goes over it, and back returns to it as it was.
+- **Pairing page.** The attempt is the replica's (`Core::pairing`): it goes on
+  when the page closes. In the TUI the page is a core route (`Screen::Pairing`,
+  `Action::Pair`). In the GUI (D72) it is a page on the hub's worker:
+  `skywave_pages::pages::pairing::PairingPage`, `PairingIntent` and
+  `PairingShown` (`signals/pairing.rs`), mapped in `worker/pairing.rs`. It
+  parses all three fields before it asks anything (`Core::pair`, which moves no
+  screen) and says under each refused one why, a malformed pairing link under
+  the field it was pasted in. A good link, pasted or scanned, fills the form;
+  what the page filled in has a `rev`, and Dart's fields are the user's until it
+  changes. A `Submit` names that `rev`, so a form the user has not seen is
+  not paired with. A scan belongs to no field: a bad one is
+  `PairingShown::Failed`. Once the device paired the page answers `Paired` and
+  is closed, and Dart takes it out of the stack.
 - **Server addresses page** (`Route::ServerAddresses`,
   `Screen::ServerAddresses(ServerAddressesView)`): the address in use and
   the server's other addresses (see Pairing), from the replica's settings.
@@ -2326,7 +2339,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   as they leave `Head`: one plain thread, `skywave-hub-worker`, that owns
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
-  (`worker/follow.rs`). The worktrees page is the first to have moved. The
+  (`worker/follow.rs`). The link, pairing and worktrees pages have moved. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2352,8 +2365,13 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   other replaces Rust's screen on top, or goes over the page Dart opened
   there. Back closes a page of Dart's, and is `Back` on a screen of Rust's.
   A page under the top one stays built, and one of Rust's sends nothing
-  meanwhile. The re-pair notice covers the whole stack. The stack lives as
-  long as the engine, so a new Android Activity or a restarted hub finds the
+  meanwhile. The re-pair notice covers the whole stack, unless the pairing page
+  is on top; back from that brings the notice again. A device never paired is
+  on Rust's `ScreenView::Unpaired`, which holds nothing: Dart draws the pairing
+  page for it, without back. Once the device paired, Rust goes to the session
+  list, and the page is dropped wherever it is in the stack, in either order. A
+  page of Dart's is in the stack once: opened again, it moves to the top.
+  The stack lives as long as the engine, so a new Android Activity or a restarted hub finds the
   app where it was; a new process starts on the session list.
 - **Boot:** Dart sends its application support directory and device name;
   the hub opens the core in `<dir>/skywave`. The GUI is its own device with
@@ -2404,7 +2422,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `SetDefaultSafetyCheck`; the core keeps them in its `settings` table and
   shows them back on the settings view (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
-  notifications or worktrees page) wherever a page can go back; it never leaves the app,
+  notifications, worktrees or pairing page) wherever a page can go back; it never leaves the app,
   and the session page's own Esc (closing the timeline's search bar, leaving
   the composer) comes first.
 - **Approve and deny** (GUI): on the session page Ctrl+Shift+A approves and

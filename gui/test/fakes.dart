@@ -55,8 +55,11 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
 );
 
 /// Every page's channel, silent.
-PageChannels silentChannels() =>
-    PageChannels(link: silentChannel(), worktrees: silentChannel());
+PageChannels silentChannels() => PageChannels(
+  link: silentChannel(),
+  pairing: silentChannel(),
+  worktrees: silentChannel(),
+);
 
 /// The link for a page's app bar: [shown], or nothing said yet.
 AppBarLink silentLink([LinkShownLink? shown]) =>
@@ -162,13 +165,8 @@ const unknownAgent = AgentSettingsView(
   efforts: [],
 );
 
-ScreenUpdate pairingScreen({bool canGoBack = false}) => ScreenUpdate(
-  screen: const ScreenViewPairing(
-    state: PairingState.idle,
-    form: PairForm(address: '', code: '', fingerprint: '', rev: 0),
-  ),
-  canGoBack: canGoBack,
-);
+ScreenUpdate unpairedScreen() =>
+    const ScreenUpdate(screen: ScreenViewUnpaired(), canGoBack: false);
 
 ScreenUpdate listScreen() => const ScreenUpdate(
   screen: ScreenViewSessionList(

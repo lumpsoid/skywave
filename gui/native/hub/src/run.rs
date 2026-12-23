@@ -39,8 +39,8 @@ use crate::notify;
 use crate::panics::panic_message;
 use crate::prefs;
 use crate::signals::{
-    Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotifyKind, PlatformEffect, ScreenUpdate,
-    ScreenView, WorktreesIntent,
+    Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotifyKind, PairingIntent, PlatformEffect,
+    ScreenUpdate, ScreenView, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -98,6 +98,7 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
 /// The Dart channels of the pages that left the head, one field each.
 struct PageIntents {
     link: SignalReceiver<DartSignalPack<LinkIntent>>,
+    pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
     worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
 }
 
@@ -105,6 +106,7 @@ impl PageIntents {
     fn receivers() -> PageIntents {
         PageIntents {
             link: LinkIntent::get_dart_signal_receiver(),
+            pairing: PairingIntent::get_dart_signal_receiver(),
             worktrees: WorktreesIntent::get_dart_signal_receiver(),
         }
     }
@@ -114,6 +116,7 @@ impl PageIntents {
     async fn forward(&self, epoch: u32, worker: UnboundedSender<Request>) -> Infallible {
         tokio::join!(
             forward(&self.link, epoch, worker.clone(), Request::Link),
+            forward(&self.pairing, epoch, worker.clone(), Request::Pairing),
             forward(&self.worktrees, epoch, worker, Request::Worktrees),
         );
         pending().await
@@ -591,7 +594,7 @@ fn perform(
 
 fn screen_kind(update: &ScreenUpdate) -> &'static str {
     match update.screen {
-        ScreenView::Pairing { .. } => "pairing",
+        ScreenView::Unpaired => "unpaired",
         ScreenView::SessionList { .. } => "session list",
         ScreenView::Session { .. } => "session",
         ScreenView::Settings { .. } => "settings",
@@ -1023,8 +1026,9 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_page_intent_reaches_the_worker_from_an_open_of_the_epoch_on() {
         let (dart, worktrees) = rinf::signal_channel();
-        // Silent, and it holds up no other page's.
+        // Silent, and they hold up no other page's.
         let (_link_dart, link) = rinf::signal_channel();
+        let (_pairing_dart, pairing) = rinf::signal_channel();
         let open = WorktreesIntent::Open { epoch: 1, visit: 2 };
         for message in [
             WorktreesIntent::Open { epoch: 0, visit: 1 },
@@ -1037,7 +1041,11 @@ mod tests {
                 binary: Vec::new(),
             });
         }
-        let pages = PageIntents { link, worktrees };
+        let pages = PageIntents {
+            link,
+            pairing,
+            worktrees,
+        };
         let (queue, mut requests) = unbounded_channel();
         tokio::select! {
             biased;

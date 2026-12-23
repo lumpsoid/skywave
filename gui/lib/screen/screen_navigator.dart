@@ -62,7 +62,7 @@ class ScreenNavigator extends StatelessWidget {
           final live = holders.routes.live;
           if (live == null) return const StartupPage();
           // The notice covers every page but pairing; they come back after it.
-          final notice = live.update.screen is ScreenViewPairing
+          final notice = routes.last is PairingRoute
               ? null
               : repair.notice.value;
           final top = notice != null ? live : routes.last;
@@ -81,7 +81,7 @@ class ScreenNavigator extends StatelessWidget {
                 if (notice != null)
                   MaterialPage<void>(
                     key: const ValueKey('repair'),
-                    child: _repairPage(notice, repair),
+                    child: _repairPage(notice, repair, over: routes.last),
                   )
                 else
                   for (final (at, route) in routes.indexed)
@@ -101,10 +101,13 @@ class ScreenNavigator extends StatelessWidget {
     );
   }
 
-  Widget _repairPage(RepairNoticeView notice, LinkRepair repair) => RepairPage(
+  Widget _repairPage(
+    RepairNoticeView notice,
+    LinkRepair repair, {
+    required AppRoute over,
+  }) => RepairPage(
     notice: notice,
-    onRepair: () =>
-        send.act(const ActionIntentNavigate(route: RouteView.pairing)),
+    onRepair: () => holders.routes.open(const PairingRoute(), from: over),
     onRetry: repair.onRetry,
     onDismiss: () => repair.onDismiss(notice.title),
   );
@@ -152,6 +155,19 @@ class ScreenNavigator extends StatelessWidget {
               ),
             ),
         ];
+      case PairingRoute():
+        return [
+          MaterialPage(
+            key: ValueKey((at, PairingRoute)),
+            child: PairingPage(
+              link: link,
+              channel: channels.pairing,
+              onBack: close,
+              onPaired: () => holders.routes.drop(route),
+              scan: platformScanQr,
+            ),
+          ),
+        ];
       case WorktreesRoute():
         return [
           MaterialPage(
@@ -185,11 +201,12 @@ class ScreenNavigator extends StatelessWidget {
   Widget _pageFor(AppBarLink link, CoreRoute route, SendIntent send) {
     final update = route.update;
     return switch (update.screen) {
-      final ScreenViewPairing screen => PairingPage(
+      ScreenViewUnpaired() => PairingPage(
         link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
+        channel: channels.pairing,
+        onBack: null,
+        // Rust goes to the session list by itself.
+        onPaired: () {},
         scan: platformScanQr,
       ),
       final ScreenViewSessionList screen => SessionListPage(
@@ -216,6 +233,7 @@ class ScreenNavigator extends StatelessWidget {
         send: send,
         onNotifications: () =>
             holders.routes.open(const NotificationsRoute(), from: route),
+        onRepair: () => holders.routes.open(const PairingRoute(), from: route),
       ),
       final ScreenViewServerAddresses screen => ServerAddressesPage(
         link: link,

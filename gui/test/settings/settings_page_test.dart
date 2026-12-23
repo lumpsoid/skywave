@@ -24,6 +24,7 @@ void main() {
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final sent = <GuiIntent>[];
+    var repairs = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: SettingsPage(
@@ -52,6 +53,7 @@ void main() {
           canGoBack: true,
           send: sent.add,
           onNotifications: _ignore,
+          onRepair: () => repairs++,
         ),
       ),
     );
@@ -98,13 +100,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('confirm-ok')));
     await tester.pumpAndSettle();
+    expect(repairs, 1, reason: 'not when cancelled');
     await tester.tap(find.byType(BackButton));
     expect(sent, [
       const GuiIntentAct(
         action: ActionIntentSetBlobPolicy(policy: BlobPolicyChoice.eager),
-      ),
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.pairing),
       ),
       const GuiIntentAct(action: ActionIntentBack()),
     ]);
@@ -148,6 +148,7 @@ void main() {
       ),
       send: sent.add,
       onNotifications: onNotifications,
+      onRepair: _ignore,
     ),
   );
 

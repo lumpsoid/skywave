@@ -352,23 +352,6 @@ pub enum GuiIntent {
         name: String,
     },
     RenameCancel,
-    /// The pairing form was submitted. A field holding a pairing URI fills
-    /// the form instead.
-    PairSubmit {
-        address: String,
-        code: String,
-        fingerprint: String,
-    },
-    /// Text was pasted into the pairing form: a pairing URI fills it, a
-    /// malformed one is reported; anything else is left to the field.
-    PairPasted {
-        text: String,
-    },
-    /// A QR code was scanned on the pairing screen: a pairing URI fills the
-    /// form; anything else is reported, as no field asked for it.
-    PairScanned {
-        text: String,
-    },
     /// What the usage screen totals: the days and the grouping. Kept
     /// while away from it.
     UsageShow {
@@ -742,7 +725,6 @@ pub enum RouteView {
     AllSessions,
     Settings,
     ServerAddresses,
-    Pairing,
     Usage,
     Storage,
     UsageLimits,

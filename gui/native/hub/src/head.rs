@@ -14,8 +14,7 @@ use skywave_present::crop::toggle;
 use skywave_present::format;
 use skywave_present::policy::{
     AlertWatcher, DraftSaver, ExpandFetch, IdleWatcher, Jump, PromptHistory, ReadMarker, Recall,
-    ShellAlertWatcher, TimelineSearch, looks_like_pair_uri, message_refusal, search_history,
-    shell_stop,
+    ShellAlertWatcher, TimelineSearch, message_refusal, search_history, shell_stop,
 };
 use skywave_present::sections::{ItemKey, call_content, find, main_content, sections, wanted_blob};
 use skywave_present::steps;
@@ -28,8 +27,8 @@ use skywave_replica::model::{AttachedFile, AttachedImage};
 use skywave_replica::search::{BlobText, SessionsFound};
 use skywave_replica::{
     Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,
-    PairUri, PairingView, RunWhen, Screen, ScreenAction, Seq, SessionId, SessionView, SnippetId,
-    TimelineItem, TranscriptionState, ViewState, parse_pair_uri,
+    RunWhen, Screen, ScreenAction, Seq, SessionId, SessionView, SnippetId, TimelineItem,
+    TranscriptionState, ViewState,
 };
 
 use crate::attach::{AttachSource, Prepared};
@@ -48,9 +47,9 @@ use crate::screen::{CreateUi, Ui, rename_initial};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, CopyWhat, CropLinesUpdate, GuiIntent, HistoryRowView,
-    HistorySearchView, NotifyKind, PairForm, PlatformEffect, RenamePrompt, ScreenUpdate,
-    SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow,
-    TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
+    HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate, SearchUpdate,
+    SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow, TimelineUpdate,
+    UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -422,7 +421,6 @@ pub struct Head {
     app_screen_text: Option<AppScreenTextResult>,
     /// The number of the newest typed text; only its answer is kept.
     app_screen_text_seq: Option<u32>,
-    form: PairForm,
     create: Option<CreateUi>,
     create_tag: Option<Tag>,
     rename: Option<RenamePrompt>,
@@ -587,22 +585,6 @@ impl Head {
                 session_id: Some(notice.session_id.0.to_string()),
                 kind: NotifyKind::Idle,
             }));
-        }
-        let was_pairing = self
-            .view
-            .as_ref()
-            .is_some_and(|v| matches!(v.screen, Screen::Pairing(_)));
-        match (was_pairing, matches!(view.screen, Screen::Pairing(_))) {
-            (false, true) => self.prefill(&view),
-            // Paired or cancelled; the code was single use anyway.
-            (true, false) => {
-                self.revs += 1;
-                self.form = PairForm {
-                    rev: self.revs,
-                    ..PairForm::default()
-                };
-            }
-            _ => {}
         }
         // A prompt goes with its screen; a recreate prompt stays on its
         // refused session's page.
@@ -1653,37 +1635,6 @@ impl Head {
                 self.rename_tag = Some(tag);
             }
             GuiIntent::RenameCancel => self.rename = None,
-            GuiIntent::PairSubmit {
-                address,
-                code,
-                fingerprint,
-            } => {
-                // A URI typed or pasted into one field fills the form.
-                if let Some(uri) = [&address, &code, &fingerprint]
-                    .into_iter()
-                    .find(|field| looks_like_pair_uri(field))
-                {
-                    let uri = parse_pair_uri(uri).map_err(|err| err.to_string())?;
-                    self.fill(uri);
-                    return Ok(());
-                }
-                // Validation is the core's: an incomplete form fails there.
-                let action = Action::Pair {
-                    address,
-                    code,
-                    fingerprint,
-                };
-                self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::PairPasted { text } => match parse_pair_uri(&text) {
-                Ok(uri) => self.fill(uri),
-                Err(err) if looks_like_pair_uri(&text) => return Err(err.to_string()),
-                Err(_) => {}
-            },
-            GuiIntent::PairScanned { text } => {
-                let uri = parse_pair_uri(&text).map_err(|err| err.to_string())?;
-                self.fill(uri);
-            }
             GuiIntent::UsageShow { span, grouping } => {
                 self.usage = (
                     match span {
@@ -2026,7 +1977,6 @@ impl Head {
             _ => None,
         };
         let ui = Ui {
-            form: &self.form,
             create: self.create.as_ref(),
             rename: self.rename.as_ref(),
             composer: composer.as_ref(),
@@ -2505,33 +2455,6 @@ impl Head {
             Some(Screen::SessionList(list)) => list.completion.clone(),
             _ => None,
         }
-    }
-
-    /// Re-pairing starts from the address the device is paired with.
-    fn prefill(&mut self, view: &ViewState) {
-        if let Screen::Pairing(PairingView {
-            paired: Some(info), ..
-        }) = &view.screen
-            && self.form.address.is_empty()
-        {
-            self.revs += 1;
-            self.form = PairForm {
-                address: info.server_address.to_string(),
-                rev: self.revs,
-                ..PairForm::default()
-            };
-        }
-    }
-
-    /// Fills every field from a pairing URI, in the core's canonical form.
-    fn fill(&mut self, uri: PairUri) {
-        self.revs += 1;
-        self.form = PairForm {
-            address: uri.address.to_string(),
-            code: uri.code,
-            fingerprint: uri.fingerprint,
-            rev: self.revs,
-        };
     }
 }
 

@@ -31,6 +31,12 @@ final class NotificationsRoute extends AppRoute {
   const NotificationsRoute();
 }
 
+/// The pairing page of a paired device, over the page it was opened from. A
+/// device never paired shows it as Rust's `ScreenViewUnpaired` instead.
+final class PairingRoute extends AppRoute {
+  const PairingRoute();
+}
+
 /// The worktrees page, over the session list.
 final class WorktreesRoute extends AppRoute {
   const WorktreesRoute();

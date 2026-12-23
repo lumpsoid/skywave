@@ -2,7 +2,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Which page shows a screen Rust sent; one per [ScreenView] variant.
 enum ScreenKind {
-  pairing,
+  unpaired,
   sessionList,
   session,
   settings,
@@ -21,7 +21,7 @@ extension ScreenViewKind on ScreenView {
   /// The page for this screen. rinf's classes aren't sealed, so a variant
   /// missing here is null.
   ScreenKind? get kind => switch (this) {
-    ScreenViewPairing() => ScreenKind.pairing,
+    ScreenViewUnpaired() => ScreenKind.unpaired,
     ScreenViewSessionList() => ScreenKind.sessionList,
     ScreenViewSession() => ScreenKind.session,
     ScreenViewSettings() => ScreenKind.settings,

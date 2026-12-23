@@ -6,6 +6,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 import '../fakes.dart';
 
 const worktrees = WorktreesRoute();
+const pairing = PairingRoute();
 
 ScreenUpdate archivedScreen() {
   final list = listScreen();
@@ -117,5 +118,44 @@ void main() {
     stack.close(worktrees);
     stack.close(worktrees);
     expect(shown(), [ScreenViewSessionList]);
+  });
+
+  group('a device paired while a session was over the pairing page', () {
+    // As a notification tap leaves it.
+    setUp(() {
+      stack.show(listScreen());
+      stack.open(pairing, from: stack.live!);
+      stack.show(sessionScreen());
+      expect(shown(), [ScreenViewSessionList, pairing, ScreenViewSession]);
+    });
+
+    test('ends on the list when the page hears of it first', () {
+      stack.drop(pairing);
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+      stack.show(listScreen());
+      expect(shown(), [ScreenViewSessionList]);
+    });
+
+    test("ends on the list when Rust's list comes first", () {
+      stack.show(listScreen());
+      expect(shown(), [ScreenViewSessionList, pairing]);
+      stack.drop(pairing);
+      expect(shown(), [ScreenViewSessionList]);
+    });
+  });
+
+  test("drops nothing that is not open, and no screen of Rust's", () {
+    openWorktrees();
+    stack.drop(pairing);
+    stack.drop(stack.live!);
+    expect(shown(), [ScreenViewSessionList, worktrees]);
+  });
+
+  test('a page opened again further up moves there', () {
+    stack.show(listScreen());
+    stack.open(pairing, from: stack.live!);
+    stack.show(sessionScreen());
+    stack.open(pairing, from: stack.live!);
+    expect(shown(), [ScreenViewSessionList, ScreenViewSession, pairing]);
   });
 }

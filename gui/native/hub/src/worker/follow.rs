@@ -7,12 +7,13 @@ use crate::signals::WorktreesIntent;
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
-use super::{Clock, Out, Pages, Request, Shared, link, worktrees};
+use super::{Clock, Out, Pages, Request, Shared, link, pairing, worktrees};
 
 /// The pages a request changes besides its own, one field each.
 #[derive(Debug, Default)]
 pub(crate) struct Followers {
     link: bool,
+    pairing: bool,
     worktrees: bool,
     #[cfg(test)]
     echo: bool,
@@ -28,6 +29,8 @@ pub(crate) struct Followers {
 ///   nothing the head changes while it is open.
 /// - The link page's reset empties the replica, and its retry can move the
 ///   link; the worktrees page is told by the reports that follow.
+/// - An attempt to pair shows on the pairing page alone. What it comes to is
+///   sync's to bring.
 /// - The worktrees page's removal is queued, which the link page counts. The
 ///   session list shows it too, but is still in the head and gets it with the
 ///   next snapshot.
@@ -44,6 +47,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             WorktreesIntent::Open { .. } | WorktreesIntent::Close { .. } | WorktreesIntent::Refresh,
         )
         | Request::Link(_)
+        | Request::Pairing(_)
         | Request::Stop => Followers::default(),
         // The echo page shows the tally an add raises.
         #[cfg(test)]
@@ -61,11 +65,18 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// in each worktree and where a removal stands: the log, a command's result,
 /// a queued command and a new pairing change them. The link page shows the
 /// link, how much is queued, the approvals waiting, and the agent's login, which
-/// a page's answer can change too: a login from this device.
+/// a page's answer can change too: a login from this device. The pairing page
+/// shows how an attempt to pair ended, and nothing else sync brings.
 fn synced(report: &SyncReport) -> Followers {
     match report {
-        SyncReport::Link { .. } | SyncReport::OutboxChanged | SyncReport::Pairing(_) => Followers {
+        SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
             link: true,
+            worktrees: true,
+            ..Followers::default()
+        },
+        SyncReport::Pairing(_) => Followers {
+            link: true,
+            pairing: true,
             worktrees: true,
             #[cfg(test)]
             echo: false,
@@ -92,6 +103,9 @@ pub(crate) fn refresh(
     let mut outs = Vec::new();
     if followers.link {
         outs.extend(link::refresh(shared, &mut pages.link, clock));
+    }
+    if followers.pairing {
+        outs.extend(pairing::refresh(shared, &mut pages.pairing));
     }
     if followers.worktrees {
         outs.extend(worktrees::refresh(shared, &mut pages.worktrees));

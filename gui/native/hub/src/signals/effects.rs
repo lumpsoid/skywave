@@ -36,8 +36,7 @@ pub enum PlatformEffect {
     /// A passing note, e.g. `copied 4.0 KiB`, `downloading 1.2 MiB · copy
     /// again when it is here`.
     Notice { text: String },
-    /// Something failed: a dispatch the core refused, a malformed pairing
-    /// URI, an unreadable file.
+    /// Something failed: a dispatch the core refused, an unreadable file.
     Error { text: String },
     /// Start (`run`) or stop the Android stay-connected service. Asked,
     /// not assumed: Kotlin reports the outcome back as

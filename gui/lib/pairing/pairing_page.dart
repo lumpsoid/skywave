@@ -1,35 +1,43 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/pairing/qr_scan.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
+
+typedef PairingChannel = PageChannel<PairingShown, PairingIntent>;
 
 /// Pairing, first or again: the three fields `skywaved pair` printed,
 /// Pair, and how the last attempt went.
 ///
-/// The fields are the user's; they take Rust's values only when the
-/// form's `rev` changes (a pasted URI filled them, a re-pair prefilled
-/// the address). Text pasted into any field also goes to Rust as
-/// `PairPasted`: a `skywave://` URI fills the whole form. With a [scan],
-/// the QR code `skywaved pair` printed goes to Rust as `PairScanned`.
+/// The fields are the user's; they take Rust's values only when `rev` of
+/// what it filled in changes (a pairing link filled them, a re-pair starts
+/// from the address). Text pasted into a field also goes to Rust, which fills
+/// the whole form from a `skywave://` link. With a [scan], so does the QR code
+/// `skywaved pair` printed.
 class PairingPage extends StatefulWidget {
   const PairingPage({
     required this.link,
-    required this.screen,
-    required this.send,
-    this.canGoBack = false,
+    required this.channel,
+    required this.onBack,
+    required this.onPaired,
     this.scan,
     super.key,
   });
 
   final AppBarLink link;
+  final PairingChannel channel;
 
-  final ScreenViewPairing screen;
-  final bool canGoBack;
-  final SendIntent send;
+  /// Null on a device never paired: there is nothing behind the page.
+  final VoidCallback? onBack;
+
+  /// The device paired, and Rust closed the page.
+  final VoidCallback onPaired;
 
   /// The camera scanner, where the platform has one.
   final ScanQr? scan;
@@ -39,67 +47,104 @@ class PairingPage extends StatefulWidget {
 }
 
 class _PairingPageState extends State<PairingPage> {
-  late final _fields = [for (var i = 0; i < 3; i++) _PasteWatch(_pasted)];
-  int? _rev;
+  /// The openings of the page in this run of the app.
+  static int _visits = 0;
 
-  _PasteWatch get _address => _fields[0];
-  _PasteWatch get _code => _fields[1];
-  _PasteWatch get _fingerprint => _fields[2];
+  /// Names this opening in `Open` and `Close`: reopened during its exit
+  /// animation, the new page's `Open` comes before this one's `Close`.
+  final int _visit = ++_visits;
+
+  late final StreamSubscription<PairingShown> _subscription;
+
+  late final _address = _field(PairingFieldView.address);
+  late final _code = _field(PairingFieldView.code);
+  late final _fingerprint = _field(PairingFieldView.fingerprint);
+
+  /// The last form Rust sent; null before the answer to `Open`.
+  PairingShownForm? _form;
+
+  /// Why the last intent failed, shown until the user's next one.
+  String? _failure;
+
+  _PasteWatch _field(PairingFieldView field) => _PasteWatch(
+    (text) => _send(PairingIntentPasted(field: field, text: text)),
+  );
 
   @override
   void initState() {
     super.initState();
-    _take(widget.screen.form);
+    _subscription = widget.channel.shown.listen(_onShown);
+    widget.channel.epoch.addListener(_open);
+    _open();
   }
-
-  @override
-  void didUpdateWidget(PairingPage old) {
-    super.didUpdateWidget(old);
-    _take(widget.screen.form);
-  }
-
-  void _take(PairForm form) {
-    if (form.rev == _rev) return;
-    _rev = form.rev;
-    _address.set(form.address);
-    _code.set(form.code);
-    _fingerprint.set(form.fingerprint);
-  }
-
-  void _pasted(String text) => widget.send(GuiIntentPairPasted(text: text));
-
-  Future<void> _scan(ScanQr scan) async {
-    final text = await scan();
-    if (text != null && mounted) widget.send(GuiIntentPairScanned(text: text));
-  }
-
-  void _submit() => widget.send(
-    GuiIntentPairSubmit(
-      address: _address.controller.text,
-      code: _code.controller.text,
-      fingerprint: _fingerprint.controller.text,
-    ),
-  );
 
   @override
   void dispose() {
-    for (final field in _fields) {
+    widget.channel.epoch.removeListener(_open);
+    widget.channel.send(PairingIntentClose(visit: _visit));
+    unawaited(_subscription.cancel());
+    for (final field in [_address, _code, _fingerprint]) {
       field.controller.dispose();
     }
     super.dispose();
   }
 
+  void _open() => widget.channel.send(
+    PairingIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
+  );
+
+  void _onShown(PairingShown shown) {
+    switch (shown) {
+      case PairingShownPaired():
+        widget.onPaired();
+      case PairingShownFailed(:final message):
+        setState(() => _failure = message);
+      case final PairingShownForm form:
+        final filled = form.filled;
+        if (filled.rev != _form?.filled.rev) {
+          _address.set(filled.address);
+          _code.set(filled.code);
+          _fingerprint.set(filled.fingerprint);
+        }
+        setState(() => _form = form);
+    }
+  }
+
+  void _send(PairingIntent intent) {
+    setState(() => _failure = null);
+    widget.channel.send(intent);
+  }
+
+  Future<void> _scan(ScanQr scan) async {
+    final text = await scan();
+    if (text != null && mounted) _send(PairingIntentScanned(text: text));
+  }
+
+  void _submit() {
+    if (_form case final form?) {
+      _send(
+        PairingIntentSubmit(
+          rev: form.filled.rev,
+          address: _address.controller.text,
+          code: _code.controller.text,
+          fingerprint: _fingerprint.controller.text,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final screen = widget.screen;
+    final form = _form;
+    final problems = form?.problems;
+    final attempt = form?.attempt;
+    // Before the first form too: it would overwrite what is typed.
+    final enabled = form != null && attempt is! PairingAttemptViewInProgress;
+    final onBack = widget.onBack;
     final theme = Theme.of(context);
-    final busy = screen.state == PairingState.inProgress;
     return Scaffold(
       appBar: AppBar(
-        leading: backButton(
-          canGoBack: widget.canGoBack,
-          onBack: () => widget.send.act(const ActionIntentBack()),
-        ),
+        leading: onBack == null ? null : BackButton(onPressed: onBack),
         toolbarHeight: LinkTitle.toolbarHeight(context),
         flexibleSpace: LinkProgress(link: widget.link),
         title: LinkTitle(
@@ -129,21 +174,21 @@ class _PairingPageState extends State<PairingPage> {
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.qr_code_scanner),
-                      onPressed: busy ? null : () => _scan(scan),
+                      onPressed: enabled ? () => _scan(scan) : null,
                       label: const Text('Scan QR code'),
                     ),
                   ],
-                  if (screen.pairedDevice case final device?) ...[
+                  if (_failure case final failure?)
+                    FailureNote(message: failure),
+                  if (form?.paired case final paired?) ...[
                     const SizedBox(height: 12),
                     Card.outlined(
                       child: ListTile(
                         leading: const Icon(Icons.info_outline),
-                        title: Text('Currently paired as $device'),
+                        title: Text('Currently paired as ${paired.device}'),
                         subtitle: Text(
-                          [
-                            ?screen.pairedServer,
-                            'Pairing again replaces this identity.',
-                          ].join('\n'),
+                          '${paired.server}\n'
+                          'Pairing again replaces this identity.',
                         ),
                       ),
                     ),
@@ -153,13 +198,15 @@ class _PairingPageState extends State<PairingPage> {
                     key: const Key('pair-address'),
                     controller: _address.controller,
                     onChanged: _address.changed,
-                    enabled: !busy,
+                    enabled: enabled,
                     keyboardType: TextInputType.url,
                     textInputAction: TextInputAction.next,
                     autocorrect: false,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Address',
                       hintText: 'host:7443',
+                      errorText: problems?.address,
+                      errorMaxLines: 3,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -167,45 +214,40 @@ class _PairingPageState extends State<PairingPage> {
                     key: const Key('pair-code'),
                     controller: _code.controller,
                     onChanged: _code.changed,
-                    enabled: !busy,
+                    enabled: enabled,
                     textInputAction: TextInputAction.next,
                     autocorrect: false,
                     textCapitalization: TextCapitalization.characters,
-                    decoration: const InputDecoration(labelText: 'Code'),
+                    decoration: InputDecoration(
+                      labelText: 'Code',
+                      errorText: problems?.code,
+                      errorMaxLines: 3,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     key: const Key('pair-fingerprint'),
                     controller: _fingerprint.controller,
                     onChanged: _fingerprint.changed,
-                    enabled: !busy,
+                    enabled: enabled,
                     textInputAction: TextInputAction.done,
                     autocorrect: false,
                     style: monoText,
-                    decoration: const InputDecoration(labelText: 'Fingerprint'),
+                    decoration: InputDecoration(
+                      labelText: 'Fingerprint',
+                      errorText: problems?.fingerprint,
+                      errorMaxLines: 3,
+                    ),
                     onSubmitted: (_) => _submit(),
                   ),
                   const SizedBox(height: 16),
-                  if (busy) ...[
-                    const LinearProgressIndicator(),
-                    const SizedBox(height: 8),
-                  ],
-                  if (screen.statusLabel case final status?)
-                    Text(
-                      status,
-                      key: const Key('pair-status'),
-                      style: TextStyle(
-                        color: screen.state == PairingState.failed
-                            ? theme.colorScheme.error
-                            : theme.colorScheme.primary,
-                      ),
-                    ),
+                  ..._attemptChildren(theme, attempt),
                   const SizedBox(height: 16),
                   Align(
                     alignment: Alignment.centerRight,
                     child: FilledButton.icon(
                       icon: const Icon(Icons.link),
-                      onPressed: busy ? null : _submit,
+                      onPressed: enabled ? _submit : null,
                       label: const Text('Pair'),
                     ),
                   ),
@@ -216,6 +258,25 @@ class _PairingPageState extends State<PairingPage> {
         ],
       ),
     );
+  }
+
+  List<Widget> _attemptChildren(ThemeData theme, PairingAttemptView? attempt) {
+    Widget status(String label, Color color) => Text(
+      label,
+      key: const Key('pair-status'),
+      style: TextStyle(color: color),
+    );
+    return switch (attempt) {
+      PairingAttemptViewInProgress(:final label) => [
+        const LinearProgressIndicator(),
+        const SizedBox(height: 8),
+        status(label, theme.colorScheme.primary),
+      ],
+      PairingAttemptViewFailed(:final label) => [
+        status(label, theme.colorScheme.error),
+      ],
+      _ => const [],
+    };
   }
 }
 

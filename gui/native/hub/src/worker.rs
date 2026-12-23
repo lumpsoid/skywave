@@ -15,6 +15,7 @@
 pub(crate) mod follow;
 pub(crate) mod forward;
 mod link;
+mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
 mod thread;
@@ -25,10 +26,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rinf::RustSignal;
 use skywave_pages::pages::link::LinkPage;
+use skywave_pages::pages::pairing::PairingPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
 
-use crate::signals::{LinkIntent, LinkShown, WorktreesIntent, WorktreesShown};
+use crate::signals::{
+    LinkIntent, LinkShown, PairingIntent, PairingShown, WorktreesIntent, WorktreesShown,
+};
 
 pub(crate) use thread::{WorkerThread, sync_reports};
 
@@ -47,6 +51,7 @@ pub(crate) enum Request {
     /// for what sync may still report.
     Stop,
     Link(LinkIntent),
+    Pairing(PairingIntent),
     Worktrees(WorktreesIntent),
     #[cfg(test)]
     Probe(probe::ProbeIntent),
@@ -58,6 +63,7 @@ pub(crate) enum Request {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
     Link(LinkShown),
+    Pairing(PairingShown),
     Worktrees(WorktreesShown),
     #[cfg(test)]
     Probe(probe::ProbeShown),
@@ -70,6 +76,7 @@ impl Out {
     pub(crate) fn send(self) {
         match self {
             Out::Link(shown) => shown.send_signal_to_dart(),
+            Out::Pairing(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
             // No Dart side.
             #[cfg(test)]
@@ -93,6 +100,7 @@ pub(crate) struct Shared {
 #[derive(Debug, Default)]
 pub(crate) struct Pages {
     link: LinkPage,
+    pairing: PairingPage,
     worktrees: WorktreesPage,
     #[cfg(test)]
     probe: probe::ProbePage,
@@ -150,6 +158,7 @@ impl Worker {
             }
             Request::ReplicaChanged | Request::Stop => Vec::new(),
             Request::Link(intent) => link::handle(shared, &mut pages.link, intent, self.clock),
+            Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
             Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
             #[cfg(test)]
             Request::Probe(intent) => probe::handle(shared, &mut pages.probe, intent, self.clock),

@@ -30,6 +30,7 @@ class SettingsPage extends StatelessWidget {
     required this.link,
     required this.send,
     required this.onNotifications,
+    required this.onRepair,
     this.canGoBack = false,
     super.key,
   });
@@ -39,6 +40,9 @@ class SettingsPage extends StatelessWidget {
   final bool canGoBack;
   final SendIntent send;
   final VoidCallback onNotifications;
+
+  /// Opens the pairing page; the user confirmed.
+  final VoidCallback onRepair;
 
   /// What the Notifications tile says: `Off` when `all` is off, `On` when
   /// every kind is on, else `Some off`.
@@ -274,11 +278,7 @@ class SettingsPage extends StatelessWidget {
                       'not sent yet.',
                   action: 'Re-pair',
                 );
-                if (yes) {
-                  send.act(
-                    const ActionIntentNavigate(route: RouteView.pairing),
-                  );
-                }
+                if (yes) onRepair();
               },
             ),
             const _Section('About'),

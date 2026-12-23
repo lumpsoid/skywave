@@ -22,18 +22,8 @@ pub struct ScreenUpdate {
     reason = "one screen at a time, sent whole; boxing gains nothing"
 )]
 pub enum ScreenView {
-    /// Pairing, first or again.
-    Pairing {
-        /// This device's id when re-pairing; `None` before the first.
-        paired_device: Option<String>,
-        /// The server it is paired with, when re-pairing.
-        paired_server: Option<String>,
-        state: PairingState,
-        /// `pairing with host:7443…`, `pairing failed: <reason>`.
-        status_label: Option<String>,
-        /// What the form's fields hold when `form.rev` changes.
-        form: PairForm,
-    },
+    /// Never paired: Dart shows the pairing page, which has its own channel.
+    Unpaired,
     SessionList {
         kind: ListKindView,
         /// `Sessions`; the scope control says which list shows.
@@ -464,24 +454,6 @@ pub struct UsageRowView {
     pub tokens_label: String,
     /// `7 turns`.
     pub turns_label: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
-pub enum PairingState {
-    Idle,
-    InProgress,
-    Failed,
-}
-
-/// The pairing form's fields as the hub last set them. Dart overwrites
-/// its fields only when `rev` changes (a pasted URI filled them, a
-/// re-pair prefilled the address); otherwise its fields are the user's.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct PairForm {
-    pub address: String,
-    pub code: String,
-    pub fingerprint: String,
-    pub rev: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]

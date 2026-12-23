@@ -11,6 +11,8 @@
 //! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
 //!   out): the banner, the status line, the approvals elsewhere and the
 //!   re-pair notice.
+//! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
+//!   `PairingShown` out).
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
@@ -30,6 +32,7 @@ mod crop;
 mod effects;
 mod intents;
 mod link;
+mod pairing;
 mod screen;
 mod search;
 mod shell;
@@ -54,6 +57,10 @@ pub use intents::{
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
+pub use pairing::{
+    PairedWithView, PairingAttemptView, PairingFieldView, PairingFilledView, PairingIntent,
+    PairingProblemsView, PairingShown,
+};
 pub use screen::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
     CandidateView, CompletionPopup, ComposerFile, ComposerImage, ComposerModeView,
@@ -61,12 +68,12 @@ pub use screen::{
     ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView, HistoryRowView,
     HistorySearchView, InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView,
     LoginFlowState, ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep,
-    NowStop, NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView,
-    QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView, SafetyRuleRow,
-    ScheduleRow, ScreenUpdate, ScreenView, SearchRowView, SessionRowView, SessionScreen,
-    SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
-    StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
-    SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
+    NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView,
+    RenamePrompt, RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate,
+    ScreenView, SearchRowView, SessionRowView, SessionScreen, SessionViewKind, ShellPromptView,
+    SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
+    StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
+    UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};

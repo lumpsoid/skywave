@@ -1,5 +1,5 @@
 //! The screen as [`ScreenUpdate`]: core's [`Screen`] with the head's own
-//! state (the pairing form, the open prompts, the composer), every label
+//! state (the open prompts, the composer), every label
 //! worded here as the TUI words it without its key hints.
 
 use chrono::{DateTime, Local, Utc};
@@ -32,10 +32,10 @@ use skywave_replica::{
     AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, Candidate,
     CandidateSource, Completion, CompletionStatus, ComposerMode, ConversationPicker,
     ConversationsStatus, Effort, Entry, Link, ListKind, LoginFlowView, LoginOutcome, LoginView,
-    Outgoing, PairingStatus, PairingView, PendingSession, PermissionMode, QuestionPrompt,
-    RuleSuggestion, SafetyRuleView, Screen, SessionId, SessionInfoView, SessionListView,
-    SessionRow, SessionState, SessionView, SettingsView, Snippet, StorageStatus, StorageView,
-    SubagentHeader, TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
+    Outgoing, PendingSession, PermissionMode, QuestionPrompt, RuleSuggestion, SafetyRuleView,
+    Screen, SessionId, SessionInfoView, SessionListView, SessionRow, SessionState, SessionView,
+    SettingsView, Snippet, StorageStatus, StorageView, SubagentHeader, TimelineItem,
+    UsageLimitsView, UsageView, ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
@@ -46,12 +46,12 @@ use crate::signals::{
     ConversationRowView, ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView,
     InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView, LoginFlowState,
     ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop,
-    NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView, QuestionPanel,
-    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow,
-    ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SessionViewKind, SnippetView,
-    StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
-    StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
-    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab, count,
+    NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt,
+    RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView,
+    SessionRowView, SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget,
+    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
+    SubagentHeaderView, SubagentRowView, TaskRow, ToolKindView, UsageGroupingView, UsageRowView,
+    UsageSpanView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -64,7 +64,6 @@ pub const APPROVAL_LINES: usize = 10;
 /// The head's own state the screen shows.
 #[derive(Debug, Clone, Copy)]
 pub struct Ui<'a> {
-    pub form: &'a PairForm,
     pub create: Option<&'a CreateUi>,
     pub rename: Option<&'a RenamePrompt>,
     /// The open session's composer.
@@ -110,7 +109,7 @@ pub struct CreateUi {
 /// The screen for `view` with the head's `ui`.
 pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     let screen = match &view.screen {
-        Screen::Pairing(pairing) => pairing_view(pairing, ui.form),
+        Screen::Pairing(_) => ScreenView::Unpaired,
         Screen::SessionList(list) => list_view(list, &view.link, ui),
         Screen::Session(session) => ScreenView::Session {
             session: session_view(session, view, ui),
@@ -144,37 +143,6 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     ScreenUpdate {
         screen,
         can_go_back: view.can_go_back,
-    }
-}
-
-fn pairing_view(pairing: &PairingView, form: &PairForm) -> ScreenView {
-    let (state, status_label) = match &pairing.status {
-        PairingStatus::Idle => (PairingState::Idle, None),
-        PairingStatus::InProgress { address } => (
-            PairingState::InProgress,
-            Some(format!(
-                "pairing with {}…",
-                clean_line(&address.to_string())
-            )),
-        ),
-        PairingStatus::Failed { address, reason } => (
-            PairingState::Failed,
-            Some(format!(
-                "pairing with {} failed: {}",
-                clean_line(address),
-                clean_line(reason)
-            )),
-        ),
-    };
-    ScreenView::Pairing {
-        paired_device: pairing.paired.as_ref().map(|p| p.device_id.0.to_string()),
-        paired_server: pairing
-            .paired
-            .as_ref()
-            .map(|p| p.server_address.to_string()),
-        state,
-        status_label,
-        form: form.clone(),
     }
 }
 
@@ -2118,10 +2086,8 @@ mod tests {
             agent_login_offered: false,
             agent_logged_out: false,
         };
-        let form = PairForm::default();
         let search = GlobalSearch::default();
         let ui = Ui {
-            form: &form,
             create: None,
             rename: None,
             composer: None,

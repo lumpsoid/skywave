@@ -64,9 +64,10 @@ void main() {
     expect(find.byType(StartupPage), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
-    holders.screen.apply(pairingScreen());
+    holders.screen.apply(unpairedScreen());
     await tester.pumpAndSettle();
     expect(find.byType(PairingPage), findsOneWidget);
+    expect(find.byType(BackButton), findsNothing);
 
     holders.screen.apply(listScreen());
     await tester.pumpAndSettle();
@@ -127,6 +128,7 @@ void main() {
                 send: (_) {},
                 epoch: ValueNotifier(0),
               ),
+              pairing: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: (_) {},
@@ -190,6 +192,7 @@ void main() {
               send: linkSent.add,
               epoch: ValueNotifier(0),
             ),
+            pairing: silentChannel(),
             worktrees: silentChannel(),
           ),
           send: sent.add,
@@ -204,12 +207,6 @@ void main() {
     expect(find.byType(SessionListPage), findsNothing);
     await tester.tap(find.text('Browse local data'));
     expect(linkSent.last, LinkIntentDismissRepair(title: _revoked.title));
-    await tester.tap(find.text('Re-pair'));
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.pairing),
-      ),
-    ]);
 
     links.add(link(LinkState.repairNeeded));
     await tester.pumpAndSettle();
@@ -490,6 +487,112 @@ void main() {
     expect(sent, isEmpty);
   });
 
+  group('the pairing page', () {
+    late Holders holders;
+    late StreamController<LinkShown> links;
+    late StreamController<PairingShown> shown;
+    late List<GuiIntent> sent;
+    late List<PairingIntent> asked;
+
+    Future<void> pump(WidgetTester tester, ScreenUpdate screen) async {
+      holders = fakeHolders();
+      links = StreamController.broadcast(sync: true);
+      addTearDown(links.close);
+      shown = StreamController.broadcast(sync: true);
+      addTearDown(shown.close);
+      sent = [];
+      asked = [];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ScreenNavigator(
+            holders: holders,
+            channels: PageChannels(
+              link: LinkChannel(
+                shown: links.stream,
+                send: (_) {},
+                epoch: ValueNotifier(0),
+              ),
+              pairing: PairingChannel(
+                shown: shown.stream,
+                send: asked.add,
+                epoch: ValueNotifier(0),
+              ),
+              worktrees: silentChannel(),
+            ),
+            send: sent.add,
+          ),
+        ),
+      );
+      holders.screen.apply(screen);
+      await tester.pumpAndSettle();
+    }
+
+    /// The re-pair notice over the list, and Re-pair tapped on it.
+    Future<void> openFromNotice(WidgetTester tester) async {
+      await pump(tester, listScreen());
+      links.add(link(LinkState.repairNeeded, repair: _revoked));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Re-pair'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsOneWidget);
+      expect(find.byType(RepairPage), findsNothing);
+      expect(asked.single, isA<PairingIntentOpen>());
+    }
+
+    testWidgets('opens from the notice, and back brings the notice again', (
+      tester,
+    ) async {
+      await openFromNotice(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsNothing);
+      expect(find.byType(RepairPage), findsOneWidget);
+      expect(asked.last, isA<PairingIntentClose>());
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('goes once the device paired', (tester) async {
+      await openFromNotice(tester);
+      links.add(link(LinkState.online));
+      shown.add(const PairingShownPaired());
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsNothing);
+      expect(find.byType(SessionListPage), findsOneWidget);
+    });
+
+    testWidgets('gives way to a session, which the notice covers', (
+      tester,
+    ) async {
+      await openFromNotice(tester);
+      holders.screen.apply(sessionScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(RepairPage), findsOneWidget);
+      // Opened again, there is still one of it.
+      await tester.tap(find.text('Re-pair'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage, skipOffstage: false), findsOneWidget);
+    });
+
+    testWidgets('opens over Settings, and Escape closes it', (tester) async {
+      tester.view
+        ..physicalSize = const Size(800, 2000)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester, settingsScreen());
+      await tester.tap(find.byKey(const Key('re-pair')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsNothing);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(sent, isEmpty);
+    });
+  });
+
   group('the worktrees page', () {
     late Holders holders;
     late StreamController<LinkShown> links;
@@ -506,6 +609,7 @@ void main() {
             send: (_) {},
             epoch: ValueNotifier(0),
           ),
+          pairing: silentChannel(),
           worktrees: WorktreesChannel(
             shown: shown.stream,
             send: asked.add,
@@ -659,7 +763,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(RepairPage), findsOneWidget);
       expect(find.byType(WorktreesPage), findsNothing);
-      links.add(link(LinkState.connecting));
+      links.add(link(LinkState.online));
       await tester.pumpAndSettle();
       expect(find.byType(WorktreesPage), findsOneWidget);
     });

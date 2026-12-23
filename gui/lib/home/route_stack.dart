@@ -50,7 +50,8 @@ class RouteStack extends ChangeNotifier {
 
   /// Opens [route] over [from], the page it was asked from. Nothing happens
   /// once that page is not on top any more: a second tap, or one during its
-  /// exit animation.
+  /// exit animation. Open already further down, it moves here: its one
+  /// controller serves one page.
   void open(AppRoute route, {required AppRoute from}) {
     final top = _routes.lastOrNull;
     final asked = switch ((top, from)) {
@@ -58,7 +59,15 @@ class RouteStack extends ChangeNotifier {
       _ => top == from,
     };
     if (!asked) return;
-    _routes = [..._routes, route];
+    _routes = [..._routes.where((open) => open != route), route];
+    notifyListeners();
+  }
+
+  /// Takes [route], a page Dart opened that has done its work, out of the
+  /// stack wherever it is: Rust may have gone over it meanwhile.
+  void drop(AppRoute route) {
+    if (route is CoreRoute || !_routes.contains(route)) return;
+    _routes = [..._routes.where((open) => open != route)];
     notifyListeners();
   }
 

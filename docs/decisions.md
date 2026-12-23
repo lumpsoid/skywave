@@ -180,7 +180,7 @@ CameraX + ZXing core stays the fallback if the embedded library's camera
 handling proves inadequate.
 **Superseded by D28, then restored:** the Flutter head scans with the same
 library, launched from `MainActivity` over the `io.github.lumpsoid.skywave/scan`
-method channel; the scanned text goes to the hub as `PairScanned`.
+method channel; the scanned text goes to the hub as `PairingIntent::Scanned`.
 
 ## D21. Background: suspend on stop, resume on start
 The head calls `suspend()` when the app goes to the background

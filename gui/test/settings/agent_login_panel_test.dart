@@ -65,6 +65,7 @@ Widget settings(
     ),
     send: sent.add,
     onNotifications: () {},
+    onRepair: () {},
   ),
 );
 

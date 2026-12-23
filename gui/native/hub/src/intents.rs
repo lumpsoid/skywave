@@ -265,7 +265,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             RouteView::AllSessions => Route::AllSessions,
             RouteView::Settings => Route::Settings,
             RouteView::ServerAddresses => Route::ServerAddresses,
-            RouteView::Pairing => Route::Pairing,
             RouteView::Usage => Route::Usage,
             RouteView::Storage => Route::Storage,
             RouteView::UsageLimits => Route::UsageLimits,
