@@ -2000,7 +2000,10 @@ no longer decodes rather than failing.
   timeline. The page keeps the session's events loaded as the session
   view does (`Model::loaded_session`: opened over the session it reuses
   them, else it loads them), so a subagent launched while it is on screen
-  joins the list. Back returns to the session. `skywave_present::session_info`
+  joins the list. Back returns to the session. `Core::session_info` answers
+  the same for any session, wherever the core is, from the store when its
+  events are not loaded: `skywave_pages::pages::session_info` is built on it,
+  and the GUI's page moves to it next. `skywave_present::session_info`
   words the sections (Session, Usage, Agent, Models) and a row per
   subagent with its timeline status (`finished · 14 steps · 4.3s · ctx
   12k`). After the Session section both heads list an `Agent conversations`

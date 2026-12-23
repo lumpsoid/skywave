@@ -3,10 +3,12 @@
 //! answers with the whole screen. The hub maps signals to these calls; no
 //! rule is there or in Dart.
 //!
-//! Two shared concepts, which more than one page uses: [`link`], what is said
-//! of the link, and [`preferences`], what the user chose on this device.
+//! Three shared concepts, which more than one page uses: [`link`], what is said
+//! of the link, [`preferences`], what the user chose on this device, and
+//! [`usage_limits`], the limits of the agent's account.
 
 pub mod link;
 pub mod pages;
 pub mod preferences;
 mod text;
+pub mod usage_limits;

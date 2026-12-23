@@ -3,7 +3,8 @@
 
 use std::convert::Infallible;
 
-use skywave_pages::pages::usage_limits::{UsageLimitsModules, UsageLimitsPage, UsageLimitsScreen};
+use skywave_pages::pages::usage_limits::{UsageLimitsModules, UsageLimitsPage};
+use skywave_pages::usage_limits::Limits;
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
@@ -56,7 +57,7 @@ fn modules(shared: &Shared) -> UsageLimitsModules<'_> {
     UsageLimitsModules { core: &shared.core }
 }
 
-fn answer(screen: Result<Option<UsageLimitsScreen>, String>) -> Option<Out> {
+fn answer(screen: Result<Option<Limits>, String>) -> Option<Out> {
     let shown = match screen {
         Ok(screen) => shown(screen?),
         Err(message) => UsageLimitsShown::Failed { message },
@@ -64,7 +65,7 @@ fn answer(screen: Result<Option<UsageLimitsScreen>, String>) -> Option<Out> {
     Some(Out::UsageLimits(shown))
 }
 
-fn shown(screen: UsageLimitsScreen) -> UsageLimitsShown {
+fn shown(screen: Limits) -> UsageLimitsShown {
     UsageLimitsShown::Limits {
         limits: LimitsView {
             status_label: screen.status,

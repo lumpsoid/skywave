@@ -3553,10 +3553,13 @@ impl Model {
                     None => Screen::SessionList(self.session_list(ListKind::Active, None)),
                 }
             }
-            Place::SessionInfo { id, open } => match self.session_info_view(*id, open.as_ref()) {
-                Some(view) => Screen::SessionInfo(Box::new(view)),
-                None => Screen::SessionList(self.session_list(ListKind::Active, None)),
-            },
+            Place::SessionInfo { id, open } => {
+                let events = open.as_ref().map(|open| open.events.as_slice());
+                match self.session_info_view(*id, events) {
+                    Some(view) => Screen::SessionInfo(Box::new(view)),
+                    None => Screen::SessionList(self.session_list(ListKind::Active, None)),
+                }
+            }
             Place::Workdir { id, pane, last_dir } => match self.workdir_view(*id, pane, last_dir) {
                 Some(view) => Screen::Workdir(view),
                 None => Screen::SessionList(self.session_list(ListKind::Active, None)),
@@ -3897,13 +3900,29 @@ impl Model {
         }
     }
 
+    /// Session `id`'s particulars, wherever the head is. `stored` reads its
+    /// events, unless the screen shows them already.
+    pub(crate) fn session_info<E>(
+        &self,
+        id: SessionId,
+        stored: impl FnOnce() -> Result<Vec<(Seq, Event)>, E>,
+    ) -> Result<Option<SessionInfoView>, E> {
+        if let Some(open) = self.loaded(id) {
+            return Ok(self.session_info_view(id, Some(&open.events)));
+        }
+        let events = stored()?;
+        Ok(self.session_info_view(id, Some(&events)))
+    }
+
+    /// `loaded` is the session's events, `None` before they are loaded.
     fn session_info_view(
         &self,
         id: SessionId,
-        open: Option<&OpenSession>,
+        loaded: Option<&[(Seq, Event)]>,
     ) -> Option<SessionInfoView> {
-        let summary = self.summary(id)?;
-        let events = open.map_or(&[][..], |open| open.events.as_slice());
+        let summary = self.session_or_creating(id)?;
+        let summary = summary.as_ref();
+        let events = loaded.unwrap_or_default();
         let (timeline, _) = self.timeline(id, events);
         let subagents = timeline
             .iter()
@@ -3919,7 +3938,7 @@ impl Model {
             id,
             title: self.title(summary).text,
             workdir: summary.workdir.clone(),
-            contexts: if open.is_some() {
+            contexts: if loaded.is_some() {
                 self.contexts(id, events, self.target_context(summary))
             } else {
                 Vec::new()

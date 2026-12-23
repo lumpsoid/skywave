@@ -4,25 +4,9 @@
 //! The replica keeps the limits last read and the read under way, as a
 //! session's info page shows them too. So the page reads offline.
 
-use chrono::{DateTime, Utc};
-use skywave_present::limits::{self, Body};
-use skywave_present::text::clean_line;
-use skywave_replica::{Core, UsageLimitsStatus, UsageLimitsView};
+use skywave_replica::Core;
 
-pub use skywave_present::limits::LimitRow;
-
-/// What the usage limits page shows.
-#[derive(Debug, Clone, PartialEq)]
-pub struct UsageLimitsScreen {
-    /// Asking, offline or failed; `None` otherwise.
-    pub status: Option<String>,
-    /// When the limits were read; `None` without limits to list.
-    pub read: Option<String>,
-    /// In the agent's order.
-    pub rows: Vec<LimitRow>,
-    /// Why there is nothing to list; `None` when there are rows.
-    pub empty: Option<String>,
-}
+use crate::usage_limits::{self, Limits};
 
 /// The shared modules a usage limits operation uses, lent for one call.
 #[derive(Clone, Copy)]
@@ -44,21 +28,16 @@ enum State {
         /// The `Open` that showed the page; only its own `Close` ends it.
         visit: u32,
         /// The last screen answered with.
-        shown: Box<UsageLimitsScreen>,
+        shown: Box<Limits>,
     },
 }
 
 impl UsageLimitsPage {
     /// Opens the page for `visit` on the limits last read. Asks for them only
     /// when none are stored.
-    pub fn open(
-        &mut self,
-        visit: u32,
-        modules: UsageLimitsModules<'_>,
-        now: i64,
-    ) -> UsageLimitsScreen {
+    pub fn open(&mut self, visit: u32, modules: UsageLimitsModules<'_>, now: i64) -> Limits {
         modules.core.open_usage_limits();
-        let screen = look(modules, now);
+        let screen = Limits::of(modules.core, now);
         self.state = State::Open {
             visit,
             shown: Box::new(screen.clone()),
@@ -81,35 +60,22 @@ impl UsageLimitsPage {
 
     /// Asks for the limits again, keeping those shown until the answer. While
     /// they are asked for already, nothing changes. `None` while closed.
-    pub fn refresh(
-        &mut self,
-        modules: UsageLimitsModules<'_>,
-        now: i64,
-    ) -> Option<UsageLimitsScreen> {
+    pub fn refresh(&mut self, modules: UsageLimitsModules<'_>, now: i64) -> Option<Limits> {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        match modules.core.usage_limits().status {
-            UsageLimitsStatus::Loading => {}
-            UsageLimitsStatus::Idle | UsageLimitsStatus::Unavailable(_) => {
-                modules.core.refresh_usage_limits();
-            }
-        }
-        **shown = look(modules, now);
+        usage_limits::refresh(modules.core);
+        **shown = Limits::of(modules.core, now);
         Some((**shown).clone())
     }
 
     /// The screen after the replica changed or time passed; `None` while
     /// closed, and when it is the one already shown.
-    pub fn synced(
-        &mut self,
-        modules: UsageLimitsModules<'_>,
-        now: i64,
-    ) -> Option<UsageLimitsScreen> {
+    pub fn synced(&mut self, modules: UsageLimitsModules<'_>, now: i64) -> Option<Limits> {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        let next = look(modules, now);
+        let next = Limits::of(modules.core, now);
         (**shown != next).then(|| {
             **shown = next.clone();
             next
@@ -117,35 +83,10 @@ impl UsageLimitsPage {
     }
 }
 
-fn look(modules: UsageLimitsModules<'_>, now: i64) -> UsageLimitsScreen {
-    let now = DateTime::from_timestamp(now, 0).unwrap_or_default();
-    screen(&modules.core.usage_limits(), now)
-}
-
-fn screen(view: &UsageLimitsView, now: DateTime<Utc>) -> UsageLimitsScreen {
-    let (read, rows, empty) = match limits::body(view.answer.as_ref(), now) {
-        Body::Limits { read, rows } => (Some(read), rows, None),
-        Body::Empty(why) => (None, Vec::new(), Some(why)),
-    };
-    UsageLimitsScreen {
-        status: limits::status_line(view),
-        read,
-        rows: rows.into_iter().map(cleaned).collect(),
-        empty,
-    }
-}
-
-/// A scope is the server's text.
-fn cleaned(row: LimitRow) -> LimitRow {
-    LimitRow {
-        label: clean_line(&row.label),
-        ..row
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use chrono::{DateTime, Utc};
     use skywave_proto::{LimitSeverity, LimitWindow, UsageLimit, UsageLimitsResult};
     use skywave_replica::{
         DeviceId, LinkFailure, PairedCredentials, PairedLink, Request, Seam, TransportError,
@@ -193,16 +134,16 @@ mod tests {
             op(&mut self.page, UsageLimitsModules { core: &self.core })
         }
 
-        fn open(&mut self) -> UsageLimitsScreen {
+        fn open(&mut self) -> Limits {
             self.call(|page, modules| page.open(1, modules, NOW))
         }
 
-        fn refresh(&mut self) -> UsageLimitsScreen {
+        fn refresh(&mut self) -> Limits {
             self.call(|page, modules| page.refresh(modules, NOW))
                 .unwrap()
         }
 
-        fn synced(&mut self) -> Option<UsageLimitsScreen> {
+        fn synced(&mut self) -> Option<Limits> {
             self.call(|page, modules| page.synced(modules, NOW))
         }
 

@@ -29,8 +29,8 @@ use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
-    BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionListView,
-    StorageView, UsageLimitsView, UsageView, ViewState,
+    BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionInfoView,
+    SessionListView, StorageView, UsageLimitsView, UsageView, ViewState,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -336,6 +336,16 @@ impl Core {
     /// and blobs it names, as of now.
     pub fn storage_view(&self, storage: &Storage) -> StorageView {
         lock(&self.shared.state).model.storage_view(storage)
+    }
+
+    /// Session `id`'s particulars as of now; `None` for one the replica does
+    /// not hold. For a head with a page of its own: unlike
+    /// [`Action::OpenSessionInfo`], it moves no screen. It reads the session's
+    /// events from the store unless the core's screen shows that session.
+    pub fn session_info(&self, id: SessionId) -> Result<Option<SessionInfoView>, CoreError> {
+        let state = lock(&self.shared.state);
+        let stored = || state.store.session_events(id);
+        Ok(state.model.session_info(id, stored)?)
     }
 
     /// The agent account's usage limits as last read, and where a read of them
