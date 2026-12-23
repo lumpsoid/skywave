@@ -149,15 +149,12 @@ class ScreenNavigator extends StatelessWidget {
         // Opened from Settings only, which stays under it.
         return [
           if (under case CoreRoute(
-            update: ScreenUpdate(
-              screen: ScreenViewSettings(:final notifications),
-            ),
+            update: ScreenUpdate(screen: ScreenViewSettings()),
           ))
             MaterialPage(
               key: ValueKey((at, NotificationsRoute)),
               child: NotificationsPage(
-                view: notifications,
-                send: send,
+                channel: channels.notifications,
                 onBack: close,
               ),
             ),
@@ -221,12 +218,11 @@ class ScreenNavigator extends StatelessWidget {
         onPaired: () {},
         scan: platformScanQr,
       ),
-      final ScreenViewSessionList screen => SessionListPage(
+      ScreenViewSessionList() => SessionListPage(
         link: link,
         channel: channels.sessions,
         list: holders.routes.sessions,
         onList: (list) => holders.routes.sessions = list,
-        screen: screen,
         onTop: top,
         send: send,
         onWorktrees: () =>

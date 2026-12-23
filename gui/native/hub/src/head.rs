@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use skywave_pages::preferences::{NotificationSwitches, Preferences};
 use skywave_present::app_screen::{self as present, Input};
 use skywave_present::crop::toggle;
 use skywave_present::format;
@@ -42,7 +43,6 @@ use crate::item_row::{BlobHeads, Rows, RuleCandidates, parse_key};
 use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
-use crate::prefs::{NotificationPrefs, Prefs};
 use crate::screen::{RecreateUi, Ui, rename_initial};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
@@ -131,8 +131,9 @@ pub enum Out {
     Suspend,
     /// Start them again (`Core::resume`).
     Resume,
-    /// Write the head's preferences to their file.
-    SavePrefs(Prefs),
+    /// Switch Stay connected: the worker owns the preferences and asks for the
+    /// service.
+    SetStayConnected(bool),
 }
 
 /// What a dispatched action was for, so its result reaches its owner.
@@ -356,41 +357,31 @@ struct Sent {
     workdir_text: Option<String>,
 }
 
-/// The Stay connected preference as the head keeps it (D21), offered on
-/// Android alone, where the background service is. Choosing it only asks
-/// Dart to start or stop the service: what holds the link is Kotlin's
-/// report that it runs ([`Awake::service`]), never the preference.
+/// The preferences the head reads, as the worker last told it. Goes with what
+/// reads them here: Settings, and the alerts it posts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StayConnected {
-    offered: bool,
-    on: bool,
+pub struct HeadPreferences {
+    /// `None` where it is not offered. Never holds the link: that is Kotlin's
+    /// report that the service runs ([`Awake::service`]).
+    pub stay_connected: Option<bool>,
+    /// Which alerts become system notifications.
+    pub notifications: NotificationSwitches,
 }
 
-/// Whether this hub was built for Android.
-const ANDROID: bool = cfg!(target_os = "android");
-
-impl Default for StayConnected {
-    fn default() -> StayConnected {
-        StayConnected {
-            offered: ANDROID,
-            on: false,
+impl HeadPreferences {
+    pub fn of(preferences: &Preferences) -> HeadPreferences {
+        HeadPreferences {
+            stay_connected: preferences.stay_connected(),
+            notifications: preferences.notifications(),
         }
     }
 }
 
-impl StayConnected {
-    /// What the settings screen shows: `None` where not offered.
-    fn shown(self) -> Option<bool> {
-        self.offered.then_some(self.on)
-    }
-
-    /// Asks for the service again while it is wanted: on a fresh head
-    /// (after a hub failure too) and on coming back on screen. Starting a
-    /// running service starts nothing, but Kotlin reports `running` again,
-    /// which a fresh head, or one whose report was dropped, needs.
-    fn restart(self, out: &mut Vec<Out>) {
-        if self.offered && self.on {
-            out.push(Out::Effect(PlatformEffect::BackgroundService { run: true }));
+impl Default for HeadPreferences {
+    fn default() -> HeadPreferences {
+        HeadPreferences {
+            stay_connected: None,
+            notifications: NotificationSwitches::ON,
         }
     }
 }
@@ -444,70 +435,25 @@ pub struct Head {
     sent: Sent,
     /// Who holds the link: whether the core runs.
     awake: Awake,
-    stay_connected: StayConnected,
-    /// The session list shows as one plain list, not grouped by project
-    /// (`GuiIntent::SetPlainList`).
-    plain_list: bool,
-    /// Which alerts become system notifications, from `Prefs`.
-    notify: NotificationPrefs,
+    preferences: HeadPreferences,
 }
 
 impl Head {
-    /// A head on screen with `prefs`, as a boot Dart asked for starts one.
-    #[cfg(test)]
-    pub fn new(prefs: Prefs) -> Head {
-        Head::holding(prefs, Awake::default())
-    }
-
     /// A head that starts with `awake`'s holders rather than on screen:
     /// the one a hub failure off screen restarts, while the service still
     /// runs and Dart reports no move.
-    pub fn holding(prefs: Prefs, awake: Awake) -> Head {
+    pub fn holding(preferences: HeadPreferences, awake: Awake) -> Head {
         Head {
-            stay_connected: StayConnected {
-                on: prefs.stay_connected,
-                ..StayConnected::default()
-            },
-            plain_list: prefs.plain_list,
-            notify: prefs.notifications,
+            preferences,
             awake,
             ..Head::default()
-        }
-    }
-
-    /// Every preference the head keeps, as `SavePrefs` writes them whole:
-    /// switching one must not reset the others.
-    fn prefs(&self) -> Prefs {
-        Prefs {
-            stay_connected: self.stay_connected.on,
-            plain_list: self.plain_list,
-            notifications: self.notify,
         }
     }
 
     /// A head for `target` rather than the one built for.
     #[cfg(test)]
     pub(crate) fn with_target(target: Target) -> Head {
-        Head {
-            awake: Awake::new(target),
-            ..Head::new(Prefs::default())
-        }
-    }
-
-    /// A head for `target`, on Android or not whatever it was built for,
-    /// with `prefs`.
-    #[cfg(test)]
-    pub(crate) fn with_platform(target: Target, android: bool, prefs: Prefs) -> Head {
-        Head {
-            awake: Awake::new(target),
-            stay_connected: StayConnected {
-                offered: android,
-                on: prefs.stay_connected,
-            },
-            plain_list: prefs.plain_list,
-            notify: prefs.notifications,
-            ..Head::default()
-        }
+        Head::holding(HeadPreferences::default(), Awake::new(target))
     }
 
     /// Where the core keeps its data, under which the attachments are stored.
@@ -517,6 +463,14 @@ impl Head {
 
     pub(crate) fn awake(&self) -> &Awake {
         &self.awake
+    }
+
+    /// The worker stored a preference.
+    pub fn on_preferences(&mut self, preferences: HeadPreferences, clock: Clock) -> Vec<Out> {
+        let mut out = Vec::new();
+        self.preferences = preferences;
+        self.after(clock, &mut out);
+        out
     }
 
     /// A snapshot from the core.
@@ -537,8 +491,8 @@ impl Head {
                 if let Some((alert, session)) = update
                     .alert
                     .and_then(|alert| alert.session_id.map(|s| (alert, s)))
-                    && self.notify.all
-                    && self.notify.approvals
+                    && self.preferences.notifications.all
+                    && self.preferences.notifications.approvals
                 {
                     out.push(Out::Effect(PlatformEffect::Notify {
                         id: self.notifications.id(session, Kind::Approval),
@@ -552,8 +506,8 @@ impl Head {
         }
         if let Some(notice) = self.shell_alerts.observe(&view.attention)
             && let Some(last) = &view.attention.last_shell
-            && self.notify.all
-            && self.notify.shell
+            && self.preferences.notifications.all
+            && self.preferences.notifications.shell
         {
             out.push(Out::Effect(PlatformEffect::Notify {
                 id: self.notifications.id(last.session_id, Kind::Shell),
@@ -572,7 +526,7 @@ impl Head {
         for notice in update
             .notices
             .into_iter()
-            .filter(|_| self.notify.all && self.notify.idle)
+            .filter(|_| self.preferences.notifications.all && self.preferences.notifications.idle)
         {
             out.push(Out::Effect(PlatformEffect::Notify {
                 id: self.notifications.id(notice.session_id, Kind::Idle),
@@ -832,7 +786,6 @@ impl Head {
         match intent {
             GuiIntent::AppReady => {
                 self.sent = Sent::default();
-                self.stay_connected.restart(out);
             }
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
@@ -1487,48 +1440,14 @@ impl Head {
                 self.dispatch_user(Action::SetCropKeep(keep), Purpose::Plain, clock, out);
             }
             GuiIntent::AppBackgrounded => self.moved(Moved::Backgrounded, clock, out),
-            GuiIntent::AppForegrounded => {
-                self.moved(Moved::Foregrounded, clock, out);
-                // The system may have stopped the service while away.
-                self.stay_connected.restart(out);
-            }
+            GuiIntent::AppForegrounded => self.moved(Moved::Foregrounded, clock, out),
             GuiIntent::BackgroundService { running } => {
                 let calls = self.awake.service(running);
                 self.call(calls, clock, out);
             }
             // Holders stay as they are: switched off, the service holds
             // the link until Kotlin reports it stopped.
-            GuiIntent::SetStayConnected { on } => {
-                if !self.stay_connected.offered {
-                    tracing::debug!(on, "stay connected is not offered here");
-                    return Ok(());
-                }
-                self.stay_connected.on = on;
-                out.push(Out::SavePrefs(self.prefs()));
-                out.push(Out::Effect(PlatformEffect::BackgroundService { run: on }));
-            }
-            // Not platform-gated: the list reads the same everywhere. The
-            // screen goes out with the rest of the intent's result.
-            GuiIntent::SetPlainList { on } => {
-                self.plain_list = on;
-                out.push(Out::SavePrefs(self.prefs()));
-            }
-            // Saved whole; the screen is sent again by `publish`, which sees
-            // the switches change.
-            GuiIntent::SetNotifications {
-                all,
-                approvals,
-                idle,
-                shell,
-            } => {
-                self.notify = NotificationPrefs {
-                    all,
-                    approvals,
-                    idle,
-                    shell,
-                };
-                out.push(Out::SavePrefs(self.prefs()));
-            }
+            GuiIntent::SetStayConnected { on } => out.push(Out::SetStayConnected(on)),
             // The hub task's, which keeps it from every head.
             GuiIntent::HubFailedSeen { .. } => {}
         }
@@ -1802,9 +1721,8 @@ impl Head {
             storage: self.storage,
             wall_ms: clock.wall_ms,
             workdir_text,
-            stay_connected: self.stay_connected.shown(),
-            plain_list: self.plain_list,
-            notifications: self.notify,
+            stay_connected: self.preferences.stay_connected,
+            notifications: self.preferences.notifications,
             app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
             search: &self.global_search,
         };

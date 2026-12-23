@@ -212,6 +212,8 @@ Android only (the settings screen gets no switch elsewhere).
 - The hub owns the preference, in `<app support>/skywave-gui.json` beside
   the core's data dir, so a replica reset keeps it. It is head-local: not
   in the core, not in `SettingsView`, not in `SharedPreferences`.
+  (Since D72 it is a row of the replica's `settings` table, owned by
+  `skywave_pages::preferences`; a reset still keeps it.)
 - The hub's `Awake` has two holders, `Visible` and `Service`. `Service` is
   set only by Kotlin's report that `startForeground` succeeded, and cleared
   by its report that the service stopped or was refused; the preference
@@ -219,7 +221,8 @@ Android only (the settings screen gets no switch elsewhere).
   that report.
 - The service (`StayConnectedService`, `specialUse`) is `START_NOT_STICKY`
   and started only from the foreground: on the toggle, on
-  `AppForegrounded` and on `AppReady`. Starting a running service re-reports
+  `AppForegrounded` and on `AppReady` (since D72, right after `Booted`).
+  Starting a running service re-reports
   `running`, which a fresh head (after a hub failure) needs.
 - The Flutter engine is app-owned (`FlutterEngineCache`), so the hub keeps
   running once the Activity is gone. The `start`/`stop` channel is bound
@@ -1832,7 +1835,8 @@ which still shows a session with only schedules or ambient tasks as working.
   dismisses it once the session works again or is gone.
 - Switches, all on by default (user decision): `Prefs.notifications` in
   `skywave-gui.json` holds `{ all, approvals, idle, shell }`. An older file
-  without the field keeps them on. A notice posts only if `all` and its kind
+  without the field keeps them on. (Since D72 they are rows of the replica's
+  `settings` table, and the file is moved in once.) A notice posts only if `all` and its kind
   are on. The switches stop new notices only: dismissals and watchers go on,
   and the hub-stopped notice is not affected. They are edited on the
   Settings → Notifications page.
@@ -2180,7 +2184,8 @@ replaces most of D24; each says how.
   - `skywave-replica-https`: the HTTPS connection to the server, an adapter.
   - `skywave-present`: the display rules both heads share, as before.
   - `skywave-pages`: the GUI's page controllers, and the concepts that need
-    present's rules (`link`, `alerts`). Apart from the replica because the
+    present's rules (`link`, `alerts`) or that its pages share
+    (`preferences`, what the user chose on this device). Apart from the replica because the
     TUI needs the replica without them. Where the file says
     `core/src/pages/<page>/`, read `crates/skywave-pages/src/pages/<page>/`.
 - **Sync** (user decision) follows C5 and C7 as written, in two parts. What to

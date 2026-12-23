@@ -10,7 +10,7 @@ import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-import '../sessions/session_list_page_test.dart' show list, screen, sessionRow;
+import '../sessions/session_list_page_test.dart' show list, sessionRow;
 
 import '../fakes.dart';
 
@@ -137,7 +137,6 @@ void main() {
             ),
             list: ListKindView.active,
             onList: (_) {},
-            screen: screen(),
             send: (_) {},
             onWorktrees: () {},
           ),

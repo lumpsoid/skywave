@@ -38,10 +38,9 @@ use crate::head::{Clock, Head, Out};
 use crate::lifecycle::{Awake, Holder};
 use crate::notify;
 use crate::panics::panic_message;
-use crate::prefs;
 use crate::signals::{
-    Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotifyKind, PairingIntent, PlatformEffect,
-    ScreenUpdate, ScreenView, SessionsIntent, WorktreesIntent,
+    Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotificationsIntent, NotifyKind, PairingIntent,
+    PlatformEffect, ScreenUpdate, ScreenView, SessionsIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -102,6 +101,7 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
 /// The Dart channels of the pages that left the head, one field each.
 struct PageIntents {
     link: SignalReceiver<DartSignalPack<LinkIntent>>,
+    notifications: SignalReceiver<DartSignalPack<NotificationsIntent>>,
     pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
     sessions: SignalReceiver<DartSignalPack<SessionsIntent>>,
     worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
@@ -111,6 +111,7 @@ impl PageIntents {
     fn receivers() -> PageIntents {
         PageIntents {
             link: LinkIntent::get_dart_signal_receiver(),
+            notifications: NotificationsIntent::get_dart_signal_receiver(),
             pairing: PairingIntent::get_dart_signal_receiver(),
             sessions: SessionsIntent::get_dart_signal_receiver(),
             worktrees: WorktreesIntent::get_dart_signal_receiver(),
@@ -122,6 +123,12 @@ impl PageIntents {
     async fn forward(&self, epoch: u32, worker: UnboundedSender<Request>) -> Infallible {
         tokio::join!(
             forward(&self.link, epoch, worker.clone(), Request::Link),
+            forward(
+                &self.notifications,
+                epoch,
+                worker.clone(),
+                Request::Notifications
+            ),
             forward(&self.pairing, epoch, worker.clone(), Request::Pairing),
             forward(&self.sessions, epoch, worker.clone(), Request::Sessions),
             forward(&self.worktrees, epoch, worker, Request::Worktrees),
@@ -212,7 +219,7 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
     tracing::warn!("hub failed off screen while the service holds the link: reopening the core");
     match catching(boot::open(boot)).await {
         Ok(Ok(hub)) => {
-            Booted.send_signal_to_dart();
+            booted(&hub);
             Some(hub)
         }
         Ok(Err(failed)) => {
@@ -330,7 +337,7 @@ async fn open_on_boot(
                 let again = Boot { reset_replica: false, ..asked.clone() };
                 match boot::open(asked).await {
                     Ok(running) => {
-                        Booted.send_signal_to_dart();
+                        booted(&running);
                         // Up if the hub gave up off screen; the user has
                         // restarted it now.
                         PlatformEffect::Dismiss { id: notify::STOPPED }.send_signal_to_dart();
@@ -344,6 +351,12 @@ async fn open_on_boot(
             }
         }
     }
+}
+
+/// Tells Dart that the core is open, and the worker that Dart was told.
+fn booted(hub: &Running) {
+    Booted.send_signal_to_dart();
+    hub.worker.send(Request::Booted);
 }
 
 /// How serving an open core ended.
@@ -422,7 +435,7 @@ async fn run(
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Result<(), String> {
-    let mut head = Head::holding(hub.prefs, recovery.holders);
+    let mut head = Head::holding(hub.preferences, recovery.holders);
     head.set_data_dir(hub.data_dir.clone());
     recovery.stepped(*head.awake());
     // The worker starts on screen; a restarted head may start away.
@@ -441,7 +454,7 @@ async fn run(
             // Dart lost its state (a retry racing the answer): the core is
             // open already, so it is not opened again.
             Some(_) = boot.recv() => {
-                Booted.send_signal_to_dart();
+                booted(hub);
                 continue;
             }
             Some(pack) = intents.recv() => {
@@ -463,6 +476,10 @@ async fn run(
                 // actions change.
                 hub.worker.send(Request::ReplicaChanged);
                 head.on_view(view, Clock::read())
+            }
+            // Closed only with the worker, whose panic arrives below.
+            Some(preferences) = hub.preferences_changed.recv() => {
+                head.on_preferences(preferences, Clock::read())
             }
             // The channel closes only when the dispatch thread ends, which
             // while the hub runs means it panicked: then no action is
@@ -534,8 +551,7 @@ async fn catching<T>(work: impl Future<Output = T>) -> Result<T, String> {
 
 /// Carries out a step's outputs in order: signals to Dart, actions to the
 /// dispatcher, suspend and resume to the core (neither blocks: each only
-/// flips the engine's flag), preferences to their file (a failed write is
-/// logged: the head keeps the choice until the hub stops), images to prepare
+/// flips the engine's flag), Stay connected to the worker, images to prepare
 /// (on a blocking thread, the result sent to `prepared`), searches (off the
 /// task too, the answer sent to `searched`).
 fn perform(
@@ -604,11 +620,7 @@ fn perform(
                 tracing::info!("app foregrounded: resuming the engine");
                 hub.engine.resume();
             }
-            Out::SavePrefs(prefs) => {
-                if let Err(err) = prefs::save(&hub.prefs_path, &prefs) {
-                    tracing::warn!(path = %hub.prefs_path.display(), "cannot save the preferences: {err}");
-                }
-            }
+            Out::SetStayConnected(on) => hub.worker.send(Request::SetStayConnected(on)),
         }
     }
 }
@@ -616,7 +628,7 @@ fn perform(
 fn screen_kind(update: &ScreenUpdate) -> &'static str {
     match update.screen {
         ScreenView::Unpaired => "unpaired",
-        ScreenView::SessionList { .. } => "session list",
+        ScreenView::SessionList => "session list",
         ScreenView::Session { .. } => "session",
         ScreenView::Settings { .. } => "settings",
         ScreenView::ServerAddresses { .. } => "server addresses",
@@ -997,57 +1009,12 @@ mod tests {
         reopen(dir.path()).await.close();
     }
 
-    /// The head's preferences go to `<boot.dir>/skywave-gui.json`, outside
-    /// the core's data dir, and the next boot reads them; a write that
-    /// fails is logged, not fatal.
-    #[tokio::test(flavor = "current_thread")]
-    async fn saved_preferences_land_beside_the_data_and_a_failed_write_is_not_fatal() {
-        let dir = tempfile::tempdir().unwrap();
-        let hub = reopen(dir.path()).await;
-        let on = prefs::Prefs {
-            stay_connected: true,
-            plain_list: true,
-            ..prefs::Prefs::default()
-        };
-        let (prepared, _) = unbounded_channel();
-        let (searched, _) = unbounded_channel();
-        perform(
-            vec![Out::SavePrefs(on)],
-            &hub,
-            &mut None,
-            &prepared,
-            &searched,
-        );
-        let file = dir.path().join("skywave-gui.json");
-        assert!(file.is_file());
-        assert!(
-            !dir.path()
-                .join(boot::DATA_DIR)
-                .join("skywave-gui.json")
-                .exists()
-        );
-        hub.close();
-        let hub = reopen(dir.path()).await;
-        assert_eq!(hub.prefs, on);
-
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap();
-        std::fs::write(file.join("x"), b"").unwrap();
-        perform(
-            vec![Out::SavePrefs(on)],
-            &hub,
-            &mut None,
-            &prepared,
-            &searched,
-        );
-        hub.close();
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn a_page_intent_reaches_the_worker_from_an_open_of_the_epoch_on() {
         let (dart, worktrees) = rinf::signal_channel();
         // Silent, and they hold up no other page's.
         let (_link_dart, link) = rinf::signal_channel();
+        let (_notifications_dart, notifications) = rinf::signal_channel();
         let (_pairing_dart, pairing) = rinf::signal_channel();
         let (_sessions_dart, sessions) = rinf::signal_channel();
         let open = WorktreesIntent::Open { epoch: 1, visit: 2 };
@@ -1064,6 +1031,7 @@ mod tests {
         }
         let pages = PageIntents {
             link,
+            notifications,
             pairing,
             sessions,
             worktrees,

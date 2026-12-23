@@ -20,6 +20,8 @@ pub enum SessionsIntent {
     Close { visit: u32 },
     /// Show `list` instead.
     Show { list: ListKindView },
+    /// Lay every list out as one plain list (`on`), or by project.
+    SetPlain { on: bool },
     /// Archive the session, or bring it back.
     SetArchived { session_id: String, archived: bool },
     /// Rename the session; a blank `name` restores the default title.
@@ -100,6 +102,8 @@ pub enum SessionsShown {
     List {
         /// The one these rows are of.
         list: ListKindView,
+        /// Lay the rows out as one plain list, not by `groups`.
+        plain: bool,
         /// Most recently active first.
         rows: Vec<SessionRowView>,
         /// The same rows by project, for a list laid out by project.

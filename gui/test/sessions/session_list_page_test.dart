@@ -47,12 +47,14 @@ SessionRowView sessionRow(
 /// The list [kind], its rows grouped by workdir unless [groups] says how.
 SessionsShownList list({
   ListKindView kind = ListKindView.active,
+  bool plain = false,
   List<SessionRowView> rows = const [],
   List<SessionGroupView>? groups,
   List<CreatingView> creating = const [],
   NewSessionView? newSession,
 }) => SessionsShownList(
   list: kind,
+  plain: plain,
   rows: rows,
   groups: groups ?? _byWorkdir(rows),
   creating: creating,
@@ -75,9 +77,6 @@ List<SessionGroupView> _byWorkdir(List<SessionRowView> rows) {
       ),
   ];
 }
-
-ScreenViewSessionList screen({bool plain = false}) =>
-    ScreenViewSessionList(plain: plain);
 
 const _emptyPrompt = CreatePrompt(
   input: '',
@@ -117,7 +116,6 @@ void main() {
   Future<void> place(
     WidgetTester tester, {
     ListKindView tab = ListKindView.active,
-    ScreenViewSessionList? on,
     bool onTop = true,
   }) => tester.pumpWidget(
     MaterialApp(
@@ -130,7 +128,6 @@ void main() {
         ),
         list: tab,
         onList: picked.add,
-        screen: on ?? screen(),
         onTop: onTop,
         send: sent.add,
         onWorktrees: () => worktreesOpened++,
@@ -146,13 +143,9 @@ void main() {
 
   /// Shows the page on the tab of [next], with [next] on it, and drops the
   /// `Open` or `Show` it sends for that.
-  Future<void> pump(
-    WidgetTester tester,
-    SessionsShownList next, {
-    ScreenViewSessionList? on,
-  }) async {
+  Future<void> pump(WidgetTester tester, SessionsShownList next) async {
     final before = asked.length;
-    await place(tester, tab: next.list, on: on);
+    await place(tester, tab: next.list);
     asked.length = before;
     await show(tester, next);
   }
@@ -405,9 +398,9 @@ void main() {
       isTrue,
     );
     await tester.tap(find.byKey(const Key('list-grouped')));
-    expect(sent, [const GuiIntentSetPlainList(on: true)]);
+    expect(asked, [const SessionsIntentSetPlain(on: true)]);
 
-    await pump(tester, list(rows: rows), on: screen(plain: true));
+    await pump(tester, list(rows: rows, plain: true));
     expect(
       tester
           .widget<IconButton>(find.byKey(const Key('list-grouped')))
@@ -415,7 +408,7 @@ void main() {
       isFalse,
     );
     await tester.tap(find.byKey(const Key('list-grouped')));
-    expect(sent.last, const GuiIntentSetPlainList(on: false));
+    expect(asked.last, const SessionsIntentSetPlain(on: false));
   });
 
   testWidgets('a plain list has no group headers', (tester) async {
@@ -424,7 +417,7 @@ void main() {
       sessionRow('a', hasWorkdir: false),
       sessionRow('b', hasWorkdir: false),
     ];
-    await pump(tester, list(rows: rows), on: screen(plain: true));
+    await pump(tester, list(rows: rows, plain: true));
     expect(find.byKey(const ValueKey('group:')), findsNothing);
     expect(find.text('no directory'), findsNothing);
     double top(Finder finder) => tester.getTopLeft(finder).dy;

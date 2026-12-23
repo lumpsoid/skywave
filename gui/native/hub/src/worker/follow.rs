@@ -3,15 +3,19 @@
 
 use skywave_replica::SyncReport;
 
-use crate::signals::{CreatePromptIntent, SessionsIntent, WorktreesIntent};
+use crate::signals::{CreatePromptIntent, NotificationsIntent, SessionsIntent, WorktreesIntent};
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{Clock, Out, Pages, Request, Shared, link, pairing, sessions, worktrees};
+use crate::head::HeadPreferences;
 
 /// The pages a request changes besides its own, one field each.
 #[derive(Debug, Default)]
 pub(crate) struct Followers {
+    /// The head, as long as it reads the preferences: Settings shows them, and
+    /// they say which alerts it posts.
+    head: bool,
     link: bool,
     pairing: bool,
     sessions: bool,
@@ -36,6 +40,8 @@ pub(crate) struct Followers {
 ///   sync's to bring.
 /// - What the session list and the worktrees page queue, the link page counts.
 ///   Each of the two can remove a worktree the other shows.
+/// - Stay connected and the notification switches are the head's to know. The
+///   list's layout is the session list's alone.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -44,6 +50,12 @@ pub(crate) fn followers(request: &Request) -> Followers {
             sessions: true,
             ..Followers::default()
         },
+        Request::SetStayConnected(_) | Request::Notifications(NotificationsIntent::Turn { .. }) => {
+            Followers {
+                head: true,
+                ..Followers::default()
+            }
+        }
         Request::Tick => Followers {
             sessions: true,
             ..Followers::default()
@@ -76,6 +88,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             SessionsIntent::Open { .. }
             | SessionsIntent::Close { .. }
             | SessionsIntent::Show { .. }
+            | SessionsIntent::SetPlain { .. }
             | SessionsIntent::CreateOpen
             | SessionsIntent::Create {
                 intent:
@@ -94,6 +107,10 @@ pub(crate) fn followers(request: &Request) -> Followers {
         | Request::Worktrees(
             WorktreesIntent::Open { .. } | WorktreesIntent::Close { .. } | WorktreesIntent::Refresh,
         )
+        | Request::Notifications(
+            NotificationsIntent::Open { .. } | NotificationsIntent::Close { .. },
+        )
+        | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
         | Request::Stop => Followers::default(),
@@ -128,8 +145,7 @@ fn synced(report: &SyncReport) -> Followers {
             pairing: true,
             sessions: true,
             worktrees: true,
-            #[cfg(test)]
-            echo: false,
+            ..Followers::default()
         },
         // Otherwise an answer goes to the page that asked.
         SyncReport::Answer { .. } => Followers {
@@ -162,6 +178,9 @@ pub(crate) fn refresh(
     }
     if followers.worktrees {
         outs.extend(worktrees::refresh(shared, &mut pages.worktrees));
+    }
+    if followers.head {
+        outs.push(Out::Head(HeadPreferences::of(&shared.preferences)));
     }
     #[cfg(test)]
     if followers.echo {

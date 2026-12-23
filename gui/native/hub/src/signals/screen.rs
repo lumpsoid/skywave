@@ -25,13 +25,8 @@ pub struct ScreenUpdate {
 pub enum ScreenView {
     /// Never paired: Dart shows the pairing page, which has its own channel.
     Unpaired,
-    /// The session list, which has its own channel; only its layout is still
-    /// here.
-    SessionList {
-        /// Show the rows as one plain list in recency order, not grouped by
-        /// project (`SetPlainList`).
-        plain: bool,
-    },
+    /// The session list, which has its own channel.
+    SessionList,
     Session {
         session: SessionScreen,
     },
@@ -58,12 +53,12 @@ pub enum ScreenView {
         /// Logging the server's agent in from this device; `None` while
         /// unpaired.
         login: Option<AgentLoginView>,
-        /// Whether the link stays open with the app in the background
-        /// (the head's own preference, not the core's); `None` where it
-        /// is not offered: everywhere but Android.
+        /// Whether the link stays open with the app in the background, a
+        /// preference of this device; `None` where it is not offered:
+        /// everywhere but Android.
         stay_connected: Option<bool>,
-        /// This device's notification switches (the head's own preference,
-        /// not the core's).
+        /// This device's notification switches, for the tile that opens their
+        /// page.
         notifications: NotificationsView,
         /// The safety rules: the ones the server's log holds, and the ones
         /// with a change of this device still on its way; in the core's
@@ -807,7 +802,8 @@ pub struct SafetyCheckView {
     pub refusal: Option<String>,
 }
 
-/// The notification switches as Settings → Notifications shows them.
+/// The notification switches as Settings sums them up. Their page has its own
+/// channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct NotificationsView {
     /// Every notification; off stops all of them.

@@ -14,7 +14,6 @@
 //!   request at a time (`ARCH-CORE-HEAD.md`).
 //! - `lifecycle`: what the app leaving and returning to the screen does to
 //!   the core, per platform.
-//! - `prefs`: the head's own preferences, in a file beside the core's data.
 
 mod app_screen;
 mod attach;
@@ -32,7 +31,6 @@ mod lifecycle;
 mod logging;
 mod notify;
 mod panics;
-mod prefs;
 mod run;
 mod screen;
 mod search;

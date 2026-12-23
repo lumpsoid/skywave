@@ -60,6 +60,7 @@ void main() {
           holders: holders,
           channels: PageChannels(
             link: silentChannel(),
+            notifications: silentChannel(),
             pairing: silentChannel(),
             sessions: SessionsChannel(
               shown: sessions.stream,
@@ -86,6 +87,7 @@ void main() {
     expect(find.byType(SessionListPage), findsOneWidget);
     sessions.add(
       const SessionsShownList(
+        plain: false,
         list: ListKindView.active,
         rows: [],
         groups: [],
@@ -151,6 +153,7 @@ void main() {
                 send: (_) {},
                 epoch: ValueNotifier(0),
               ),
+              notifications: silentChannel(),
               pairing: silentChannel(),
               sessions: silentChannel(),
               worktrees: silentChannel(),
@@ -216,6 +219,7 @@ void main() {
               send: linkSent.add,
               epoch: ValueNotifier(0),
             ),
+            notifications: silentChannel(),
             pairing: silentChannel(),
             sessions: silentChannel(),
             worktrees: silentChannel(),
@@ -537,6 +541,7 @@ void main() {
                 send: (_) {},
                 epoch: ValueNotifier(0),
               ),
+              notifications: silentChannel(),
               pairing: PairingChannel(
                 shown: shown.stream,
                 send: asked.add,
@@ -638,6 +643,7 @@ void main() {
             holders: holders,
             channels: PageChannels(
               link: silentChannel(),
+              notifications: silentChannel(),
               pairing: silentChannel(),
               sessions: SessionsChannel(
                 shown: shown.stream,
@@ -656,6 +662,7 @@ void main() {
       asked.clear();
       shown.add(
         const SessionsShownList(
+          plain: false,
           list: ListKindView.active,
           rows: [
             SessionRowView(
@@ -755,6 +762,7 @@ void main() {
             send: (_) {},
             epoch: ValueNotifier(0),
           ),
+          notifications: silentChannel(),
           pairing: silentChannel(),
           sessions: silentChannel(),
           worktrees: WorktreesChannel(

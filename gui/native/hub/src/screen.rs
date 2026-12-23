@@ -4,6 +4,7 @@
 
 use chrono::{DateTime, Local, Utc};
 use skywave_pages::link::{can_retry, offline_label};
+use skywave_pages::preferences::NotificationSwitches;
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
     StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_effort_level, agent_mode_label,
@@ -34,7 +35,6 @@ use skywave_replica::{
 };
 
 use crate::global_search::{self, GlobalSearch};
-use crate::prefs::NotificationPrefs;
 use crate::signals::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
     ComposerModeView, ComposerView, ContextRow, ConversationIdView, CreatePrompt, EffortOption,
@@ -72,10 +72,8 @@ pub struct Ui<'a> {
     pub workdir_text: Option<&'a Result<workdir::Text, String>>,
     /// The Stay connected preference; `None` where it is not offered.
     pub stay_connected: Option<bool>,
-    /// The session list shows as one plain list, not grouped by project.
-    pub plain_list: bool,
-    /// The notification switches, the head's own preference.
-    pub notifications: NotificationPrefs,
+    /// The notification switches.
+    pub notifications: NotificationSwitches,
     /// The open session's app screen is open (`ShowView`).
     pub app_screen: bool,
     /// The search page's query and hits.
@@ -100,9 +98,7 @@ pub struct RecreateUi {
 pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     let screen = match &view.screen {
         Screen::Pairing(_) => ScreenView::Unpaired,
-        Screen::SessionList(_) => ScreenView::SessionList {
-            plain: ui.plain_list,
-        },
+        Screen::SessionList(_) => ScreenView::SessionList,
         Screen::Session(session) => ScreenView::Session {
             session: session_view(session, view, ui),
         },
@@ -953,7 +949,7 @@ fn settings_view(
     settings: &SettingsView,
     view: &ViewState,
     stay_connected: Option<bool>,
-    notifications: NotificationPrefs,
+    notifications: NotificationSwitches,
     wall_ms: i64,
 ) -> ScreenView {
     let now = DateTime::from_timestamp_millis(wall_ms).unwrap_or_default();
@@ -1411,7 +1407,7 @@ mod tests {
                 &settings,
                 &view,
                 None,
-                NotificationPrefs::ON,
+                NotificationSwitches::ON,
                 now.timestamp_millis(),
             ) {
                 ScreenView::Settings { agent_login, .. } => agent_login,
@@ -1505,7 +1501,7 @@ mod tests {
             &settings,
             &view,
             None,
-            NotificationPrefs::ON,
+            NotificationSwitches::ON,
             now.timestamp_millis(),
         ) {
             ScreenView::Settings { safety_rules, .. } => assert_eq!(
@@ -1547,7 +1543,7 @@ mod tests {
                 settings,
                 &view,
                 None,
-                NotificationPrefs::ON,
+                NotificationSwitches::ON,
                 now.timestamp_millis(),
             )
         };
@@ -1639,7 +1635,7 @@ mod tests {
                 settings,
                 &view,
                 None,
-                NotificationPrefs::ON,
+                NotificationSwitches::ON,
                 now.timestamp_millis(),
             )
         };
@@ -1726,7 +1722,7 @@ mod tests {
             &settings,
             &view,
             None,
-            NotificationPrefs::ON,
+            NotificationSwitches::ON,
             now.timestamp_millis(),
         ) {
             ScreenView::Settings { login, .. } => login,
@@ -1898,8 +1894,7 @@ mod tests {
             wall_ms: 0,
             workdir_text: None,
             stay_connected: None,
-            plain_list: false,
-            notifications: NotificationPrefs::ON,
+            notifications: NotificationSwitches::ON,
             app_screen: false,
             search: &search,
         };

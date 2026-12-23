@@ -24,6 +24,7 @@ impl PageIntent for SessionsIntent {
             SessionsIntent::Open { epoch, .. } => Some(*epoch),
             SessionsIntent::Close { .. }
             | SessionsIntent::Show { .. }
+            | SessionsIntent::SetPlain { .. }
             | SessionsIntent::SetArchived { .. }
             | SessionsIntent::Rename { .. }
             | SessionsIntent::Delete { .. }
@@ -43,7 +44,7 @@ impl PageIntent for SessionsIntent {
 /// Answers one intent of the session list with its screen, or its failure.
 /// Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionsPage,
     intent: SessionsIntent,
     clock: Clock,
@@ -51,6 +52,14 @@ pub(crate) fn handle(
     if let SessionsIntent::Close { visit } = intent {
         page.close(visit);
         return Vec::new();
+    }
+    if let SessionsIntent::SetPlain { on } = intent {
+        let Shared {
+            core, preferences, ..
+        } = shared;
+        return answer(clock.run(|now| page.set_plain(on, core, preferences, now)))
+            .into_iter()
+            .collect();
     }
     let modules = modules(shared);
     let screen = clock.run(|now| operate(page, intent, modules, now));
@@ -70,7 +79,8 @@ fn operate(
             visit,
             list,
         } => Ok(Some(page.open(visit, list.into(), modules, now))),
-        SessionsIntent::Close { .. } => Ok(None),
+        // `handle` took both.
+        SessionsIntent::Close { .. } | SessionsIntent::SetPlain { .. } => Ok(None),
         SessionsIntent::Show { list } => Ok(page.show(list.into(), modules, now)),
         SessionsIntent::SetArchived {
             session_id,
@@ -177,7 +187,10 @@ pub(crate) fn refresh(shared: &Shared, page: &mut SessionsPage, clock: Clock) ->
 }
 
 fn modules(shared: &Shared) -> SessionsModules<'_> {
-    SessionsModules { core: &shared.core }
+    SessionsModules {
+        core: &shared.core,
+        preferences: &shared.preferences,
+    }
 }
 
 fn answer(screen: Result<Option<SessionsScreen>, String>) -> Option<Out> {
@@ -191,6 +204,7 @@ fn answer(screen: Result<Option<SessionsScreen>, String>) -> Option<Out> {
 fn shown(screen: SessionsScreen) -> SessionsShown {
     SessionsShown::List {
         list: screen.list.into(),
+        plain: screen.plain,
         rows: screen.rows.into_iter().map(row_view).collect(),
         groups: screen.groups.into_iter().map(group_view).collect(),
         creating: screen.creating.into_iter().map(creating_view).collect(),
@@ -451,6 +465,7 @@ mod tests {
         };
         let shown = SessionsShown::List {
             list: ListKindView::Active,
+            plain: false,
             rows: vec![row],
             groups: vec![SessionGroupView {
                 key: "/srv/app".into(),
@@ -470,6 +485,7 @@ mod tests {
         };
         let shown = SessionsShown::List {
             list: ListKindView::Archived,
+            plain: false,
             rows: Vec::new(),
             groups: Vec::new(),
             creating: Vec::new(),
@@ -569,6 +585,22 @@ mod tests {
             command_id: shown.command_id.clone(),
         };
         assert_eq!(creating(&sessions(&mut synced, dismiss)), []);
+    }
+
+    #[test]
+    fn the_layout_is_switched_for_every_list() {
+        let (mut synced, _) = synced();
+        sessions(&mut synced, OPEN);
+        let plain = |outs: &[Out]| match outs {
+            [Out::Sessions(SessionsShown::List { plain, .. })] => *plain,
+            other => panic!("expected the list, got {other:?}"),
+        };
+        let switch = SessionsIntent::SetPlain { on: true };
+        assert!(plain(&sessions(&mut synced, switch)));
+        let archived = SessionsIntent::Show {
+            list: ListKindView::Archived,
+        };
+        assert!(plain(&sessions(&mut synced, archived)));
     }
 
     #[test]

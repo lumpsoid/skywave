@@ -13,6 +13,7 @@ const _picker = Key('conversation-picker');
 /// The active list with the prompt open, and [conversations] over it.
 SessionsShownList withPicker(ConversationsView? conversations) =>
     SessionsShownList(
+      plain: false,
       list: ListKindView.active,
       rows: const [],
       groups: const [],
@@ -80,7 +81,6 @@ void main() {
           ),
           list: ListKindView.active,
           onList: (_) {},
-          screen: const ScreenViewSessionList(plain: false),
           send: sent.add,
           onWorktrees: () {},
         ),

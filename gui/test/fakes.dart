@@ -57,6 +57,7 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
 /// Every page's channel, silent.
 PageChannels silentChannels() => PageChannels(
   link: silentChannel(),
+  notifications: silentChannel(),
   pairing: silentChannel(),
   sessions: silentChannel(),
   worktrees: silentChannel(),
@@ -169,10 +170,8 @@ const unknownAgent = AgentSettingsView(
 ScreenUpdate unpairedScreen() =>
     const ScreenUpdate(screen: ScreenViewUnpaired(), canGoBack: false);
 
-ScreenUpdate listScreen() => const ScreenUpdate(
-  screen: ScreenViewSessionList(plain: false),
-  canGoBack: false,
-);
+ScreenUpdate listScreen() =>
+    const ScreenUpdate(screen: ScreenViewSessionList(), canGoBack: false);
 
 /// The main view's one tab while the server runs no shell nor screens.
 const _chatTab = ViewTab(kind: SessionViewKind.chat, label: 'Chat');

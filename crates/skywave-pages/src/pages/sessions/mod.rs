@@ -16,6 +16,7 @@ use chrono::{DateTime, Local, Utc};
 use skywave_present::text::clean_line;
 use skywave_replica::{Action, CommandId, Core, ListKind, SessionId, SessionRow};
 
+use crate::preferences::{Preferences, PreferencesError};
 use new_session::Prompt;
 
 pub use new_session::{
@@ -27,6 +28,8 @@ pub use rows::{Creating, Group, Note, Row, RowState};
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionsScreen {
     pub list: ListKind,
+    /// Laid out as one plain list, not by project.
+    pub plain: bool,
     /// Most recently active first.
     pub rows: Vec<Row>,
     /// The same rows by project, for a list laid out by project.
@@ -76,12 +79,15 @@ pub enum SessionsPageError {
     NotCreated { workdir: String },
     #[error("The refused session in {workdir} stays listed: this device could not remove it.")]
     NotDismissed { workdir: String },
+    #[error(transparent)]
+    Preferences(#[from] PreferencesError),
 }
 
 /// The shared modules a session list operation uses, lent for one call.
 #[derive(Clone, Copy)]
 pub struct SessionsModules<'a> {
     pub core: &'a Core,
+    pub preferences: &'a Preferences,
 }
 
 /// The session list page.
@@ -130,7 +136,7 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> SessionsScreen {
-        let screen = screen(modules.core, list, None, now);
+        let screen = screen(modules, list, None, now);
         self.state = State::Open(Opened {
             visit,
             list,
@@ -167,6 +173,21 @@ impl SessionsPage {
             }
         }
         self.answer(modules, now)
+    }
+
+    /// Lays every list out plain, or by project, stored on this device before
+    /// this returns. `None` while closed, and then nothing changes.
+    pub fn set_plain(
+        &mut self,
+        plain: bool,
+        core: &Core,
+        preferences: &mut Preferences,
+        now: i64,
+    ) -> Answer {
+        if self.is_open() {
+            preferences.set_plain_list(plain)?;
+        }
+        Ok(self.answer(SessionsModules { core, preferences }, now))
     }
 
     /// Queues archiving `session`, or bringing it back. One that already is
@@ -336,7 +357,7 @@ impl SessionsPage {
         if let Some(prompt) = &mut opened.prompt {
             prompt.synced(modules.core, &mut self.counters);
         }
-        let screen = screen(modules.core, opened.list, opened.prompt.as_deref(), now);
+        let screen = screen(modules, opened.list, opened.prompt.as_deref(), now);
         if screen == *opened.shown {
             return None;
         }
@@ -349,7 +370,7 @@ impl SessionsPage {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        let screen = screen(modules.core, opened.list, opened.prompt.as_deref(), now);
+        let screen = screen(modules, opened.list, opened.prompt.as_deref(), now);
         *opened.shown = screen.clone();
         Some(screen)
     }
@@ -382,7 +403,13 @@ fn save(
     })
 }
 
-fn screen(core: &Core, list: ListKind, prompt: Option<&Prompt>, now: i64) -> SessionsScreen {
+fn screen(
+    modules: SessionsModules<'_>,
+    list: ListKind,
+    prompt: Option<&Prompt>,
+    now: i64,
+) -> SessionsScreen {
+    let SessionsModules { core, preferences } = modules;
     let view = core.sessions(list);
     let now = DateTime::<Utc>::from_timestamp(now, 0).unwrap_or_default();
     SessionsScreen {
@@ -392,6 +419,7 @@ fn screen(core: &Core, list: ListKind, prompt: Option<&Prompt>, now: i64) -> Ses
             .iter()
             .map(|row| rows::row(row, now, &Local))
             .collect(),
+        plain: preferences.plain_list(),
         groups: rows::groups(&view.sessions),
         creating: rows::creating(&view),
         empty: wording::empty(&view),
@@ -426,6 +454,7 @@ mod tests {
         _dir: tempfile::TempDir,
         pub(super) core: Core,
         pub(super) seam: Seam,
+        preferences: Preferences,
         me: DeviceId,
         page: SessionsPage,
         /// The time of the next logged event, and of what the page is asked.
@@ -442,6 +471,7 @@ mod tests {
                 .unwrap();
             seam.set_link(PairedLink::Online { latency_ms: 5 });
             Fixture {
+                preferences: Preferences::open(core.db(), dir.path(), false),
                 _dir: dir,
                 core,
                 seam,
@@ -490,12 +520,18 @@ mod tests {
         }
 
         pub(super) fn open(&mut self, list: ListKind) -> SessionsScreen {
-            let modules = SessionsModules { core: &self.core };
+            let modules = SessionsModules {
+                core: &self.core,
+                preferences: &self.preferences,
+            };
             self.page.open(1, list, modules, self.now)
         }
 
         pub(super) fn synced(&mut self) -> Option<SessionsScreen> {
-            let modules = SessionsModules { core: &self.core };
+            let modules = SessionsModules {
+                core: &self.core,
+                preferences: &self.preferences,
+            };
             self.page.synced(modules, self.now)
         }
 
@@ -506,7 +542,10 @@ mod tests {
         ) -> Answer {
             operation(
                 &mut self.page,
-                SessionsModules { core: &self.core },
+                SessionsModules {
+                    core: &self.core,
+                    preferences: &self.preferences,
+                },
                 self.now,
             )
         }
@@ -543,7 +582,10 @@ mod tests {
         assert_eq!(ids(&active), [live]);
         assert!(active.can_create && !active.marks_archived);
 
-        let modules = SessionsModules { core: &f.core };
+        let modules = SessionsModules {
+            core: &f.core,
+            preferences: &f.preferences,
+        };
         let archived = f.page.show(ListKind::Archived, modules, f.now).unwrap();
         assert_eq!(ids(&archived), [old]);
         assert!(!archived.can_create && !archived.marks_archived);
@@ -803,5 +845,40 @@ mod tests {
         let archived = f.does(|page, m, now| page.set_archived(id, true, m, now));
         assert_eq!(archived, Ok(None));
         assert_eq!(f.queued(), []);
+    }
+
+    #[test]
+    fn the_layout_is_kept_for_every_list_and_the_next_opening() {
+        let mut f = Fixture::new();
+        assert!(!f.open(ListKind::Active).plain);
+        let plain = f
+            .page
+            .set_plain(true, &f.core, &mut f.preferences, f.now)
+            .unwrap()
+            .unwrap();
+        assert!(plain.plain);
+        assert!(f.open(ListKind::Archived).plain);
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_saved_fails_and_stays_as_it_was() {
+        let mut f = Fixture::new();
+        f.open(ListKind::Active);
+        f.core.db().refuse_writes().unwrap();
+        assert_eq!(
+            f.page.set_plain(true, &f.core, &mut f.preferences, f.now),
+            Err(SessionsPageError::Preferences(PreferencesError::NotSaved))
+        );
+        assert!(!f.preferences.plain_list());
+    }
+
+    #[test]
+    fn closed_the_layout_does_not_change() {
+        let mut f = Fixture::new();
+        assert_eq!(
+            f.page.set_plain(true, &f.core, &mut f.preferences, f.now),
+            Ok(None)
+        );
+        assert!(!f.preferences.plain_list());
     }
 }

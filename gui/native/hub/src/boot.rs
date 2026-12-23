@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use skywave_pages::preferences::Preferences;
 use skywave_replica::{Core, CoreError, StillInUse, SubscriptionId, SyncReport, ViewState};
 use skywave_replica_https::HttpsConnector;
 use skywave_sync::{EngineConfig, InsideRuntime, SyncEngine, engine_requests};
@@ -18,12 +19,16 @@ use tokio::sync::{Mutex, MutexGuard, oneshot};
 
 use crate::delivery::DeliveryThread;
 use crate::dispatcher::{Dispatcher, Report};
-use crate::prefs::{self, Prefs};
+use crate::head::HeadPreferences;
 use crate::signals::{Boot, BootFailed};
 use crate::worker::{Clock, Out, Worker, WorkerThread, sync_reports};
 
 /// The core's data dir under the directory Dart sends.
 pub const DATA_DIR: &str = "skywave";
+
+/// Whether this device has the background service that Stay connected runs
+/// (D21): Android alone does.
+const BACKGROUND_SERVICE: bool = cfg!(target_os = "android");
 
 /// How long shutdown waits for engine work in the middle of a step.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -47,10 +52,11 @@ pub struct Running {
     pub failed: oneshot::Receiver<String>,
     pub worker: WorkerThread,
     pub worker_failed: oneshot::Receiver<String>,
-    /// The head's preferences as read at boot.
-    pub prefs: Prefs,
-    /// Where they are written back: beside the core's data dir.
-    pub prefs_path: PathBuf,
+    /// The preferences the head reads, as they were at boot. The worker owns
+    /// them.
+    pub preferences: HeadPreferences,
+    /// The same after each change.
+    pub preferences_changed: UnboundedReceiver<HeadPreferences>,
     /// The core's data dir, under which the attachments are stored.
     pub data_dir: PathBuf,
     delivery: DeliveryThread,
@@ -60,9 +66,8 @@ pub struct Running {
 
 /// Opens the core in `<boot.dir>/skywave` under the device name Dart sent,
 /// first resetting its replica if Dart asked, starts the sync engine, the
-/// dispatcher, the pages' worker and the delivery thread, subscribes to the
-/// core's snapshots, and reads the head's
-/// preferences from `<boot.dir>/skywave-gui.json`. The error is what Dart
+/// dispatcher, the pages' worker over the stored preferences and the delivery
+/// thread, and subscribes to the core's snapshots. The error is what Dart
 /// shows.
 pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let failed = |message: String| BootFailed {
@@ -74,9 +79,9 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         core: None,
         beside: Beside::default(),
     };
-    let dir = Path::new(&boot.dir).join(DATA_DIR);
+    let app_dir = PathBuf::from(boot.dir);
+    let dir = app_dir.join(DATA_DIR);
     let data_dir = dir.clone();
-    let prefs_path = prefs::path_in(Path::new(&boot.dir));
     let config = EngineConfig {
         device_name: Some(boot.device_name),
         ..EngineConfig::new(HttpsConnector::default())
@@ -126,8 +131,12 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         .map_err(|err| failed(format!("Cannot start the dispatcher: {err}")))?;
     opening.beside.dispatcher = Some(dispatcher);
     let (worker_failed_tx, worker_failed) = oneshot::channel();
-    let worker = Worker::new(core.clone(), Clock::WALL);
-    let worker = WorkerThread::start(worker, queue, requests, Out::send, worker_failed_tx)
+    let stored = Preferences::open(core.db(), &app_dir, BACKGROUND_SERVICE);
+    let preferences = HeadPreferences::of(&stored);
+    let (preferences_tx, preferences_changed) = unbounded_channel();
+    let worker = Worker::new(core.clone(), stored, Clock::WALL);
+    let emit = move |out: Out| out.send(&preferences_tx);
+    let worker = WorkerThread::start(worker, queue, requests, emit, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
     opening.beside.worker = Some(worker);
     let delivery = DeliveryThread::start(&core, tell_failed)
@@ -163,8 +172,8 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         failed: core_failed,
         worker,
         worker_failed,
-        prefs: prefs::load(&prefs_path),
-        prefs_path,
+        preferences,
+        preferences_changed,
         data_dir,
         subscription,
         slot,
@@ -240,13 +249,13 @@ impl Running {
             failed,
             worker,
             worker_failed,
-            prefs: _,
-            prefs_path: _,
+            preferences: _,
+            preferences_changed,
             data_dir: _,
             subscription,
             slot,
         } = self;
-        drop((views, results, failed, worker_failed));
+        drop((views, results, failed, worker_failed, preferences_changed));
         log_closed(close_core(
             core,
             Beside {
@@ -342,6 +351,7 @@ pub(crate) mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::signals::{NotificationSwitchView, NotificationsIntent};
     use crate::worker::Request;
     use crate::worker::probe::{self, ProbeIntent};
 
@@ -428,24 +438,43 @@ pub(crate) mod tests {
         close_core(core, beside, Some(subscription)).unwrap();
     }
 
-    /// The preferences sit beside the data dir, so a replica reset keeps
-    /// them.
+    /// The head hears of a change the worker stores, and the next boot reads
+    /// it, after a reset too.
     #[tokio::test(flavor = "current_thread")]
-    async fn open_reads_the_preferences_beside_the_data_even_after_a_reset() {
+    async fn a_preference_reaches_the_head_and_survives_a_reset() {
         let dir = tempfile::tempdir().unwrap();
-        let running = open(boot_in(dir.path(), false)).await.unwrap();
-        assert_eq!(running.prefs, Prefs::default(), "no file yet");
-        assert_eq!(running.prefs_path, dir.path().join(prefs::PREFS_FILE));
-        assert!(!running.prefs_path.starts_with(dir.path().join(DATA_DIR)));
-        let on = Prefs {
-            stay_connected: true,
-            ..Prefs::default()
-        };
-        prefs::save(&running.prefs_path, &on).unwrap();
+        let mut running = open(boot_in(dir.path(), false)).await.unwrap();
+        assert_eq!(running.preferences, HeadPreferences::default());
+        for intent in [
+            NotificationsIntent::Open { epoch: 0, visit: 1 },
+            NotificationsIntent::Turn {
+                which: NotificationSwitchView::Idle,
+                on: false,
+            },
+        ] {
+            running.worker.send(Request::Notifications(intent));
+        }
+        let told = running.preferences_changed.recv().await.unwrap();
+        let mut idle_off = HeadPreferences::default();
+        idle_off.notifications.idle = false;
+        assert_eq!(told, idle_off);
         running.close();
 
         let running = open(boot_in(dir.path(), true)).await.unwrap();
-        assert_eq!(running.prefs, on);
+        assert_eq!(running.preferences, idle_off);
+        running.close();
+    }
+
+    /// An older build kept them in a file beside the core's data dir.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_preferences_of_an_older_build_are_moved_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("skywave-gui.json");
+        let kept = r#"{"notifications":{"all":false,"approvals":true,"idle":true,"shell":true}}"#;
+        std::fs::write(&file, kept).unwrap();
+        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        assert!(!running.preferences.notifications.all);
+        assert!(!file.exists());
         running.close();
     }
 

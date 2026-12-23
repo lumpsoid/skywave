@@ -1192,7 +1192,7 @@ no longer decodes rather than failing.
   once a minute while the list shows, so the ages advance. The GUI
   groups the list by repo (the key is under **Worktrees** below) unless the
   user picked the plain layout, a per-device preference
-  (`GuiIntent::SetPlainList`): a group sits where its newest row does, and
+  (`SessionsIntent::SetPlain`): a group sits where its newest row does, and
   its rows keep this order within it. The list has three scopes,
   `ListKind::Active`, `Archived` and `All`; the all list marks its archived
   rows, and back from a session returns to the list last shown, so
@@ -2405,11 +2405,9 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   it, and resumes it then retries the link when something holds it again
   (D21's rule); a report that changes no holder does nothing. Coming on
   screen while the service held the link only retries, to cut short a
-  backoff wait. With Stay connected on (Android only; the hub keeps its
-  preferences, this one, the notification switches (D64) and the session
-  list layout, in
-  `<app support>/skywave-gui.json`), the hub asks Dart to
-  start the service on the toggle, on `AppForegrounded` and on `AppReady`,
+  backoff wait. With Stay connected on (Android only), the hub's worker
+  asks Dart to start the service on the toggle, on coming back on screen and
+  after each successful boot, right after `Booted`,
   and only Kotlin's `running` report sets the service holder; switched
   off, the service holds until its `stopped` report. Desktop never
   suspends. Every platform saves the
@@ -2420,6 +2418,13 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   desktop's exit request does. When a new Activity attaches to the live
   engine, Dart reports `AppForegrounded` and checks whether a notification
   tap launched it.
+- **Preferences** (`skywave_pages::preferences`): Stay connected, the
+  notification switches (D64) and the session list's layout are this device's
+  own. The worker owns them; they are `preferences.*` rows of the replica's
+  `settings` table, which every reset keeps. The file an older build kept them
+  in, `<app support>/skywave-gui.json`, is moved in at the first boot and
+  removed. `Head` still reads the first two, for Settings and the alerts: the
+  worker hands it a copy (`HeadPreferences`) at boot and after each change.
 - **Notifications** (D64). The hub's `PlatformEffect::Notify` carries a
   `NotifyKind` (`Approval`, `Shell`, `Idle`, `Stopped`), and Dart picks its
   channel in `gui/lib/effects/notifications.dart`: `Approval` and `Stopped` on
@@ -2427,14 +2432,13 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   activity", default importance). Ids are `slot * 4 + kind` in `notify.rs`
   (approval 0, shell 1, idle 2), one per kind per session, so a `Dismiss`
   takes down only its kind. A notice of kind K posts only if `all && K` in
-  `Prefs.notifications` (`NotificationPrefs`, all on by default); dismissals,
+  the preferences' `NotificationSwitches` (all on by default); dismissals,
   the watchers and the hub-stopped notice go on regardless.
-  `GuiIntent::SetNotifications` carries the whole set, and `Head::prefs()`
-  saves every preference with it.
 - **Settings → Notifications** (`gui/lib/settings/notifications_page.dart`):
   four switches, Notifications, Approvals, Agent idle and Long shell runs; the
-  three kinds are disabled while the first is off. No core route: the page is
-  Flutter-local, `NotificationsRoute` in the `RouteStack`, opened over
+  three kinds are disabled while the first is off. A page on the worker, over
+  `NotificationsIntent` and `NotificationsShown`; each intent turns one
+  switch. It is `NotificationsRoute` in the `RouteStack`, opened over
   Settings by its tile. Back closes it without leaving Settings.
 - **Settings → New sessions** (`gui/lib/settings/settings_page.dart`): the
   permission mode the device's new sessions start in (a dialog listing the

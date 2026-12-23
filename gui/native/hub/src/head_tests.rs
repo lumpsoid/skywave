@@ -291,14 +291,6 @@ fn an_import_that_found_nothing_says_so_in_its_divider() {
 }
 
 impl Rig {
-    /// The session list as the head last sent it.
-    fn list(&self) -> ScreenView {
-        match &self.head.sent.screen.as_ref().unwrap().screen {
-            list @ ScreenView::SessionList { .. } => list.clone(),
-            other => panic!("not the list: {other:?}"),
-        }
-    }
-
     /// Back to the session list, online.
     fn online_on_the_list(&mut self) {
         self.seam
@@ -313,7 +305,7 @@ impl Rig {
 
 impl Rig {
     fn new() -> Rig {
-        Rig::on(Head::new(Prefs::default()))
+        Rig::on(Head::default())
     }
 
     /// A rig whose head acts as on a phone, whatever this was built for.
@@ -634,17 +626,11 @@ fn backgrounding_without_an_unsaved_draft_dispatches_nothing() {
 
 #[test]
 fn a_fresh_head_holds_the_link_on_screen_without_the_service() {
-    for head in [
-        Head::new(Prefs::default()),
-        Head::with_target(Target::Mobile),
-    ] {
+    for head in [Head::default(), Head::with_target(Target::Mobile)] {
         assert!(head.awake().holds(Holder::Visible));
         assert!(!head.awake().holds(Holder::Service));
     }
-    assert_eq!(
-        *Head::new(Prefs::default()).awake(),
-        Awake::new(Target::BUILT)
-    );
+    assert_eq!(*Head::default().awake(), Awake::new(Target::BUILT));
 }
 
 /// The kinds of what `outs` does to the core, in order: the dispatched
@@ -745,17 +731,19 @@ fn a_desktop_never_suspends_whatever_the_reports() {
     assert_eq!(core_calls(&outs), Vec::<String>::new());
 }
 
-const ON: Prefs = Prefs {
-    stay_connected: true,
-    plain_list: false,
-    notifications: NotificationPrefs::ON,
-};
-
 impl Rig {
-    /// A rig whose head acts as on an Android phone, whatever this was
-    /// built for, with `prefs` read at boot.
-    fn android(prefs: Prefs) -> Rig {
-        Rig::on(Head::with_platform(Target::Mobile, true, prefs))
+    /// The worker tells the head of a stored preference.
+    fn preferences(&mut self, preferences: HeadPreferences) -> Vec<Out> {
+        let outs = self.head.on_preferences(preferences, self.clock);
+        self.apply(outs)
+    }
+
+    /// The worker tells the head that the notification switches changed.
+    fn switches(&mut self, notifications: NotificationSwitches) -> Vec<Out> {
+        self.preferences(HeadPreferences {
+            notifications,
+            ..HeadPreferences::default()
+        })
     }
 
     /// Opens the settings screen.
@@ -770,232 +758,67 @@ impl Rig {
     }
 }
 
-/// The background service starts and stops `outs` ask Dart for, in order.
-fn service_asks(outs: &[Out]) -> Vec<bool> {
-    outs.iter()
-        .filter_map(|out| match out {
-            Out::Effect(PlatformEffect::BackgroundService { run }) => Some(*run),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The preferences `outs` writes, in order.
-fn saved(outs: &[Out]) -> Vec<Prefs> {
-    outs.iter()
-        .filter_map(|out| match out {
-            Out::SavePrefs(prefs) => Some(*prefs),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The Stay connected switch on the settings screen `outs` sends.
-fn stay_shown(outs: &[Out]) -> Option<Option<bool>> {
-    outs.iter().find_map(|out| match out {
-        Out::Screen(ScreenUpdate {
-            screen: ScreenView::Settings { stay_connected, .. },
-            ..
-        }) => Some(*stay_connected),
-        _ => None,
-    })
-}
-
 #[test]
-fn switching_stay_connected_on_saves_it_and_starts_the_service() {
-    let mut rig = Rig::android(Prefs::default());
-    let outs = rig.intent(GuiIntent::SetStayConnected { on: true });
-    assert_eq!(saved(&outs), [ON]);
-    assert_eq!(service_asks(&outs), [true]);
-    assert_eq!(core_calls(&outs), Vec::<String>::new());
-    // Asking is not running: only Kotlin's report holds the link.
-    assert!(!rig.head.awake().holds(Holder::Service));
-}
-
-#[test]
-fn switching_stay_connected_off_keeps_the_service_holding_until_it_stopped() {
-    let mut rig = Rig::android(ON);
+fn switching_stay_connected_is_the_workers_and_moves_no_holder() {
+    let mut rig = Rig::mobile();
     rig.intent(GuiIntent::BackgroundService { running: true });
     let outs = rig.intent(GuiIntent::AppBackgrounded);
     assert_eq!(core_calls(&outs), Vec::<String>::new());
     let outs = rig.intent(GuiIntent::SetStayConnected { on: false });
-    assert_eq!(saved(&outs), [Prefs::default()]);
-    assert_eq!(service_asks(&outs), [false]);
-    assert_eq!(core_calls(&outs), Vec::<String>::new());
+    assert!(
+        matches!(outs[..], [Out::SetStayConnected(false)]),
+        "{outs:?}"
+    );
+    // The service holds the link until Kotlin reports it stopped.
     assert!(rig.head.awake().holds(Holder::Service));
     let outs = rig.intent(GuiIntent::BackgroundService { running: false });
     assert_eq!(core_calls(&outs), ["Suspend"]);
-}
-
-#[test]
-fn with_stay_connected_on_ready_and_foregrounded_ask_for_the_service_again() {
-    let mut rig = Rig::android(ON);
-    assert_eq!(service_asks(&rig.intent(GuiIntent::AppReady)), [true]);
-    rig.intent(GuiIntent::AppBackgrounded);
-    let outs = rig.intent(GuiIntent::AppForegrounded);
-    assert_eq!(service_asks(&outs), [true]);
-    // Already on screen: asked again all the same, a no-op for a running
-    // service.
-    assert_eq!(
-        service_asks(&rig.intent(GuiIntent::AppForegrounded)),
-        [true]
-    );
-
-    // Switched off, nothing asks for it any more.
-    rig.intent(GuiIntent::SetStayConnected { on: false });
-    assert_eq!(service_asks(&rig.intent(GuiIntent::AppReady)), [false; 0]);
-    assert_eq!(
-        service_asks(&rig.intent(GuiIntent::AppForegrounded)),
-        [false; 0]
-    );
-}
-
-/// A head built after a hub failure starts without the service, which may
-/// run on: its `AppReady` asks for it, Kotlin's answer reports it running,
-/// and going away keeps the link.
-#[test]
-fn a_fresh_head_with_stay_connected_on_learns_the_service_runs_before_going_away() {
-    let mut rig = Rig::android(ON);
-    assert!(!rig.head.awake().holds(Holder::Service));
-    assert_eq!(service_asks(&rig.intent(GuiIntent::AppReady)), [true]);
-    rig.intent(GuiIntent::BackgroundService { running: true });
-    let outs = rig.intent(GuiIntent::AppBackgrounded);
-    assert_eq!(core_calls(&outs), Vec::<String>::new());
 }
 
 /// The preference is not a holder: until Kotlin reports the service
 /// running, going away suspends.
 #[test]
 fn stay_connected_on_without_a_running_report_suspends_when_backgrounded() {
-    let mut rig = Rig::android(ON);
-    rig.intent(GuiIntent::AppReady);
+    let mut rig = Rig::mobile();
+    rig.preferences(HeadPreferences {
+        stay_connected: Some(true),
+        ..HeadPreferences::default()
+    });
     let outs = rig.intent(GuiIntent::AppBackgrounded);
     assert_eq!(core_calls(&outs), ["Suspend"]);
 }
 
 #[test]
-fn the_settings_screen_shows_the_switch_and_is_sent_again_on_toggle() {
-    let mut rig = Rig::android(Prefs::default());
+fn settings_is_sent_again_when_a_preference_changes() {
+    let mut rig = Rig::mobile();
     rig.settings();
-    let shown = |rig: &Rig| match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::Settings { stay_connected, .. } => *stay_connected,
-        other => panic!("not settings: {other:?}"),
-    };
-    assert_eq!(shown(&rig), Some(false));
-    // No snapshot in between: the toggle alone sends the screen.
-    let outs = rig.intent(GuiIntent::SetStayConnected { on: true });
-    assert_eq!(stay_shown(&outs), Some(Some(true)));
-    let outs = rig.intent(GuiIntent::SetStayConnected { on: false });
-    assert_eq!(stay_shown(&outs), Some(Some(false)));
-}
-
-/// Off Android there is no service: no switch, a stray toggle does
-/// nothing, and a preferences file saying on asks for nothing.
-#[test]
-fn off_android_stay_connected_is_not_offered_and_asks_for_nothing() {
-    for target in [Target::Mobile, Target::Desktop] {
-        let mut rig = Rig::on(Head::with_platform(target, false, ON));
-        rig.settings();
-        match &rig.head.sent.screen.as_ref().unwrap().screen {
-            ScreenView::Settings { stay_connected, .. } => assert_eq!(*stay_connected, None),
-            other => panic!("not settings: {other:?}"),
-        }
-        let mut outs = Vec::new();
-        for intent in [
-            GuiIntent::AppReady,
-            GuiIntent::AppBackgrounded,
-            GuiIntent::AppForegrounded,
-            GuiIntent::SetStayConnected { on: true },
-            GuiIntent::SetStayConnected { on: false },
-        ] {
-            outs.extend(rig.intent(intent));
-        }
-        assert_eq!(service_asks(&outs), [false; 0], "{target:?}");
-        assert!(saved(&outs).is_empty(), "{target:?}");
-    }
-}
-
-#[test]
-fn stay_connected_is_offered_on_the_android_build_alone() {
-    let shown = Head::new(ON).stay_connected.shown();
-    assert_eq!(shown.is_some(), cfg!(target_os = "android"));
-}
-
-#[test]
-fn the_notification_switches_are_shown_saved_and_sent_again() {
-    let mut rig = Rig::android(Prefs::default());
-    rig.settings();
-    let shown = |rig: &Rig| match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::Settings { notifications, .. } => *notifications,
-        other => panic!("not settings: {other:?}"),
-    };
-    assert_eq!(
-        shown(&rig),
-        NotificationsView {
-            all: true,
-            approvals: true,
-            idle: true,
-            shell: true,
-        }
-    );
-    let outs = rig.intent(GuiIntent::SetNotifications {
+    // No snapshot in between: the change alone sends the screen.
+    let outs = rig.preferences(HeadPreferences {
+        stay_connected: Some(true),
+        notifications: NotificationSwitches {
+            idle: false,
+            ..NotificationSwitches::ON
+        },
+    });
+    let sent = outs.iter().find_map(|out| match out {
+        Out::Screen(ScreenUpdate {
+            screen:
+                ScreenView::Settings {
+                    stay_connected,
+                    notifications,
+                    ..
+                },
+            ..
+        }) => Some((*stay_connected, *notifications)),
+        _ => None,
+    });
+    let notifications = NotificationsView {
         all: true,
         approvals: true,
         idle: false,
         shell: true,
-    });
-    assert_eq!(
-        saved(&outs),
-        [Prefs {
-            stay_connected: false,
-            plain_list: false,
-            notifications: NotificationPrefs {
-                idle: false,
-                ..NotificationPrefs::ON
-            },
-        }]
-    );
-    let sent = outs.iter().find_map(|out| match out {
-        Out::Screen(ScreenUpdate {
-            screen: ScreenView::Settings { notifications, .. },
-            ..
-        }) => Some(*notifications),
-        _ => None,
-    });
-    assert_eq!(
-        sent,
-        Some(NotificationsView {
-            all: true,
-            approvals: true,
-            idle: false,
-            shell: true,
-        })
-    );
-    assert!(!shown(&rig).idle);
-}
-
-/// The switches a head booted with are the ones it keeps when Stay
-/// connected is toggled.
-#[test]
-fn stay_connected_keeps_the_notification_switches() {
-    let idle_off = NotificationPrefs {
-        idle: false,
-        ..NotificationPrefs::ON
     };
-    let mut rig = Rig::android(Prefs {
-        stay_connected: false,
-        plain_list: false,
-        notifications: idle_off,
-    });
-    let outs = rig.intent(GuiIntent::SetStayConnected { on: true });
-    assert_eq!(
-        saved(&outs),
-        [Prefs {
-            stay_connected: true,
-            plain_list: false,
-            notifications: idle_off,
-        }]
-    );
+    assert_eq!(sent, Some((Some(true), notifications)));
 }
 
 #[test]
@@ -1487,7 +1310,7 @@ fn a_new_approval_notifies_but_the_first_snapshot_does_not() {
     );
     assert_eq!(shown_kinds(&outs), [NotifyKind::Approval]);
     // A head that starts at that count does not alert.
-    let mut fresh = Head::new(Prefs::default());
+    let mut fresh = Head::default();
     let outs = fresh.on_view(rig.head.view.clone().unwrap(), rig.clock);
     assert!(
         !outs
@@ -1605,43 +1428,6 @@ fn each_session_has_its_own_notification_taken_down_when_answered_elsewhere() {
         }],
     );
     assert_eq!(notifications(&outs), (vec![], vec![*id_b]));
-}
-
-#[test]
-fn switching_the_plain_list_saves_it_with_the_other_prefs() {
-    let mut rig = Rig::android(ON);
-    let outs = rig.intent(GuiIntent::SetPlainList { on: true });
-    assert_eq!(
-        saved(&outs),
-        [Prefs {
-            stay_connected: true,
-            plain_list: true,
-            notifications: NotificationPrefs::ON,
-        }]
-    );
-    // Stay connected keeps the layout it was switched beside.
-    let outs = rig.intent(GuiIntent::SetStayConnected { on: false });
-    assert_eq!(
-        saved(&outs),
-        [Prefs {
-            stay_connected: false,
-            plain_list: true,
-            notifications: NotificationPrefs::ON,
-        }]
-    );
-}
-
-#[test]
-fn the_list_says_whether_it_is_plain() {
-    let mut rig = Rig::new();
-    rig.online_on_the_list();
-    let plain = |rig: &Rig| match rig.list() {
-        ScreenView::SessionList { plain, .. } => plain,
-        _ => unreachable!(),
-    };
-    assert!(!plain(&rig));
-    rig.intent(GuiIntent::SetPlainList { on: true });
-    assert!(plain(&rig));
 }
 
 #[test]
@@ -5545,7 +5331,7 @@ fn a_long_shell_run_of_this_devices_notifies() {
             .any(|o| matches!(o, Out::Effect(PlatformEffect::Notify { .. })))
     );
     // A head whose first snapshot already counts it still says so.
-    let mut fresh = Head::new(Prefs::default());
+    let mut fresh = Head::default();
     let outs = fresh.on_view(view, rig.clock);
     assert!(
         outs.iter()
@@ -5644,7 +5430,7 @@ fn with_idle_off_a_session_going_idle_posts_nothing_but_still_dismisses() {
     let mut rig = Rig::new();
     rig.online_on_the_list();
     let session = rig.session;
-    rig.intent(GuiIntent::SetNotifications {
+    rig.switches(NotificationSwitches {
         all: true,
         approvals: true,
         idle: false,
@@ -5665,7 +5451,7 @@ fn with_idle_off_a_session_going_idle_posts_nothing_but_still_dismisses() {
         (vec![], vec![rig.head.notifications.id(session, Kind::Idle)])
     );
     // Switched back on, the next time the agent goes idle rings once.
-    rig.intent(GuiIntent::SetNotifications {
+    rig.switches(NotificationSwitches {
         all: true,
         approvals: true,
         idle: true,
@@ -5686,7 +5472,7 @@ fn with_all_off_an_approval_posts_nothing() {
     let mut rig = Rig::new();
     rig.online_on_the_list();
     let session = rig.session;
-    rig.intent(GuiIntent::SetNotifications {
+    rig.switches(NotificationSwitches {
         all: false,
         approvals: true,
         idle: true,
@@ -5708,7 +5494,7 @@ fn with_all_off_an_approval_posts_nothing() {
     assert_eq!(notifications(&outs), (vec![], vec![]));
 
     // Switched on again, the next approval rings once.
-    rig.intent(GuiIntent::SetNotifications {
+    rig.switches(NotificationSwitches {
         all: true,
         approvals: true,
         idle: true,

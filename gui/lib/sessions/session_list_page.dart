@@ -30,7 +30,6 @@ class SessionListPage extends StatefulWidget {
     required this.channel,
     required this.list,
     required this.onList,
-    required this.screen,
     required this.send,
     required this.onWorktrees,
     this.onTop = true,
@@ -45,14 +44,11 @@ class SessionListPage extends StatefulWidget {
   final ListKindView list;
   final void Function(ListKindView list) onList;
 
-  /// What Rust still says of the list on its screen: the layout.
-  final ScreenViewSessionList screen;
-
   /// Nothing covers the page. Under another one it shows no prompt, whose
   /// field would keep the focus.
   final bool onTop;
 
-  /// For what Rust still does itself: opening its screens and the layout.
+  /// For what Rust still does itself: opening its screens.
   final SendIntent send;
 
   /// Opens the worktrees page.
@@ -203,9 +199,9 @@ class _SessionListPageState extends State<SessionListPage> {
                           child: _ScopeBar(
                             list: widget.list,
                             onList: widget.onList,
-                            plain: widget.screen.plain,
+                            plain: _shown?.plain ?? false,
                             onPlain: (on) =>
-                                send(GuiIntentSetPlainList(on: on)),
+                                _send(SessionsIntentSetPlain(on: on)),
                           ),
                         ),
                         if (_shown case final shown?)
@@ -253,7 +249,7 @@ class _SessionListPageState extends State<SessionListPage> {
   }
 
   List<Widget> _listSlivers(BuildContext context, SessionsShownList shown) {
-    final entries = widget.screen.plain
+    final entries = shown.plain
         ? [for (final row in shown.rows) _RowEntry(row)]
         : [
             for (final group in shown.groups) ...[

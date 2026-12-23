@@ -8,6 +8,7 @@
 //!
 //! - [`Worker::answer`]: a request in, the signals it sends out.
 //! - `worker/<page>.rs`: one page's mapping.
+//! - [`stay_connected`]: when Dart is asked for the background service.
 //! - [`follow`]: which other pages a request changes.
 //! - [`forward`]: a page's Dart channel into the worker's queue.
 //! - [`thread`]: the thread and its queue.
@@ -15,10 +16,12 @@
 pub(crate) mod follow;
 pub(crate) mod forward;
 mod link;
+mod notifications;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
 mod sessions;
+mod stay_connected;
 mod thread;
 mod worktrees;
 
@@ -27,14 +30,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rinf::RustSignal;
 use skywave_pages::pages::link::LinkPage;
+use skywave_pages::pages::notifications::NotificationsPage;
 use skywave_pages::pages::pairing::PairingPage;
 use skywave_pages::pages::sessions::SessionsPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
+use skywave_pages::preferences::Preferences;
 use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
+use tokio::sync::mpsc::UnboundedSender;
 
+use crate::head::HeadPreferences;
 use crate::signals::{
-    LinkIntent, LinkShown, PairingIntent, PairingShown, SessionsIntent, SessionsShown,
-    WorktreesIntent, WorktreesShown,
+    LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
+    PlatformEffect, SessionsIntent, SessionsShown, WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -43,8 +50,13 @@ pub(crate) use thread::{WorkerThread, sync_reports};
 /// intents.
 #[derive(Debug)]
 pub(crate) enum Request {
+    /// Dart was just told `Booted`.
+    Booted,
     /// The app came on screen, or left it.
     OnScreen(bool),
+    /// The user switched Stay connected on Settings. Goes with the head, once
+    /// Settings has a channel of its own.
+    SetStayConnected(bool),
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
     /// The replica changed, by sync or by what the head dispatched. Goes with
@@ -57,6 +69,7 @@ pub(crate) enum Request {
     /// for what sync may still report.
     Stop,
     Link(LinkIntent),
+    Notifications(NotificationsIntent),
     Pairing(PairingIntent),
     Sessions(SessionsIntent),
     Worktrees(WorktreesIntent),
@@ -66,13 +79,19 @@ pub(crate) enum Request {
     Echo(probe::EchoIntent),
 }
 
-/// One signal to Dart. Each page that moves adds its `Shown`.
+/// One signal to Dart, or word to the head. Each page that moves adds its
+/// `Shown`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
     Link(LinkShown),
+    Notifications(NotificationsShown),
     Pairing(PairingShown),
     Sessions(SessionsShown),
     Worktrees(WorktreesShown),
+    /// Of no page: the background service.
+    Effect(PlatformEffect),
+    /// The preferences the head still reads, as they now are.
+    Head(HeadPreferences),
     #[cfg(test)]
     Probe(probe::ProbeShown),
     #[cfg(test)]
@@ -80,13 +99,19 @@ pub(crate) enum Out {
 }
 
 impl Out {
-    /// Sends the signal to Dart.
-    pub(crate) fn send(self) {
+    /// Sends the signal to Dart, and what is the head's to `head`.
+    pub(crate) fn send(self, head: &UnboundedSender<HeadPreferences>) {
         match self {
             Out::Link(shown) => shown.send_signal_to_dart(),
+            Out::Notifications(shown) => shown.send_signal_to_dart(),
             Out::Pairing(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
+            Out::Effect(effect) => effect.send_signal_to_dart(),
+            // The loop is gone during shutdown.
+            Out::Head(preferences) => {
+                let _ = head.send(preferences);
+            }
             // No Dart side.
             #[cfg(test)]
             Out::Probe(_) | Out::Echo(_) => {}
@@ -100,6 +125,8 @@ pub(crate) struct Shared {
     /// The replica, which the head shows too until no page is left there.
     /// Gone with the worker, before the core closes.
     core: Core,
+    /// What the user chose on this device.
+    preferences: Preferences,
     /// The core's one connection: each concept and page store keeps a clone.
     #[cfg_attr(not(test), expect(dead_code, reason = "no page that moved stores"))]
     db: Db,
@@ -109,6 +136,7 @@ pub(crate) struct Shared {
 #[derive(Debug, Default)]
 pub(crate) struct Pages {
     link: LinkPage,
+    notifications: NotificationsPage,
     pairing: PairingPage,
     sessions: SessionsPage,
     worktrees: WorktreesPage,
@@ -132,13 +160,15 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    /// A worker with every page closed, over `core`, the app on screen.
-    pub(crate) fn new(core: Core, clock: Clock) -> Worker {
+    /// A worker with every page closed, over `core` and the `preferences`
+    /// stored in it, the app on screen.
+    pub(crate) fn new(core: Core, preferences: Preferences, clock: Clock) -> Worker {
         Worker {
             inbox: SyncInbox::new(core.seam()),
             shared: Shared {
                 db: core.db(),
                 core,
+                preferences,
             },
             pages: Pages::default(),
             clock,
@@ -155,8 +185,14 @@ impl Worker {
         let mut outs = match request {
             Request::OnScreen(on_screen) => {
                 self.on_screen = on_screen;
-                Vec::new()
+                if on_screen {
+                    stay_connected::ask(shared)
+                } else {
+                    Vec::new()
+                }
             }
+            Request::Booted => stay_connected::ask(shared),
+            Request::SetStayConnected(on) => stay_connected::set(shared, on),
             // Kept nowhere, so each goes to its page and not to the inbox.
             Request::Sync(SyncReport::Answer {
                 req,
@@ -180,6 +216,9 @@ impl Worker {
             }
             Request::ReplicaChanged | Request::Tick | Request::Stop => Vec::new(),
             Request::Link(intent) => link::handle(shared, &mut pages.link, intent, self.clock),
+            Request::Notifications(intent) => {
+                notifications::handle(shared, &mut pages.notifications, intent)
+            }
             Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
             Request::Sessions(intent) => {
                 sessions::handle(shared, &mut pages.sessions, intent, self.clock)
@@ -279,7 +318,14 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn worker(&self, clock: Clock) -> Worker {
-            Worker::new(self.core.clone(), clock)
+            self.worker_with(clock, false)
+        }
+
+        /// A worker on a device that has the background service or not.
+        pub(crate) fn worker_with(&self, clock: Clock, background_service: bool) -> Worker {
+            let preferences =
+                Preferences::open(self.core.db(), self._dir.path(), background_service);
+            Worker::new(self.core.clone(), preferences, clock)
         }
     }
 

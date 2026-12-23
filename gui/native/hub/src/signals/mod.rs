@@ -11,6 +11,8 @@
 //! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
 //!   out): the banner, the status line, the approvals elsewhere and the
 //!   re-pair notice.
+//! - [`notifications`]: the notifications page's own channel
+//!   (`NotificationsIntent` in, `NotificationsShown` out).
 //! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
 //!   `PairingShown` out).
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
@@ -34,6 +36,7 @@ mod crop;
 mod effects;
 mod intents;
 mod link;
+mod notifications;
 mod pairing;
 mod screen;
 mod search;
@@ -60,6 +63,7 @@ pub use intents::{
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
+pub use notifications::{NotificationSwitchView, NotificationsIntent, NotificationsShown};
 pub use pairing::{
     PairedWithView, PairingAttemptView, PairingFieldView, PairingFilledView, PairingIntent,
     PairingProblemsView, PairingShown,
