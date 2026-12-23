@@ -2848,3 +2848,201 @@ fn feedback_and_a_trusted_command_go_only_from_a_row_that_offers_them() {
         f.queued()
     );
 }
+
+impl Fixture {
+    fn copy(&mut self, key: ItemKey, target: CopyTarget) -> Option<RowEffect> {
+        let session = self.session;
+        self.call(|page, modules| page.copy(session, key, target, modules))
+            .unwrap()
+            .unwrap()
+            .row_effect
+    }
+
+    fn open_full(&mut self, blob: BlobId) -> Option<RowEffect> {
+        let session = self.session;
+        self.call(|page, modules| page.open_full(session, blob, modules))
+            .unwrap()
+            .unwrap()
+            .row_effect
+    }
+
+    fn show_call(&mut self, call: Seq) -> SessionScreen {
+        let session = self.session;
+        self.call(|page, modules| page.show_call(session, call, modules))
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The blob `blob` is downloaded, holding `text`; returns its file.
+    fn downloaded(&self, blob: BlobId, text: &str) -> std::path::PathBuf {
+        let path = self._dir.path().join(format!("blob-{}", blob.0));
+        std::fs::write(&path, text).unwrap();
+        self.seam
+            .blob_status(
+                blob,
+                skywave_replica::BlobStatus::Available { path: path.clone() },
+            )
+            .unwrap();
+        path
+    }
+}
+
+/// The item key of the row `row`.
+fn item_of(row: &TimelineRow) -> ItemKey {
+    match row.key {
+        RowKey::Item(key) => key,
+        RowKey::Steps(_) | RowKey::Creating => panic!("not an item: {row:?}"),
+    }
+}
+
+#[test]
+fn a_copy_puts_the_rows_content_in_the_screen_until_the_next_intent() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.on_screen();
+    f.says("Done.");
+    let rows = f.rows();
+    let said = item_of(
+        rows.iter()
+            .find(|row| row.kind == RowKind::AgentMessage)
+            .unwrap(),
+    );
+
+    let copied = f.copy(said, CopyTarget::Main).unwrap();
+    assert_eq!(
+        copied,
+        RowEffect {
+            number: 1,
+            key: RowKey::Item(said),
+            kind: RowEffectKind::Copy {
+                text: "Done.".into(),
+                note: "copied 5 B".into(),
+            },
+        }
+    );
+    assert_eq!(f.synced(), None, "a screen sent again carries it unchanged");
+    assert_eq!(
+        f.copy(ItemKey::Logged(Seq(9_999)), CopyTarget::Main),
+        None,
+        "no such row, and the earlier copy went with this intent"
+    );
+
+    let output = BlobId::new();
+    f.ran("cargo test", Some(output));
+    f.ran("cargo doc", None);
+    let run = run_of(&f.rows());
+    let test = item_of(row_of(&f.unfold(run, true), "cargo test").unwrap());
+    f.unfold(run, false);
+    assert_eq!(f.copy(test, CopyTarget::Main), None, "folded away");
+    assert_eq!(downloads(&requests), Vec::new());
+
+    let doc = item_of(row_of(&f.unfold(run, true), "cargo doc").unwrap());
+    let waits = f.copy(test, CopyTarget::Main).unwrap();
+    assert_eq!(waits.number, 2);
+    assert!(
+        matches!(&waits.kind, RowEffectKind::Note(note) if note.contains("copy again")),
+        "{waits:?}"
+    );
+    assert_eq!(downloads(&requests), vec![output], "asked for first");
+
+    f.downloaded(output, "line 1\nline 2\n");
+    let copied = f.copy(test, CopyTarget::Main).unwrap();
+    assert_eq!(
+        copied.kind,
+        RowEffectKind::Copy {
+            text: "line 1\nline 2\n".into(),
+            note: "copied 14 B".into(),
+        }
+    );
+    let call = f.copy(doc, CopyTarget::Call).unwrap();
+    assert_eq!(
+        call.kind,
+        RowEffectKind::Copy {
+            text: "cargo doc".into(),
+            note: "copied 9 B".into(),
+        }
+    );
+    assert_eq!(f.open().row_effect, None, "an Open counts anew");
+}
+
+#[test]
+fn open_full_opens_a_downloaded_blob_and_says_when_it_is_not_here() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let output = BlobId::new();
+    f.ran("cargo test", Some(output));
+    f.ran("cargo doc", None);
+    let run = run_of(&f.rows());
+    assert_eq!(f.open_full(output), None, "folded away");
+
+    let rows = f.unfold(run, true);
+    let key = row_of(&rows, "cargo test").unwrap().key;
+    assert_eq!(
+        f.open_full(output),
+        Some(RowEffect {
+            number: 1,
+            key,
+            kind: RowEffectKind::Note("not downloaded yet".into()),
+        })
+    );
+
+    let path = f.downloaded(output, "line 1\n");
+    assert_eq!(
+        f.open_full(output),
+        Some(RowEffect {
+            number: 2,
+            key,
+            kind: RowEffectKind::Open { path },
+        })
+    );
+    assert_eq!(f.open_full(BlobId::new()), None, "shown nowhere");
+}
+
+#[test]
+fn show_in_chat_unfolds_the_asked_calls_run_and_expands_it_once() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.ran("cargo build", None);
+    let call = CallId::new();
+    f.log(EventKind::ToolCall(ToolCall {
+        call: Some(call),
+        parent: None,
+        name: "Edit".into(),
+        display: ToolDisplay {
+            kind: ToolKind::FileEdit,
+            title: "src/lib.rs".into(),
+            detail: None,
+            body: Some(skywave_proto::Body {
+                format: skywave_proto::BodyFormat::Diff,
+                preview: "+line".into(),
+                lines: 1,
+                full: None,
+            }),
+        },
+        input: None,
+    }));
+    f.asks_to_run(Some(call), "git status");
+    let screen = f.open();
+    assert!(row_of(&screen.rows, "src/lib.rs").is_none(), "folded");
+    let asked = approval_of(&screen).call.unwrap();
+
+    let screen = f.show_call(Seq(9_999));
+    assert_eq!(screen.row_effect, None, "not the call asked about");
+    assert!(row_of(&screen.rows, "src/lib.rs").is_none());
+
+    let screen = f.show_call(asked);
+    let row = row_of(&screen.rows, "src/lib.rs").unwrap();
+    assert!(row.expanded);
+    assert_eq!(
+        screen.row_effect,
+        Some(RowEffect {
+            number: 1,
+            key: row.key,
+            kind: RowEffectKind::Reveal,
+        })
+    );
+    assert!(
+        row_of(&f.open().rows, "cargo build").is_some(),
+        "the run stays unfolded"
+    );
+}

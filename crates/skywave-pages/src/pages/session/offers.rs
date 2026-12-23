@@ -111,3 +111,35 @@ pub(super) fn trust(screen: &SessionScreen, words: &[String]) -> bool {
         .filter_map(|row| row.tool.as_ref())
         .any(|tool| tool.rule_candidates.iter().any(|offered| offered == words))
 }
+
+/// The row `key` names has a menu with Copy.
+pub(super) fn copy(screen: &SessionScreen, key: ItemKey) -> bool {
+    screen
+        .rows
+        .iter()
+        .any(|row| row.key == RowKey::Item(key) && row.selectable)
+}
+
+/// The row whose section or image shows `blob`, which it opens whole; `None`
+/// when no row shows it.
+pub(super) fn open_full(screen: &SessionScreen, blob: BlobId) -> Option<RowKey> {
+    let shows = |row: &&TimelineRow| {
+        row.sections
+            .iter()
+            .filter_map(|section| section.blob.as_ref())
+            .any(|facts| facts.blob_id == blob)
+            || row.images.iter().any(|image| image.blob_id == Some(blob))
+    };
+    screen.rows.iter().find(shows).map(|row| row.key)
+}
+
+/// What the agent asks on the screen waits on the call that is logged item
+/// `call`, which the view shows.
+pub(super) fn show_call(screen: &SessionScreen, call: Seq) -> bool {
+    let asked = match &screen.ask {
+        Some(Ask::Approval(ask)) => ask.call,
+        Some(Ask::Question(ask)) => ask.call,
+        None => None,
+    };
+    asked == Some(call)
+}

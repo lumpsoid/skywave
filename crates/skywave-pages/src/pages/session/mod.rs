@@ -6,8 +6,10 @@
 
 mod ask;
 mod attachments;
+mod clip;
 mod composer;
 mod contexts;
+mod effect;
 mod frame;
 mod now;
 mod offers;
@@ -35,12 +37,16 @@ pub use ask::{
 use ask::{Picks, approval, ask, one_tap, tapped};
 use attachments::{Asked, Preparations, Refusal, attach, has_room};
 pub use attachments::{Attachments, DraftFile, DraftImage};
+use clip::Copied;
+pub use clip::CopyTarget;
 use composer::{Composer, Sendable, composer_screen};
 pub use composer::{
     ComposerScreen, DraftEdit, HistoryRow, HistorySearch, ShellPrompt, SnippetRow, Transcription,
 };
 pub use contexts::{ContextRow, Contexts};
 use contexts::{can_switch, contexts, discardable_move, label, listed, new_scope};
+use effect::Effects;
+pub use effect::{RowEffect, RowEffectKind};
 pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
 use frame::{background_work, frame};
 pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
@@ -79,6 +85,9 @@ pub struct SessionScreen {
     pub rows: Vec<TimelineRow>,
     /// The search through the rows, while one is open.
     pub search: Option<TimelineSearchScreen>,
+    /// What the user's last Copy, Open or Show in chat on a row came to, until
+    /// their next intent on the page.
+    pub row_effect: Option<RowEffect>,
 }
 
 /// Why an intent was not carried out.
@@ -157,6 +166,8 @@ pub enum SessionPageError {
     FeedbackNotSent,
     #[error("“{words}” is not trusted: this device could not save the rule. Trust it again.")]
     NotTrusted { words: String },
+    #[error("Nothing was copied: this device could not read {path} ({reason}).")]
+    NotCopied { path: String, reason: String },
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -183,6 +194,8 @@ pub struct SessionPage {
     /// kept over a close and the views of that session, and dropped when it
     /// opens on another.
     timeline: Option<Timeline>,
+    /// What row actions asked of the head while the page is open.
+    effects: Effects,
 }
 
 #[derive(Debug, Default)]
@@ -228,6 +241,7 @@ impl SessionPage {
             app_screen,
             shown: Box::new(None),
         };
+        self.effects = Effects::default();
         self.follow_composer(now, modules);
         self.refill_composer(session);
         let shown = self.look(session, app_screen, modules);
@@ -248,6 +262,7 @@ impl SessionPage {
             // Seen by now.
             self.preparations.clear_refusals(*session);
             self.state = State::Closed;
+            self.effects = Effects::default();
             self.save_now(now, modules);
         }
     }
@@ -1123,6 +1138,108 @@ impl SessionPage {
         })
     }
 
+    /// Copies the content of the row `key` names, its call for
+    /// [`CopyTarget::Call`], at most 1 MiB: the screen's `row_effect` puts it
+    /// on the clipboard, or says why not. A blob not on this device is asked
+    /// for, to copy on the next try. A key of no row on the screen with Copy
+    /// changes nothing; a file that can't be read fails.
+    pub fn copy(
+        &mut self,
+        session: SessionId,
+        key: ItemKey,
+        target: CopyTarget,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let content = self
+            .shown_on(session)
+            .filter(|screen| offers::copy(screen, key))
+            .and_then(|_| modules.core.session_timeline(session))
+            .and_then(|view| timeline::copy_content(&view, key, target));
+        if let Some(content) = content {
+            let kind = match clip::copy(content)? {
+                Copied::Text { text, note } => RowEffectKind::Copy { text, note },
+                Copied::Not { note, fetch } => {
+                    if let Some(blob) = fetch
+                        && let Err(error) = modules.core.dispatch(Action::DownloadBlob(blob))
+                    {
+                        tracing::warn!(session = %session.0, %error, "download not asked for");
+                        return Err(SessionPageError::NotDownloaded);
+                    }
+                    RowEffectKind::Note(note)
+                }
+            };
+            self.effects.give(RowKey::Item(key), kind);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Opens the whole file of `blob`, which a row's section or image shows:
+    /// the screen's `row_effect` opens it while it is on this device, or says
+    /// it is not downloaded yet. A blob no row on the screen shows changes
+    /// nothing.
+    pub fn open_full(
+        &mut self,
+        session: SessionId,
+        blob: BlobId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let key = self
+            .shown_on(session)
+            .and_then(|screen| offers::open_full(screen, blob));
+        if let Some(key) = key {
+            let path = modules
+                .core
+                .session_timeline(session)
+                .and_then(|view| timeline::blob_path(&view, blob));
+            let kind = match path {
+                Some(path) => RowEffectKind::Open { path },
+                None => RowEffectKind::Note("not downloaded yet".to_owned()),
+            };
+            self.effects.give(key, kind);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Shows in chat the call that what the agent asks waits on, logged item
+    /// `call`, in a row of its own: the run of steps it folds into unfolds and
+    /// stays so, and it expands, asking for its download, unless it shows whole
+    /// already. The screen's `row_effect` scrolls to it. A call the ask on the
+    /// screen does not wait on changes nothing.
+    pub fn show_call(
+        &mut self,
+        session: SessionId,
+        call: Seq,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let view = self
+            .shown_on(session)
+            .filter(|screen| offers::show_call(screen, call))
+            .and_then(|_| modules.core.session_timeline(session));
+        if let Some(view) = view {
+            if let Some(action) = self.timeline_of(session).reveal(call, &view)
+                && let Err(error) = modules.core.dispatch(action)
+            {
+                tracing::warn!(session = %session.0, %error, "download not asked for");
+                return Err(SessionPageError::NotDownloaded);
+            }
+            self.effects
+                .give(RowKey::Item(ItemKey::Logged(call)), RowEffectKind::Reveal);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// The last screen given, while the page is open on `session`.
+    fn shown_on(&self, session: SessionId) -> Option<&SessionScreen> {
+        match &self.state {
+            State::Open {
+                session: open,
+                shown,
+                ..
+            } if *open == session => (**shown).as_ref(),
+            State::Open { .. } | State::Closed => None,
+        }
+    }
+
     /// [`SessionPage::run`] with what `action` makes of the last screen given,
     /// the one the user acted on, while the page is open on `session`.
     fn act_on_shown(
@@ -1281,8 +1398,9 @@ impl SessionPage {
         Ok(self.current(modules))
     }
 
-    /// The screen of the session the page is open on, kept as the last one
-    /// given; `None` while closed.
+    /// The answer to an intent of the user's: the screen of the session the
+    /// page is open on, kept as the last one given, with the row effect this
+    /// intent gave and none an earlier one gave; `None` while closed.
     fn current(&mut self, modules: SessionModules<'_>) -> Option<SessionScreen> {
         let State::Open {
             session,
@@ -1292,6 +1410,7 @@ impl SessionPage {
         else {
             return None;
         };
+        self.effects.answer();
         let next = self.look(session, app_screen, modules);
         self.show(next.clone());
         next
@@ -1326,6 +1445,7 @@ impl SessionPage {
             preparations: &self.preparations,
             composer: self.composer.as_ref(),
             next_rev: self.revs + 1,
+            row_effect: self.effects.last(),
         };
         look(session, app_screen, page, (rows, search), modules)
     }
@@ -1350,6 +1470,7 @@ struct Looked<'a> {
     /// The `rev` the composer's field takes from the core's draft when the
     /// composer does not follow it yet.
     next_rev: u32,
+    row_effect: Option<&'a RowEffect>,
 }
 
 /// `prompt` is the question `asked`, and this device may answer it.
@@ -1377,6 +1498,7 @@ fn look(
         preparations,
         composer,
         next_rev,
+        row_effect,
     } = page;
     let held = modules.core.draft_attachments(session)?;
     let sendable = Sendable {
@@ -1420,6 +1542,7 @@ fn look(
         safety_check: safety_check(&settings),
         rows,
         search,
+        row_effect: row_effect.cloned(),
     })
 }
 

@@ -15,12 +15,18 @@ mod row;
 mod search;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use skywave_present::policy::ExpandFetch;
-use skywave_present::sections::{ItemKey, sections, starts_turn, wanted_blob};
+use skywave_present::sections::{
+    Content, ItemKey, call_content, find, main_content, sections, starts_turn, wanted_blob,
+};
 use skywave_present::steps;
-use skywave_replica::{Action, Entry, Seq, SessionId, SessionTimelineView, TimelineItem};
+use skywave_replica::{
+    Action, BlobId, BlobState, BlobView, Entry, Seq, SessionId, SessionTimelineView, TimelineItem,
+};
+
+use super::clip::CopyTarget;
 
 pub use model::{
     BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
@@ -128,6 +134,24 @@ impl Timeline {
         }
     }
 
+    /// Gives logged item `seq` of `view` a row of its own, shown whole: the run
+    /// of steps it folds into unfolds and stays so, and it expands with the
+    /// first download it needs, unless it shows whole already (expanding again
+    /// would ask for its download again).
+    pub(super) fn reveal(&mut self, seq: Seq, view: &SessionTimelineView) -> Option<Action> {
+        if let Some(index) = find(&view.timeline, ItemKey::Logged(seq))
+            && let Some(run) = steps::runs(&view.timeline)
+                .into_iter()
+                .find(|run| run.folds(index))
+        {
+            self.unfolded.insert(run.key);
+        }
+        if self.expanded.contains(&seq) {
+            return None;
+        }
+        self.expand(seq, view)
+    }
+
     /// Opens a search page hit: the matches of `query` in this timeline,
     /// jumped to at logged item `at` and shown, from the first
     /// [`Timeline::follow_search`] whose timeline holds `at`. It takes the
@@ -192,6 +216,52 @@ pub(super) fn message_text(view: &SessionTimelineView, key: ItemKey) -> Option<S
         } => Some(text.clone()),
         TimelineItem::Logged { .. } | TimelineItem::Change { .. } => None,
     }
+}
+
+/// What a Copy of the item `key` names in `view` takes, as `target` says; `None`
+/// for an item with nothing to copy, or one not in `view`.
+pub(super) fn copy_content(
+    view: &SessionTimelineView,
+    key: ItemKey,
+    target: CopyTarget,
+) -> Option<Content> {
+    let item = view.timeline.get(find(&view.timeline, key)?)?;
+    match target {
+        CopyTarget::Main => main_content(item),
+        CopyTarget::Call => call_content(item),
+    }
+}
+
+/// The file of `blob`, a section's or a message image's in `view`, while it is
+/// on this device.
+pub(super) fn blob_path(view: &SessionTimelineView, blob: BlobId) -> Option<PathBuf> {
+    let state = view.timeline.iter().find_map(|item| match item {
+        TimelineItem::Logged { entry, .. } => sections(entry)
+            .iter()
+            .filter_map(|section| section.blob())
+            .chain(image_blobs(entry))
+            .find(|view| view.id == blob)
+            .map(|view| view.state.clone()),
+        TimelineItem::Pending { .. } | TimelineItem::Change { .. } => None,
+    })?;
+    match state {
+        BlobState::Available { path } => Some(path),
+        BlobState::NotDownloaded { .. }
+        | BlobState::Requested { .. }
+        | BlobState::Downloading { .. }
+        | BlobState::Failed { .. } => None,
+    }
+}
+
+/// The blobs of a logged message's images; none for any other entry.
+fn image_blobs(entry: &Entry) -> Vec<&BlobView> {
+    let Entry::UserMessage { images, .. } = entry else {
+        return Vec::new();
+    };
+    images
+        .iter()
+        .filter_map(|image| image.content.blob())
+        .collect()
 }
 
 /// The entry of logged item `seq` in `view`.
