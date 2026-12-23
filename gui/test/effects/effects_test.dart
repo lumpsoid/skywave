@@ -18,7 +18,6 @@ void main() {
         ),
       )
       ..apply(const PlatformEffectDismiss(id: 6))
-      ..apply(const PlatformEffectCopyToClipboard(text: 'cargo test'))
       ..apply(const PlatformEffectNotice(text: 'copied 10 B'))
       ..apply(const PlatformEffectError(text: 'disk full'))
       ..apply(const PlatformEffectBackgroundService(run: true))
@@ -27,7 +26,6 @@ void main() {
     expect(sink.done, [
       'notify 6 approval: approval needed · work (s1)',
       'dismiss 6',
-      'copy: cargo test',
       'notice: copied 10 B',
       'error: disk full',
       'background: run',

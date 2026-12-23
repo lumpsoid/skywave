@@ -1,12 +1,9 @@
-//! The [`BlobTargetView`] a timeline item, shell run or storage row carries:
+//! The [`BlobTargetView`] a storage row carries:
 //! what may be done to its blob. That and its words are
 //! [`skywave_present::blob_actions`]'; this puts them in Dart's shape.
 
-use skywave_present::blob_actions::{
-    BlobAction, BlobTarget, delete_confirmation, pending_note, run_target,
-};
+use skywave_present::blob_actions::{BlobAction, BlobTarget, delete_confirmation, pending_note};
 use skywave_present::text::clean_line;
-use skywave_replica::{SessionId, ShellRun};
 
 use crate::signals::BlobTargetView;
 
@@ -24,9 +21,4 @@ pub fn target_view(target: &BlobTarget) -> BlobTargetView {
             .map(|p| p.command.0.to_string()),
         title: clean_line(&target.title),
     }
-}
-
-/// A shell run's output target, as its row carries it.
-pub fn run_target_view(run: &ShellRun, session: SessionId) -> Option<BlobTargetView> {
-    run_target(run, session).as_ref().map(target_view)
 }

@@ -12,56 +12,16 @@ use super::session_list::CreatePromptIntent;
 /// is answered with `PlatformEffect::Error`, never acted on.
 #[derive(Debug, Clone, PartialEq, Deserialize, DartSignal)]
 pub enum GuiIntent {
-    /// The holders are subscribed: resend the screen, the shell runs and
-    /// the app screen.
+    /// The holders are subscribed: resend the screen and the app screen.
     AppReady,
     /// A plain core action.
-    Act {
-        action: ActionIntent,
-    },
-    /// The shell composer's stop: stops the running run, else takes back
-    /// or stops the newest waiting one; nothing when nothing runs or
-    /// waits.
-    StopShell {
-        session_id: String,
-    },
-    /// One run's own stop (`run_id`, a row's key): this device's run the
-    /// server never saw is taken back, any other stopped.
-    StopShellRun {
-        session_id: String,
-        run_id: String,
-    },
-    /// Show a run's whole output in its row (`whole`), downloading its
-    /// output blob if needed; `CollapseShellRun` stops sending it.
-    ExpandShellRun {
-        session_id: String,
-        run_id: String,
-    },
-    CollapseShellRun {
-        session_id: String,
-        run_id: String,
-    },
-    /// Copy a run's whole output, ANSI stripped: its downloaded blob, else
-    /// the run's own text (all of it when it has no blob, a running run's
-    /// tail so far); a blob not here is downloaded first and the notice
-    /// says to copy again.
-    CopyShellOutput {
-        session_id: String,
-        run_id: String,
-    },
+    Act { action: ActionIntent },
     /// List the attached devices again.
-    AppScreenDevices {
-        session_id: String,
-    },
+    AppScreenDevices { session_id: String },
     /// Show the device `serial`: its latest capture is asked for.
-    AppScreenSelect {
-        session_id: String,
-        serial: String,
-    },
+    AppScreenSelect { session_id: String, serial: String },
     /// Capture the shown device's screen again.
-    AppScreenCapture {
-        session_id: String,
-    },
+    AppScreenCapture { session_id: String },
     /// A tap at `x`, `y` of the capture `capture_id` (the update's), in its
     /// pixels.
     AppScreenTap {
@@ -100,17 +60,9 @@ pub enum GuiIntent {
         session_id: String,
         request_id: String,
     },
-    /// Keep `command` (a shell run's, as it was sent) as a saved shell
-    /// command named `name`, blank for none.
-    SaveShellCommand {
-        command: String,
-        name: String,
-    },
     /// Whether the newest timeline row is on screen; what reaches the
     /// session while it is counts as read.
-    FollowingChanged {
-        following: bool,
-    },
+    FollowingChanged { following: bool },
     /// Open the session of a hit of the search page. The hit itself (`at`,
     /// `query`) reaches the session page by its `Open` (D72); the hub reads
     /// only `session_id`, and the intent goes once a session is a route of
@@ -124,9 +76,7 @@ pub enum GuiIntent {
     /// session on screen.
     RecreateOpen,
     /// What the user did in that prompt.
-    Recreate {
-        intent: CreatePromptIntent,
-    },
+    Recreate { intent: CreatePromptIntent },
     /// The app went off screen (hidden or paused). Reported, not decided:
     /// the hub knows what that means on this platform.
     AppBackgrounded,
@@ -135,15 +85,11 @@ pub enum GuiIntent {
     /// Kotlin's definitive report on the background service: `running`
     /// once `startForeground` succeeded, not once the service stopped or
     /// the system refused it. Reported, not decided, like the two above.
-    BackgroundService {
-        running: bool,
-    },
+    BackgroundService { running: bool },
     /// Dart got `HubFailed` with this `epoch`: every intent sent before
     /// this one was for the head that failed. Sent once per `HubFailed`,
     /// before anything else; never reaches a head.
-    HubFailedSeen {
-        epoch: u32,
-    },
+    HubFailedSeen { epoch: u32 },
 }
 
 /// A core action the GUI asks for directly.

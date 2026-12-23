@@ -25,8 +25,6 @@ pub enum PlatformEffect {
     /// waits on an approval, or its idle session works again, or the
     /// session is gone.
     Dismiss { id: i32 },
-    /// Put `text` on the clipboard.
-    CopyToClipboard { text: String },
     /// A passing note, e.g. `copied 4.0 KiB`, `downloading 1.2 MiB · copy
     /// again when it is here`.
     Notice { text: String },

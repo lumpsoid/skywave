@@ -5,7 +5,7 @@
 //!
 //! - [`signals`]: the Dart contract.
 //! - `head`: snapshots, intents and results in; signals and actions out.
-//! - `screen`, `shell`, `app_screen`, `clip`, `intents`, `views`: the
+//! - `screen`, `app_screen`, `intents`, `views`: the
 //!   mapping, one feature each.
 //! - `notify`: system notification ids, one per session.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
@@ -17,7 +17,6 @@
 
 mod app_screen;
 mod boot;
-mod clip;
 mod crop;
 mod delivery;
 pub mod dispatcher;
@@ -29,7 +28,6 @@ mod notify;
 mod panics;
 mod run;
 mod screen;
-mod shell;
 mod signals;
 mod views;
 mod worker;

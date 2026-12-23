@@ -9,7 +9,6 @@ use super::screen::AgentState;
 use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
 use super::session_list::NoteView;
-use super::shell::ShellRunKind;
 use super::timeline::{BlobFacts, OutgoingView, SectionView, TimelineRow};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
@@ -526,6 +525,26 @@ pub struct ShellRunView {
     /// `StopShellRun` does something: it is waiting or running, no stop is on
     /// its way, and it was not refused.
     pub can_stop: bool,
+}
+
+/// Where a run is, for its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum ShellRunKind {
+    /// This device's run not in the log yet.
+    Pending,
+    /// This device's run refused, or undeliverable: it will never run.
+    Refused,
+    /// Logged, waiting for its turn.
+    Queued,
+    Running,
+    /// Exited 0.
+    Succeeded,
+    /// Exited otherwise, killed, lost, or could not start.
+    Failed,
+    /// A stop ended it.
+    Stopped,
+    /// Its condition did not match; it never started.
+    Skipped,
 }
 
 /// What a row action asks of Dart once. Dart carries out each `number` once and

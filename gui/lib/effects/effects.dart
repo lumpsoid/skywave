@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:rinf/rinf.dart';
 import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/notifications.dart';
@@ -17,7 +16,6 @@ abstract interface class EffectSink {
     String? sessionId,
   });
   void dismiss(int id);
-  void copy(String text);
   void notice(String text);
   void error(String text);
   void backgroundService({required bool run});
@@ -49,8 +47,6 @@ class EffectsListener {
       );
     } else if (effect is PlatformEffectDismiss) {
       sink.dismiss(effect.id);
-    } else if (effect is PlatformEffectCopyToClipboard) {
-      sink.copy(effect.text);
     } else if (effect is PlatformEffectNotice) {
       sink.notice(effect.text);
     } else if (effect is PlatformEffectError) {
@@ -63,7 +59,7 @@ class EffectsListener {
   void dispose() => unawaited(_subscription?.cancel());
 }
 
-/// The app's sink: system notifications, the clipboard, snackbars through
+/// The app's sink: system notifications, snackbars through
 /// [messenger], and Android's stay-connected service.
 class AppEffectSink implements EffectSink {
   AppEffectSink(this.messenger, this.notifications, this.background);
@@ -91,10 +87,6 @@ class AppEffectSink implements EffectSink {
 
   @override
   void dismiss(int id) => unawaited(notifications.dismiss(id));
-
-  @override
-  void copy(String text) =>
-      unawaited(Clipboard.setData(ClipboardData(text: text)));
 
   @override
   void notice(String text) => _show(text);

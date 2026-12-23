@@ -65,7 +65,6 @@ mod session;
 mod session_info;
 mod session_list;
 mod settings;
-mod shell;
 mod storage;
 mod timeline;
 mod usage;
@@ -107,8 +106,8 @@ pub use session::{
     OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView,
     RowEffectKind, RowEffectView, SafetyCheckView, SessionApprovalView, SessionFrameView,
     SessionHit, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
-    ShellRunView, ShownView, SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow,
-    TimelineSearchView, ViewTab,
+    ShellRunKind, ShellRunView, ShownView, SnippetView, StopHeadings, StopTarget,
+    SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,
@@ -123,7 +122,6 @@ pub use settings::{
     BlobPolicyView, DefaultModeView, LoginFlowState, LoginPanelView, PastedCode, SettingsIntent,
     SettingsShown, TrustedCommandView,
 };
-pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
 pub use storage::{
     StorageGroupingView, StorageIntent, StorageKindView, StorageQuestionView, StorageReclaimView,
     StorageRowView, StorageSelectionView, StorageSessionView, StorageShown, StorageStoreView,

@@ -9,6 +9,8 @@ use skywave_replica::{
     ScreenAction, ScreenDevice, ScreenImage, ScreenOutcome, ScreenShot, Seam, Seq,
 };
 
+use std::time::Duration;
+
 use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{ActionIntent, CreatePrompt, CreatePromptIntent, ScreenView};
@@ -204,9 +206,9 @@ fn a_malformed_id_is_an_error_not_an_action() {
         },
     });
     assert_eq!(errors(&outs), ["not a blob id: \"nope\""]);
-    let outs = rig.intent(GuiIntent::StopShellRun {
+    let outs = rig.intent(GuiIntent::AppScreenDismiss {
         session_id: rig.session.0.to_string(),
-        run_id: "?".into(),
+        request_id: "?".into(),
     });
     assert_eq!(errors(&outs).len(), 1);
     assert!(rig.actions.is_empty());
@@ -341,10 +343,6 @@ fn app_ready_resends_everything() {
     assert!(rig.wait(Duration::ZERO).is_empty(), "nothing changed");
     let outs = rig.intent(GuiIntent::AppReady);
     assert!(outs.iter().any(|o| matches!(o, Out::Screen(_))));
-    assert!(
-        outs.iter()
-            .any(|o| matches!(o, Out::Shell(ShellUpdate::Snapshot { .. })))
-    );
     assert!(outs.iter().any(|o| matches!(o, Out::AppScreen(_))));
 }
 
@@ -787,57 +785,6 @@ fn a_session_under_a_page_of_darts_is_not_marked_read() {
 }
 
 impl Rig {
-    /// The server says whether it runs shell commands, as its `hello` does.
-    fn shell_enabled(&mut self, shell: bool) {
-        self.hello(shell, false, false);
-    }
-
-    /// The server's `hello`: whether it runs shell commands, whether
-    /// it allows bypass mode and whether it drives screens.
-    fn hello(&mut self, shell: bool, bypass: bool, screen: bool) {
-        self.seam
-            .hello_received(&skywave_proto::HelloResponse {
-                protocol_version: skywave_proto::PROTOCOL_VERSION,
-                server_id: skywave_proto::ServerId::new(),
-                device_id: self.me,
-                head: Seq::ZERO,
-                log: skywave_proto::LogRun {
-                    log: skywave_proto::LogId::new(),
-                    run: skywave_proto::RunId::new(),
-                    since: None,
-                },
-                devices: Vec::new(),
-                shell,
-                screen,
-                bypass,
-                login_expires: None,
-                agent_login_offered: false,
-                agent_logged_out: false,
-                transcribe: false,
-            })
-            .unwrap();
-        self.view();
-    }
-
-    /// The session page puts the core in `mode`; what the head sent Dart then.
-    fn set_mode(&mut self, mode: ComposerMode) -> Vec<Out> {
-        self.core
-            .dispatch(Action::SetComposerMode {
-                session_id: self.session,
-                mode,
-            })
-            .unwrap();
-        self.view()
-    }
-
-    /// Switches the open session's composer into shell mode, as the core
-    /// takes it.
-    fn switch_to_shell(&mut self) {
-        self.shell_enabled(true);
-        self.set_mode(ComposerMode::Shell);
-        self.actions.clear();
-    }
-
     /// Logs a shell event of the run `run` in the open session at `at`,
     /// and shows the head the view that follows; what it sent Dart then.
     fn log_shell(
@@ -862,167 +809,6 @@ impl Rig {
             .unwrap();
         self.view()
     }
-
-    /// The shell runs the head last sent Dart.
-    fn runs(&self) -> &[crate::signals::ShellRunRow] {
-        &self.head.sent.shell.as_ref().unwrap().1
-    }
-
-    fn last_action(&self) -> &Action {
-        self.actions.last().unwrap()
-    }
-}
-
-fn shell_updates(outs: &[Out]) -> Vec<String> {
-    outs.iter()
-        .filter_map(|out| match out {
-            Out::Shell(ShellUpdate::Snapshot { runs, .. }) => Some(format!(
-                "snapshot {:?}",
-                runs.iter().map(|r| r.command.as_str()).collect::<Vec<_>>()
-            )),
-            Out::Shell(ShellUpdate::Upserted { run, index, .. }) => Some(format!(
-                "upsert {}@{index} {}",
-                run.command, run.state_label
-            )),
-            Out::Shell(ShellUpdate::Removed { .. }) => Some("removed".to_owned()),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn the_stops_take_back_a_pending_run_and_stop_a_running_one() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    let id = rig.session.0.to_string();
-    rig.intent(GuiIntent::StopShell {
-        session_id: id.clone(),
-    });
-    assert!(rig.actions.is_empty(), "{:?}", rig.actions);
-
-    // This device's run, not sent yet: the stop takes it back.
-    let action = Action::RunShell {
-        session_id: rig.session,
-        command: "sleep 60".into(),
-        when: RunWhen::Always,
-    };
-    rig.core.dispatch(action).unwrap();
-    rig.view();
-    let row = rig.runs()[0].clone();
-    assert_eq!(row.state, crate::signals::ShellRunKind::Pending);
-    assert!(row.can_stop && row.discardable, "{row:?}");
-    rig.actions.clear();
-    rig.intent(GuiIntent::StopShell {
-        session_id: id.clone(),
-    });
-    assert_eq!(rig.kinds(), ["discard"]);
-    rig.actions.clear();
-    rig.intent(GuiIntent::StopShellRun {
-        session_id: id.clone(),
-        run_id: row.key.clone(),
-    });
-    assert_eq!(rig.kinds(), ["discard"], "the row's own stop too");
-    rig.results();
-    rig.view();
-    assert!(rig.runs().is_empty());
-
-    // Another device's run, running: stopped, then stopping.
-    let run = CommandId::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-    rig.log_shell(
-        run,
-        at,
-        EventKind::ShellRequested {
-            command: "make".into(),
-            when: RunWhen::Always,
-            by: DeviceId::new(),
-        },
-    );
-    rig.log_shell(
-        run,
-        at,
-        EventKind::ShellStarted {
-            run,
-            cwd: "/srv/work".into(),
-        },
-    );
-    let row = rig.runs()[0].clone();
-    assert_eq!(row.state, crate::signals::ShellRunKind::Running);
-    assert!(row.by_label.is_some_and(|by| by.starts_with("by device")));
-    rig.actions.clear();
-    rig.intent(GuiIntent::StopShellRun {
-        session_id: id.clone(),
-        run_id: row.key.clone(),
-    });
-    assert!(matches!(
-        rig.last_action(),
-        Action::StopShell { run: r, .. } if *r == run
-    ));
-    rig.actions.clear();
-    rig.intent(GuiIntent::StopShell {
-        session_id: id.clone(),
-    });
-    assert_eq!(rig.kinds(), ["stop shell"]);
-    rig.results();
-    rig.view();
-    let row = rig.runs()[0].clone();
-    assert!(row.stopping && !row.can_stop, "{row:?}");
-    assert!(
-        row.state_label.ends_with(" · stopping"),
-        "{}",
-        row.state_label
-    );
-    rig.actions.clear();
-    rig.intent(GuiIntent::StopShellRun {
-        session_id: id,
-        run_id: row.key,
-    });
-    assert!(rig.actions.is_empty(), "stopped once: {:?}", rig.actions);
-}
-
-#[test]
-fn shell_runs_go_out_as_a_snapshot_then_keyed_diffs() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    let run = CommandId::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-    rig.log_shell(
-        run,
-        at,
-        EventKind::ShellRequested {
-            command: "make".into(),
-            when: RunWhen::OnSuccess,
-            by: DeviceId::new(),
-        },
-    );
-    let row = rig.runs()[0].clone();
-    assert_eq!(row.key, run.0.to_string(), "keyed by the run id");
-    assert_eq!(row.when_label.as_deref(), Some("if ok ✓"));
-    let outs = rig.log_shell(
-        run,
-        at + chrono::Duration::seconds(1),
-        EventKind::ShellStarted {
-            run,
-            cwd: "/srv/work".into(),
-        },
-    );
-    let outs = shell_updates(&outs);
-    assert_eq!(outs.len(), 1, "{outs:?}");
-    assert!(outs[0].starts_with("upsert make@0 running"), "{outs:?}");
-    // Nothing changed: nothing goes out.
-    let outs = rig.intent(GuiIntent::FollowingChanged { following: false });
-    assert!(shell_updates(&outs).is_empty());
-
-    // The app asks again: a snapshot.
-    let outs = rig.intent(GuiIntent::AppReady);
-    assert_eq!(shell_updates(&outs), [r#"snapshot ["make"]"#]);
-    // Another session: a snapshot of its runs.
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    let outs = rig.view();
-    assert_eq!(shell_updates(&outs), ["snapshot []"]);
 }
 
 #[test]
@@ -1282,168 +1068,6 @@ fn with_all_off_an_approval_posts_nothing() {
     assert_eq!(session_id, &session.0.to_string());
 }
 
-#[test]
-fn a_shell_command_saves_as_a_shell_snippet_and_blank_is_ignored() {
-    let mut rig = Rig::new();
-    let outs = rig.intent(GuiIntent::SaveShellCommand {
-        command: "   ".into(),
-        name: String::new(),
-    });
-    assert!(
-        !outs
-            .iter()
-            .any(|o| matches!(o, Out::Effect(PlatformEffect::Notice { .. })))
-    );
-    assert!(rig.actions.is_empty(), "{:?}", rig.kinds());
-
-    // Saved from agent mode, the command's text is kept as a shell command.
-    let outs = rig.intent(GuiIntent::SaveShellCommand {
-        command: "make test".into(),
-        name: "tests".into(),
-    });
-    assert!(matches!(
-        rig.last_action(),
-        Action::SaveSnippet { kind: ComposerMode::Shell, text, .. } if text == "make test"
-    ));
-    assert!(outs.iter().any(|o| matches!(
-        o,
-        Out::Effect(PlatformEffect::Notice { text }) if text == "saved as a command"
-    )));
-    rig.results();
-    let kinds: Vec<_> = rig.core.view().snippets.iter().map(|s| s.kind).collect();
-    assert_eq!(kinds, [ComposerMode::Shell]);
-}
-
-impl Rig {
-    /// Logs run `run` of `command` by this device as started at `at`.
-    fn started_run(&mut self, run: CommandId, command: &str, at: chrono::DateTime<Utc>) {
-        let me = self.me;
-        self.log_shell(
-            run,
-            at,
-            EventKind::ShellRequested {
-                command: command.into(),
-                when: RunWhen::Always,
-                by: me,
-            },
-        );
-        self.log_shell(
-            run,
-            at,
-            EventKind::ShellStarted {
-                run,
-                cwd: "/srv/work".into(),
-            },
-        );
-    }
-
-    /// A finished run of `command` by this device, with `preview` of its
-    /// `lines` lines and, when the preview does not hold them, `output`.
-    fn finished_run(
-        &mut self,
-        command: &str,
-        preview: &str,
-        lines: u32,
-        output: Option<skywave_proto::BlobRef>,
-    ) -> CommandId {
-        let run = CommandId::new();
-        let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-        self.started_run(run, command, at);
-        let me = self.me;
-        self.log_shell(
-            run,
-            at + chrono::Duration::seconds(2),
-            EventKind::ShellFinished {
-                run,
-                by: me,
-                started_at: Some(at),
-                command_line: command.into(),
-                end: skywave_proto::ShellEnd::Exited { code: 0 },
-                cwd: None,
-                preview: preview.into(),
-                lines,
-                truncated: output.is_some(),
-                output,
-            },
-        );
-        run
-    }
-
-    fn expand_run(&mut self, run: CommandId) -> Vec<Out> {
-        self.intent(GuiIntent::ExpandShellRun {
-            session_id: self.session.0.to_string(),
-            run_id: run.0.to_string(),
-        })
-    }
-
-    fn copy_run(&mut self, run: CommandId) -> Vec<Out> {
-        self.intent(GuiIntent::CopyShellOutput {
-            session_id: self.session.0.to_string(),
-            run_id: run.0.to_string(),
-        })
-    }
-}
-
-fn copied(outs: &[Out]) -> Vec<String> {
-    outs.iter()
-        .filter_map(|out| match out {
-            Out::Effect(PlatformEffect::CopyToClipboard { text }) => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn an_expanded_run_carries_its_whole_downloaded_output_stripped() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    let blob = skywave_proto::BlobId::new();
-    let output = skywave_proto::BlobRef {
-        id: blob,
-        size: 40,
-        sha256: skywave_proto::ContentHash::of(b""),
-    };
-    let run = rig.finished_run("make test", "line 3\nline 4", 4, Some(output));
-    let row = rig.runs()[0].clone();
-    assert!(!row.expanded && row.whole.is_none(), "{row:?}");
-
-    // Expanding downloads it; until it is here there is nothing whole.
-    rig.expand_run(run);
-    assert_eq!(rig.actions, [Action::DownloadBlob(blob)]);
-    let row = rig.runs()[0].clone();
-    assert!(row.expanded, "{row:?}");
-    assert_eq!(row.whole, None);
-    // Copying before it is here copies nothing, not the preview.
-    assert!(copied(&rig.copy_run(run)).is_empty());
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("blob");
-    std::fs::write(&path, b"\x1b[1mline 1\x1b[0m\nline\t2\nline 3\nline 4\n").unwrap();
-    rig.seam
-        .blob_status(blob, skywave_replica::BlobStatus::Available { path })
-        .unwrap();
-    rig.view();
-    let row = rig.runs()[0].clone();
-    assert_eq!(
-        row.whole.as_deref(),
-        Some("line 1\nline    2\nline 3\nline 4\n")
-    );
-    assert_eq!(row.whole_note, None, "all of it shows");
-    assert_eq!(
-        copied(&rig.copy_run(run)),
-        ["line 1\nline\t2\nline 3\nline 4\n"]
-    );
-
-    // Collapsed, the row sends only its tail again.
-    rig.intent(GuiIntent::CollapseShellRun {
-        session_id: rig.session.0.to_string(),
-        run_id: run.0.to_string(),
-    });
-    let row = rig.runs()[0].clone();
-    assert!(!row.expanded && row.whole.is_none(), "{row:?}");
-    assert_eq!(row.tail, "line 3\nline 4");
-}
-
 fn notices(outs: &[Out]) -> Vec<String> {
     outs.iter()
         .filter_map(|out| match out {
@@ -1451,79 +1075,6 @@ fn notices(outs: &[Out]) -> Vec<String> {
             _ => None,
         })
         .collect()
-}
-
-/// A run whose output was deleted on the server copies the tail it kept,
-/// and the notice says that is all it is, and why.
-#[test]
-fn copying_a_run_whose_output_was_deleted_says_so() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    let blob = skywave_proto::BlobId::new();
-    let output = skywave_proto::BlobRef {
-        id: blob,
-        size: 4000,
-        sha256: skywave_proto::ContentHash::of(b""),
-    };
-    let run = rig.finished_run("make test", "line 39\nline 40", 40, Some(output));
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 3, 0).unwrap();
-    let me = rig.me;
-    rig.log_shell(
-        CommandId::new(),
-        at,
-        EventKind::BlobDeleted {
-            blob,
-            holds: skywave_replica::BlobUse::ShellOutput,
-            by: me,
-        },
-    );
-    let outs = rig.copy_run(run);
-    assert_eq!(copied(&outs), ["line 39\nline 40"]);
-    assert!(rig.actions.is_empty(), "nothing to download");
-    assert_eq!(
-        notices(&outs),
-        ["copied 15 B · only the kept tail · Deleted by you"]
-    );
-
-    // Positive control: a run with all of its output says only how much.
-    let whole = rig.finished_run("ls", "a\nb", 2, None);
-    assert_eq!(notices(&rig.copy_run(whole)), ["copied 3 B"]);
-}
-
-#[test]
-fn an_expanded_run_without_a_blob_shows_its_own_text_and_what_is_missing() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    let whole = rig.finished_run("ls", "a\nb", 2, None);
-    rig.expand_run(whole);
-    assert!(rig.actions.is_empty(), "nothing to download");
-    let row = rig.runs()[0].clone();
-    assert_eq!((row.whole.as_deref(), row.whole_note), (Some("a\nb"), None));
-    assert_eq!(copied(&rig.copy_run(whole)), ["a\nb"]);
-
-    // A run still going has only its newest lines so far.
-    let run = CommandId::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 5, 0).unwrap();
-    rig.started_run(run, "make", at);
-    rig.log_shell(
-        run,
-        at,
-        EventKind::ShellOutput {
-            run,
-            tail: "y\nz".into(),
-            lines: 30,
-            bytes: 300,
-        },
-    );
-    rig.expand_run(run);
-    let row = rig.runs()[1].clone();
-    assert_eq!(row.whole.as_deref(), Some("y\nz"));
-    assert_eq!(
-        row.whole_note.as_deref(),
-        Some(
-            "… 28 earlier lines not shown · the newest lines so far; the whole output once it finishes"
-        )
-    );
 }
 
 impl Rig {
@@ -1980,59 +1531,6 @@ fn the_app_screen_goes_out_only_when_it_changes() {
     assert_eq!(app_screens(&outs).len(), 1, "{outs:?}");
     let outs = rig.intent(GuiIntent::FollowingChanged { following: false });
     assert!(app_screens(&outs).is_empty(), "{outs:?}");
-}
-
-mod blob_actions {
-    use skywave_replica::BlobId;
-
-    use super::*;
-    use crate::signals::BlobTargetView;
-
-    /// A finished run of `make` by this device whose 60-line output is
-    /// downloaded; the blob's id.
-    fn downloaded_run(rig: &mut Rig) -> BlobId {
-        rig.switch_to_shell();
-        let blob = skywave_proto::BlobId::new();
-        let output = skywave_proto::BlobRef {
-            id: blob,
-            size: 400,
-            sha256: skywave_proto::ContentHash::of(b""),
-        };
-        rig.finished_run("make", "line 59\nline 60", 60, Some(output));
-        let mut text = String::from("\x1b[1mline 1\x1b[0m\nline\t2\n");
-        for n in 3..=60 {
-            text.push_str(&format!("line {n}\n"));
-        }
-        let path = rig._dir.path().join("make-output");
-        std::fs::write(&path, text).unwrap();
-        rig.seam
-            .blob_status(blob, skywave_replica::BlobStatus::Available { path })
-            .unwrap();
-        rig.view();
-        blob
-    }
-
-    #[test]
-    fn a_runs_output_offers_a_crop_and_a_delete_with_its_question() {
-        let mut rig = Rig::new();
-        let blob = downloaded_run(&mut rig);
-        assert_eq!(
-            rig.runs()[0].target,
-            Some(BlobTargetView {
-                blob_id: blob.0.to_string(),
-                can_crop: true,
-                delete_question: Some(
-                    "Delete this shell output from the server and from every device? \
-                     This can't be undone."
-                        .into()
-                ),
-                pending_note: None,
-                discard_id: None,
-                title: "make".into(),
-            })
-        );
-        assert_eq!(rig.runs()[0].output_note, None);
-    }
 }
 
 /// A hit of the search page opens its session; the session page shows the

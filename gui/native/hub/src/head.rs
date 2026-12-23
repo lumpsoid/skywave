@@ -4,19 +4,14 @@
 //! dispatcher come out, in order. No rinf and no clock here: the loop in
 //! `run` sends what comes out, and time comes in as a [`Clock`].
 
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::collections::HashMap;
+use std::time::Instant;
 
 use skywave_pages::preferences::{NotificationSwitches, Preferences};
 use skywave_present::app_screen::{self as present, Input};
-use skywave_present::policy::{
-    AlertWatcher, IdleWatcher, ReadMarker, ShellAlertWatcher, shell_stop,
-};
-use skywave_replica::{
-    Action, CommandId, ComposerMode, Outgoing, Screen, SessionId, SessionView, ViewState,
-};
+use skywave_present::policy::{AlertWatcher, IdleWatcher, ReadMarker, ShellAlertWatcher};
+use skywave_replica::{Action, CommandId, Outgoing, Screen, SessionId, SessionView, ViewState};
 
-use crate::clip::{COPY_MAX, Copied, copy_output};
 use crate::dispatcher::{Dispatched, Tag};
 #[cfg(test)]
 use crate::lifecycle::Target;
@@ -25,57 +20,36 @@ use crate::notify::{Kind, NotificationIds};
 use crate::screen::{RecreateUi, Ui};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, CreatePromptIntent, GuiIntent, NotifyKind,
-    PlatformEffect, ScreenUpdate, ShellRunRow, ShellUpdate,
+    PlatformEffect, ScreenUpdate,
 };
 
-use crate::{app_screen, intents, screen, shell};
+use crate::{app_screen, intents, screen};
 
-/// How often running clocks on screen (a shell run's elapsed time) are
-/// brought up to date.
-pub const TICK: Duration = Duration::from_secs(1);
-
-/// The time a step happens at: monotonic for the policies, wall-clock
-/// (ms since the Unix epoch) for the labels counting against core's
-/// wall-clock times.
+/// The time a step happens at, monotonic, for the policies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clock {
     pub now: Instant,
-    pub wall_ms: i64,
 }
 
 impl Clock {
     /// Now.
     pub fn read() -> Clock {
-        let wall_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         Clock {
             now: Instant::now(),
-            wall_ms,
         }
     }
 
     /// `d` later.
     #[cfg(test)]
-    pub fn after(self, d: Duration) -> Clock {
-        Clock {
-            now: self.now + d,
-            wall_ms: self
-                .wall_ms
-                .saturating_add(i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-        }
+    pub fn after(self, d: std::time::Duration) -> Clock {
+        Clock { now: self.now + d }
     }
 }
 
 /// Something a step asks for, in the order it must happen.
 #[derive(Debug, Clone, PartialEq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a few at a time, each sent at once; boxing gains nothing"
-)]
 pub enum Out {
     Screen(ScreenUpdate),
-    Shell(ShellUpdate),
     /// The open session's app screen, whole, when it changed (D65).
     AppScreen(AppScreenUpdate),
     Effect(PlatformEffect),
@@ -105,9 +79,6 @@ struct SessionHead {
     marker: ReadMarker,
     /// The newest row is on screen (Dart says so).
     following: bool,
-    /// The shell runs whose rows carry their whole output.
-    shell_expanded: HashSet<CommandId>,
-    outputs: shell::Outputs,
     /// The device the app screen shows, as the user picked it; `None` for
     /// the default device.
     app_screen_device: Option<String>,
@@ -119,8 +90,6 @@ impl SessionHead {
             id: view.id,
             marker: ReadMarker::new(view.id),
             following: false,
-            shell_expanded: HashSet::new(),
-            outputs: shell::Outputs::default(),
             app_screen_device: None,
         }
     }
@@ -137,8 +106,6 @@ impl SessionHead {
 #[derive(Debug, Default)]
 struct Sent {
     screen: Option<ScreenUpdate>,
-    /// The session the shell runs are of, and the runs.
-    shell: Option<(Option<SessionId>, Vec<ShellRunRow>)>,
     /// The app screen last sent, whole.
     app_screen: Option<AppScreenUpdate>,
 }
@@ -361,22 +328,16 @@ impl Head {
         out
     }
 
-    /// When something is due without input: a read mark, a running clock on
-    /// screen. `None`: nothing is. Never
-    /// the link while offline: nothing about it counts down.
+    /// When something is due without input: a read mark. `None`: nothing is.
+    /// Never the link while offline, nor a shell run's label: nothing about
+    /// either counts.
     pub fn next_wake(&self, clock: Clock) -> Option<Instant> {
         self.view.as_ref()?;
-        let open = open_session(&self.view);
-        let session = self.session.as_ref();
-        [
-            session
-                .zip(open)
-                .and_then(|(s, v)| s.marker.next_wake(clock.now, v.last_seq, s.following(v))),
-            open.filter(|v| shell::live(v)).map(|_| clock.now + TICK),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+        let open = open_session(&self.view)?;
+        let session = self.session.as_ref()?;
+        session
+            .marker
+            .next_wake(clock.now, open.last_seq, session.following(open))
     }
 
     fn intent(
@@ -392,53 +353,6 @@ impl Head {
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
                 self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::StopShell { session_id } => {
-                let action = open_session(&self.view)
-                    .filter(|view| view.id.0.to_string() == session_id)
-                    .and_then(|view| shell_stop(view.id, &view.shell));
-                if let Some(action) = action {
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::StopShellRun { session_id, run_id } => {
-                let run = intents::id("run", &run_id)?;
-                let action = open_session(&self.view)
-                    .filter(|view| view.id.0.to_string() == session_id)
-                    .and_then(|view| shell::run_stop(view, run));
-                if let Some(action) = action {
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::ExpandShellRun { session_id, run_id } => {
-                let run: CommandId = intents::id("run", &run_id)?;
-                let Some(view) = open_session(&self.view) else {
-                    return Ok(());
-                };
-                let fetch = shell::output_fetch(view, run);
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                session.shell_expanded.insert(run);
-                if let Some(fetch) = fetch {
-                    self.dispatch_user(fetch, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::CollapseShellRun { session_id, run_id } => {
-                let run: CommandId = intents::id("run", &run_id)?;
-                if let Some(session) = self.open_head(&session_id) {
-                    session.shell_expanded.remove(&run);
-                }
-            }
-            GuiIntent::CopyShellOutput { session_id, run_id } => {
-                let run: CommandId = intents::id("run", &run_id)?;
-                let copied = open_session(&self.view)
-                    .filter(|view| view.id.0.to_string() == session_id)
-                    .and_then(|view| view.shell.runs.iter().find(|r| r.run == run))
-                    .map(|run| copy_output(run, COPY_MAX));
-                if let Some(copied) = copied {
-                    self.copied(copied, clock, out)?;
-                }
             }
             GuiIntent::AppScreenDevices { session_id } => {
                 if self.open_head(&session_id).is_none() {
@@ -546,9 +460,6 @@ impl Head {
                     self.dispatch_user(Action::Discard(request), Purpose::Plain, clock, out);
                 }
             }
-            GuiIntent::SaveShellCommand { command, name } => {
-                self.save_command(name, command, clock, out);
-            }
             GuiIntent::FollowingChanged { following } => {
                 if let Some(session) = &mut self.session {
                     session.following = following;
@@ -587,26 +498,6 @@ impl Head {
             }
             // The hub task's, which keeps it from every head.
             GuiIntent::HubFailedSeen { .. } => {}
-        }
-        Ok(())
-    }
-
-    /// Carries out what a copy came to: the clipboard and a notice, or the
-    /// download it needs first; an unreadable file is the error returned.
-    fn copied(&mut self, copied: Copied, clock: Clock, out: &mut Vec<Out>) -> Result<(), String> {
-        match copied {
-            Copied::Text { text, notice } => {
-                out.push(Out::Effect(PlatformEffect::CopyToClipboard { text }));
-                out.push(Out::Effect(PlatformEffect::Notice { text: notice }));
-            }
-            Copied::Fetch { fetch, notice } => {
-                if let Some(id) = fetch {
-                    self.dispatch_user(Action::DownloadBlob(id), Purpose::Plain, clock, out);
-                }
-                out.push(Out::Effect(PlatformEffect::Notice { text: notice }));
-            }
-            Copied::Refused(text) => out.push(Out::Effect(PlatformEffect::Notice { text })),
-            Copied::Failed(text) => return Err(text),
         }
         Ok(())
     }
@@ -656,24 +547,6 @@ impl Head {
         tag
     }
 
-    /// Keeps the shell command `text` as a saved command named `name` and
-    /// says so; blank text is the core's to refuse, and not worth a word.
-    fn save_command(&mut self, name: String, text: String, clock: Clock, out: &mut Vec<Out>) {
-        if text.trim().is_empty() {
-            return;
-        }
-        let kind = ComposerMode::Shell;
-        self.dispatch_user(
-            Action::SaveSnippet { name, text, kind },
-            Purpose::Plain,
-            clock,
-            out,
-        );
-        out.push(Out::Effect(PlatformEffect::Notice {
-            text: "saved as a command".to_owned(),
-        }));
-    }
-
     /// Marks the open session read when [`ReadMarker::mark`] says so.
     fn mark_read(&mut self, clock: Clock, force: bool, out: &mut Vec<Out>) {
         let Some((view, session)) = open_session(&self.view).zip(self.session.as_mut()) else {
@@ -692,11 +565,11 @@ impl Head {
     /// Dart.
     fn after(&mut self, clock: Clock, out: &mut Vec<Out>) {
         self.mark_read(clock, false, out);
-        self.publish(clock, out);
+        self.publish(out);
     }
 
     /// Sends Dart what changed since it was last sent.
-    fn publish(&mut self, clock: Clock, out: &mut Vec<Out>) {
+    fn publish(&mut self, out: &mut Vec<Out>) {
         let Some(view) = &self.view else {
             return;
         };
@@ -709,30 +582,6 @@ impl Head {
             self.sent.screen = Some(shown.clone());
             out.push(Out::Screen(shown));
         }
-        // The runs are the session's whichever view of it shows.
-        let id = open.map(|view| view.id);
-        let runs = match (open, &mut self.session) {
-            (Some(view), Some(session)) => shell::rows(
-                view,
-                &session.shell_expanded,
-                &mut session.outputs,
-                clock.wall_ms,
-            ),
-            _ => Vec::new(),
-        };
-        let updates = match &self.sent.shell {
-            Some((sent_id, old)) if *sent_id == id => shell::diff(old, &runs),
-            _ => None,
-        };
-        match updates {
-            Some(updates) => out.extend(updates.into_iter().map(Out::Shell)),
-            None => out.push(Out::Shell(ShellUpdate::Snapshot {
-                session_id: id.map(|id| id.0.to_string()),
-                runs: runs.clone(),
-            })),
-        }
-        self.sent.shell = Some((id, runs));
-
         // The app screen goes out whole, when it changed; a head with no
         // session open sends the empty screen.
         let mut app = match (open, &self.session) {
