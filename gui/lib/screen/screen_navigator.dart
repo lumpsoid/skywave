@@ -110,6 +110,13 @@ class ScreenNavigator extends StatelessWidget {
     send.act(ActionIntentOpenSession(sessionId: sessionId));
   }
 
+  /// Shows the session of [hit], at the item it names with the matches of
+  /// [query] marked.
+  void _openHit(SearchHitRow hit, String query) {
+    holders.routes.uncover(hit.sessionId);
+    send(GuiIntentOpenHit(sessionId: hit.sessionId, at: hit.at, query: query));
+  }
+
   Widget _repairPage(
     RepairNoticeView notice,
     LinkRepair repair, {
@@ -192,6 +199,22 @@ class ScreenNavigator extends StatelessWidget {
               onBack: close,
               onPaired: () => holders.routes.drop(route),
               scan: platformScanQr,
+            ),
+          ),
+        ];
+      case SearchRoute(:final sessionId):
+        return [
+          MaterialPage(
+            // Not its place in the stack, which changes when a hit opens
+            // another session than the one under it: what was typed stays.
+            key: ValueKey((SearchRoute, sessionId)),
+            child: SearchPage(
+              channel: channels.search,
+              link: link,
+              sessionId: sessionId,
+              onTop: top,
+              onBack: close,
+              onOpenHit: _openHit,
             ),
           ),
         ];
@@ -350,6 +373,7 @@ class ScreenNavigator extends StatelessWidget {
         onList: (list) => holders.routes.sessions = list,
         onTop: top,
         send: send,
+        onSearch: () => holders.routes.open(const SearchRoute(), from: route),
         onSettings: () =>
             holders.routes.open(const SettingsRoute(), from: route),
         onWorktrees: () =>
@@ -363,6 +387,10 @@ class ScreenNavigator extends StatelessWidget {
         appScreen: holders.appScreen,
         search: holders.search,
         send: send,
+        onSearch: () => holders.routes.open(
+          SearchRoute(sessionId: session.sessionId),
+          from: route,
+        ),
         onDetails: () => holders.routes.open(
           SessionInfoRoute(session.sessionId),
           from: route,
@@ -373,12 +401,6 @@ class ScreenNavigator extends StatelessWidget {
           CropRoute(target.blobId, target.title, sessionId: session.sessionId),
           from: route,
         ),
-      ),
-      final ScreenViewSearch screen => SearchPage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
       ),
       _ => const SizedBox.shrink(),
     };

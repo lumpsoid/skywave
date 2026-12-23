@@ -26,7 +26,6 @@ use skywave_replica::{
     SubagentHeader, TimelineItem, ViewState,
 };
 
-use crate::global_search::{self, GlobalSearch};
 use crate::signals::{
     AgentSettingsView, AgentState, ApprovalPanel, ComposerModeView, ComposerView, ContextRow,
     CreatePrompt, EffortOption, EffortView, InfoFieldView, ModeOption, ModelOption, NowBackground,
@@ -49,12 +48,8 @@ pub struct Ui<'a> {
     pub rename: Option<&'a RenamePrompt>,
     /// The open session's composer.
     pub composer: Option<&'a ComposerView>,
-    /// The wall clock in unix-epoch millis: ages count from it.
-    pub wall_ms: i64,
     /// The open session's app screen is open (`ShowView`).
     pub app_screen: bool,
-    /// The search page's query and hits.
-    pub search: &'a GlobalSearch,
 }
 
 /// The prompt that recreates a refused session, its fields as the hub knows
@@ -88,8 +83,8 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         | Screen::SessionInfo(_)
         | Screen::Workdir(_)
         | Screen::Crop(_)
-        | Screen::Approvals(_) => ScreenView::SessionList,
-        Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
+        | Screen::Approvals(_)
+        | Screen::Search(_) => ScreenView::SessionList,
     };
     ScreenUpdate {
         screen,
@@ -950,14 +945,11 @@ mod tests {
             agent_login_offered: false,
             agent_logged_out: false,
         };
-        let search = GlobalSearch::default();
         let ui = Ui {
             recreate: None,
             rename: None,
             composer: None,
-            wall_ms: 0,
             app_screen: false,
-            search: &search,
         };
         match update(&view, ui).screen {
             ScreenView::Session { session } => session,

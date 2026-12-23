@@ -1915,7 +1915,7 @@ no longer decodes rather than failing.
   goes to its session, and back from there returns to the page, unless that
   session lay under it.
 - **Search page** (`Action::OpenSearch(scope)`, `Screen::Search(SearchView)`,
-  D66): not a `Route`. The scope is every session (`None`) or one session
+  D66): not a `Route`, and no head opens it: the GUI's page is Dart's. The scope is every session (`None`) or one session
   (`SearchScope`); an id the replica does not hold opens nothing, and a scope
   that has since gone searches every session. `Searcher::search(query, scope)`
   finds the hits. Each session's timeline is built under the state lock, one
@@ -2422,7 +2422,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   then re-sends the screens of the pages the request changes
   (`worker/follow.rs`). The link, pairing, session list, worktrees,
   settings, notifications, server addresses, storage, usage, usage limits,
-  session info, workdir, crop and approvals pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
+  session info, workdir, crop, approvals and search pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2557,19 +2557,17 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   (the field keeps focus), newest row at the bottom as in fzf, matched chars
   highlighted. Up/Down and Ctrl-P/N move while it is open, Enter and Tab
   accept, Esc closes.
-- **Search page** (D66). The hub's `GlobalSearch`
-  (`gui/native/hub/src/global_search.rs`) holds the page's query, scope and
-  newest answer. A search runs 250 ms after typing pauses (`SEARCH_AFTER`), off
-  the hub task (`Out::SearchSessions`, `Core::searcher` in `spawn_blocking`,
-  then `Head::on_searched`); only the newest answer is kept (`asked`). It runs
-  again when the page opens or its scope changes. Hits travel in `ScreenUpdate`
-  (`ScreenView::Search`, a `SearchRowView` each), not in `SearchUpdate`, which
-  is the timeline's own search. A row is the snippet with its marks, the kind,
-  the session and the time: `skywave_present::search_hits` words the kind, cuts
-  the snippet round the first match and counts the hits, and
-  `policy::partial_label` says what could not be searched. Opening a hit
-  (`GuiIntent::GlobalSearchOpen { key }`) opens its session and, once the
-  timeline is loaded, starts `TimelineSearch` with the query at that item.
+- **Search page** (D66). A page on the worker (`skywave_pages::pages::search`,
+  `SearchIntent` and `SearchShown`), Dart's `SearchRoute`. The field sends its
+  text 250 ms after typing pauses (`searchAfter`); each search is the engine's
+  `Request::Search`, and only the newest one's answer is kept. It runs again
+  when the page opens, its scope changes or nothing covers it any more. A row
+  is the snippet with its marks, the kind, the session and the time:
+  `skywave_present::search_hits` words the kind, cuts the snippet round the
+  first match and counts the hits. Opening a hit (`GuiIntent::OpenHit`, until
+  the session page has its channel) opens its session and, once its main
+  timeline is loaded, starts `TimelineSearch` with the query at that item
+  (`Head::reveal_hit`).
   `SearchPage` (`gui/lib/search/search_page.dart`) opens from the session list
   (search button, Ctrl+F) over every session, and from a session (its search
   button, Ctrl+F, a quick action) scoped to it. The scope's `In: <title>` chip,

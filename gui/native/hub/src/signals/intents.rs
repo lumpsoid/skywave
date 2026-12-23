@@ -273,14 +273,13 @@ pub enum GuiIntent {
         from_key: Option<String>,
     },
     SearchClose,
-    /// The search page's query; searched once typing pauses.
-    GlobalSearchTyped {
+    /// Open a hit of the search page: its session, with the matches of `query`
+    /// marked at the item `at` (`SearchHitRow::at`), or the session alone. Goes
+    /// once the session page has its own channel (D72).
+    OpenHit {
+        session_id: String,
+        at: Option<String>,
         query: String,
-    },
-    /// Open the search page's hit `key`: its session, at the item, the matches
-    /// marked.
-    GlobalSearchOpen {
-        key: String,
     },
     /// Open the new-session prompt filled from the refused create of the
     /// session on screen.
@@ -444,10 +443,6 @@ pub enum ActionIntent {
     },
     OpenSession {
         session_id: String,
-    },
-    /// Open the search page, over `session_id`'s session only, or every session.
-    OpenSearch {
-        session_id: Option<String>,
     },
     DownloadBlob {
         blob_id: String,

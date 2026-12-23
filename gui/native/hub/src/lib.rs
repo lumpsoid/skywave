@@ -23,7 +23,6 @@ mod clip;
 mod crop;
 mod delivery;
 pub mod dispatcher;
-mod global_search;
 mod head;
 mod intents;
 mod item_row;

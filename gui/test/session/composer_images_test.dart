@@ -33,6 +33,7 @@ Future<void> _pumpOnce(
         screen: screen,
         timeline: timeline,
         send: sent.add,
+        onSearch: () {},
         onDetails: () {},
         onWorkdir: () {},
         onCrop: (_) {},

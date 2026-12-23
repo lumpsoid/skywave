@@ -31,6 +31,7 @@ class SessionListPage extends StatefulWidget {
     required this.list,
     required this.onList,
     required this.send,
+    required this.onSearch,
     required this.onSettings,
     required this.onWorktrees,
     this.onTop = true,
@@ -51,6 +52,9 @@ class SessionListPage extends StatefulWidget {
 
   /// For what Rust still does itself: opening its screens.
   final SendIntent send;
+
+  /// Opens the search over every session.
+  final VoidCallback onSearch;
 
   /// Opens the settings page.
   final VoidCallback onSettings;
@@ -136,9 +140,6 @@ class _SessionListPageState extends State<SessionListPage> {
   void _openSession(String sessionId) =>
       widget.send.act(ActionIntentOpenSession(sessionId: sessionId));
 
-  void _search() =>
-      widget.send.act(const ActionIntentOpenSearch(sessionId: null));
-
   @override
   Widget build(BuildContext context) {
     final newSession = widget.onTop ? _shown?.newSession : null;
@@ -146,7 +147,7 @@ class _SessionListPageState extends State<SessionListPage> {
     return Stack(
       children: [
         _SearchKey(
-          onSearch: widget.onTop ? _search : null,
+          onSearch: widget.onTop ? widget.onSearch : null,
           child: Scaffold(
             appBar: AppBar(
               leading: backButton(
@@ -163,7 +164,7 @@ class _SessionListPageState extends State<SessionListPage> {
                 IconButton(
                   tooltip: 'Search (Ctrl+F)',
                   icon: const Icon(Icons.search),
-                  onPressed: _search,
+                  onPressed: widget.onSearch,
                 ),
                 ApprovalsButton(link: widget.link),
                 IconButton(

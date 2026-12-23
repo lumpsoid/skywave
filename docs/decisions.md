@@ -1921,10 +1921,8 @@ low-fps live mode for good links.
 ## D66. One search page, over every session or one
 
 A session's search and the search over every session are one page with a
-scope. `Action::OpenSearch(scope)` opens it (`Screen::Search`, the core owns
-the page); `Core::search(text, scope)` finds the hits. The hub holds the
-query and the newest results, as a head-side state, the way it holds the
-timeline search. A hit opens its session at the item, and the in-place
+scope. Its controller (`skywave_pages::pages::search`, D72) holds the query
+and the newest results; the engine runs each search (`Request::Search`). A hit opens its session at the item, and the in-place
 search marks the matches there, so the results only lead into a session.
 
 - **One system for both scopes.** What is searched, the cap, the order and
@@ -1938,8 +1936,8 @@ search marks the matches there, so the results only lead into a session.
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and
   not pending ones.
-- **The hub owns the clock.** The search runs 250 ms after typing pauses.
-  Present's policies never read the clock, so the wait lives in the hub.
+- **Dart waits for typing to pause.** The search runs 250 ms after. The worker
+  keeps no timers, so the wait lives in the page.
 - **GUI only for now.** The TUI keeps its `/` search and has inert arms for
   the page. It gets the page when someone needs it.
 

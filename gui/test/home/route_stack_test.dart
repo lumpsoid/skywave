@@ -11,7 +11,7 @@ const info = SessionInfoRoute('s1');
 
 const approvals = ApprovalsRoute();
 
-final search = searchScreen();
+const search = SearchRoute(sessionId: 's1');
 
 void main() {
   late RouteStack stack;
@@ -40,16 +40,14 @@ void main() {
     stack.show(listScreen());
     stack.show(sessionScreen());
     expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
-    stack.show(search);
-    expect(shown(), [ScreenViewSessionList, ScreenViewSearch]);
     stack.show(listScreen());
     expect(shown(), [ScreenViewSessionList]);
   });
 
   test("Rust's screens replace each other where no list is under them", () {
     stack.show(sessionScreen());
-    stack.show(search);
-    expect(shown(), [ScreenViewSearch]);
+    stack.show(sessionScreen(sessionId: 's2'));
+    expect(shown(), [ScreenViewSession]);
   });
 
   test('the tab starts on active and tells of each change once', () {
@@ -90,8 +88,8 @@ void main() {
     stack.show(sessionScreen());
     expect(shown(), [ScreenViewSessionList, worktrees, ScreenViewSession]);
     // What Rust shows next from there takes the session's place.
-    stack.show(search);
-    expect(shown(), [ScreenViewSessionList, worktrees, ScreenViewSearch]);
+    stack.show(sessionScreen(sessionId: 's2'));
+    expect(shown(), [ScreenViewSessionList, worktrees, ScreenViewSession]);
     stack.show(listScreen());
     expect(shown(), [ScreenViewSessionList, worktrees]);
   });
@@ -223,19 +221,6 @@ void main() {
       expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
     });
 
-    test('goes when Rust is back on that session from a screen over it', () {
-      stack.show(search);
-      expect(shown(), [
-        ScreenViewSessionList,
-        ScreenViewSession,
-        info,
-        ScreenViewSearch,
-      ]);
-      expect(stack.coveredSession, isNull, reason: 'Rust left the session');
-      stack.show(sessionScreen());
-      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
-    });
-
     test('goes with its session when Rust shows another', () {
       stack.show(sessionScreen(sessionId: 's2'));
       expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
@@ -265,6 +250,30 @@ void main() {
       stack.open(pairing, from: info);
       stack.show(sessionScreen(sessionId: 's2'));
       expect(shown(), [ScreenViewSessionList, pairing, ScreenViewSession]);
+    });
+  });
+
+  group('the search over a session', () {
+    setUp(() {
+      stack.show(listScreen());
+      stack.show(sessionScreen());
+      stack.open(search, from: stack.live!);
+    });
+
+    test('goes when a hit opens that session', () {
+      expect(stack.coveredSession, 's1');
+      stack.uncover('s1');
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    });
+
+    test('stays under another one, and is one page wherever it is opened', () {
+      stack.uncover('s2');
+      stack.show(sessionScreen(sessionId: 's2'));
+      expect(shown(), [ScreenViewSessionList, search, ScreenViewSession]);
+      const again = SearchRoute(sessionId: 's2');
+      stack.open(again, from: stack.live!);
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession, again]);
+      expect((stack.routes.last as SearchRoute).sessionId, 's2');
     });
   });
 

@@ -95,6 +95,7 @@ void main() {
           screen: screenWith(composer: draft),
           timeline: _holding(),
           send: sent.add,
+          onSearch: () {},
           onDetails: () {},
           onWorkdir: () {},
           onCrop: (_) {},

@@ -25,8 +25,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
-use skywave_replica::engine::search::SessionsFound;
-use skywave_replica::{Query, SessionId};
+use skywave_replica::SessionId;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::{Instant as TokioInstant, sleep, sleep_until};
@@ -491,8 +490,6 @@ async fn run(
     let mut shown = None;
     // Attachments prepared off this task answer here, in the order they finish.
     let (prepared_tx, mut prepared) = unbounded_channel();
-    // Searches run off this task answer here.
-    let (searched_tx, mut searched) = unbounded_channel();
     loop {
         // Read afresh each turn: what is due changes with every step.
         let wake = head.next_wake(Clock::read()).map(TokioInstant::from_std);
@@ -547,28 +544,19 @@ async fn run(
             Some((session_id, result)) = prepared.recv() => {
                 head.on_prepared(session_id, result, Clock::read())
             }
-            Some((asked, found)) = searched.recv() => {
-                head.on_searched(asked, found, Clock::read())
-            }
             () = sleep_until(wake.unwrap_or_else(TokioInstant::now)), if wake.is_some() => {
                 head.on_wake(Clock::read())
             }
         };
         #[cfg(test)]
         tests::panic_if_asked();
-        perform(outs, hub, &mut shown, &prepared_tx, &searched_tx);
+        perform(outs, hub, &mut shown, &prepared_tx);
         recovery.stepped(*head.awake());
         tell_worker(hub, &mut on_screen, head.awake());
     }
     // The one way out of the loop: the unsaved draft and read mark are
     // queued now, and closing applies everything queued before shutdown.
-    perform(
-        head.on_stop(Clock::read()),
-        hub,
-        &mut shown,
-        &prepared_tx,
-        &searched_tx,
-    );
+    perform(head.on_stop(Clock::read()), hub, &mut shown, &prepared_tx);
     Ok(())
 }
 
@@ -600,14 +588,12 @@ async fn catching<T>(work: impl Future<Output = T>) -> Result<T, String> {
 /// Carries out a step's outputs in order: signals to Dart, actions to the
 /// dispatcher, suspend and resume to the core (neither blocks: each only
 /// flips the engine's flag), Stay connected to the worker, images to prepare
-/// (on a blocking thread, the result sent to `prepared`), searches (off the
-/// task too, the answer sent to `searched`).
+/// (on a blocking thread, the result sent to `prepared`).
 fn perform(
     outs: Vec<Out>,
     hub: &Running,
     shown: &mut Option<&'static str>,
     prepared: &UnboundedSender<(SessionId, Result<Prepared, String>)>,
-    searched: &UnboundedSender<(u64, SessionsFound)>,
 ) {
     for out in outs {
         match out {
@@ -641,27 +627,6 @@ fn perform(
                     let _ = done.send((session_id, result));
                 });
             }
-            Out::SearchSessions {
-                asked,
-                query,
-                scope,
-            } => {
-                let (searcher, done) = (hub.core.searcher(), searched.clone());
-                tokio::spawn(async move {
-                    let found = tokio::task::spawn_blocking(move || {
-                        searcher
-                            .search(&Query::new(&query), scope)
-                            .unwrap_or_default()
-                    })
-                    .await
-                    .unwrap_or_else(|err| {
-                        tracing::error!("the search could not run: {err}");
-                        SessionsFound::default()
-                    });
-                    // Nothing waits for the answer once the loop has ended.
-                    let _ = done.send((asked, found));
-                });
-            }
             Out::Suspend => {
                 tracing::info!("app backgrounded: suspending the engine");
                 hub.engine.suspend();
@@ -679,7 +644,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
         ScreenView::Unpaired => "unpaired",
         ScreenView::SessionList => "session list",
         ScreenView::Session { .. } => "session",
-        ScreenView::Search { .. } => "search",
     }
 }
 

@@ -2463,33 +2463,38 @@ void main() {
 
   testWidgets('Ctrl+F opens a search; Ctrl+X interrupts', (tester) async {
     final sent = <GuiIntent>[];
+    var searches = 0;
     await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([row('s:1', 'a')]),
       sent: sent,
+      onSearch: () => searches++,
     );
     await tester.tap(find.text('a'));
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    expect(sent.sublist(sent.length - 2), [
-      const GuiIntentAct(action: ActionIntentOpenSearch(sessionId: 's1')),
+    expect(searches, 1);
+    expect(
+      sent.last,
       const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
-    ]);
+    );
   });
 
   testWidgets('tapping the open search bar opens the scoped search page', (
     tester,
   ) async {
     final search = SearchHolder();
+    var searches = 0;
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([row('s:1', 'row 1')]),
       search: search,
+      onSearch: () => searches++,
       sent: sent,
     );
     search.apply(
@@ -2512,10 +2517,7 @@ void main() {
     );
     await tester.tap(field);
     await tester.pump();
-    expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentOpenSearch(sessionId: 's1')),
-    );
+    expect(searches, 1);
   });
 
   testWidgets('opening the bar hands focus to the timeline', (tester) async {
@@ -2583,6 +2585,7 @@ void main() {
             screen: screen,
             timeline: holding([row('s:1', 'a')]),
             send: sent.add,
+            onSearch: () {},
             onDetails: () {},
             onWorkdir: () {},
             onCrop: (_) {},
@@ -3345,6 +3348,7 @@ void main() {
     var details = 0;
     await pumpSession(
       tester,
+      onSearch: () {},
       onDetails: () => details++,
       screen: screenWith(
         usage: const [
@@ -3542,6 +3546,7 @@ void main() {
         screen: screenWith(),
         timeline: holding([]),
         sent: sent,
+        onSearch: () {},
         onDetails: onDetails,
       );
     }
@@ -4017,6 +4022,7 @@ void main() {
                 ),
                 timeline: holding([row('s:1', 'first row')]),
                 send: (_) {},
+                onSearch: () {},
                 onDetails: () {},
                 onWorkdir: () {},
                 onCrop: (_) {},
@@ -4146,6 +4152,7 @@ void main() {
               screen: screenWith(state: AgentState.working),
               timeline: holding([]),
               send: (_) {},
+              onSearch: () {},
               onDetails: () {},
               onWorkdir: () {},
               onCrop: (_) {},
@@ -4337,6 +4344,7 @@ void main() {
             screen: screenWith(state: AgentState.working),
             timeline: holding([]),
             send: (_) {},
+            onSearch: () {},
             onDetails: () {},
             onWorkdir: () {},
             onCrop: (_) {},

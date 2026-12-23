@@ -97,8 +97,8 @@ pub use screen::{
     HistorySearchView, InfoFieldView, ModeOption, ModelOption, NowBackground, NowOffline, NowStep,
     NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView,
     RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
-    SearchRowView, SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings,
-    StopTarget, SubagentHeaderView, TaskRow, ViewTab,
+    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
+    SubagentHeaderView, TaskRow, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};

@@ -46,6 +46,7 @@ class SessionPage extends StatefulWidget {
     required this.screen,
     required this.timeline,
     required this.send,
+    required this.onSearch,
     required this.onDetails,
     required this.onWorkdir,
     required this.onCrop,
@@ -60,6 +61,9 @@ class SessionPage extends StatefulWidget {
   final SessionScreen screen;
   final TimelineHolder timeline;
   final SendIntent send;
+
+  /// Opens the search page, scoped to this session.
+  final VoidCallback onSearch;
 
   /// Opens the session's info page.
   final VoidCallback onDetails;
@@ -338,10 +342,6 @@ class _SessionPageState extends State<SessionPage> {
     );
   }
 
-  /// Opens the search page, scoped to this session.
-  void _openSearch() =>
-      widget.send.act(ActionIntentOpenSearch(sessionId: _screen.sessionId));
-
   /// The ask the agent waits on, one at a time: its id, and the timeline
   /// row of its call when the timeline has it. An approval and a question
   /// never wait together (`SessionScreen.question`).
@@ -445,7 +445,7 @@ class _SessionPageState extends State<SessionPage> {
       return KeyEventResult.ignored;
     }
     if (ctrl && key == LogicalKeyboardKey.keyF) {
-      _openSearch();
+      widget.onSearch();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.pageUp ||
@@ -557,7 +557,7 @@ class _SessionPageState extends State<SessionPage> {
                     _ViewTabs(
                       screen: screen,
                       onShow: _showView,
-                      onSearch: _openSearch,
+                      onSearch: widget.onSearch,
                     ),
                   if (screen.archivedLabel case final archived?)
                     Material(
@@ -627,7 +627,7 @@ class _SessionPageState extends State<SessionPage> {
                         search: search,
                         send: widget.send,
                         focusNode: _searchFocus,
-                        onEdit: _openSearch,
+                        onEdit: widget.onSearch,
                       );
                     },
                   ),

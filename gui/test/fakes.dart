@@ -58,6 +58,7 @@ PageChannels silentChannels() => PageChannels(
   link: silentChannel(),
   notifications: silentChannel(),
   pairing: silentChannel(),
+  search: silentChannel(),
   serverAddresses: silentChannel(),
   sessionInfo: silentChannel(),
   sessions: silentChannel(),
@@ -178,12 +179,6 @@ ScreenUpdate unpairedScreen() =>
 
 ScreenUpdate listScreen() =>
     const ScreenUpdate(screen: ScreenViewSessionList(), canGoBack: false);
-
-/// The search screen, one of Rust's, with nothing typed.
-ScreenUpdate searchScreen({bool canGoBack = true}) => ScreenUpdate(
-  screen: const ScreenViewSearch(query: '', rows: []),
-  canGoBack: canGoBack,
-);
 
 /// What the settings page shows, unpaired and with nothing changed but what
 /// is given.

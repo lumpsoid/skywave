@@ -2,6 +2,7 @@ import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
+import 'package:skywave_gui/search/search_page.dart';
 import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
@@ -22,6 +23,7 @@ class PageChannels {
     required this.link,
     required this.notifications,
     required this.pairing,
+    required this.search,
     required this.serverAddresses,
     required this.sessionInfo,
     required this.sessions,
@@ -38,6 +40,7 @@ class PageChannels {
   final LinkChannel link;
   final NotificationsChannel notifications;
   final PairingChannel pairing;
+  final SearchChannel search;
   final ServerAddressesChannel serverAddresses;
   final SessionInfoChannel sessionInfo;
   final SessionsChannel sessions;

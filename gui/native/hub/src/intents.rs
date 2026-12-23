@@ -156,12 +156,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::OpenSession { session_id } => {
             Action::OpenSession(id("session", &session_id)?)
         }
-        ActionIntent::OpenSearch { session_id } => Action::OpenSearch(
-            session_id
-                .as_deref()
-                .map(|text| id("session", text))
-                .transpose()?,
-        ),
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
         ActionIntent::RetryNow => Action::RetryNow,

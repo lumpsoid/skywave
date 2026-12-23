@@ -17,6 +17,7 @@ import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
+import 'package:skywave_gui/search/search_page.dart';
 import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
@@ -84,6 +85,11 @@ Future<void> main() async {
         ),
         pairing: PairingChannel(
           shown: PairingShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
+        search: SearchChannel(
+          shown: SearchShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),
           epoch: boot.epoch,
         ),

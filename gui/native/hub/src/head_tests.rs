@@ -3028,21 +3028,7 @@ fn a_search_match_in_a_folded_step_unfolds_its_run() {
             .any(|(_, text)| text == "zebrafinch"),
         "the search step is folded"
     );
-    open_search(&mut rig, None);
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "zebrafinch".into(),
-    });
-    let found = the_search(rig.wait(SEARCH_AFTER));
-    searched(&mut rig, vec![found]);
-    let (_, hits) = search_page(&rig);
-    let key = hits
-        .iter()
-        .find(|row| row.key.contains(':'))
-        .expect("the search step is a hit")
-        .key
-        .clone();
-    rig.intent(GuiIntent::GlobalSearchOpen { key });
-    rig.results();
+    open_item_hit(&mut rig, "zebrafinch");
     rig.view();
 
     let update = rig.head.sent.search.clone().expect("a search update");
@@ -5711,10 +5697,7 @@ mod blob_actions {
     }
 }
 
-// Global search
-
-use crate::global_search::SEARCH_AFTER;
-use crate::signals::SearchRowView;
+// A hit of the search page
 
 /// Logs an agent message "the quick fox" in the open session, then a prompt
 /// "a fox elsewhere" in a second session, so both hold "fox".
@@ -5754,243 +5737,96 @@ fn fox_data(rig: &mut Rig) {
     rig.view();
 }
 
-/// Opens the search page, scoped to `session_id` when given.
-fn open_search(rig: &mut Rig, session_id: Option<String>) {
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::OpenSearch { session_id },
+/// Opens the newest item of the rig's session that `query` matches, as the
+/// search page does. Returns its key.
+fn open_item_hit(rig: &mut Rig, query: &str) -> String {
+    let searcher = rig.core.searcher();
+    let found = searcher
+        .search(&skywave_replica::Query::new(query), Some(rig.session))
+        .unwrap();
+    let seq = found
+        .hits
+        .iter()
+        .find_map(|hit| hit.item.as_ref().map(|item| item.seq))
+        .expect("an item is a hit");
+    let at = format!("s:{}", seq.0);
+    rig.intent(GuiIntent::OpenHit {
+        session_id: rig.session.0.to_string(),
+        at: Some(at.clone()),
+        query: query.into(),
     });
-    rig.results();
-    rig.view();
+    at
 }
 
-/// The one search in `outs`, which must hold exactly one.
-fn the_search(outs: Vec<Out>) -> Out {
-    let mut searches: Vec<Out> = outs
-        .into_iter()
-        .filter(|out| matches!(out, Out::SearchSessions { .. }))
-        .collect();
-    assert_eq!(searches.len(), 1, "one search goes out");
-    searches.remove(0)
-}
-
-/// Answers the searches in `outs` as the core would, and returns the rest.
-fn searched(rig: &mut Rig, outs: Vec<Out>) -> Vec<Out> {
-    let mut rest = Vec::new();
-    for out in outs {
-        match out {
-            Out::SearchSessions {
-                asked,
-                query,
-                scope,
-            } => {
-                let found = rig
-                    .core
-                    .searcher()
-                    .search(&skywave_replica::Query::new(&query), scope)
-                    .unwrap();
-                let more = rig.head.on_searched(asked, found, rig.clock);
-                rest.extend(rig.apply(more));
-            }
-            other => rest.push(other),
-        }
-    }
-    rest
-}
-
-/// The count label and rows of the search page the head last sent.
-fn search_page(rig: &Rig) -> (Option<String>, Vec<SearchRowView>) {
-    match sent_screen(rig) {
-        ScreenView::Search {
-            count_label, rows, ..
-        } => (count_label, rows),
-        other => panic!("not the search page: {other:?}"),
-    }
-}
-
-#[test]
-fn global_search_waits_for_typing_to_pause() {
-    let mut rig = Rig::new();
-    fox_data(&mut rig);
-    open_search(&mut rig, None);
-    let outs = rig.intent(GuiIntent::GlobalSearchTyped { query: "fo".into() });
-    assert!(
-        !outs.iter().any(|o| matches!(o, Out::SearchSessions { .. })),
-        "no search while typing"
-    );
-    let outs = rig.wait(SEARCH_AFTER / 2);
-    assert!(
-        !outs.iter().any(|o| matches!(o, Out::SearchSessions { .. })),
-        "no search before typing pauses"
-    );
-    let outs = rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "fox".into(),
-    });
-    assert!(
-        !outs.iter().any(|o| matches!(o, Out::SearchSessions { .. })),
-        "no search while typing"
-    );
-    let outs = rig.wait(SEARCH_AFTER / 2);
-    assert!(
-        !outs.iter().any(|o| matches!(o, Out::SearchSessions { .. })),
-        "typing again restarts the wait"
-    );
-
-    let found = the_search(rig.wait(SEARCH_AFTER / 2));
-    let Out::SearchSessions { query, .. } = &found else {
-        panic!("not a search")
-    };
-    assert_eq!(query, "fox");
-    searched(&mut rig, vec![found]);
-    let (count, rows) = search_page(&rig);
-    assert_eq!(count.as_deref(), Some("2 matches"));
-    let kinds: Vec<&str> = rows.iter().map(|row| row.kind_label.as_str()).collect();
-    assert_eq!(kinds, ["Prompt", "Agent"], "the last logged comes first");
-    assert!(rows.iter().all(|row| !row.matched.is_empty()), "{rows:?}");
-}
-
-#[test]
-fn a_scoped_search_lists_only_its_session() {
-    let mut rig = Rig::new();
-    fox_data(&mut rig);
-    let session = rig.session.0.to_string();
-    open_search(&mut rig, Some(session.clone()));
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "fox".into(),
-    });
-
-    let found = the_search(rig.wait(SEARCH_AFTER));
-    searched(&mut rig, vec![found]);
-    let (count, rows) = search_page(&rig);
-    assert_eq!(count.as_deref(), Some("1 match"));
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(rows[0].key.starts_with(session.as_str()), "{:?}", rows[0]);
-    assert_eq!(rows[0].kind_label, "Agent");
-    let ScreenView::Search { scope_title, .. } = sent_screen(&rig) else {
-        panic!("not the search page");
-    };
-    assert!(scope_title.is_some(), "a scoped search is titled");
-}
-
-#[test]
-fn a_stale_answer_is_dropped() {
-    let mut rig = Rig::new();
-    fox_data(&mut rig);
-    open_search(&mut rig, None);
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "fox".into(),
-    });
-    let fox = the_search(rig.wait(SEARCH_AFTER));
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "quick".into(),
-    });
-    let quick = the_search(rig.wait(SEARCH_AFTER));
-
-    searched(&mut rig, vec![fox]);
-    let (count, rows) = search_page(&rig);
-    assert_eq!(count.as_deref(), Some("searching…"), "\"fox\" is stale");
-    assert!(rows.is_empty(), "{rows:?}");
-
-    searched(&mut rig, vec![quick]);
-    let (count, rows) = search_page(&rig);
-    assert_eq!(count.as_deref(), Some("1 match"));
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(rows[0].snippet.contains("quick fox"), "{:?}", rows[0]);
-}
-
-#[test]
-fn an_answer_for_an_older_query_is_dropped_while_typing() {
-    let mut rig = Rig::new();
-    fox_data(&mut rig);
-    open_search(&mut rig, None);
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "fox".into(),
-    });
-    let fox = the_search(rig.wait(SEARCH_AFTER));
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "quick".into(),
-    });
-
-    searched(&mut rig, vec![fox]);
-    let (count, rows) = search_page(&rig);
-    assert_eq!(count.as_deref(), Some("searching…"), "\"fox\" is stale");
-    assert!(rows.is_empty(), "{rows:?}");
-
-    let quick = the_search(rig.wait(SEARCH_AFTER));
-    searched(&mut rig, vec![quick]);
-    let (count, rows) = search_page(&rig);
-    assert_eq!(count.as_deref(), Some("1 match"));
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(rows[0].snippet.contains("quick"), "{:?}", rows[0]);
+/// The session's own search as the head last sent it.
+fn sent_search(rig: &Rig) -> SearchUpdate {
+    rig.head.sent.search.clone().expect("a search update")
 }
 
 #[test]
 fn opening_a_hit_marks_it_in_its_session() {
     let mut rig = Rig::new();
     fox_data(&mut rig);
-    open_search(&mut rig, None);
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "fox".into(),
-    });
-    let found = the_search(rig.wait(SEARCH_AFTER));
-    searched(&mut rig, vec![found]);
-
-    let session = rig.session.0.to_string();
-    let (_, rows) = search_page(&rig);
-    let key = rows
-        .iter()
-        .find(|row| row.key.starts_with(session.as_str()))
-        .expect("the agent's message is a hit")
-        .key
-        .clone();
-    let (_, seq) = key.split_once(':').expect("an item hit's key has its seq");
-    rig.intent(GuiIntent::GlobalSearchOpen { key: key.clone() });
+    rig.online_on_the_list();
+    let list = rig.core.view();
+    let at = open_item_hit(&mut rig, "fox");
+    // Sent before the core opened the session.
+    let outs = rig.head.on_view(list, rig.clock);
+    rig.apply(outs);
+    assert!(!sent_search(&rig).open);
     rig.results();
     rig.view();
 
-    assert!(
-        matches!(sent_screen(&rig), ScreenView::Session { .. }),
-        "the session shows"
-    );
-    let update = rig.head.sent.search.clone().expect("a search update");
+    let update = sent_search(&rig);
     assert!(update.open, "{update:?}");
     assert_eq!(update.query, "fox");
-    assert_eq!(update.current_key, Some(format!("s:{seq}")));
+    assert_eq!(update.current_key, Some(at));
+}
+
+#[test]
+fn a_hit_in_the_session_on_screen_is_marked_without_a_new_snapshot() {
+    let mut rig = Rig::new();
+    fox_data(&mut rig);
+    let at = open_item_hit(&mut rig, "fox");
+    assert_eq!(sent_search(&rig).current_key, Some(at));
+
+    // Shown once: closing the search is not undone by the next snapshot.
+    rig.intent(GuiIntent::SearchClose);
+    rig.view();
+    assert!(!sent_search(&rig).open);
+}
+
+#[test]
+fn a_hit_is_forgotten_when_another_session_is_opened_first() {
+    let mut rig = Rig::new();
+    fox_data(&mut rig);
+    rig.online_on_the_list();
+    open_item_hit(&mut rig, "fox");
+    let open = GuiIntent::Act {
+        action: ActionIntent::OpenSession {
+            session_id: rig.session.0.to_string(),
+        },
+    };
+    rig.intent(open);
+    rig.results();
+    rig.view();
+    assert!(matches!(sent_screen(&rig), ScreenView::Session { .. }));
+    assert!(!sent_search(&rig).open);
 }
 
 #[test]
 fn a_session_hit_opens_without_a_search() {
     let mut rig = Rig::new();
-    let foxes = SessionId::new();
-    rig.log_in(
-        foxes,
-        vec![EventKind::SessionCreated {
-            workdir: "/srv/foxes".into(),
-            context_name: "start".into(),
-            from: None,
-            worktree: None,
-        }],
-    );
-    open_search(&mut rig, None);
-    rig.intent(GuiIntent::GlobalSearchTyped {
-        query: "foxes".into(),
+    rig.online_on_the_list();
+    rig.intent(GuiIntent::OpenHit {
+        session_id: rig.session.0.to_string(),
+        at: None,
+        query: "work".into(),
     });
-    let found = the_search(rig.wait(SEARCH_AFTER));
-    searched(&mut rig, vec![found]);
-
-    let (count, rows) = search_page(&rig);
-    assert_eq!(count.as_deref(), Some("1 match"));
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].kind_label, "Session");
-    let key = rows[0].key.clone();
-    rig.intent(GuiIntent::GlobalSearchOpen { key });
     rig.results();
     rig.view();
-
-    assert!(
-        matches!(sent_screen(&rig), ScreenView::Session { .. }),
-        "the session shows"
-    );
-    let update = rig.head.sent.search.clone().expect("a search update");
+    assert!(matches!(sent_screen(&rig), ScreenView::Session { .. }));
+    let update = sent_search(&rig);
     assert!(!update.open, "{update:?}");
     assert!(update.query.is_empty(), "{update:?}");
 }

@@ -13,6 +13,7 @@ import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/search/search_page.dart';
+import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
@@ -56,6 +57,7 @@ void main() {
               send: (_) {},
               epoch: ValueNotifier(0),
             ),
+            search: silentChannel(),
             serverAddresses: silentChannel(),
             settings: silentChannel(),
             storage: silentChannel(),
@@ -130,6 +132,7 @@ void main() {
               workdir: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
+              search: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
               storage: silentChannel(),
@@ -205,6 +208,7 @@ void main() {
             workdir: silentChannel(),
             sessionInfo: silentChannel(),
             sessions: silentChannel(),
+            search: silentChannel(),
             serverAddresses: silentChannel(),
             settings: silentChannel(),
             storage: silentChannel(),
@@ -293,16 +297,20 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(searchScreen());
+    holders.screen.apply(listScreen());
+    holders.routes.open(const SettingsRoute(), from: holders.routes.live!);
+    holders.routes.open(const SearchRoute(), from: const SettingsRoute());
     await tester.pumpAndSettle();
 
     sent.clear();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchPage), findsNothing);
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(sent, isEmpty);
   });
 
-  testWidgets('a held Escape sends one Back', (tester) async {
+  testWidgets('a held Escape goes back once', (tester) async {
     final holders = fakeHolders();
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
@@ -314,7 +322,9 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(searchScreen());
+    holders.screen.apply(listScreen());
+    holders.routes.open(const SettingsRoute(), from: holders.routes.live!);
+    holders.routes.open(const SearchRoute(), from: const SettingsRoute());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -322,8 +332,10 @@ void main() {
     await tester.sendKeyRepeatEvent(LogicalKeyboardKey.escape);
     await tester.sendKeyRepeatEvent(LogicalKeyboardKey.escape);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchPage), findsNothing);
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(sent, isEmpty);
   });
 
   testWidgets('Escape does nothing where back would leave the app', (
@@ -340,13 +352,13 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(searchScreen(canGoBack: false));
+    holders.screen.apply(listScreen());
     await tester.pumpAndSettle();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(sent, isEmpty);
-    expect(find.byType(SearchPage), findsOneWidget);
+    expect(find.byType(SessionListPage), findsOneWidget);
   });
 
   group('the approvals page', () {
@@ -386,6 +398,7 @@ void main() {
               workdir: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
+              search: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
               storage: silentChannel(),
@@ -528,6 +541,7 @@ void main() {
               workdir: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
+              search: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
               storage: silentChannel(),
@@ -620,6 +634,7 @@ void main() {
                 send: asked.add,
                 epoch: ValueNotifier(0),
               ),
+              search: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
               storage: silentChannel(),
@@ -757,6 +772,7 @@ void main() {
               workdir: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
+              search: silentChannel(),
               serverAddresses: silentChannel(),
               settings: SettingsChannel(
                 shown: shown.stream,
@@ -1035,6 +1051,7 @@ void main() {
           workdir: silentChannel(),
           sessionInfo: silentChannel(),
           sessions: silentChannel(),
+          search: silentChannel(),
           serverAddresses: silentChannel(),
           settings: silentChannel(),
           storage: silentChannel(),
@@ -1232,6 +1249,7 @@ void main() {
                 epoch: ValueNotifier(0),
               ),
               sessions: silentChannel(),
+              search: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
               storage: silentChannel(),

@@ -21,7 +21,6 @@ use skywave_present::steps;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
 use skywave_replica::attachment;
-use skywave_replica::engine::search::SessionsFound;
 use skywave_replica::model::{AttachedFile, AttachedImage};
 use skywave_replica::searched_text;
 use skywave_replica::{
@@ -34,7 +33,6 @@ use crate::attach::{AttachSource, Prepared};
 use crate::chat::parse_steps_key;
 use crate::clip::{COPY_MAX, Copied, copy, copy_output};
 use crate::dispatcher::{Dispatched, Tag};
-use crate::global_search::GlobalSearch;
 use crate::item_row::{BlobHeads, Rows, RuleCandidates, parse_key};
 #[cfg(test)]
 use crate::lifecycle::Target;
@@ -112,17 +110,20 @@ pub enum Out {
         session_id: SessionId,
         source: AttachSource,
     },
-    /// Run `Core::search` off the hub task; the answer comes back to
-    /// [`Head::on_searched`] with `asked`.
-    SearchSessions {
-        asked: u64,
-        query: String,
-        scope: Option<SessionId>,
-    },
     /// Pause the engine's network loops (`SyncEngine::suspend`).
     Suspend,
     /// Start them again (`Core::resume`).
     Resume,
+}
+
+/// A search hit the user opened (`GuiIntent::OpenHit`), to show in its session.
+#[derive(Debug)]
+struct Reveal {
+    session: SessionId,
+    seq: Seq,
+    query: String,
+    /// The session has been on screen since: leaving it forgets the hit.
+    shown: bool,
 }
 
 /// What a dispatched action was for, so its result reaches its owner.
@@ -393,8 +394,8 @@ pub struct Head {
     recreate: Option<RecreateUi>,
     rename: Option<RenamePrompt>,
     rename_tag: Option<Tag>,
-    /// The search page's query and hits (`GuiIntent::GlobalSearchTyped`).
-    global_search: GlobalSearch,
+    /// The search hit opened last, until its session shows it.
+    reveal: Option<Reveal>,
     session: Option<SessionHead>,
     /// The core's data dir, where the attachments are stored; set by `run`
     /// once the core is open.
@@ -523,9 +524,6 @@ impl Head {
             .and_then(|(view, session)| find(view, session.search.as_ref()?.current?));
         self.view = Some(view);
         self.follow_session();
-        if let Some(view) = &self.view {
-            self.global_search.follow(&view.screen, clock.now);
-        }
         let mut transcribed = None;
         let switched = open_session(&self.view)
             .zip(self.session.as_ref())
@@ -569,19 +567,8 @@ impl Head {
             if let Some(search) = &mut session.search {
                 search.refresh(view, old_match, searched_text);
             }
-            // A search hit opened this session: its query, marked, with the
-            // item jumped to once the events are loaded.
-            if let Some(reveal) = self.global_search.take_reveal(view) {
-                let mut search = TimelineSearch::new();
-                search.edit(view, |text| *text = reveal.query, searched_text);
-                if let Some(index) = find(view, ItemKey::Logged(reveal.seq))
-                    && let Some(jump) = search.jump(view, None, index)
-                {
-                    show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
-                }
-                session.search = Some(search);
-            }
         }
+        self.reveal_hit();
         if let Some(session_id) = transcribed {
             // Saving the draft first keeps the words in it.
             let action = Action::EndTranscription { session_id };
@@ -697,15 +684,6 @@ impl Head {
         out
     }
 
-    /// The answer [`Out::SearchSessions`] asked for, numbered `asked`: kept
-    /// when it answers the newest search asked.
-    pub fn on_searched(&mut self, asked: u64, found: SessionsFound, clock: Clock) -> Vec<Out> {
-        let mut out = Vec::new();
-        self.global_search.answered(asked, found);
-        self.after(clock, &mut out);
-        out
-    }
-
     /// The wake-up [`Head::next_wake`] asked for (or any other).
     pub fn on_wake(&mut self, clock: Clock) -> Vec<Out> {
         let mut out = Vec::new();
@@ -736,7 +714,6 @@ impl Head {
                 .and_then(|(s, v)| s.marker.next_wake(clock.now, v.last_seq, s.following(v))),
             open.filter(|v| item_row::live(v) || shell::live(v))
                 .map(|_| clock.now + TICK),
-            self.global_search.next_wake(),
         ]
         .into_iter()
         .flatten()
@@ -755,6 +732,10 @@ impl Head {
             }
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
+                if matches!(action, Action::OpenSession(_)) {
+                    // Asked for since the hit, if one is still to show.
+                    self.reveal = None;
+                }
                 self.dispatch_user(action, Purpose::Plain, clock, out);
             }
             GuiIntent::DraftEdited {
@@ -1280,13 +1261,24 @@ impl Head {
                     session.search = None;
                 }
             }
-            GuiIntent::GlobalSearchTyped { query } => {
-                self.global_search.typed(clean_query(&query), clock.now);
-            }
-            GuiIntent::GlobalSearchOpen { key } => {
-                if let Some(id) = self.global_search.open(&key) {
-                    self.dispatch_user(Action::OpenSession(id), Purpose::Plain, clock, out);
-                }
+            GuiIntent::OpenHit {
+                session_id,
+                at,
+                query,
+            } => {
+                let session = intents::id("session", &session_id)?;
+                let at = at.as_deref().map(parse_key).transpose()?;
+                self.reveal = at.and_then(logged).map(|seq| Reveal {
+                    session,
+                    seq,
+                    query,
+                    shown: false,
+                });
+                self.dispatch_user(Action::OpenSession(session), Purpose::Plain, clock, out);
+                // The core may be on that session already, and then sends no
+                // new snapshot.
+                self.reveal_hit();
+                self.fetch_expanded(clock, out);
             }
             GuiIntent::RecreateOpen => {
                 let refused = match self.view.as_ref().map(|v| &v.screen) {
@@ -1480,6 +1472,37 @@ impl Head {
         }
     }
 
+    /// Marks the query of the search hit opened last in its session, and jumps
+    /// to its item, once the session shows its whole main timeline: until the
+    /// core has opened it, a snapshot of it may still show a subagent, or one
+    /// context only. The hit is forgotten once its session is left.
+    fn reveal_hit(&mut self) {
+        let Some(reveal) = &mut self.reveal else {
+            return;
+        };
+        let open = open_session(&self.view).zip(self.session.as_mut());
+        let Some((view, session)) = open.filter(|(view, _)| view.id == reveal.session) else {
+            // A snapshot of the screen before says nothing yet.
+            if reveal.shown {
+                self.reveal = None;
+            }
+            return;
+        };
+        reveal.shown = true;
+        if view.timeline.is_empty() || view.subagent.is_some() || view.viewing.is_some() {
+            return;
+        }
+        let mut search = TimelineSearch::new();
+        search.edit(view, |text| text.clone_from(&reveal.query), searched_text);
+        if let Some(index) = find(view, ItemKey::Logged(reveal.seq))
+            && let Some(jump) = search.jump(view, None, index)
+        {
+            show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
+        }
+        session.search = Some(search);
+        self.reveal = None;
+    }
+
     /// Downloads what the expanded items need and was not asked for yet
     /// ([`ExpandFetch`]), including what arrived while an item was open.
     fn fetch_expanded(&mut self, clock: Clock, out: &mut Vec<Out>) {
@@ -1496,13 +1519,6 @@ impl Head {
     fn after(&mut self, clock: Clock, out: &mut Vec<Out>) {
         self.save_draft(clock, false, out);
         self.mark_read(clock, false, out);
-        if let Some((asked, query, scope)) = self.global_search.take_due(clock.now) {
-            out.push(Out::SearchSessions {
-                asked,
-                query,
-                scope,
-            });
-        }
         self.publish(clock, true, out);
     }
 
@@ -1577,9 +1593,7 @@ impl Head {
             recreate: self.recreate.as_ref(),
             rename: self.rename.as_ref(),
             composer: composer.as_ref(),
-            wall_ms: clock.wall_ms,
             app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
-            search: &self.global_search,
         };
         let shown = screen::update(view, ui);
         if self.sent.screen.as_ref() != Some(&shown) {
@@ -2066,16 +2080,6 @@ fn message_image_blobs(entry: &Entry) -> Vec<&BlobView> {
             .collect(),
         _ => Vec::new(),
     }
-}
-
-/// A typed query as the search takes it: newlines become spaces, other
-/// control characters go.
-fn clean_query(query: &str) -> String {
-    query
-        .chars()
-        .map(|c| if c == '\n' { ' ' } else { c })
-        .filter(|c| !c.is_control())
-        .collect()
 }
 
 /// The open session in `view`, if a session is the screen.

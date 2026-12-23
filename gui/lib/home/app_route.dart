@@ -72,6 +72,22 @@ final class PairingRoute extends AppRoute {
   const PairingRoute();
 }
 
+/// The search, over the session list or the session it was opened from. It is
+/// of no session, so it stays under one opened from it. All are equal: one
+/// controller serves one page.
+final class SearchRoute extends AppRoute {
+  const SearchRoute({this.sessionId});
+
+  /// The one session to search at first; null for every session.
+  final String? sessionId;
+
+  @override
+  bool operator ==(Object other) => other is SearchRoute;
+
+  @override
+  int get hashCode => (SearchRoute).hashCode;
+}
+
 /// The paired server's addresses, over Settings.
 final class ServerAddressesRoute extends AppRoute {
   const ServerAddressesRoute();

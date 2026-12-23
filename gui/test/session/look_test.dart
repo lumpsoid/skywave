@@ -138,6 +138,7 @@ void main() {
             list: ListKindView.active,
             onList: (_) {},
             send: (_) {},
+            onSearch: () {},
             onSettings: () {},
             onWorktrees: () {},
           ),

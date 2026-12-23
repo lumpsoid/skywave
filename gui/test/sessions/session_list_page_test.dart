@@ -97,6 +97,7 @@ void main() {
   late List<GuiIntent> sent;
   late List<SessionsIntent> asked;
   late List<ListKindView> picked;
+  late int searchOpened;
   late int settingsOpened;
   late int worktreesOpened;
 
@@ -106,6 +107,7 @@ void main() {
     sent = [];
     asked = [];
     picked = [];
+    searchOpened = 0;
     settingsOpened = 0;
     worktreesOpened = 0;
   });
@@ -132,6 +134,7 @@ void main() {
         onList: picked.add,
         onTop: onTop,
         send: sent.add,
+        onSearch: () => searchOpened++,
         onSettings: () => settingsOpened++,
         onWorktrees: () => worktreesOpened++,
       ),
@@ -656,17 +659,13 @@ void main() {
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentOpenSearch(sessionId: null)),
-    ]);
+    expect(searchOpened, 1);
   });
 
   testWidgets('the search button opens the search', (tester) async {
     await pump(tester, list());
     await tester.tap(find.byTooltip('Search (Ctrl+F)'));
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentOpenSearch(sessionId: null)),
-    ]);
+    expect(searchOpened, 1);
   });
 
   testWidgets('a removed worktree shows a marker', (tester) async {
