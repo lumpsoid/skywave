@@ -54,11 +54,12 @@ use crate::view::{
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
     ScreenRequestState, Seq, SessionId, SessionInfoView, SessionListView, SessionRef, SessionRow,
-    SessionState, SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState,
-    ShellView, Snippet, SnippetId, StorageReport, StorageSession, StorageView, SubagentHeader,
-    SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView,
-    UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView, ViewState,
-    WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
+    SessionSettingsView, SessionState, SessionView, SettingChange, SettingsView, ShellAlert,
+    ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StorageReport, StorageSession,
+    StorageView, SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem, ToolApproval,
+    ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView,
+    UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody, WorkdirDownload,
+    WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -4624,6 +4625,16 @@ impl Model {
             .find(|e| is(&e.command.kind))
             .map(|e| (e.command.kind.clone(), Outgoing::from(&e.status)))
             .filter(|(_, outgoing)| !self.in_replica(*outgoing))
+    }
+
+    /// Session `id`'s agent settings and safety check, wherever the head is.
+    pub(crate) fn session_settings(&self, id: SessionId) -> Option<SessionSettingsView> {
+        let summary = self.session_or_creating(id)?;
+        Some(SessionSettingsView {
+            agent: self.agent_view(&summary),
+            safety_check: summary.safety_check,
+            safety_check_change: self.safety_check_change(id),
+        })
     }
 
     /// The session's agent settings: the summary's fold, with this device's

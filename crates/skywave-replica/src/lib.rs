@@ -131,7 +131,7 @@ pub use view::{
     FileResult, LinkTarget, ListResult,
 };
 pub use view::{
-    LimitSeverity, LimitWindow, SessionInfoView, UsageLimit, UsageLimitsResult, UsageLimitsStatus,
-    UsageLimitsUnavailable, UsageLimitsView,
+    LimitSeverity, LimitWindow, SessionInfoView, SessionSettingsView, UsageLimit,
+    UsageLimitsResult, UsageLimitsStatus, UsageLimitsUnavailable, UsageLimitsView,
 };
 pub use view::{LoginCodeRefused, LoginFlowView, LoginNoAnswer, LoginOutcome, LoginView};

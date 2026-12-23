@@ -1772,6 +1772,17 @@ impl AgentView {
     }
 }
 
+/// How a session's agent is set, for a head's page of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionSettingsView {
+    pub agent: AgentView,
+    /// Skywave's safety check is on for the session.
+    pub safety_check: bool,
+    /// This device's switch of the safety check on its way in, until the log
+    /// holds it.
+    pub safety_check_change: Option<SettingChange<bool>>,
+}
+
 /// A switch of a setting not yet answered.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingChange<T> {

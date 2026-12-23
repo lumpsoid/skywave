@@ -7,6 +7,7 @@ pub mod notifications;
 pub mod pairing;
 pub mod search;
 pub mod server_addresses;
+pub mod session;
 pub mod session_info;
 pub mod sessions;
 pub mod settings;

@@ -29,8 +29,8 @@ use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind,
-    PairingView, SessionId, SessionInfoView, SessionListView, StorageView, UsageLimitsView,
-    UsageView, ViewState, WorkdirPane, WorkdirView,
+    PairingView, SessionId, SessionInfoView, SessionListView, SessionSettingsView, StorageView,
+    UsageLimitsView, UsageView, ViewState, WorkdirPane, WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -346,6 +346,13 @@ impl Core {
         let state = lock(&self.shared.state);
         let stored = || state.store.session_events(id);
         Ok(state.model.session_info(id, stored)?)
+    }
+
+    /// How session `id`'s agent is set, with this device's switches on their way,
+    /// as of now; `None` for one the replica does not hold. It moves no screen
+    /// and reads no events.
+    pub fn session_settings(&self, id: SessionId) -> Option<SessionSettingsView> {
+        lock(&self.shared.state).model.session_settings(id)
     }
 
     /// What session `id` is called now; `None` for one the replica does not
