@@ -90,8 +90,9 @@ pub(crate) struct Followers {
 ///   it searches; once that is gone it searches every session. Its hits stay
 ///   those of its last search.
 /// - A switch of the agent's settings on the session page joins the link page's
-///   queue, and the session's info page lists the settings. Stopping the agent
-///   or one of its tasks there joins the queue too.
+///   queue, and the session's info page lists the settings. Stopping the agent,
+///   its turn or one of its tasks there joins the queue too. A retry of the link
+///   there can move the link, as the link page's own: the reports tell.
 /// - The session page shows its session's name and whether it is archived, which
 ///   the session list and the storage page change. Changed on the page, they
 ///   move the list, and what the list's own change of them moves. A session
@@ -227,12 +228,14 @@ pub(crate) fn followers(request: &Request) -> Followers {
             sessions: true,
             ..Followers::default()
         },
-        Request::Session(SessionIntent::StopAgent { .. } | SessionIntent::StopTask { .. }) => {
-            Followers {
-                link: true,
-                ..Followers::default()
-            }
-        }
+        Request::Session(
+            SessionIntent::StopAgent { .. }
+            | SessionIntent::StopTask { .. }
+            | SessionIntent::Interrupt { .. },
+        ) => Followers {
+            link: true,
+            ..Followers::default()
+        },
         Request::UsageLimits(UsageLimitsIntent::Open { .. } | UsageLimitsIntent::Refresh) => {
             Followers {
                 session_info: true,
@@ -324,7 +327,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | UsageIntent::PickGrouping { .. },
         )
         | Request::UsageLimits(UsageLimitsIntent::Close { .. })
-        | Request::Session(SessionIntent::Open { .. } | SessionIntent::Close { .. })
+        | Request::Session(
+            SessionIntent::Open { .. }
+            | SessionIntent::Close { .. }
+            | SessionIntent::RetryLink { .. },
+        )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(
             WorkdirIntent::Open { .. }

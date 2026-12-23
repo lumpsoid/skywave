@@ -35,15 +35,6 @@ pub enum ScreenView {
 #[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
 pub struct SessionScreen {
     pub session_id: String,
-    /// The strip above the composer: what the agent does right now.
-    pub now: NowStrip,
-    /// The agent has a turn to interrupt: Ctrl+X does.
-    pub can_interrupt: bool,
-    /// This device's interrupt is on its way.
-    pub interrupt_busy: bool,
-    /// `Stop failed: <why>` (as Stop's tooltip words it), while this
-    /// device's interrupt failed and the agent still works.
-    pub interrupt_refusal: Option<String>,
     /// `new context queued`, `new context failed: <why>`, while on its way.
     pub clear_label: Option<String>,
     /// `switch queued`, `switch failed: <why>`, while on its way.
@@ -98,99 +89,6 @@ pub enum SessionViewKind {
 pub struct ViewTab {
     pub kind: SessionViewKind,
     pub label: String,
-}
-
-/// The Now strip above the composer, one row: the state icon, the step,
-/// the background count and Stop. Static: nothing in it moves or counts,
-/// and the state has no label but its icon's tooltip.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct NowStrip {
-    /// For the state icon: the session's agent, or in a subagent's view
-    /// the subagent (working while it runs, idle once finished).
-    pub state: AgentState,
-    /// The state in words, for the icon's tooltip: `agent idle`, `agent
-    /// error: <message>`, `running · 3 steps · ls`.
-    pub state_label: String,
-    /// What the agent (or the subagent shown) is on while it works: its
-    /// newest tool call or message this turn; `None` at rest and before
-    /// the turn's first step.
-    pub step: Option<NowStep>,
-    /// At rest in the main view, what the last turn took:
-    /// `2m 41s · 41k ctx · $0.82`; `None` otherwise.
-    pub usage_label: Option<String>,
-    /// The agent's background tasks, while it has any; a tap opens the
-    /// session panel, where they are listed.
-    pub background: Option<NowBackground>,
-    /// Stop, while there is something to stop.
-    pub stop: Option<NowStop>,
-    /// While the link is down and retrying, the strip shows this instead
-    /// of the agent's row (an approval or a question still wins: an answer
-    /// queues like a message). `None` in every other link state.
-    pub offline: Option<NowOffline>,
-}
-
-/// The Now strip while the link is down: the offline icon, this session's
-/// queued messages and Retry. Nothing in it counts down: offline can last
-/// hours.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct NowOffline {
-    /// The link in words, for the icon's tooltip: `Offline · server
-    /// unreachable`.
-    pub label: String,
-    /// This device's messages in this view waiting for the link: queued,
-    /// or sent and not answered before it dropped.
-    pub queued: u32,
-    /// `1 queued`, `2 queued`; `None` for none.
-    pub queued_label: Option<String>,
-    /// Retry's tooltip: `Retry the link now`.
-    pub retry_label: String,
-    /// Retry does something (`RetryNow`); off otherwise.
-    pub can_retry: bool,
-}
-
-/// A step the Now strip shows: `Bash` `cargo test -p skywave-replica`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct NowStep {
-    /// The agent's own tool name, shown muted; `None` for a message.
-    pub tool: Option<String>,
-    /// The call's argument (shown in mono after a tool), or the message's
-    /// first line.
-    pub text: String,
-}
-
-/// The Now strip's background count.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct NowBackground {
-    pub count: u32,
-    /// Its tooltip: `2 background tasks · 1 loop`.
-    pub label: String,
-}
-
-/// The Now strip's Stop.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct NowStop {
-    pub target: StopTarget,
-    /// Its tooltip: `Stop`, `Stop subagent`, `Stopping…`, `Stop failed:
-    /// <why>`.
-    pub label: String,
-    /// The key that does the same, for a head with a keyboard to add:
-    /// `Ctrl+X` for an interrupt; `None` otherwise.
-    pub key_hint: Option<String>,
-    /// This device's stop is on its way: off until it lands.
-    pub busy: bool,
-    /// This device's stop failed and the work goes on; `label` says why.
-    pub refused: bool,
-}
-
-/// What the Now strip's Stop stops.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub enum StopTarget {
-    /// The agent's turn: `Interrupt`.
-    Interrupt,
-    /// The background task running the subagent shown:
-    /// `SessionIntent::StopTask`, after
-    /// the confirmation `StopHeadings::stop_task` heads.
-    Task { task_id: String },
 }
 
 /// The subagent a session view shows, for its header.

@@ -2,30 +2,26 @@
 //! state (the open prompts, the composer), every label
 //! worded here as the TUI words it without its key hints.
 
-use skywave_pages::link::{can_retry, offline_label};
 use skywave_present::approval::{always_label, answer_label, full_input_label, rule_text};
 use skywave_present::format::{
-    COMPACTING_LABEL, TRAIL_SEPARATOR, approval_origin, context_moved_label, context_row,
-    delivery_label, fail_reason, move_refusal, outgoing_label, subagent_status, trail,
-    viewing_hint, work_summary,
+    TRAIL_SEPARATOR, approval_origin, context_moved_label, context_row, delivery_label,
+    move_refusal, outgoing_label, subagent_status, trail, viewing_hint,
 };
-use skywave_present::now::{current_step, resting_usage};
 use skywave_present::policy::{question_unanswered, unanswered};
 use skywave_present::question::reply_text;
 use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
 };
 use skywave_replica::{
-    ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, Link, Outgoing, PermissionMode,
-    QuestionPrompt, Screen, SessionId, SessionState, SessionView, Snippet, SubagentHeader,
-    TimelineItem, ViewState,
+    ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, Outgoing, PermissionMode,
+    QuestionPrompt, Screen, SessionId, SessionView, Snippet, SubagentHeader, TimelineItem,
+    ViewState,
 };
 
 use crate::signals::{
-    AgentState, ApprovalPanel, ComposerModeView, ComposerView, ContextRow, CreatePrompt,
-    EffortView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView,
-    QuestionOptionView, QuestionPanel, QuestionView, RuleOption, ScreenUpdate, ScreenView,
-    SessionScreen, SessionViewKind, SnippetView, StopTarget, SubagentHeaderView, ToolKindView,
+    ApprovalPanel, ComposerModeView, ComposerView, ContextRow, CreatePrompt, EffortView,
+    PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RuleOption, ScreenUpdate,
+    ScreenView, SessionScreen, SessionViewKind, SnippetView, SubagentHeaderView, ToolKindView,
     ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
@@ -99,19 +95,6 @@ fn recreate_prompt(recreate: &RecreateUi) -> CreatePrompt {
 fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScreen {
     SessionScreen {
         session_id: session.id.0.to_string(),
-        now: now_strip(session, &view.link),
-        can_interrupt: matches!(
-            session.state,
-            SessionState::AgentWorking | SessionState::AwaitingApproval(_)
-        ),
-        interrupt_busy: matches!(
-            session.interrupt,
-            Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_))
-        ),
-        interrupt_refusal: match session.interrupt {
-            Some(Outgoing::Failed(reason)) => Some(stop_failed(reason)),
-            _ => None,
-        },
         clear_label: session
             .clear
             .as_ref()
@@ -219,193 +202,6 @@ fn view_tabs(session: &SessionView) -> Vec<ViewTab> {
         tabs.push(tab(SessionViewKind::Screen, "Screen"));
     }
     tabs
-}
-
-/// The state of `session`'s agent, a session still being created included.
-fn session_agent_state(session: &SessionView) -> AgentState {
-    match &session.creating {
-        Some(pending) if matches!(pending.outgoing, Outgoing::Failed(_)) => AgentState::Errored,
-        Some(_) => AgentState::Creating,
-        None => agent_state(&session.state),
-    }
-}
-
-/// `session`'s agent state in words: `agent idle`, `agent error: <message>`.
-fn agent_label(session: &SessionView) -> String {
-    match (&session.creating, &session.state) {
-        (Some(pending), _) => match pending.outgoing {
-            Outgoing::Failed(reason) => format!("session not created: {}", fail_reason(reason)),
-            _ => "creating the session".to_owned(),
-        },
-        (None, SessionState::Idle) => "agent idle".to_owned(),
-        (None, SessionState::AgentWorking) if session.compacting => COMPACTING_LABEL.to_owned(),
-        (None, SessionState::AgentWorking) => "agent working".to_owned(),
-        (None, SessionState::BackgroundWork) => "background work running".to_owned(),
-        (None, SessionState::AwaitingApproval(_)) if session.pending_question.is_some() => {
-            "agent waiting for an answer".to_owned()
-        }
-        (None, SessionState::AwaitingApproval(_)) => "agent waiting for an approval".to_owned(),
-        (None, SessionState::Errored(info)) => {
-            format!("agent error: {}", clean_line(&info.message))
-        }
-        (None, SessionState::Stopped) => "agent stopped · a message restarts it".to_owned(),
-    }
-}
-
-/// The Now strip of `session`: in the main view the agent's state, its
-/// step while it has a turn, what the last turn took while it rests, and
-/// Stop interrupting the turn; in a subagent's view the subagent's state
-/// and step, and Stop stopping its task (a foreground subagent has none:
-/// Stop interrupts the turn it runs in).
-fn now_strip(session: &SessionView, link: &Link) -> NowStrip {
-    let offline = now_offline(session, link);
-    let interrupt = || {
-        let busy = matches!(
-            session.interrupt,
-            Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_))
-        );
-        let turn = matches!(
-            session.state,
-            SessionState::AgentWorking | SessionState::AwaitingApproval(_)
-        );
-        (turn || busy).then(|| {
-            stop_button(
-                StopTarget::Interrupt,
-                "Stop",
-                session.interrupt.as_ref(),
-                Some("Ctrl+X"),
-            )
-        })
-    };
-    let background = (!session.work.tasks.is_empty()).then(|| NowBackground {
-        count: session.work.tasks.len() as u32,
-        label: work_summary(&session.work).unwrap_or_default(),
-    });
-    let step = || {
-        current_step(&session.timeline).map(|step| NowStep {
-            tool: step.tool,
-            text: step.text,
-        })
-    };
-    match &session.subagent {
-        Some(header) => {
-            let status = &header.status;
-            let stop = match (&status.task, status.live) {
-                (Some(task), true) => {
-                    let outgoing = session
-                        .task_stops
-                        .iter()
-                        .find(|(id, _)| id == task)
-                        .map(|(_, outgoing)| outgoing);
-                    Some(stop_button(
-                        StopTarget::Task {
-                            task_id: task.0.clone(),
-                        },
-                        "Stop subagent",
-                        outgoing,
-                        None,
-                    ))
-                }
-                (None, true) => interrupt(),
-                (_, false) => None,
-            };
-            NowStrip {
-                state: if status.live {
-                    AgentState::Working
-                } else {
-                    AgentState::Idle
-                },
-                state_label: clean_line(&subagent_status(status)),
-                step: status.live.then(step).flatten(),
-                usage_label: None,
-                background,
-                stop,
-                offline,
-            }
-        }
-        None => {
-            let working = session.creating.is_none()
-                && matches!(
-                    session.state,
-                    SessionState::AgentWorking | SessionState::AwaitingApproval(_)
-                );
-            NowStrip {
-                state: session_agent_state(session),
-                state_label: agent_label(session),
-                // While it compacts, its last step is not what it does.
-                step: (working && !session.compacting).then(step).flatten(),
-                usage_label: (!working)
-                    .then(|| session.usage.as_ref().and_then(resting_usage))
-                    .flatten(),
-                background,
-                stop: interrupt(),
-                offline,
-            }
-        }
-    }
-}
-
-/// The Now strip's offline view while `link` is down and retrying: this
-/// device's messages in `session`'s view that wait for the link, and
-/// Retry. Counted off the timeline the page shows, so the count matches
-/// the queued rows on screen (a subagent's view holds none).
-fn now_offline(session: &SessionView, link: &Link) -> Option<NowOffline> {
-    let Link::Reconnecting { reason, .. } = link else {
-        return None;
-    };
-    // Sending counts too: sent before the link dropped and not answered,
-    // it goes again once the link is back.
-    let queued = session
-        .timeline
-        .iter()
-        .filter(|item| {
-            matches!(
-                item,
-                TimelineItem::Pending {
-                    outgoing: Outgoing::Queued | Outgoing::Sending,
-                    ..
-                }
-            )
-        })
-        .count();
-    Some(NowOffline {
-        label: offline_label(*reason),
-        queued: count(queued),
-        queued_label: (queued > 0).then(|| format!("{queued} queued")),
-        retry_label: "Retry the link now".to_owned(),
-        can_retry: can_retry(link),
-    })
-}
-
-/// A refused stop, in words: Stop's tooltip and the page's snack bar.
-fn stop_failed(reason: skywave_replica::FailReason) -> String {
-    format!("Stop failed: {}", fail_reason(reason))
-}
-
-/// A Stop for `target`, labelled `label` until this device's stop
-/// (`outgoing`) is on its way or failed; `key` while it is ready.
-fn stop_button(
-    target: StopTarget,
-    label: &str,
-    outgoing: Option<&Outgoing>,
-    key: Option<&str>,
-) -> NowStop {
-    let (label, busy, refused) = match outgoing {
-        Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_)) => {
-            ("Stopping…".to_owned(), true, false)
-        }
-        Some(Outgoing::Failed(reason)) => (stop_failed(*reason), false, true),
-        None => (label.to_owned(), false, false),
-    };
-    NowStop {
-        target,
-        key_hint: (!busy && !refused)
-            .then(|| key.map(str::to_owned))
-            .flatten(),
-        label,
-        busy,
-        refused,
-    }
 }
 
 /// The header of a subagent's view in the session titled `session`.
@@ -623,24 +419,13 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
     }
 }
 
-fn agent_state(state: &SessionState) -> AgentState {
-    match state {
-        SessionState::Idle => AgentState::Idle,
-        SessionState::AgentWorking => AgentState::Working,
-        SessionState::BackgroundWork => AgentState::Working,
-        SessionState::AwaitingApproval(_) => AgentState::AwaitingApproval,
-        SessionState::Errored(_) => AgentState::Errored,
-        SessionState::Stopped => AgentState::Stopped,
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_present::sections::INPUT_LOST;
     use skywave_replica::{
         AgentView, AgentWork, Attention, FullView, Link, Outgoing, RuleScope, RuleSuggestion, Seq,
-        TaskId,
+        SessionState, TaskId,
     };
 
     use super::*;
@@ -1029,24 +814,5 @@ mod tests {
         assert_eq!(shown.input_label, None);
         // Control: nothing asked beyond the call, nothing named.
         assert_eq!(panel(None).asked_label, None);
-    }
-
-    /// Background work on an idle turn shows as working, and offers no
-    /// interrupt; a working turn is the control.
-    #[test]
-    fn background_work_shows_working_without_interrupt() {
-        let mut session = session_view(AgentWork::default(), Vec::new());
-        session.state = SessionState::BackgroundWork;
-        let screen = screen_of(session.clone());
-        assert_eq!(screen.now.state, AgentState::Working);
-        assert_eq!(screen.now.state_label, "background work running");
-        assert!(!screen.can_interrupt);
-        assert_eq!(screen.now.stop, None);
-
-        session.state = SessionState::AgentWorking;
-        let screen = screen_of(session);
-        assert_eq!(screen.now.state_label, "agent working");
-        assert!(screen.can_interrupt);
-        assert!(screen.now.stop.is_some());
     }
 }

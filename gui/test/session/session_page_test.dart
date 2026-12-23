@@ -1736,10 +1736,12 @@ void main() {
         'the waiting icon, over the composer', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(
-          state: AgentState.awaitingApproval,
-          approval: withPreview(1),
-          step: const NowStep(tool: 'Bash', text: 'cargo test'),
+        screen: screenWith(approval: withPreview(1)),
+        session: FakeSession(
+          now: nowWith(
+            state: AgentState.awaitingApproval,
+            step: const NowStep(tool: 'Bash', text: 'cargo test'),
+          ),
         ),
         timeline: holding([]),
         sent: [],
@@ -2462,13 +2464,14 @@ void main() {
   });
 
   testWidgets('Ctrl+F opens a search; Ctrl+X interrupts', (tester) async {
-    final sent = <GuiIntent>[];
+    final session = FakeSession();
     var searches = 0;
     await pumpSession(
       tester,
       screen: screenWith(),
+      session: session,
       timeline: holding([row('s:1', 'a')]),
-      sent: sent,
+      sent: [],
       onSearch: () => searches++,
     );
     await tester.tap(find.text('a'));
@@ -2477,10 +2480,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     expect(searches, 1);
-    expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
-    );
+    expect(session.asked, [const SessionIntentInterrupt(sessionId: 's1')]);
   });
 
   testWidgets('tapping the open search bar opens the scoped search page', (
@@ -2576,25 +2576,17 @@ void main() {
   testWidgets('Stop only while there is a turn and none on its way', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
-    Future<void> show(SessionScreen screen) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: SessionPage(
-            channel: FakeSession().channel,
-            onTop: true,
-            link: silentLink(),
-            screen: screen,
-            timeline: holding([row('s:1', 'a')]),
-            send: sent.add,
-            onSearch: () {},
-            onDetails: () {},
-            onWorkdir: () {},
-            onCrop: (_) {},
-          ),
-        ),
-      );
-      await tester.pump();
+    final session = FakeSession(now: nowWith(canInterrupt: false));
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      session: session,
+      timeline: holding([row('s:1', 'a')]),
+      sent: [],
+    );
+    Future<void> show(NowStrip now) async {
+      session.show(now: now);
+      await tester.pumpAndSettle();
     }
 
     Future<void> ctrlX() async {
@@ -2604,13 +2596,12 @@ void main() {
     }
 
     final stop = find.byKey(const Key('now-stop'));
-    await show(screenWith(canInterrupt: false));
     await tester.tap(find.text('a'));
     expect(stop, findsNothing, reason: 'nothing to stop');
     await ctrlX();
-    expect(sent.whereType<GuiIntentAct>(), isEmpty, reason: 'agent idle');
+    expect(session.asked, isEmpty, reason: 'agent idle');
 
-    await show(screenWith(interruptBusy: true));
+    await show(nowWith(interruptBusy: true));
     // Still, not a spinner: offline it can wait as long as the link is down.
     expect(
       find.descendant(of: stop, matching: find.byIcon(Icons.hourglass_top)),
@@ -2620,38 +2611,43 @@ void main() {
     expect(byTooltip('Stopping…'), findsOneWidget);
     await tester.tap(stop);
     await ctrlX();
-    expect(sent.whereType<GuiIntentAct>(), isEmpty, reason: 'on its way');
+    expect(session.asked, isEmpty, reason: 'on its way');
 
-    await show(screenWith(interruptRefusal: 'the server could not take it'));
+    await show(nowWith(interruptRefusal: 'the server could not take it'));
     expect(
       byTooltip('Stop failed: the server could not take it'),
       findsOneWidget,
     );
     expect(find.textContaining('interrupt'), findsNothing);
     await ctrlX();
-    expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
-      reason: 'a failed interrupt can be tried again',
-    );
-    sent.clear();
+    expect(session.asked, [
+      const SessionIntentInterrupt(sessionId: 's1'),
+    ], reason: 'a failed interrupt can be tried again');
+    session.sent.clear();
     await tester.tap(stop);
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
+    expect(session.asked, [
+      const SessionIntentInterrupt(sessionId: 's1'),
     ], reason: 'and so can its Stop');
   });
 
   testWidgets('a refusal that arrives is said once in a snack bar', (
     tester,
   ) async {
-    final session = FakeSession();
-    Future<void> show(SessionScreen screen) => pumpSession(
+    // Already refused when the page opened: not news.
+    final session = FakeSession(now: nowWith(interruptRefusal: 'old news'));
+    await pumpSession(
       tester,
-      screen: screen,
+      screen: screenWith(),
       session: session,
       timeline: holding([]),
       sent: [],
     );
+    expect(find.byType(SnackBar), findsNothing);
+    Future<void> show(NowStrip now) async {
+      session.show(now: now);
+      await tester.pumpAndSettle();
+    }
+
     AgentSettingsView refusing({String? mode, String? model}) =>
         AgentSettingsView(
           modeLabel: 'ask',
@@ -2672,15 +2668,11 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // Already refused when the page opened: not news.
-    await show(screenWith(interruptRefusal: 'old news'));
-    expect(find.byType(SnackBar), findsNothing);
-
-    await show(screenWith(interruptRefusal: 'the server could not take it'));
+    await show(nowWith(interruptRefusal: 'the server could not take it'));
     expect(snack('Stop failed: the server could not take it'), findsOneWidget);
     await dismiss();
     // The same refusal again, as on any rebuild: said once.
-    await show(screenWith(interruptRefusal: 'the server could not take it'));
+    await show(nowWith(interruptRefusal: 'the server could not take it'));
     expect(find.byType(SnackBar), findsNothing);
     // It stays on Stop.
     expect(
@@ -2688,7 +2680,7 @@ void main() {
       findsOneWidget,
     );
 
-    await show(screenWith());
+    await show(nowWith());
     session.show(agent: refusing(mode: 'bypass refused: not launched for it'));
     await tester.pumpAndSettle();
     expect(snack('bypass refused: not launched for it'), findsOneWidget);
@@ -2715,7 +2707,8 @@ void main() {
   testWidgets('no progress bar runs while the agent works', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(state: AgentState.working),
+      screen: screenWith(),
+      session: FakeSession(now: nowWith(state: AgentState.working)),
       timeline: holding([row('s:1', 'first row')]),
       sent: <GuiIntent>[],
     );
@@ -2891,10 +2884,12 @@ void main() {
     testWidgets('Ctrl+X stops the shell in the Shell tab and interrupts in '
         'Chat', (tester) async {
       final sent = <GuiIntent>[];
+      final session = FakeSession();
       Future<void> ctrlX(SessionViewKind view) async {
         await pumpSession(
           tester,
           screen: screenWith(shellEnabled: true, view: view),
+          session: session,
           timeline: holding([]),
           sent: sent,
         );
@@ -2912,11 +2907,9 @@ void main() {
 
       await ctrlX(SessionViewKind.shell);
       expect(sent.last, const GuiIntentStopShell(sessionId: 's1'));
+      expect(session.asked, isEmpty);
       await ctrlX(SessionViewKind.chat);
-      expect(
-        sent.last,
-        const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
-      );
+      expect(session.asked, [const SessionIntentInterrupt(sessionId: 's1')]);
     });
   });
 
@@ -3373,11 +3366,12 @@ void main() {
       tester,
       onSearch: () {},
       onDetails: () => details++,
-      screen: screenWith(
-        canInterrupt: false,
-        usageLabel: r'2m 41s · 41k ctx · $1.27',
-      ),
+      screen: screenWith(),
       session: FakeSession(
+        now: nowWith(
+          canInterrupt: false,
+          usageLabel: r'2m 41s · 41k ctx · $1.27',
+        ),
         frame: frameWith(
           usage: const [
             InfoFieldView(label: 'Last turn', value: r'$0.04'),
@@ -3435,28 +3429,25 @@ void main() {
 
   testWidgets('header actions and the archived strip', (tester) async {
     var workdirs = 0;
-    final sent = <GuiIntent>[];
+    final session = FakeSession(
+      frame: frameWith(
+        usage: const [
+          InfoFieldView(label: 'Last turn', value: r'12.4s · $0.04'),
+        ],
+        archivedLabel: 'archived · a message brings it back',
+      ),
+    );
     await pumpSession(
       tester,
       screen: screenWith(),
-      session: FakeSession(
-        frame: frameWith(
-          usage: const [
-            InfoFieldView(label: 'Last turn', value: r'12.4s · $0.04'),
-          ],
-          archivedLabel: 'archived · a message brings it back',
-        ),
-      ),
+      session: session,
       timeline: holding([]),
-      sent: sent,
+      sent: [],
       onWorkdir: () => workdirs++,
     );
     expect(find.text('archived · a message brings it back'), findsOneWidget);
     await tester.tap(find.byKey(const Key('now-stop')));
-    expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
-    );
+    expect(session.asked, [const SessionIntentInterrupt(sessionId: 's1')]);
     await openPanel(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Open'));
     await tester.pumpAndSettle();
@@ -4454,10 +4445,11 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: SessionPage(
-              channel: FakeSession().channel,
+              channel: FakeSession(now: nowWith(state: AgentState.working))
+                  .channel,
               onTop: true,
               link: silentLink(),
-              screen: screenWith(state: AgentState.working),
+              screen: screenWith(),
               timeline: holding([]),
               send: (_) {},
               onSearch: () {},
@@ -4488,8 +4480,9 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(state: AgentState.working),
+        screen: screenWith(),
         session: FakeSession(
+          now: nowWith(state: AgentState.working),
           frame: frameWith(canStop: false, stopLabel: 'stop queued'),
         ),
         timeline: holding([]),
@@ -4657,10 +4650,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: SessionPage(
-            channel: FakeSession().channel,
+            channel: FakeSession(now: nowWith(state: AgentState.working))
+                .channel,
             onTop: true,
             link: silentLink(),
-            screen: screenWith(state: AgentState.working),
+            screen: screenWith(),
             timeline: holding([]),
             send: (_) {},
             onSearch: () {},
@@ -5080,7 +5074,7 @@ void main() {
     testWidgets('its view is headed by its title, where it is and how it '
         'stands; Stop asks, then stops its task', (tester) async {
       final sent = <GuiIntent>[];
-      final session = FakeSession();
+      final session = FakeSession(now: nowWith(task: 't1'));
       await pumpSession(
         tester,
         screen: screenWith(
@@ -5141,21 +5135,19 @@ void main() {
     testWidgets('a subagent with no task to stop is stopped with the turn', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
+      final session = FakeSession();
       await pumpSession(
         tester,
         screen: screenWith(subagent: subagentHeader('call-1')),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       expect(find.text('Explore sync'), findsOneWidget);
       expect(byTooltip('Stop subagent'), findsNothing);
-      sent.clear();
       await tester.tap(find.byKey(const Key('now-stop')));
       await tester.pumpAndSettle();
-      expect(sent, [
-        const GuiIntentAct(action: ActionIntentInterrupt(sessionId: 's1')),
-      ]);
+      expect(session.asked, [const SessionIntentInterrupt(sessionId: 's1')]);
     });
   });
 
@@ -5168,17 +5160,17 @@ void main() {
 
     testWidgets('sits between the timeline and the composer, in the chat '
         'and the shell views', (tester) async {
+      final session = FakeSession(
+        now: nowWith(state: AgentState.working, step: step),
+      );
       for (final composer in [
         composerAt1,
         composerAt1.copyWith(mode: ComposerModeView.shell),
       ]) {
         await pumpSession(
           tester,
-          screen: screenWith(
-            state: AgentState.working,
-            step: step,
-            composer: composer,
-          ),
+          screen: screenWith(composer: composer),
+          session: session,
           timeline: holding([row('s:1', 'first row')]),
           sent: [],
         );
@@ -5207,8 +5199,9 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(state: AgentState.working),
+        screen: screenWith(),
         session: FakeSession(
+          now: nowWith(state: AgentState.working),
           frame: frameWith(
             usage: const [InfoFieldView(label: 'Last turn', value: r'$0.04')],
           ),
@@ -5240,7 +5233,10 @@ void main() {
         'argument in mono, no state label', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(state: AgentState.working, step: step),
+        screen: screenWith(),
+        session: FakeSession(
+          now: nowWith(state: AgentState.working, step: step),
+        ),
         timeline: holding([]),
         sent: [],
       );
@@ -5269,9 +5265,12 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(
-          canInterrupt: false,
-          usageLabel: r'2m 41s · 41k ctx · $0.82',
+        screen: screenWith(),
+        session: FakeSession(
+          now: nowWith(
+            canInterrupt: false,
+            usageLabel: r'2m 41s · 41k ctx · $0.82',
+          ),
         ),
         timeline: holding([]),
         sent: [],
@@ -5288,14 +5287,14 @@ void main() {
     });
 
     testWidgets('nothing in it moves', (tester) async {
-      final screens = [
-        screenWith(state: AgentState.working, step: step),
-        screenWith(state: AgentState.working, interruptBusy: true),
-        screenWith(state: AgentState.working, interruptRefusal: 'no'),
-        screenWith(canInterrupt: false, usageLabel: '2m 41s'),
-        screenWith(offline: offlineWith(queued: 2)),
+      final strips = [
+        nowWith(state: AgentState.working, step: step),
+        nowWith(state: AgentState.working, interruptBusy: true),
+        nowWith(state: AgentState.working, interruptRefusal: 'no'),
+        nowWith(canInterrupt: false, usageLabel: '2m 41s'),
+        nowWith(offline: offlineWith(queued: 2)),
       ];
-      for (final (i, screen) in screens.indexed) {
+      for (final (i, now) in strips.indexed) {
         // Each state as it shows when it arrives: a fresh tree, so no
         // Material state change (a button's colour as it turns on)
         // carries over from the state before.
@@ -5304,7 +5303,7 @@ void main() {
             key: ValueKey(i),
             home: Scaffold(
               body: NowStripView(
-                now: screen.now,
+                now: now,
                 onStop: (_) {},
                 onBackground: () {},
                 onRetry: () {},
@@ -5332,21 +5331,56 @@ void main() {
       }
     });
 
+    testWidgets('before Rust has said, the row keeps its place and shows '
+        'nothing; an ask shows', (tester) async {
+      Future<void> show({NowStrip? now, Widget? ask}) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: NowStripView(
+                now: now,
+                onStop: (_) {},
+                onBackground: () {},
+                onRetry: () {},
+                ask: ask,
+              ),
+            ),
+          ),
+        ),
+      );
+      await show(now: nowWith(canInterrupt: false));
+      final rest = tester.getSize(strip);
+      await show();
+      expect(tester.getSize(strip), rest);
+      expect(
+        find.descendant(of: strip, matching: find.byType(AgentStateIcon)),
+        findsNothing,
+      );
+      await show(ask: const Text('Approve?'));
+      expect(find.text('Approve?'), findsOneWidget);
+    });
+
     testWidgets('offline shows the queue and Retry in place of the agent', (
       tester,
     ) async {
+      final session = FakeSession();
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        session: session,
+        timeline: holding([]),
+        sent: [],
+      );
       for (final queued in [0, 1, 2]) {
-        final sent = <GuiIntent>[];
-        await pumpSession(
-          tester,
-          screen: screenWith(
+        session.show(
+          now: nowWith(
             state: AgentState.working,
             step: step,
             offline: offlineWith(queued: queued),
           ),
-          timeline: holding([]),
-          sent: sent,
         );
+        await tester.pumpAndSettle();
         expect(
           find.descendant(
             of: strip,
@@ -5367,22 +5401,24 @@ void main() {
           find.descendant(of: strip, matching: find.byType(AgentStateIcon)),
           findsNothing,
         );
-        sent.clear();
+        session.sent.clear();
         await tester.tap(find.byKey(const Key('now-retry')));
         await tester.pump();
-        expect(sent, [const GuiIntentAct(action: ActionIntentRetryNow())]);
+        expect(session.asked, [const SessionIntentRetryLink(sessionId: 's1')]);
       }
     });
 
     testWidgets('Retry is off when the hub says the link cannot retry', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
       await pumpSession(
         tester,
-        screen: screenWith(offline: offlineWith(canRetry: false)),
+        screen: screenWith(),
+        session: FakeSession(
+          now: nowWith(offline: offlineWith(canRetry: false)),
+        ),
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       final retry = tester.widget<IconButton>(
         find.byKey(const Key('now-retry')),
@@ -5406,8 +5442,8 @@ void main() {
             ruleCandidates: [],
             alwaysPicks: false,
           ),
-          offline: offlineWith(queued: 1),
         ),
+        session: FakeSession(now: nowWith(offline: offlineWith(queued: 1))),
         timeline: holding([]),
         sent: [],
       );
@@ -5421,19 +5457,17 @@ void main() {
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       try {
+        final session = FakeSession(now: nowWith(state: AgentState.working));
         await pumpSession(
           tester,
-          screen: screenWith(state: AgentState.working),
+          screen: screenWith(),
+          session: session,
           timeline: holding([]),
           sent: [],
         );
         expect(byTooltip('Stop (Ctrl+X)'), findsOneWidget);
-        await pumpSession(
-          tester,
-          screen: screenWith(subagent: subagentHeader('call-1', taskId: 't1')),
-          timeline: holding([]),
-          sent: [],
-        );
+        session.show(now: nowWith(task: 't1'));
+        await tester.pumpAndSettle();
         // Ctrl+X interrupts the turn; it does not stop this task.
         expect(byTooltip('Stop subagent'), findsOneWidget);
       } finally {
@@ -5457,11 +5491,6 @@ void main() {
         canStop: true,
         call: 'call-1',
       );
-      SessionScreen working(List<TaskRow> tasks) => screenWith(
-        canInterrupt: false,
-        workLabel: '${tasks.length} background tasks',
-        tasks: tasks,
-      );
       Future<FakeSession> show(
         WidgetTester tester,
         Size size,
@@ -5472,10 +5501,19 @@ void main() {
           ..physicalSize = size
           ..devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final session = FakeSession(work: workWith(tasks: tasks));
+        final session = FakeSession(
+          now: nowWith(
+            canInterrupt: false,
+            background: NowBackground(
+              count: tasks.length,
+              label: '${tasks.length} background tasks',
+            ),
+          ),
+          work: workWith(tasks: tasks),
+        );
         await pumpSession(
           tester,
-          screen: working(tasks),
+          screen: screenWith(),
           session: session,
           timeline: holding([]),
           sent: sent,
@@ -5538,12 +5576,13 @@ void main() {
     testWidgets('Ctrl+X with text selected cuts, without interrupting', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
+      final session = FakeSession(now: nowWith(state: AgentState.working));
       await pumpSession(
         tester,
-        screen: screenWith(state: AgentState.working),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       final field = find.descendant(
         of: find.byType(Composer),
@@ -5553,17 +5592,11 @@ void main() {
       tester.widget<TextField>(field).controller!.selection =
           const TextSelection(baseOffset: 0, extentOffset: 5);
       await tester.pump();
-      sent.clear();
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump();
-      expect(
-        sent.whereType<GuiIntentAct>().where(
-          (act) => act.action is ActionIntentInterrupt,
-        ),
-        isEmpty,
-      );
+      expect(session.asked, isEmpty);
     });
   });
 }

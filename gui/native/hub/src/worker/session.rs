@@ -2,7 +2,8 @@
 //! screen to [`SessionShown`].
 
 use skywave_pages::pages::session::{
-    AgentSettings, BackgroundWork, Frame, SafetyCheck, SessionModules, SessionPage, SessionScreen,
+    AgentSettings, BackgroundWork, Frame, Now, NowState, SafetyCheck, SessionModules, SessionPage,
+    SessionScreen, StopTarget as PageStopTarget,
 };
 use skywave_replica::TaskId;
 
@@ -12,9 +13,9 @@ use super::{Out, Shared};
 use crate::intents;
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
-    AgentSettingsView, BackgroundWorkView, EffortOption, LoopRow, ModeOption, ModelOption,
-    NoteView, SafetyCheckView, SessionFrameView, SessionIntent, SessionShown, StopHeadings,
-    TaskRow, count,
+    AgentSettingsView, AgentState, BackgroundWorkView, EffortOption, LoopRow, ModeOption,
+    ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, SafetyCheckView,
+    SessionFrameView, SessionIntent, SessionShown, StopHeadings, StopTarget, TaskRow, count,
 };
 
 impl PageIntent for SessionIntent {
@@ -30,7 +31,9 @@ impl PageIntent for SessionIntent {
             | SessionIntent::SetArchived { .. }
             | SessionIntent::CreateLike { .. }
             | SessionIntent::StopAgent { .. }
-            | SessionIntent::StopTask { .. } => None,
+            | SessionIntent::StopTask { .. }
+            | SessionIntent::Interrupt { .. }
+            | SessionIntent::RetryLink { .. } => None,
         }
     }
 }
@@ -91,6 +94,8 @@ fn screen(
             session_id,
             task_id,
         } => page.stop_task(session(&session_id)?, &TaskId(task_id), modules),
+        SessionIntent::Interrupt { session_id } => page.interrupt(session(&session_id)?, modules),
+        SessionIntent::RetryLink { session_id } => page.retry_link(session(&session_id)?, modules),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -109,6 +114,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
     SessionShown::Page {
         session_id: screen.session.0.to_string(),
         frame: Box::new(frame_view(screen.frame)),
+        now: Box::new(now_strip(screen.now)),
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
@@ -133,6 +139,51 @@ fn frame_view(frame: Frame) -> SessionFrameView {
         usage: frame.usage.into_iter().map(info_field).collect(),
         rules: frame.rules,
         rules_label: frame.rules_label,
+    }
+}
+
+fn now_strip(now: Now) -> NowStrip {
+    NowStrip {
+        state: now.state.into(),
+        state_label: now.state_label,
+        step: now.step.map(|step| NowStep {
+            tool: step.tool,
+            text: step.text,
+        }),
+        usage_label: now.usage_label,
+        background: now.background.map(|background| NowBackground {
+            count: count(background.count),
+            label: background.label,
+        }),
+        stop: now.stop.map(|stop| NowStop {
+            target: match stop.target {
+                PageStopTarget::Interrupt => StopTarget::Interrupt,
+                PageStopTarget::Task(task) => StopTarget::Task { task_id: task.0 },
+            },
+            label: stop.label,
+            busy: stop.busy,
+            refused: stop.refused,
+        }),
+        can_interrupt: now.can_interrupt,
+        interrupt_refusal: now.interrupt_refusal,
+        offline: now.offline.map(|offline| NowOffline {
+            label: offline.label,
+            queued_label: offline.queued_label,
+            can_retry: offline.can_retry,
+        }),
+    }
+}
+
+impl From<NowState> for AgentState {
+    fn from(state: NowState) -> AgentState {
+        match state {
+            NowState::Idle => AgentState::Idle,
+            NowState::Creating => AgentState::Creating,
+            NowState::Working => AgentState::Working,
+            NowState::AwaitingApproval => AgentState::AwaitingApproval,
+            NowState::Errored => AgentState::Errored,
+            NowState::Stopped => AgentState::Stopped,
+        }
     }
 }
 
@@ -236,7 +287,9 @@ fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_proto::{CommandKind, Effort, Event, EventBatch, EventKind, PermissionMode};
+    use skywave_proto::{
+        CommandKind, Effort, Event, EventBatch, EventKind, PermissionMode, SessionState,
+    };
     use skywave_replica::{
         Action, BackgroundTask, ContextId, LinkReport, PairedLink, Seq, SessionId, TaskKind,
     };
@@ -245,7 +298,7 @@ mod tests {
     use super::super::tests::{Synced, hello, linked};
     use super::*;
     use crate::signals::{
-        EffortView, ListKindView, PermissionModeView, SessionInfoIntent, SessionsIntent,
+        EffortView, LinkIntent, ListKindView, PermissionModeView, SessionInfoIntent, SessionsIntent,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -451,6 +504,78 @@ mod tests {
                 CommandKind::CreateSession { .. },
             ]
         ));
+    }
+
+    /// The Now strip, of a page that is the first of `outs`.
+    fn now(outs: &[Out]) -> &NowStrip {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { now, .. })) => now,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    #[test]
+    fn an_interrupt_is_queued_and_moves_the_link_page() {
+        let (mut synced, session) = synced();
+        let works = EventKind::SessionStateChanged(SessionState::AgentWorking);
+        synced.report(logged(session, 2, works));
+        // Online, the link page has no word of what is queued.
+        synced.report(LinkReport::Shown(PairedLink::CatchingUp {
+            have: Seq(2),
+            server: Seq(9),
+        }));
+        synced
+            .worker
+            .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
+        let outs = answer(&mut synced, open(session));
+        let strip = now(&outs);
+        assert_eq!(strip.state, AgentState::Working);
+        assert!(strip.can_interrupt);
+        let stop = strip.stop.as_ref().unwrap();
+        assert_eq!((&stop.target, stop.busy), (&StopTarget::Interrupt, false));
+
+        let interrupt = SessionIntent::Interrupt {
+            session_id: session.0.to_string(),
+        };
+        let outs = answer(&mut synced, interrupt);
+        let strip = now(&outs);
+        assert!(!strip.can_interrupt);
+        assert!(strip.stop.as_ref().unwrap().busy);
+        assert!(matches!(&outs[1..], [Out::Link(_)]), "{outs:?}");
+        assert_eq!(
+            queued(&synced),
+            [CommandKind::Interrupt {
+                session_id: session
+            }]
+        );
+    }
+
+    #[test]
+    fn a_retry_on_the_strip_reaches_the_engine() {
+        let (mut synced, session) = synced();
+        answer(&mut synced, open(session));
+        let down = LinkReport::Shown(PairedLink::Reconnecting {
+            attempt: 1,
+            retry_at: chrono::Utc::now(),
+            offline_since: chrono::Utc::now(),
+            reason: skywave_replica::LinkFailure::Unreachable,
+        });
+        let outs = synced.worker.answer(linked(down));
+        let offline = now(&outs).offline.as_ref().unwrap();
+        assert_eq!(offline.label, "Offline · server unreachable");
+        assert!(offline.can_retry);
+
+        synced.requests.try_iter().for_each(drop);
+        let retry = SessionIntent::RetryLink {
+            session_id: session.0.to_string(),
+        };
+        answer(&mut synced, retry);
+        assert!(
+            synced
+                .requests
+                .try_iter()
+                .any(|request| matches!(request, skywave_replica::Request::RetryNow))
+        );
     }
 
     #[test]

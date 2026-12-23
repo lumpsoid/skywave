@@ -234,19 +234,22 @@ BackgroundWorkView workWith({
 );
 
 /// Rust's side of the session page's channel: it answers each `Open` with
-/// [frame], [work], [agent] and [safetyCheck] once the frame that sent it is
-/// over, and records what the page [sent].
+/// [frame], [now], [work], [agent] and [safetyCheck] once the frame that sent
+/// it is over, and records what the page [sent].
 class FakeSession {
   FakeSession({
     SessionFrameView? frame,
+    NowStrip? now,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     this.safetyCheck = safetyCheckOff,
   }) : frame = frame ?? frameWith(),
+       now = now ?? nowWith(),
        work = work ?? workWith(),
        agent = agent ?? askAgent;
 
   SessionFrameView frame;
+  NowStrip now;
   BackgroundWorkView work;
   AgentSettingsView agent;
   SafetyCheckView safetyCheck;
@@ -277,12 +280,14 @@ class FakeSession {
   /// Sends the page as it changes; what is not given stays.
   void show({
     SessionFrameView? frame,
+    NowStrip? now,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     SafetyCheckView? safetyCheck,
     String sessionId = 's1',
   }) {
     this.frame = frame ?? this.frame;
+    this.now = now ?? this.now;
     this.work = work ?? this.work;
     this.agent = agent ?? this.agent;
     this.safetyCheck = safetyCheck ?? this.safetyCheck;
@@ -295,6 +300,7 @@ class FakeSession {
     SessionShownPage(
       sessionId: sessionId,
       frame: frame,
+      now: now,
       work: work,
       agent: agent,
       safetyCheck: safetyCheck,
@@ -310,22 +316,15 @@ const _badges = {
   AgentState.stopped: 'stopped',
 };
 
-/// A session screen, idle unless told otherwise: a working agent's bar
-/// runs, so a test showing one pumps rather than settles. Its view is the
-/// composer's mode's unless [view] says (the hub's rule), and its tabs
-/// follow [shellEnabled] and [screenEnabled]; none in a subagent's view.
-/// [tasks] and [workLabel] are for the Now strip's count alone: the work
-/// itself is [workWith]'s.
+/// A session screen. Its view is the composer's mode's unless [view] says
+/// (the hub's rule), and its tabs follow [shellEnabled] and [screenEnabled];
+/// none in a subagent's view.
 SessionScreen screenWith({
   ComposerView composer = composerAt1,
   List<SnippetView> snippets = const [],
   ApprovalPanel? approval,
   QuestionPanel? question,
   CreatePrompt? create,
-  AgentState state = AgentState.idle,
-  bool canInterrupt = true,
-  bool interruptBusy = false,
-  String? interruptRefusal,
   bool canClear = false,
   bool shellEnabled = false,
   bool screenEnabled = false,
@@ -338,32 +337,9 @@ SessionScreen screenWith({
   String? viewingHint,
   String? clearLabel,
   String? switchLabel,
-  String? workLabel,
-  List<TaskRow> tasks = const [],
   SubagentHeaderView? subagent,
-  NowStep? step,
-  String? usageLabel,
-  NowOffline? offline,
 }) => SessionScreen(
   sessionId: 's1',
-  now: nowWith(
-    state: state,
-    canInterrupt: canInterrupt,
-    interruptBusy: interruptBusy,
-    interruptRefusal: interruptRefusal,
-    subagent: subagent,
-    tasks: tasks,
-    workLabel: workLabel,
-    step: step,
-    usageLabel: usageLabel,
-    offline: offline,
-  ),
-  canInterrupt: canInterrupt,
-  interruptBusy: interruptBusy,
-  // The hub words it as the strip's Stop does.
-  interruptRefusal: interruptRefusal == null
-      ? null
-      : 'Stop failed: $interruptRefusal',
   canClear: canClear,
   contexts: contexts,
   contextId: contextId,
@@ -431,22 +407,22 @@ Future<void> pumpSession(
   await tester.pumpAndSettle();
 }
 
-/// The Now strip the hub builds for a screen like [screenWith]'s: Stop
-/// while there is a turn to interrupt (or, in a background subagent's
-/// view, its task to stop), the background count while there are tasks.
+/// The Now strip, idle unless told otherwise: Stop while there is a turn to
+/// interrupt (or the shown subagent's [task] to stop).
 NowStrip nowWith({
   AgentState state = AgentState.idle,
   bool canInterrupt = true,
   bool interruptBusy = false,
   String? interruptRefusal,
-  SubagentHeaderView? subagent,
-  List<TaskRow> tasks = const [],
-  String? workLabel,
+  String? task,
+  NowBackground? background,
   NowStep? step,
   String? usageLabel,
   NowOffline? offline,
 }) {
-  final task = subagent?.taskId;
+  final refusal = interruptRefusal == null
+      ? null
+      : 'Stop failed: $interruptRefusal';
   final NowStop? stop;
   if (task != null) {
     stop = NowStop(
@@ -458,14 +434,9 @@ NowStrip nowWith({
   } else if (canInterrupt || interruptBusy) {
     stop = NowStop(
       target: const StopTargetInterrupt(),
-      label: interruptBusy
-          ? 'Stopping…'
-          : interruptRefusal == null
-          ? 'Stop'
-          : 'Stop failed: $interruptRefusal',
-      keyHint: interruptBusy || interruptRefusal != null ? null : 'Ctrl+X',
+      label: interruptBusy ? 'Stopping…' : refusal ?? 'Stop',
       busy: interruptBusy,
-      refused: interruptRefusal != null,
+      refused: refusal != null,
     );
   } else {
     stop = null;
@@ -475,10 +446,10 @@ NowStrip nowWith({
     stateLabel: 'agent ${_badges[state]}',
     step: step,
     usageLabel: usageLabel,
-    background: tasks.isEmpty
-        ? null
-        : NowBackground(count: tasks.length, label: workLabel ?? ''),
+    background: background,
     stop: stop,
+    canInterrupt: canInterrupt && !interruptBusy,
+    interruptRefusal: refusal,
     offline: offline,
   );
 }
@@ -487,8 +458,6 @@ NowStrip nowWith({
 /// with [queued] of this session's messages waiting.
 NowOffline offlineWith({int queued = 0, bool canRetry = true}) => NowOffline(
   label: 'Offline · server unreachable',
-  queued: queued,
   queuedLabel: queued == 0 ? null : '$queued queued',
-  retryLabel: 'Retry the link now',
   canRetry: canRetry,
 );

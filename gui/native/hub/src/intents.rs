@@ -43,9 +43,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
                 })
                 .collect::<Result<_, String>>()?,
         },
-        ActionIntent::Interrupt { session_id } => Action::Interrupt {
-            session_id: id("session", &session_id)?,
-        },
         ActionIntent::ClearContext { session_id } => Action::ClearContext {
             session_id: id("session", &session_id)?,
         },
@@ -113,7 +110,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         }
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
-        ActionIntent::RetryNow => Action::RetryNow,
         ActionIntent::Back => Action::Back,
         ActionIntent::ResendReplacing { command_id } => {
             Action::ResendReplacing(id("command", &command_id)?)
@@ -246,7 +242,7 @@ mod tests {
             Ok(Action::OpenSession(session))
         );
         assert_eq!(
-            action(ActionIntent::Interrupt {
+            action(ActionIntent::ClearContext {
                 session_id: "nope".into(),
             }),
             Err("not a session id: \"nope\"".to_owned())

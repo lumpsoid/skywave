@@ -216,21 +216,6 @@ ScreenUpdate sessionScreen({
   screen: ScreenViewSession(
     session: SessionScreen(
       sessionId: sessionId,
-      now: NowStrip(
-        state: AgentState.idle,
-        stateLabel: 'agent idle',
-        stop: switch (subagent?.taskId) {
-          final task? => NowStop(
-            target: StopTargetTask(taskId: task),
-            label: 'Stop subagent',
-            busy: false,
-            refused: false,
-          ),
-          null => null,
-        },
-      ),
-      canInterrupt: false,
-      interruptBusy: false,
       canClear: false,
       view: SessionViewKind.chat,
       tabs: subagent == null ? const [_chatTab] : const [],

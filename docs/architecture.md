@@ -2128,7 +2128,7 @@ enum CropContent {
 |-----------|--------------|
 | `Unpaired` | No banner; the pairing screen. |
 | `Connecting`, `CatchingUp` | Render local replica immediately. TUI: banner. GUI: the app bar's status line (`LinkShown`'s `status_label`: `Connecting…`, `Syncing · 4/9 · N queued`) in place of the page's subtitle, and a 2 dp progress line along the app bar's bottom edge; neither moves the page. |
-| `Reconnecting` with queued items | TUI: banner: offline · why · N queued · retry in Xs. GUI: nothing ticks, since offline can last hours (the hub schedules no wake-up for the link). The status line says `Offline · why`, no countdown and no queue; its tap opens a sheet with the line in full and Retry now, except on the session page, where the Now strip becomes the queue (`NowStrip::offline`: the offline icon, this view's own queued or unanswered messages as `N queued`, and a Retry icon button sending `RetryNow`). An ask wins over it on the strip. Input stays enabled. |
+| `Reconnecting` with queued items | TUI: banner: offline · why · N queued · retry in Xs. GUI: nothing ticks, since offline can last hours (the hub schedules no wake-up for the link). The status line says `Offline · why`, no countdown and no queue; its tap opens a sheet with the line in full and Retry now, except on the session page, where the Now strip becomes the queue (`NowStrip::offline`: the offline icon, this view's own queued or unanswered messages as `N queued`, and a Retry icon button sending `SessionIntent::RetryLink`). An ask wins over it on the strip. Input stays enabled. |
 | `Online` | Nothing, whatever is queued: a queued send says so on its own row, and so does a context clear or switch, or a mode, model or effort switch, until the log shows it done. Settings shows the round trip. |
 | `AwaitingApproval` while offline | Show request; the answer is queued like any command. |
 | Approval answered elsewhere | "Approved on <device>", controls removed. |
@@ -2201,12 +2201,13 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   has no stop of its own: each run in the tab has one. The header keeps
   back, the title and the
   approvals bell (and the panel toggle on a wide window).
-- **Now strip** (`SessionScreen::now`, `gui/lib/session/now_strip.dart`):
+- **Now strip** (`SessionShown`'s `now`, `gui/lib/session/now_strip.dart`):
   one row between the timeline (or the shell runs) and the composer, in
   place of a status line and a header Interrupt. The agent's state icon
   (its words are the tooltip), then while it has a turn the step it is
   on: its newest tool call or message since the turn began
-  (`skywave_present::now::current_step`, by log position), the tool name
+  (`Core::session_now`, by log position; the agent's own while an older
+  context is viewed), the tool name
   muted and its argument in mono; at rest what the last turn took
   (`2m 41s · 41k ctx · $0.82`). Then the background count (a tap opens
   the background work alone in a sheet, on every width) and Stop, a round
@@ -2236,7 +2237,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   pill hides in shell mode. They come by the session page's own
   channel, `SessionIntent` and `SessionShown`
   (`skywave_pages::pages::session::SessionPage`, mapped in
-  `worker/session.rs`), as do the header and the session panel; the rest of
+  `worker/session.rs`), as do the header, the session panel and the Now strip
+  (but its asks); the rest of
   the page is still `Head`'s (`SessionScreen`). The page decides whether a pick switches anything: one
   that asks for what the agent already is, or will be once a waiting switch
   lands, queues nothing, so the current option takes a waiting switch back

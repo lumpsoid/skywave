@@ -333,9 +333,6 @@ pub enum ActionIntent {
         approval_id: String,
         answers: Vec<QuestionAnswerView>,
     },
-    Interrupt {
-        session_id: String,
-    },
     /// Clear the session's agent context: a fresh conversation in the same
     /// workdir, in a new context.
     ClearContext {
@@ -402,7 +399,6 @@ pub enum ActionIntent {
     DeleteBlob {
         blob_id: String,
     },
-    RetryNow,
     Back,
     // New variants go last: Dart encodes a variant by its index.
     /// Send again a message refused because a file it writes is already in

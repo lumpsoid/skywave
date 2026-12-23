@@ -43,8 +43,8 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// count opens the background work alone, in a sheet on every width.
 ///
 /// The session's name and place, what the panel says of it and does to it,
-/// its background work and how its agent is set come and go by [channel]; the
-/// contexts, a subagent's header, the Now strip, the asks, the composer and
+/// its background work, the Now strip and how its agent is set come and go by
+/// [channel]; the contexts, a subagent's header, the asks, the composer and
 /// the views still by [screen] and [send]. A session and its subagents'
 /// views, each a page of its own, share the channel: the one [onTop] opens it.
 ///
@@ -202,7 +202,7 @@ class _SessionPageState extends State<SessionPage> {
         setState(() => _shown.value = page);
         // Those of the first answer were not news here.
         if (before != null) {
-          _announceRefusals(_switchRefusals(before), _switchRefusals(page));
+          _announceRefusals(_refusals(before), _refusals(page));
         }
     }
   }
@@ -262,21 +262,15 @@ class _SessionPageState extends State<SessionPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _work.value = widget.screen;
     });
-    // One already there when another session is shown is not news here.
-    if (!moved) {
-      _announceRefusals(
-        [oldWidget.screen.interruptRefusal],
-        [_screen.interruptRefusal],
-      );
-    }
   }
 
-  /// What the agent or server refused, in words, of the switches: a mode, a
-  /// model, the safety check.
-  static List<String?> _switchRefusals(SessionShownPage page) => [
+  /// What the agent or server refused, in words: a mode, a model, the safety
+  /// check, an interrupt.
+  static List<String?> _refusals(SessionShownPage page) => [
     page.agent.modeRefusal,
     page.agent.modelRefusal,
     page.safetyCheck.refusal,
+    page.now.interruptRefusal,
   ];
 
   /// Says each refusal of [now] that [was] did not have at its place, once, in
@@ -370,11 +364,11 @@ class _SessionPageState extends State<SessionPage> {
     }
   }
 
-  /// Interrupts the agent's turn, if it has one and no interrupt from
-  /// here is already on its way.
+  /// Interrupts the agent's turn, if Rust says there is one to interrupt.
   void _interrupt() {
-    if (!_screen.canInterrupt || _screen.interruptBusy) return;
-    widget.send.act(ActionIntentInterrupt(sessionId: _screen.sessionId));
+    final page = _page;
+    if (page == null || !page.now.canInterrupt) return;
+    _send(SessionIntentInterrupt(sessionId: page.sessionId));
   }
 
   /// The session panel over [screen] and [page]; [onLeave] closes its sheet.
@@ -816,11 +810,12 @@ class _SessionPageState extends State<SessionPage> {
                     ),
                     child: _Column(
                       child: NowStripView(
-                        now: screen.now,
+                        now: shown?.now,
                         onStop: _stopNow,
                         onBackground: _openWork,
-                        onRetry: () =>
-                            widget.send.act(const ActionIntentRetryNow()),
+                        onRetry: () => _send(
+                          SessionIntentRetryLink(sessionId: screen.sessionId),
+                        ),
                         ask: _ask(screen),
                       ),
                     ),

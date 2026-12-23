@@ -14,8 +14,8 @@ use skywave_replica::{
 use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
-    ActionIntent, AgentState, ComposerFile, ComposerTranscription, CreatePrompt,
-    CreatePromptIntent, RowKind, ScreenView, ShellPromptView, ToolState,
+    ActionIntent, ComposerFile, ComposerTranscription, CreatePrompt, CreatePromptIntent, RowKind,
+    ScreenView, ShellPromptView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -513,7 +513,7 @@ fn errors(outs: &[Out]) -> Vec<String> {
 fn a_malformed_id_is_an_error_not_an_action() {
     let mut rig = Rig::new();
     let outs = rig.intent(GuiIntent::Act {
-        action: ActionIntent::Interrupt {
+        action: ActionIntent::ClearContext {
             session_id: "not-a-uuid".into(),
         },
     });
@@ -2500,10 +2500,10 @@ fn recreate(rig: &mut Rig, intent: CreatePromptIntent) {
 fn a_creating_session_opens_at_once_with_its_creating_row() {
     let mut rig = Rig::new();
     rig.creates("");
-    let ScreenView::Session { session } = sent_screen(&rig) else {
-        panic!("the new session's page opens at once");
-    };
-    assert_eq!(session.now.state, AgentState::Creating);
+    assert!(
+        matches!(sent_screen(&rig), ScreenView::Session { .. }),
+        "the new session's page opens at once"
+    );
     assert_eq!(rig.rows()[0].kind, RowKind::Creating);
     assert!(rig.rows()[0].text.starts_with("Creating session · "));
 }
@@ -3064,93 +3064,8 @@ fn a_background_subagent_says_where_its_approval_is_and_has_a_task_to_stop() {
     );
 }
 
-impl Rig {
-    /// The Now strip as the head last sent it.
-    fn now(&self) -> crate::signals::NowStrip {
-        self.open_session().now
-    }
-
-    /// Interrupts the open session's turn; the command's id.
-    fn interrupt(&mut self) -> CommandId {
-        self.intent(GuiIntent::Act {
-            action: ActionIntent::Interrupt {
-                session_id: self.session.0.to_string(),
-            },
-        });
-        self.results();
-        self.view();
-        self.seam
-            .pending_outbox()
-            .unwrap()
-            .into_iter()
-            .find(|entry| matches!(entry.command.kind, CommandKind::Interrupt { .. }))
-            .expect("an interrupt in the outbox")
-            .command
-            .id
-    }
-}
-
-fn a_task(id: &str, kind: skywave_proto::TaskKind, title: &str) -> skywave_proto::BackgroundTask {
-    skywave_proto::BackgroundTask {
-        id: skywave_proto::TaskId(id.into()),
-        kind,
-        title: title.into(),
-        parent: None,
-        call: None,
-        ambient: false,
-    }
-}
-
 #[test]
-fn the_now_strip_at_rest_shows_the_last_turns_figures_and_the_background_count() {
-    use skywave_proto::{SessionState, TaskKind, TurnUsage};
-    let mut rig = Rig::new();
-    rig.log(vec![
-        EventKind::SessionStateChanged(SessionState::AgentWorking),
-        a_call(
-            None,
-            skywave_proto::CallId::new(),
-            "Bash",
-            skywave_proto::ToolKind::Shell,
-            "cargo test",
-        ),
-        EventKind::TurnUsage(TurnUsage {
-            duration_ms: Some(161_000),
-            cost_usd: Some(0.82),
-            context_tokens: Some(41_000),
-            context_window: Some(200_000),
-            ..TurnUsage::default()
-        }),
-        EventKind::SessionStateChanged(SessionState::Idle),
-    ]);
-    let now = rig.now();
-    assert_eq!(now.state, AgentState::Idle);
-    assert_eq!(now.state_label, "agent idle");
-    // At rest the strip says what the turn took, not its last step.
-    assert_eq!(now.step, None);
-    assert_eq!(now.usage_label.as_deref(), Some("2m 41s · 41k ctx · $0.82"));
-    assert_eq!(now.background, None);
-    assert_eq!(now.stop, None);
-
-    rig.log(vec![EventKind::BackgroundTasksChanged {
-        tasks: vec![
-            a_task("t0", TaskKind::Shell, "npm run dev"),
-            a_task("t1", TaskKind::Shell, "cargo watch"),
-        ],
-    }]);
-    let now = rig.now();
-    // The turn is over; the figures stay beside the count.
-    assert_eq!(now.state_label, "background work running");
-    assert_eq!(now.usage_label.as_deref(), Some("2m 41s · 41k ctx · $0.82"));
-    let background = now.background.expect("a background count");
-    assert_eq!(background.count, 2);
-    assert_eq!(background.label, "2 background tasks");
-    // Nothing to stop: the background tasks stop from the session panel.
-    assert_eq!(now.stop, None);
-}
-
-#[test]
-fn the_now_strip_while_compacting_says_so_then_a_divider_row_says_it_compacted() {
+fn a_divider_row_says_the_context_was_compacted() {
     use skywave_proto::{CallId, CompactionOutcome, CompactionTrigger, SessionState, ToolKind};
     let mut rig = Rig::new();
     rig.log(vec![
@@ -3158,14 +3073,6 @@ fn the_now_strip_while_compacting_says_so_then_a_divider_row_says_it_compacted()
         a_call(None, CallId::new(), "Bash", ToolKind::Shell, "seq 1 2500"),
         EventKind::ContextCompactionStarted,
     ]);
-    let now = rig.now();
-    // The working state's icon, a fixed label, no step: the last call is
-    // not what the agent does now. Stop still interrupts the turn.
-    assert_eq!(now.state, AgentState::Working);
-    assert_eq!(now.state_label, "agent compacting the context");
-    assert_eq!(now.step, None);
-    assert!(now.stop.is_some());
-
     rig.log(vec![EventKind::ContextCompactionEnded {
         outcome: CompactionOutcome::Compacted {
             trigger: CompactionTrigger::Auto,
@@ -3173,9 +3080,6 @@ fn the_now_strip_while_compacting_says_so_then_a_divider_row_says_it_compacted()
             tokens_after: Some(7_116),
         },
     }]);
-    let now = rig.now();
-    assert_eq!(now.state_label, "agent working");
-    assert_eq!(now.step.expect("the step again").text, "seq 1 2500");
     let last = rig.rows().last().expect("rows");
     assert_eq!(
         (last.kind, last.text.as_str()),
@@ -3184,169 +3088,6 @@ fn the_now_strip_while_compacting_says_so_then_a_divider_row_says_it_compacted()
             "Context compacted automatically · 31k → 7.1k tokens"
         )
     );
-}
-
-#[test]
-fn the_now_strip_while_working_shows_the_newest_step_and_stop() {
-    use skywave_proto::{CallId, SessionState, ToolKind};
-    let mut rig = Rig::new();
-    rig.log(vec![
-        EventKind::SessionStateChanged(SessionState::AgentWorking),
-        a_call(
-            None,
-            CallId::new(),
-            "Read",
-            ToolKind::FileRead,
-            "src/link.rs",
-        ),
-        a_call(
-            None,
-            CallId::new(),
-            "Bash",
-            ToolKind::Shell,
-            "cargo test -p skywave-replica link",
-        ),
-    ]);
-    let now = rig.now();
-    assert_eq!(now.state, AgentState::Working);
-    let step = now.step.expect("the current step");
-    assert_eq!(step.tool.as_deref(), Some("Bash"));
-    assert_eq!(step.text, "cargo test -p skywave-replica link");
-    assert_eq!(now.usage_label, None);
-    assert_eq!(now.background, None);
-    let stop = now.stop.expect("a stop");
-    assert_eq!(stop.target, crate::signals::StopTarget::Interrupt);
-    assert_eq!(stop.label, "Stop");
-    assert_eq!(stop.key_hint.as_deref(), Some("Ctrl+X"));
-    assert!(!stop.busy && !stop.refused);
-
-    // Between steps (a message written) the strip shows the message.
-    rig.log(vec![EventKind::AgentMessage {
-        parent: None,
-        text: "Tests pass.\nNow the docs.".into(),
-        full: None,
-    }]);
-    let step = rig.now().step.expect("the current step");
-    assert_eq!((step.tool, step.text.as_str()), (None, "Tests pass."));
-}
-
-#[test]
-fn the_now_strips_stop_is_off_while_the_interrupt_is_on_its_way() {
-    use skywave_proto::SessionState;
-    let mut rig = Rig::new();
-    rig.log(vec![EventKind::SessionStateChanged(
-        SessionState::AgentWorking,
-    )]);
-    rig.interrupt();
-    let stop = rig.now().stop.expect("a stop");
-    assert!(stop.busy && !stop.refused, "{stop:?}");
-    assert_eq!(stop.label, "Stopping…");
-    assert_eq!(stop.key_hint, None);
-    // Ctrl+X's guard reads the same.
-    assert!(rig.open_session().interrupt_busy);
-}
-
-#[test]
-fn the_now_strips_stop_says_why_an_interrupt_was_refused() {
-    use skywave_proto::SessionState;
-    let mut rig = Rig::new();
-    rig.log(vec![EventKind::SessionStateChanged(
-        SessionState::AgentWorking,
-    )]);
-    let interrupt = rig.interrupt();
-    rig.seam.command_sending(interrupt).unwrap();
-    rig.seam
-        .command_result(
-            interrupt,
-            &CommandResult::Rejected {
-                // `NoActiveTurn` is dropped: nothing to interrupt.
-                reason: RejectReason::UnknownSession,
-            },
-        )
-        .unwrap();
-    rig.view();
-    let stop = rig.now().stop.expect("a stop: the agent still works");
-    assert!(stop.refused && !stop.busy, "{stop:?}");
-    assert_eq!(
-        stop.label,
-        "Stop failed: the server does not know this session"
-    );
-    assert_eq!(stop.key_hint, None);
-    // The snack bar says it in the same words.
-    assert_eq!(
-        rig.open_session().interrupt_refusal.as_deref(),
-        Some(stop.label.as_str())
-    );
-}
-
-#[test]
-fn the_now_strip_in_a_subagents_view_shows_its_step_and_stops_its_task() {
-    use skywave_proto::{CallId, SessionState, TaskKind, ToolKind, ToolResult};
-    let mut rig = Rig::new();
-    let (background, foreground) = (CallId::new(), CallId::new());
-    rig.log(vec![
-        EventKind::SessionStateChanged(SessionState::AgentWorking),
-        a_call(None, background, "Agent", ToolKind::Subagent, "Review"),
-        EventKind::ToolResult(ToolResult {
-            call: Some(background),
-            is_error: false,
-            status: None,
-            preview: "Async agent launched".into(),
-            lines: 1,
-            output: None,
-        }),
-        EventKind::BackgroundTasksChanged {
-            tasks: vec![skywave_proto::BackgroundTask {
-                call: Some(background),
-                ..a_task("t1", TaskKind::Subagent, "Review")
-            }],
-        },
-        a_call(
-            Some(background),
-            CallId::new(),
-            "Grep",
-            ToolKind::Search,
-            "Backoff::",
-        ),
-        a_call(None, foreground, "Agent", ToolKind::Subagent, "Explore"),
-        a_call(
-            Some(foreground),
-            CallId::new(),
-            "Bash",
-            ToolKind::Shell,
-            "ls src",
-        ),
-        // The main agent's own newest step is not the subagent's.
-        a_call(None, CallId::new(), "Read", ToolKind::FileRead, "a.rs"),
-    ]);
-    assert_eq!(rig.now().step.unwrap().tool.as_deref(), Some("Read"));
-
-    rig.view_subagent(Some(background));
-    let now = rig.now();
-    assert_eq!(now.state, AgentState::Working);
-    let step = now.step.expect("the subagent's step");
-    assert_eq!(
-        (step.tool.as_deref(), step.text.as_str()),
-        (Some("Grep"), "Backoff::")
-    );
-    let stop = now.stop.expect("a stop");
-    assert_eq!(
-        stop.target,
-        crate::signals::StopTarget::Task {
-            task_id: "t1".into()
-        }
-    );
-    assert_eq!(stop.label, "Stop subagent");
-    // Ctrl+X interrupts the turn, not this task.
-    assert_eq!(stop.key_hint, None);
-
-    // A foreground subagent has no task: Stop interrupts the turn it is in.
-    rig.view_subagent(Some(foreground));
-    let now = rig.now();
-    assert_eq!(now.step.unwrap().text, "ls src");
-    let stop = now.stop.expect("a stop");
-    assert_eq!(stop.target, crate::signals::StopTarget::Interrupt);
-    assert_eq!(stop.key_hint.as_deref(), Some("Ctrl+X"));
 }
 
 impl Rig {
@@ -3361,82 +3102,6 @@ impl Rig {
             });
         self.view();
     }
-
-    /// Sends `text` from the composer.
-    fn send_message(&mut self, text: &str) {
-        self.edit(text);
-        self.submit();
-        self.results();
-        self.view();
-    }
-}
-
-#[test]
-fn offline_the_now_strip_counts_the_sessions_queued_messages_and_offers_retry() {
-    let mut rig = Rig::new();
-    rig.view();
-    assert_eq!(rig.now().offline, None, "not offline yet");
-
-    rig.go_offline(Utc::now() + chrono::TimeDelta::seconds(20));
-    let offline = rig.now().offline.expect("the offline view");
-    assert_eq!(offline.label, "Offline · server unreachable");
-    assert_eq!((offline.queued, offline.queued_label), (0, None));
-    assert_eq!(offline.retry_label, "Retry the link now");
-    assert!(offline.can_retry);
-
-    rig.send_message("one");
-    let offline = rig.now().offline.unwrap();
-    assert_eq!(
-        (offline.queued, offline.queued_label.as_deref()),
-        (1, Some("1 queued"))
-    );
-    rig.send_message("two");
-    let offline = rig.now().offline.unwrap();
-    assert_eq!(
-        (offline.queued, offline.queued_label.as_deref()),
-        (2, Some("2 queued"))
-    );
-
-    // Retry is the core's RetryNow.
-    rig.actions.clear();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::RetryNow,
-    });
-    let retries = rig
-        .actions
-        .iter()
-        .filter(|action| matches!(action, Action::RetryNow))
-        .count();
-    assert_eq!(retries, 1, "{:?}", rig.actions);
-
-    // Back online, the strip is the agent's again.
-    rig.seam
-        .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
-    rig.view();
-    assert_eq!(rig.now().offline, None);
-}
-
-/// An ask wins over offline on the page: the strip still knows the link
-/// is down, and an answer queues like a message.
-#[test]
-fn offline_with_an_approval_pending_the_strip_keeps_both() {
-    use skywave_proto::ApprovalId;
-    let mut rig = Rig::new();
-    rig.go_offline(Utc::now() + chrono::TimeDelta::seconds(20));
-    rig.send_message("first");
-    rig.log(vec![EventKind::ApprovalRequested {
-        id: ApprovalId::new(),
-        call: None,
-        tool: "Bash".into(),
-        summary: "ls".into(),
-        input: None,
-        suggestions: vec![],
-        shell: Some("ls".into()),
-    }]);
-    let session = rig.open_session();
-    assert!(session.approval.is_some());
-    let offline = session.now.offline.expect("the offline view");
-    assert_eq!(offline.queued_label.as_deref(), Some("1 queued"));
 }
 
 /// Offline for hours, the hub never wakes for the link: no countdown to
