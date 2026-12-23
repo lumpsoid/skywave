@@ -1,15 +1,19 @@
 //! The session page. So far its header, which view of the session it shows, the
 //! session panel, its contexts, the Now strip with what the agent asks the user,
-//! and how the session's agent is set, with what the user can do in each; the rest
-//! of the page is still the head's.
+//! how the session's agent is set, and the composer with the next message's
+//! attachments, with what the user can do in each; the timeline is still the
+//! head's.
 
 mod ask;
 mod attachments;
+mod composer;
 mod contexts;
 mod frame;
 mod now;
 mod settings;
 mod views;
+
+use std::time::Instant;
 
 use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::policy::question_unanswered;
@@ -28,6 +32,10 @@ pub use ask::{
 use ask::{Picks, approval, ask, one_tap, tapped};
 use attachments::{Asked, Preparations, Refusal, attach, has_room};
 pub use attachments::{Attachments, DraftFile, DraftImage};
+use composer::{Composer, Sendable, composer_screen};
+pub use composer::{
+    ComposerScreen, DraftEdit, HistoryRow, HistorySearch, ShellPrompt, SnippetRow, Transcription,
+};
 pub use contexts::{ContextRow, Contexts};
 use contexts::{can_switch, contexts, discardable_move, label, listed, new_scope};
 pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
@@ -52,6 +60,7 @@ pub struct SessionScreen {
     /// core's screen has loaded the session.
     pub ask: Option<Ask>,
     pub attachments: Attachments,
+    pub composer: ComposerScreen,
     pub agent: AgentSettings,
     pub safety_check: SafetyCheck,
 }
@@ -107,6 +116,14 @@ pub enum SessionPageError {
     FileNotDetached { name: String },
     #[error("The image is still attached: this device could not save the change. Remove it again.")]
     ImageNotDetached,
+    #[error("Nothing was sent: this device could not save the message. Send it again.")]
+    NotSent,
+    #[error("The snippet was not saved: this device could not store it. Save it again.")]
+    SnippetNotSaved,
+    #[error(
+        "The recording was not sent to be transcribed: this device could not save that. Try again."
+    )]
+    NotTranscribed,
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -124,6 +141,11 @@ pub struct SessionPage {
     /// close, so leaving the session loses none of it.
     picks: Option<Picks>,
     preparations: Preparations,
+    /// The composer of the session the page was last open on, kept over a
+    /// close until its draft is saved and another session's takes its place.
+    composer: Option<Composer>,
+    /// The last `rev` the composer's field was given; each new one is higher.
+    revs: u32,
 }
 
 #[derive(Debug, Default)]
@@ -148,31 +170,37 @@ pub type Answer = Result<Option<SessionScreen>, SessionPageError>;
 
 impl SessionPage {
     /// Opens the page for `visit` on `session`, in place of the session it was
-    /// open on. On the same session the app screen stays open. `None` while the
-    /// replica does not hold `session`: the screen comes once it does.
+    /// open on, whose draft is saved first. On the same session the app screen
+    /// stays open, and the composer keeps what was typed under a new `rev`, so
+    /// the view built anew takes it. `None` while the replica does not hold
+    /// `session`: the screen comes once it does.
     pub fn open(
         &mut self,
         visit: u32,
         session: SessionId,
+        now: Instant,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
         let app_screen = matches!(
             &self.state,
             State::Open { session: open, app_screen: true, .. } if *open == session
         );
-        let shown = self.look(session, app_screen, modules);
         self.state = State::Open {
             visit,
             session,
             app_screen,
-            shown: Box::new(shown.clone()),
+            shown: Box::new(None),
         };
+        self.follow_composer(now, modules);
+        self.refill_composer(session);
+        let shown = self.look(session, app_screen, modules);
+        self.show(shown.clone());
         shown
     }
 
-    /// Closes the page if `visit` is the one it was opened for; a `Close` that
-    /// comes after the next `Open` changes nothing.
-    pub fn close(&mut self, visit: u32) {
+    /// Closes the page if `visit` is the one it was opened for, and saves its
+    /// draft; a `Close` that comes after the next `Open` changes nothing.
+    pub fn close(&mut self, visit: u32, now: Instant, modules: SessionModules<'_>) {
         if let State::Open {
             visit: open,
             session,
@@ -183,6 +211,7 @@ impl SessionPage {
             // Seen by now.
             self.preparations.clear_refusals(*session);
             self.state = State::Closed;
+            self.save_now(now, modules);
         }
     }
 
@@ -302,9 +331,17 @@ impl SessionPage {
     }
 
     /// Queues a new session in `session`'s workdir, which the replica then
-    /// opens. One with no workdir changes nothing, and so does a second tap:
-    /// the new session is open by then.
-    pub fn create_like(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+    /// opens, once this one's draft is saved. One with no workdir changes
+    /// nothing, and so does a second tap: the new session is open by then.
+    pub fn create_like(
+        &mut self,
+        session: SessionId,
+        now: Instant,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self.is_open_on(session) {
+            self.save_now(now, modules);
+        }
         self.change(session, modules, |frame| {
             let workdir = clean_line(frame.workdir.as_deref()?);
             let failure = SessionPageError::NotCreated { workdir };
@@ -440,15 +477,19 @@ impl SessionPage {
 
     /// Shows `view`, one of `session`'s tabs: Chat and Shell put the composer in
     /// their mode; the app screen leaves the mode as it is, and asks which devices
-    /// there are if that is not known or asked yet. The tab already on (a second
-    /// tap), and one not offered, change nothing, as for a session the page is not
-    /// open on.
+    /// there are if that is not known or asked yet. The draft of the mode left is
+    /// saved first. The tab already on (a second tap), and one not offered,
+    /// change nothing, as for a session the page is not open on.
     pub fn show_view(
         &mut self,
         session: SessionId,
         view: ViewKind,
+        now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
+        if self.is_open_on(session) {
+            self.save_now(now, modules);
+        }
         let mut action = None;
         let mut was = None;
         if let State::Open {
@@ -482,6 +523,7 @@ impl SessionPage {
             was = Some(std::mem::replace(app_screen, view == ViewKind::Screen));
         }
         let answer = self.run(session, modules, || action);
+        self.follow_composer(now, modules);
         // A refused write leaves the view that showed.
         if answer.is_err()
             && let Some(was) = was
@@ -690,6 +732,7 @@ impl SessionPage {
         &mut self,
         req: u64,
         prepared: Result<Attached, String>,
+        now: Instant,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
         let Asked { session, what } = self.preparations.answered(req)?;
@@ -707,7 +750,7 @@ impl SessionPage {
         if let Err(refusal) = done {
             self.preparations.refuse(session, &refusal);
         }
-        self.synced(modules)
+        self.synced(now, modules)
     }
 
     /// Takes the image `sha256` off `session`'s next message, stored before this
@@ -761,9 +804,10 @@ impl SessionPage {
         matches!(&self.state, State::Open { session: open, .. } if *open == session)
     }
 
-    /// The screen after the replica changed; `None` while closed, and when it
-    /// is the one already shown.
-    pub fn synced(&mut self, modules: SessionModules<'_>) -> Option<SessionScreen> {
+    /// The screen after the replica changed, the composer following the core's
+    /// draft; `None` while closed, and when it is the one already shown.
+    pub fn synced(&mut self, now: Instant, modules: SessionModules<'_>) -> Option<SessionScreen> {
+        self.follow_composer(now, modules);
         let State::Open {
             session,
             app_screen,
@@ -916,14 +960,24 @@ impl SessionPage {
         app_screen: bool,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
-        look(
-            session,
-            app_screen,
-            self.picks.as_ref(),
-            &self.preparations,
-            modules,
-        )
+        let page = Looked {
+            picks: self.picks.as_ref(),
+            preparations: &self.preparations,
+            composer: self.composer.as_ref(),
+            next_rev: self.revs + 1,
+        };
+        look(session, app_screen, page, modules)
     }
+}
+
+/// What the page itself holds of its screen, besides the core's data.
+struct Looked<'a> {
+    picks: Option<&'a Picks>,
+    preparations: &'a Preparations,
+    composer: Option<&'a Composer>,
+    /// The `rev` the composer's field takes from the core's draft when the
+    /// composer does not follow it yet.
+    next_rev: u32,
 }
 
 /// `prompt` is the question `asked`, and this device may answer it.
@@ -934,10 +988,20 @@ fn waits(prompt: &QuestionPrompt, asked: ApprovalId) -> bool {
 fn look(
     session: SessionId,
     app_screen: bool,
-    picks: Option<&Picks>,
-    preparations: &Preparations,
+    page: Looked<'_>,
     modules: SessionModules<'_>,
 ) -> Option<SessionScreen> {
+    let Looked {
+        picks,
+        preparations,
+        composer,
+        next_rev,
+    } = page;
+    let held = modules.core.draft_attachments(session)?;
+    let sendable = Sendable {
+        any: !held.images.is_empty() || !held.files.is_empty(),
+        preparing: preparations.count(session),
+    };
     let settings = modules.core.session_settings(session)?;
     let view = modules.core.session_frame(session)?;
     let work = background_work(&view);
@@ -961,11 +1025,16 @@ fn look(
             .session_ask(session)
             .map(|view| ask(&view, picks)),
         attachments: match scope.mode {
-            ComposerMode::Agent => {
-                preparations.shown(session, modules.core.draft_attachments(session)?)
-            }
+            ComposerMode::Agent => preparations.shown(session, held),
             ComposerMode::Shell => Attachments::default(),
         },
+        composer: composer_screen(
+            session,
+            composer,
+            next_rev,
+            &modules.core.session_composer(session)?,
+            sendable,
+        ),
         agent: agent_settings(&settings.agent),
         safety_check: safety_check(&settings),
     })

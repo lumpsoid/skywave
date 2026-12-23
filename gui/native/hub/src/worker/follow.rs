@@ -1,6 +1,8 @@
 //! The one list of cross-page links (`ARCH-CORE-HEAD.md` C8): when a request
 //! on one page changes what another shows, it is here and nowhere else.
 
+use std::time::Instant;
+
 use skywave_replica::{PageAnswer, SyncReport};
 
 use crate::signals::{
@@ -500,6 +502,7 @@ pub(crate) fn refresh(
     shared: &Shared,
     pages: &mut Pages,
     clock: Clock,
+    now: Instant,
 ) -> Vec<Out> {
     let mut outs = Vec::new();
     if followers.approvals {
@@ -524,7 +527,7 @@ pub(crate) fn refresh(
         ));
     }
     if followers.session {
-        outs.extend(session::refresh(shared, &mut pages.session));
+        outs.extend(session::refresh(shared, &mut pages.session, now));
     }
     if followers.session_info {
         outs.extend(session_info::refresh(

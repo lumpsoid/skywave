@@ -37,7 +37,7 @@ mod workdir;
 mod worktrees;
 
 use std::fmt;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use rinf::RustSignal;
 use skywave_pages::pages::approvals::ApprovalsPage;
@@ -248,6 +248,8 @@ impl Worker {
     pub(crate) fn answer(&mut self, request: Request) -> Vec<Out> {
         // Read before the request moves.
         let followers = follow::followers(&request);
+        // The monotonic time, once per request, for what waits on a pause.
+        let now = Instant::now();
         let (shared, pages) = (&mut self.shared, &mut self.pages);
         let mut outs = match request {
             Request::OnScreen(on_screen) => {
@@ -309,7 +311,7 @@ impl Worker {
             Request::Sync(SyncReport::Answer {
                 req,
                 answer: PageAnswer::AttachmentPrepared(result),
-            }) => session::attachment_prepared(shared, &mut pages.session, req, result)
+            }) => session::attachment_prepared(shared, &mut pages.session, req, result, now)
                 .into_iter()
                 .collect(),
             Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
@@ -337,7 +339,7 @@ impl Worker {
             Request::ServerAddresses(intent) => {
                 server_addresses::handle(shared, &mut pages.server_addresses, intent)
             }
-            Request::Session(intent) => session::handle(shared, &mut pages.session, intent),
+            Request::Session(intent) => session::handle(shared, &mut pages.session, intent, now),
             Request::SessionInfo(intent) => {
                 session_info::handle(shared, &mut pages.session_info, intent, self.clock)
             }
@@ -361,7 +363,7 @@ impl Worker {
             #[cfg(test)]
             Request::Echo(intent) => probe::handle_echo(shared, &mut pages.echo, intent),
         };
-        outs.extend(follow::refresh(followers, shared, pages, self.clock));
+        outs.extend(follow::refresh(followers, shared, pages, self.clock, now));
         outs
     }
 }

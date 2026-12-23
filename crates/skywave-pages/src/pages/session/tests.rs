@@ -144,12 +144,12 @@ impl Fixture {
 
     fn open(&mut self) -> SessionScreen {
         let session = self.session;
-        self.call(|page, modules| page.open(1, session, modules))
+        self.call(|page, modules| page.open(1, session, Instant::now(), modules))
             .unwrap()
     }
 
     fn synced(&mut self) -> Option<SessionScreen> {
-        self.call(|page, modules| page.synced(modules))
+        self.call(|page, modules| page.synced(Instant::now(), modules))
     }
 
     fn set_mode(&mut self, mode: PermissionMode) -> SessionScreen {
@@ -471,7 +471,10 @@ fn a_switch_for_a_session_the_page_is_not_on_changes_nothing() {
 fn a_session_not_held_yet_shows_once_it_is() {
     let mut f = Fixture::new();
     let late = SessionId::new();
-    assert_eq!(f.call(|page, modules| page.open(1, late, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.open(1, late, Instant::now(), modules)),
+        None
+    );
     assert_eq!(f.synced(), None);
     f.create(late);
     assert_eq!(f.synced().unwrap().session, late);
@@ -482,12 +485,12 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     let mut f = Fixture::new();
     let session = f.session;
     f.open();
-    f.call(|page, modules| page.open(2, session, modules));
-    f.page.close(1);
+    f.call(|page, modules| page.open(2, session, Instant::now(), modules));
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
     f.mode_is(PermissionMode::Ask);
     assert!(f.synced().is_some());
 
-    f.page.close(2);
+    f.call(|page, modules| page.close(2, Instant::now(), modules));
     f.mode_is(PermissionMode::Plan);
     assert_eq!(f.synced(), None);
     let answer = f.call(|page, modules| page.set_safety_check(session, true, modules));
@@ -565,7 +568,7 @@ fn a_new_session_starts_in_the_same_workdir_and_a_second_tap_starts_none() {
     f.core.dispatch(Action::OpenSession(session)).unwrap();
     assert!(f.open().frame.can_create_here);
     for _ in 0..2 {
-        f.call(|page, modules| page.create_like(session, modules))
+        f.call(|page, modules| page.create_like(session, Instant::now(), modules))
             .unwrap();
     }
     assert!(matches!(
@@ -1143,7 +1146,7 @@ fn picks_wait_until_every_question_has_an_answer() {
     assert!(f.write(id, 1, 0, "seeds").can_send);
 
     // The page closed and opened again keeps them.
-    f.page.close(1);
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
     assert!(question_of(&f.open()).can_send);
     for _ in 0..2 {
         assert!(!f.send_answers(id).can_answer);
@@ -1394,7 +1397,7 @@ fn a_change_of_the_contexts_that_can_t_be_saved_names_the_context() {
 impl Fixture {
     fn show_view(&mut self, view: ViewKind) -> Answer {
         let session = self.session;
-        self.call(|page, modules| page.show_view(session, view, modules))
+        self.call(|page, modules| page.show_view(session, view, Instant::now(), modules))
     }
 
     fn view_subagent(&mut self, call: CallId) -> Shown {
@@ -1472,7 +1475,7 @@ fn the_app_screen_lies_over_the_mode_and_asks_for_the_devices_once() {
 
     // Leaving the session closes it.
     assert_eq!(on(f.show_view(Screen)), Screen);
-    f.call(|page, _| page.close(1));
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
     assert_eq!(tabs_of(&f.open().shown).0, Chat);
 }
 
@@ -1552,7 +1555,7 @@ impl Fixture {
     }
 
     fn prepared(&mut self, req: u64, prepared: Result<Attached, String>) {
-        self.call(|page, modules| page.attachment_prepared(req, prepared, modules));
+        self.call(|page, modules| page.attachment_prepared(req, prepared, Instant::now(), modules));
     }
 }
 
@@ -1675,7 +1678,7 @@ fn a_refusal_that_comes_while_the_page_is_closed_shows_at_the_next_open() {
     f.open();
     f.attach(vec![from_disk("gone.pdf"), from_disk("notes.pdf")]);
     let asked = f.asked(&requests);
-    f.call(|page, _| page.close(1));
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
     f.prepared(asked[0].0, Err("the file could not be read: gone".into()));
     f.core.db().refuse_writes().unwrap();
     f.prepared(asked[1].0, Ok(file("notes.pdf")));
@@ -1689,7 +1692,7 @@ fn a_refusal_that_comes_while_the_page_is_closed_shows_at_the_next_open() {
     );
     assert!(shown.files.is_empty());
     // Seen there, so it goes with the page.
-    f.call(|page, _| page.close(1));
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
     assert!(f.open().attachments.refusals.is_empty());
 }
 
@@ -1724,4 +1727,147 @@ fn a_command_carries_no_attachments() {
     assert_eq!(shown.attachments, Attachments::default());
     let shown = f.show_view(ViewKind::Chat).unwrap().unwrap();
     assert_eq!(shown.attachments.files.len(), 1);
+}
+
+impl Fixture {
+    fn type_in(&mut self, rev: u32, text: &str, away: bool, now: Instant) -> Option<SessionScreen> {
+        let session = self.session;
+        let edit = DraftEdit {
+            rev,
+            text: text.into(),
+            cursor: text.chars().count(),
+        };
+        self.call(|page, modules| page.edit_draft(session, edit, away, now, modules))
+    }
+
+    fn send(&mut self, rev: u32) -> SessionScreen {
+        let session = self.session;
+        self.call(|page, modules| page.send(session, rev, Instant::now(), modules))
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The text of the core's draft of the composer's mode.
+    fn saved_draft(&self) -> Option<String> {
+        let view = self.core.session_composer(self.session).unwrap();
+        view.draft.map(|draft| draft.text)
+    }
+
+    fn messages(&self) -> Vec<String> {
+        let queued = self.queued().into_iter();
+        queued
+            .filter_map(|kind| match kind {
+                CommandKind::SendMessage { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn a_message_is_sent_once_however_often_send_is_tapped() {
+    let mut f = Fixture::new();
+    let rev = f.open().composer.rev;
+    let now = Instant::now();
+    let lit = f.type_in(rev, "hi", false, now).unwrap();
+    assert!(lit.composer.can_send, "the send button lights");
+    assert_eq!(
+        f.type_in(rev, "hi!", false, now),
+        None,
+        "only the field changed"
+    );
+
+    let shown = f.send(rev);
+    assert_eq!(f.messages(), ["hi!"]);
+    assert_eq!(shown.composer.text, "");
+    assert_ne!(shown.composer.rev, rev, "the field is emptied");
+    assert!(!shown.composer.can_send);
+
+    // A second tap names the field as it was before the send.
+    f.send(rev);
+    f.send(shown.composer.rev);
+    assert_eq!(f.messages(), ["hi!"]);
+}
+
+#[test]
+fn an_edit_of_a_field_filled_since_changes_nothing() {
+    let mut f = Fixture::new();
+    let old = f.open().composer.rev;
+    // Opened again, the field is filled anew.
+    let rev = f.open().composer.rev;
+    assert_ne!(rev, old);
+    let now = Instant::now();
+    assert_eq!(f.type_in(old, "late", false, now), None);
+    f.type_in(rev, "typed", false, now);
+    assert_eq!(f.type_in(old, "late", false, now), None);
+    assert_eq!(f.open().composer.text, "typed");
+}
+
+#[test]
+fn a_draft_is_saved_once_typing_pauses_or_at_once_while_away() {
+    let mut f = Fixture::new();
+    let rev = f.open().composer.rev;
+    let now = Instant::now();
+    f.type_in(rev, "draft", false, now);
+    assert_eq!(f.saved_draft(), None, "not while typing");
+    let due = f.page.next_wake().unwrap();
+    assert_eq!(due, now + skywave_present::policy::DRAFT_SAVE_AFTER);
+    f.call(|page, modules| page.save_due(due, modules));
+    assert_eq!(f.saved_draft().as_deref(), Some("draft"));
+    assert_eq!(f.page.next_wake(), None);
+
+    f.type_in(rev, "draft, away", true, now);
+    assert_eq!(f.saved_draft().as_deref(), Some("draft, away"));
+    assert_eq!(f.page.next_wake(), None);
+}
+
+#[test]
+fn closing_the_page_saves_its_draft() {
+    let mut f = Fixture::new();
+    let rev = f.open().composer.rev;
+    f.type_in(rev, "left", false, Instant::now());
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    assert_eq!(f.saved_draft().as_deref(), Some("left"));
+}
+
+#[test]
+fn a_message_waits_for_an_attachment_being_prepared() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    let rev = f.open().composer.rev;
+    f.type_in(rev, "look", false, Instant::now());
+    f.attach(vec![from_disk("a.png")]);
+
+    let shown = f.send(rev);
+    assert!(f.messages().is_empty());
+    assert!(!shown.composer.can_send);
+    assert!(shown.composer.send_note.is_some());
+    assert_eq!(shown.composer.text, "look", "kept to send later");
+
+    let asked = f.asked(&requests);
+    f.prepared(asked[0].0, Ok(image(1, 1024)));
+    let shown = f.send(rev);
+    assert_eq!(f.messages(), ["look"]);
+    assert_eq!(shown.attachments, Attachments::default());
+}
+
+#[test]
+fn a_shell_command_runs_and_its_condition_goes_back_to_always() {
+    let mut f = Fixture::new();
+    f.hello_offering(false, true);
+    f.on_screen();
+    let rev = f.show_view(ViewKind::Shell).unwrap().unwrap().composer.rev;
+    let session = f.session;
+    let shown = f
+        .call(|page, modules| page.cycle_condition(session, Instant::now(), modules))
+        .unwrap()
+        .unwrap();
+    assert!(shown.composer.prompt.unwrap().when_label.is_some());
+    f.type_in(rev, "make", false, Instant::now());
+    let shown = f.send(rev);
+    assert!(matches!(
+        f.queued().as_slice(),
+        [.., CommandKind::RunShell { command, .. }] if command == "make"
+    ));
+    assert_eq!(shown.composer.prompt.unwrap().when_label, None);
 }

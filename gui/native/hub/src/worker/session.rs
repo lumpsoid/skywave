@@ -1,6 +1,8 @@
 //! The session page's mapping: intents to calls of its controller, and its
 //! screen to [`SessionShown`].
 
+use std::time::Instant;
+
 use skywave_pages::pages::session::{
     AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ContextRow as PageContextRow,
     Contexts, Frame, GivenAnswer, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck,
@@ -64,8 +66,13 @@ impl PageIntent for SessionIntent {
 
 /// Answers one session intent with the page's screen, or its failure. Nothing
 /// while the page is closed or its session is not on this device.
-pub(crate) fn handle(shared: &Shared, page: &mut SessionPage, intent: SessionIntent) -> Vec<Out> {
-    let shown = match screen(shared, page, intent) {
+pub(crate) fn handle(
+    shared: &Shared,
+    page: &mut SessionPage,
+    intent: SessionIntent,
+    now: Instant,
+) -> Vec<Out> {
+    let shown = match screen(shared, page, intent, now) {
         Ok(screen) => screen.map(shown),
         Err(message) => Some(SessionShown::Failed { message }),
     };
@@ -76,6 +83,7 @@ fn screen(
     shared: &Shared,
     page: &mut SessionPage,
     intent: SessionIntent,
+    now: Instant,
 ) -> Result<Option<SessionScreen>, String> {
     let modules = modules(shared);
     let session = |id: &str| intents::id("session", id);
@@ -86,9 +94,9 @@ fn screen(
             epoch: _,
             visit,
             session_id,
-        } => return Ok(page.open(visit, session(&session_id)?, modules)),
+        } => return Ok(page.open(visit, session(&session_id)?, now, modules)),
         SessionIntent::Close { visit } => {
-            page.close(visit);
+            page.close(visit, now, modules);
             return Ok(None);
         }
         SessionIntent::SetMode { session_id, mode } => page.set_mode(
@@ -113,7 +121,7 @@ fn screen(
             archived,
         } => page.set_archived(session(&session_id)?, archived, modules),
         SessionIntent::CreateLike { session_id } => {
-            page.create_like(session(&session_id)?, modules)
+            page.create_like(session(&session_id)?, now, modules)
         }
         SessionIntent::StopAgent { session_id } => page.stop_agent(session(&session_id)?, modules),
         SessionIntent::StopTask {
@@ -144,7 +152,7 @@ fn screen(
             modules,
         ),
         SessionIntent::ShowView { session_id, view } => {
-            page.show_view(session(&session_id)?, view.into(), modules)
+            page.show_view(session(&session_id)?, view.into(), now, modules)
         }
         SessionIntent::ViewSubagent { session_id, call } => {
             page.view_subagent(session(&session_id)?, intents::id("call", &call)?, modules)
@@ -238,16 +246,19 @@ pub(crate) fn attachment_prepared(
     page: &mut SessionPage,
     req: u64,
     prepared: Result<Attached, String>,
+    now: Instant,
 ) -> Option<Out> {
-    page.attachment_prepared(req, prepared, modules(shared))
+    page.attachment_prepared(req, prepared, now, modules(shared))
         .map(shown)
         .map(Out::Session)
 }
 
 /// The page if the replica's change changed it, for a follow; `None` while
 /// closed.
-pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage) -> Option<Out> {
-    page.synced(modules(shared)).map(shown).map(Out::Session)
+pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage, now: Instant) -> Option<Out> {
+    page.synced(now, modules(shared))
+        .map(shown)
+        .map(Out::Session)
 }
 
 fn modules(shared: &Shared) -> SessionModules<'_> {
