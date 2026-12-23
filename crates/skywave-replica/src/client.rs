@@ -348,6 +348,12 @@ impl Core {
         Ok(state.model.session_info(id, stored)?)
     }
 
+    /// What session `id` is called now; `None` for one the replica does not
+    /// hold.
+    pub fn session_title(&self, id: SessionId) -> Option<String> {
+        lock(&self.shared.state).model.session_title(id)
+    }
+
     /// Every approval this device can answer, from every session, oldest
     /// first. For a head with a page of its own: unlike
     /// [`Route::Approvals`](crate::Route::Approvals), it moves no screen. It

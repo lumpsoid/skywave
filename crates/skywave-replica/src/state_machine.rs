@@ -4256,6 +4256,11 @@ impl Model {
         })
     }
 
+    /// What session `id` is called; `None` for one the replica does not hold.
+    pub(crate) fn session_title(&self, id: SessionId) -> Option<String> {
+        self.summary(id).map(|summary| self.title(summary).text)
+    }
+
     /// What to call a session: this device's latest rename while it is on
     /// its way (unless it failed), else the session's own title.
     fn title(&self, summary: &SessionSummary) -> Title {
