@@ -346,9 +346,10 @@ fn insert_spoken(text: &str, cursor: usize, words: &str) -> (String, usize) {
     (format!("{before}{lead}{words}{trail}{after}"), cursor)
 }
 
-/// `text` with `inserted` put in at `cursor` (in `char`s), and the cursor
-/// after it.
+/// `text` with `inserted` put in at `cursor` (in `char`s; one past the end is
+/// the end), and the cursor after it.
 fn insert(text: &str, cursor: usize, inserted: &str) -> (String, usize) {
+    let cursor = cursor.min(text.chars().count());
     let mut text = text.to_owned();
     text.insert_str(byte_at(&text, cursor), inserted);
     (text, cursor + inserted.chars().count())
