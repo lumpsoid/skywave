@@ -77,7 +77,7 @@ impl WorkerThread {
     }
 }
 
-/// Where the core's sync engine reports: the worker's `queue`, as long as it
+/// Where the sync engine reports: the worker's `queue`, as long as it
 /// is there. It holds the queue weakly, as the engine outlives the worker: a
 /// strong sender would keep [`WorkerThread::stop`] waiting for ever. What is
 /// reported after that is dropped; the replica doesn't have it, so the next

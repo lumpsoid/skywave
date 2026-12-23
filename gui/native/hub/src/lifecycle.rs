@@ -59,7 +59,7 @@ pub enum Call {
     SaveDraft,
     /// Mark what the open session shows read now, unthrottled.
     MarkRead,
-    /// `Core::suspend`.
+    /// `SyncEngine::suspend`.
     Suspend,
     /// `Core::resume`.
     Resume,

@@ -536,8 +536,13 @@ impl BlobBody for Held {
 
 // ---- client -----------------------------------------------------------------
 
+#[path = "support/running.rs"]
+mod running;
+use running::Running;
+
 struct Client {
     core: Core,
+    running: Running,
     seam: Seam,
     views: watch::Receiver<ViewState>,
 }
@@ -554,7 +559,7 @@ impl Client {
             device_name: Some("blob test".into()),
             ..EngineConfig::new(spy.clone())
         };
-        let core = Core::open_with(dir, config).unwrap();
+        let (core, running) = Running::open(dir, config);
         let (tx, views) = watch::channel(core.view());
         core.subscribe(move |view| {
             tx.send_replace(view);
@@ -562,6 +567,7 @@ impl Client {
         Client {
             seam: core.seam(),
             core,
+            running,
             views,
         }
     }
@@ -569,13 +575,14 @@ impl Client {
     /// Ends the core and its engine, as the process dying would, so the
     /// data dir can be opened again (one core per data dir).
     fn stop(self) {
-        let Client { core, seam, views } = self;
+        let Client {
+            core,
+            running,
+            seam,
+            views,
+        } = self;
         drop((seam, views));
-        // Off the runtime: a shutdown refuses to block a runtime thread.
-        std::thread::spawn(move || core.shutdown(SOON))
-            .join()
-            .unwrap()
-            .unwrap();
+        running.stop(core);
     }
 
     /// Snapshots older than the call — the delivery thread may not have
@@ -1452,10 +1459,7 @@ impl Cropping {
             })
             .unwrap();
         drop(seam);
-        std::thread::spawn(move || core.shutdown(SOON))
-            .join()
-            .unwrap()
-            .unwrap();
+        core.close().unwrap();
         applied
     }
 }

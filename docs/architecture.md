@@ -1063,31 +1063,47 @@ D9. The server owns a CA; every device holds a certificate it signed.
 
 ## Client core
 
-`skywave-replica`. `Core::open(data_dir, connector)`, `dispatch(Action)`,
+`skywave-replica`. `Core::open(data_dir, requests)`, `dispatch(Action)`,
 `subscribe(ViewState)` and `search(text, scope)` (blocking, see **Search page**
-below), on its own tokio runtime. The state machine
+below). The core runs nothing itself: no runtime, no thread. The state machine
 (`Model`) does no I/O: the network tasks receive `Request`s and report
 results as `SyncReport`s to the replica's owner, `SyncInbox` (see **Sync
 engine**); every report is persisted, then pushed as a new `ViewState`.
-The `Connector` the head passes is the engine's only way to a server: it
-builds each `Transport` and pairs. The real one is `HttpsConnector`, in
-`skywave-replica-https`.
 
-The core runs its engine (and every task it spawns: link, blob
-downloader, listings, pairing) on its runtime, and subscriber callbacks on
-its delivery thread, `skywave-deliver`. A panic in a callback is logged
-and skipped. A panic anywhere else on those threads would stop sync or
-snapshots for good with nothing to show for it, so it is caught and
-*fails the core*: `Core::on_failure(watcher)` calls the watcher once, with
-what panicked. A task cancelled by `Core::shutdown` or a drop never
-fails it. The GUI hub answers `HubFailed` and reopens the core on Restart
-(or by itself, once, off screen under the Stay connected service);
-the TUI exits with "the client core failed: ...".
+The head runs what goes beside the core, and stops it before
+`Core::close`:
 
-The runtime has two workers, and the store's SQLite (and the disk work done under the state lock) blocks the thread it runs on. Engine tasks never touch the state; the replica's owner reaches it through `Seam`, which runs each access in `block_in_place`, so where the owner is a task of this runtime (`Core::open`), its other tasks (the link, downloads) move to another thread meanwhile. Heads call `dispatch` from their own threads, never a core worker. Whole-buffer CPU work (hashing a message or workdir-push file before upload, decompressing a zstd response body) runs in `spawn_blocking`, so it never holds a worker either.
+- The sync engine, `SyncEngine::start(start, config, requests, reports,
+  failed)`, on a tokio runtime of its own. `Core::open` returns what it starts
+  from as plain values (`EngineStart`: the data dir, the paired server, the
+  blobs to download), and `engine_requests()` makes the queue that carries the
+  core's `Request`s to it. The engine holds no handle to the core. The
+  `Connector` in its config is its only way to a server: it builds each
+  `Transport` and pairs. The real one is `HttpsConnector`, in
+  `skywave-replica-https`.
+- The `SyncInbox`, which writes what the engine reports: the GUI hub's worker
+  runs it (see **The worker**), the TUI a thread of its own (`Client`).
+- The delivery thread, `skywave-deliver`: it runs the `Deliverer` the core
+  hands out (`Core::deliver_apart`), which calls the subscribers. Without one,
+  whoever changes the core delivers.
+
+A panic in a subscriber's callback is logged and skipped. A panic anywhere
+else on those threads would stop sync or snapshots for good with nothing to
+show for it, so it is caught and told to the head: the engine tells the
+`failed` it was started with of the first panic in any of its tasks (link,
+blob downloader, listings, pairing), and the head's threads do the same. A
+task cancelled by a shutdown or a drop is no failure. The GUI hub answers
+`HubFailed` and reopens the core on Restart (or by itself, once, off screen
+under the Stay connected service); the TUI exits with "the client core
+failed: ...".
+
+The engine's runtime has two workers. Its tasks never touch the state or the
+store, so SQLite blocks only the head's threads. Whole-buffer CPU work
+(hashing a message or workdir-push file before upload, decompressing a zstd
+response body) runs in `spawn_blocking`, so it never holds a worker either.
 
 One core per data dir: an open core holds an exclusive OS lock (`flock`)
-on `core.lock` in it, released when its last handle goes (`Core::shutdown`
+on `core.lock` in it, released when its last handle goes (`Core::close`
 for a deterministic close) or the process exits. A second core on the same
 dir, in this process or another, fails with `LockError::InUse` ("another
 skywave client is using <dir>"), which the heads show; otherwise both would
@@ -1201,10 +1217,7 @@ no longer decodes rather than failing.
   `engine::transcription` when a transcription is (upload, ask again, or
   done). The link and the outbox sender
   never touch the replica (D72): they exchange messages (`sync_messages`)
-  with its owner, `SyncInbox`. How the core is opened decides who runs it:
-  after `Core::open_with` (the TUI) a task of the core does, beside the
-  engine; `Core::open_with_reports` returns it to the caller, and the GUI
-  hub's worker runs it (see **The worker**). The engine reports what it brings
+  with its owner, `SyncInbox`, which the head runs. The engine reports what it brings
   (a `hello`, an event batch, what became of a command); the inbox writes it and answers with orders, as
   `Request::Link` on the core's request channel (start at this cursor, the
   batch is stored, send this command, it was taken back). Reports and orders
@@ -1308,7 +1321,7 @@ no longer decodes rather than failing.
   mismatch, or an identity fault (see Pairing) is `Rejected`, and retries
   stop until the user acts: re-pairing, or a retry where a server-side fix
   may clear it (`LinkRejection::can_retry`: a protocol mismatch, a
-  changed CA or name). `suspend()` / `resume()` pause the network
+  changed CA or name). `SyncEngine::suspend` / `resume` pause the network
   for heads that background.
 - **A log that went backwards.** The server's log can lose events the
   device holds: a crash dropping its last commits, the data dir restored
@@ -2283,9 +2296,9 @@ skywave-replica              all logic, sync, replica
   data dir in use. `HubFailed` carries an epoch, and Dart answers it at
   once with `HubFailedSeen` on the intent channel: the hub drops every
   intent queued before that marker, as meant for the head that failed.
-  A panic on the core's own threads (any task on its engine runtime,
-  `skywave-deliver` outside a callback) reaches the hub through
-  `Core::on_failure`, and the hub fails the same way. A failure off screen
+  A panic beside the core (any task of the sync engine,
+  `skywave-deliver` outside a callback) reaches the hub through the callback
+  it started them with, and the hub fails the same way. A failure off screen
   while the Android service holds the link would otherwise go unseen
   under a notification claiming the link is open: the hub reopens the
   core itself with the last `Boot`, answering `Booted` unasked, and the
@@ -2318,7 +2331,7 @@ skywave-replica              all logic, sync, replica
 - **Lifecycle:** Dart reports `AppBackgrounded`/`AppForegrounded`, and
   Kotlin `BackgroundService { running }` once the foreground service started
   or stopped. Two things hold the link: the app on screen and the running
-  service. On Android and iOS the hub suspends the core when nothing holds
+  service. On Android and iOS the hub suspends the engine when nothing holds
   it, and resumes it then retries the link when something holds it again
   (D21's rule); a report that changes no holder does nothing. Coming on
   screen while the service held the link only retries, to cut short a

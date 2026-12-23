@@ -22,6 +22,7 @@ mod boot;
 mod chat;
 mod clip;
 mod crop;
+mod delivery;
 pub mod dispatcher;
 mod global_search;
 mod head;

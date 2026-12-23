@@ -21,10 +21,10 @@ use serde_json::json;
 use skywave_proto::{
     Event, EventKind, Question, QuestionAnswer, QuestionOption, Seq, SessionState,
 };
-use skywave_replica::{Backoff, Core, EngineConfig, Jitter, Link, Screen, Store, ViewState};
+use skywave_replica::{Backoff, EngineConfig, Jitter, Link, Screen, Store, ViewState};
 use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
-use skywave_tui::{App, ui};
+use skywave_tui::{App, Client, ui};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
 use skywaved::identity::ServerIdentity;
 use skywaved::pairing;
@@ -147,7 +147,7 @@ impl Drop for Daemon {
 /// minus the terminal.
 struct Tui {
     dir: TempDir,
-    core: Core,
+    client: Client,
     views: mpsc::UnboundedReceiver<ViewState>,
     app: App,
 }
@@ -164,7 +164,9 @@ impl Tui {
             device_name: Some(name.into()),
             ..config()
         };
-        let core = Core::open_with(dir.path(), config).unwrap();
+        let (failed, _) = std::sync::mpsc::channel();
+        let client = Client::open(dir.path(), config, failed).unwrap();
+        let core = client.core();
         let (tx, views) = mpsc::unbounded_channel();
         core.subscribe(move |view| {
             let _ = tx.send(view);
@@ -172,7 +174,7 @@ impl Tui {
         let app = App::new(core.view());
         let mut tui = Tui {
             dir,
-            core,
+            client,
             views,
             app,
         };
@@ -191,11 +193,11 @@ impl Tui {
     /// the delivery thread hands them on shortly after a change, and a
     /// user types slower than that.
     fn settle(&mut self) {
-        let target = self.core.view();
+        let target = self.client.core().view();
         let deadline = std::time::Instant::now() + SOON;
         loop {
             self.pump();
-            if *self.app.view() == target || *self.app.view() == self.core.view() {
+            if *self.app.view() == target || *self.app.view() == self.client.core().view() {
                 return;
             }
             assert!(
@@ -209,7 +211,7 @@ impl Tui {
     /// A key press; its action goes to the core, as the event loop does.
     fn key_event(&mut self, key: KeyEvent) {
         self.pump();
-        skywave_tui::handle_key(&mut self.app, &self.core, key);
+        skywave_tui::handle_key(&mut self.app, self.client.core(), key);
         self.settle();
     }
 

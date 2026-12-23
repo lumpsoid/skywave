@@ -1716,7 +1716,7 @@ fn a_refused_send_keeps_the_text_and_is_not_resent() {
     let outs = rig.head.on_dispatched(
         Dispatched {
             tag,
-            result: Err(CoreError::Runtime(std::io::Error::other("disk full"))),
+            result: Err(CoreError::Superseded),
         },
         rig.clock,
     );
@@ -1738,7 +1738,7 @@ fn a_failed_draft_save_is_retried() {
     let outs = rig.head.on_dispatched(
         Dispatched {
             tag,
-            result: Err(CoreError::Runtime(std::io::Error::other("disk full"))),
+            result: Err(CoreError::Superseded),
         },
         rig.clock,
     );
@@ -7823,7 +7823,7 @@ fn a_failed_screen_text_is_answered_not_queued() {
     let outs = rig.head.on_dispatched(
         Dispatched {
             tag,
-            result: Err(CoreError::Runtime(std::io::Error::other("disk full"))),
+            result: Err(CoreError::Superseded),
         },
         rig.clock,
     );

@@ -150,7 +150,7 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
     assert!(diff.contains("+three"), "{diff}");
 
     // Suspended, it still shows; a refresh fails at once and keeps it.
-    client.core.suspend();
+    client.running.engine.suspend();
     client.dispatch(Action::RefreshWorkdir);
     let view = client
         .wait("the refresh refused", |_, view| {

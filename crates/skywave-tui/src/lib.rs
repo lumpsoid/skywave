@@ -5,6 +5,7 @@
 //! - [`app`]: the latest snapshot plus head-only presentation state; keys in,
 //!   actions out.
 //! - [`ui`]: pure render functions over an [`App`].
+//! - [`client`]: the core, its sync engine and the threads beside it.
 //! - [`clipboard`]: copies to the terminal's clipboard (OSC 52).
 //! - [`notify`]: alerts for new approvals (bell, OSC 9/777).
 //! - [`run`]: the terminal event loop; [`handle_key`], [`copy`], [`alert`],
@@ -13,6 +14,7 @@
 //!   a failed core.
 
 pub mod app;
+pub mod client;
 pub mod clipboard;
 pub mod composer;
 pub mod notify;
@@ -20,7 +22,7 @@ mod signals;
 pub mod ui;
 
 use std::io::{self, Write};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,6 +32,7 @@ use skywave_present::policy::{DraftSaver, ReadMarker};
 use skywave_replica::{Action, Core, Link, ViewState};
 
 pub use app::App;
+pub use client::Client;
 pub use notify::Notify;
 
 /// How often the screen refreshes while a retry countdown or a running
@@ -42,7 +45,7 @@ enum Msg {
     TermFailed(io::Error),
     /// SIGHUP, SIGTERM or SIGINT: leave as quitting does.
     Signal,
-    /// The core's engine or delivery thread panicked ([`Core::on_failure`]).
+    /// The engine or a thread beside the core panicked ([`Client::open`]).
     CoreFailed(String),
 }
 
@@ -73,11 +76,11 @@ impl std::fmt::Display for RunError {
 impl std::error::Error for RunError {}
 
 /// Runs the TUI over `core` until the user quits, a SIGHUP, SIGTERM or
-/// SIGINT arrives or the core fails, alerting to new approvals as `notify`
+/// SIGINT arrives or the core fails, which `failures` tells, alerting to new approvals as `notify`
 /// says. Every exit (quit, signal, a failed terminal read, a failed core)
 /// goes through [`shut_down`] and restores the terminal; a panic restores
 /// it too.
-pub fn run(core: &Core, notify: Notify) -> Result<(), RunError> {
+pub fn run(core: &Core, failures: Receiver<String>, notify: Notify) -> Result<(), RunError> {
     let tmux = notify::in_tmux();
     let (tx, rx) = mpsc::channel();
 
@@ -94,10 +97,12 @@ pub fn run(core: &Core, notify: Notify) -> Result<(), RunError> {
 
     // Only after the first snapshot, which the line above expects first.
     let signals = signals::forward(tx.clone(), || Msg::Signal)?;
-    // On the thread that failed: forwarding never blocks.
+    // On a thread of its own; it ends when nothing is left that can fail.
     let failed = tx.clone();
-    core.on_failure(move |message| {
-        let _ = failed.send(Msg::CoreFailed(message));
+    thread::spawn(move || {
+        for message in failures {
+            let _ = failed.send(Msg::CoreFailed(message));
+        }
     });
 
     // Terminal input on its own thread; it ends with the process.

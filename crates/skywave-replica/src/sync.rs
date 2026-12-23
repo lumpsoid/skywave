@@ -2,8 +2,8 @@
 //! [`Request`]s, and the loops that keep the replica in step with the
 //! server.
 //!
-//! [`Core::open`](crate::Core::open) starts it on the core's own tokio
-//! runtime. It answers requests as follows:
+//! [`SyncEngine::start`](crate::SyncEngine::start) starts it on a tokio
+//! runtime of its own. It answers requests as follows:
 //!
 //! - `Pair` runs [`Connector::pair`] with [`EngineConfig::device_name`] and reports the
 //!   outcome ([`SyncReport::Pairing`]); storing it asks for `Connect`.
@@ -42,7 +42,7 @@
 //! with [`route`] handing each order to the loop it is for:
 //! - the *pull loop* long-polls `GET /v1/events` from the cursor it was
 //!   started at and reports every batch, which the owner applies in one
-//!   transaction ([`Seam::apply_events`]) before the next is asked for;
+//!   transaction ([`Seam::apply_events`](crate::Seam::apply_events)) before the next is asked for;
 //! - the *outbox sender* sends the command it is handed, which the owner
 //!   claimed on disk first, and reports what became of it. The owner hands
 //!   over one at a time, oldest first, so
@@ -70,7 +70,7 @@
 //! head `hello` reported (or a later batch revealed), else
 //! `Online { latency_ms }` with `hello`'s round trip — blob downloads play
 //! no part: metadata synced counts as synced (D6). A `hello` whose log lost
-//! events the replica holds ([`Seam::log_checked`]) shows
+//! events the replica holds ([`Seam::log_checked`](crate::Seam::log_checked)) shows
 //! `Rejected(HistoryLost)` before anything is pulled or sent, and stops the
 //! link until the user resets the replica. Every later request names the
 //! run that `hello` reached ([`ExpectedRun`]), so a server in another run
@@ -105,10 +105,10 @@
 //! an upload or a workdir write is answered, [`crate::engine::downloads`]
 //! which blob is next and what a failed try at one means.
 //!
-//! [`Core::suspend`](crate::Core::suspend) stops the link and the
+//! [`SyncEngine::suspend`](crate::SyncEngine::suspend) stops the link and the
 //! downloader (in-flight requests are dropped; an unanswered command is
 //! resent later with the same id; an interrupted blob resumes from its
-//! partial file) and [`Core::resume`](crate::Core::resume) starts them
+//! partial file) and [`SyncEngine::resume`](crate::SyncEngine::resume) starts them
 //! again from `Connecting`. Pairing runs regardless.
 //!
 //! Pairing with another server resets the replica
@@ -136,7 +136,6 @@ use tokio::task::JoinHandle;
 
 use crate::attachment::attachment_path;
 use crate::blobs::{Downloads, run_downloader};
-use crate::client::CoreTasks;
 use crate::engine::backoff::Backoff;
 use crate::engine::link::{Ended, LinkError, Next, Reconnect, synced};
 use crate::engine::outbox::{AfterFailure, Resends};
@@ -146,7 +145,8 @@ use crate::engine::upload::{
 use crate::identity::Identity;
 use crate::jitter::Jitter;
 use crate::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
-use crate::seam::{LinkServer, Request, Seam};
+use crate::seam::{EngineStart, LinkServer, Request};
+use crate::sync_engine::EngineTasks;
 use crate::sync_messages::{
     ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport, SyncReports,
 };
@@ -270,7 +270,7 @@ pub fn default_device_name() -> String {
 
 /// The engine's state between requests. Runs on the core's runtime.
 pub(crate) struct Engine {
-    tasks: CoreTasks,
+    tasks: EngineTasks,
     /// Where this device's files are.
     data_dir: PathBuf,
     /// The server of the last [`Request::Connect`], or the one the core
@@ -334,11 +334,11 @@ struct Transcribing {
 }
 
 impl Engine {
-    /// The engine of `seam`'s core. It reads there what it starts from, and
-    /// keeps no handle to it.
+    /// An engine that goes on from `start`.
     pub(crate) fn new(
-        seam: &Seam,
+        start: EngineStart,
         reports: SyncReports,
+        tasks: EngineTasks,
         config: EngineConfig,
         requests: mpsc::UnboundedReceiver<Request>,
         suspended: watch::Receiver<bool>,
@@ -348,10 +348,10 @@ impl Engine {
             .clone()
             .unwrap_or_else(default_device_name);
         Engine {
-            tasks: seam.tasks(),
-            data_dir: seam.data_dir(),
-            server: seam.link_server(),
-            blobs: Downloads::restore(seam, reports.clone()),
+            tasks,
+            data_dir: start.data_dir,
+            server: start.server,
+            blobs: Downloads::new(start.downloads, reports.clone()),
             reports,
             config: Arc::new(config),
             device_name,
@@ -1690,7 +1690,6 @@ mod tests {
     };
 
     use super::*;
-    use crate::Core;
     use crate::attachment::attachment_dir;
     use crate::blobs::blob_dir;
     use crate::client::CoreError;
@@ -1705,6 +1704,7 @@ mod tests {
     use crate::sync_inbox::SyncInbox;
     use crate::transport::{BlobDownload, BoxFuture};
     use crate::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
+    use crate::{Core, Seam};
 
     /// The one log, in one run, every fake server here serves: whatever
     /// run it is asked about is the current one.
@@ -1830,7 +1830,7 @@ mod tests {
     }
 
     /// The replica's owner over a detached core. It takes each report at once,
-    /// where the core's own task would, and serves what the core asks, as the
+    /// where a head's thread would, and serves what the core asks, as the
     /// engine would.
     struct Owner {
         seam: Seam,
@@ -2005,7 +2005,14 @@ mod tests {
             let owner = Owner::new(seam, move |request| {
                 let _ = engine.send(request);
             });
-            let engine = Engine::new(seam, owner.reports(), config, requests_rx, suspended_rx);
+            let engine = Engine::new(
+                seam.engine_start(),
+                owner.reports(),
+                EngineTasks::new(|_| {}),
+                config,
+                requests_rx,
+                suspended_rx,
+            );
             TestEngine {
                 task: tokio::spawn(engine.run()),
                 requests,
@@ -2714,8 +2721,9 @@ mod tests {
         let (requests, requests_rx) = mpsc::unbounded_channel();
         let (_suspended, suspended_rx) = watch::channel(true);
         let engine = Engine::new(
-            &seam,
+            seam.engine_start(),
             sink,
+            EngineTasks::new(|_| {}),
             EngineConfig::default(),
             requests_rx,
             suspended_rx,

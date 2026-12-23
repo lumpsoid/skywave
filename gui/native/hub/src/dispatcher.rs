@@ -198,7 +198,7 @@ mod tests {
             Ok(Report::Done(Dispatched { tag: 7, .. }))
         ));
         // The dispatcher's clone is gone, so the store closes.
-        core.shutdown(std::time::Duration::from_secs(5)).unwrap();
+        core.close().unwrap();
     }
 
     #[test]

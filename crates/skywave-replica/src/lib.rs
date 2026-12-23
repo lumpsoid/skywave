@@ -2,12 +2,11 @@
 //!
 //! Heads use [`Core::open`], [`Core::dispatch`] with an [`Action`], and
 //! [`Core::subscribe`] to receive [`ViewState`] snapshots (architecture.md "Client core"). They
-//! depend on this crate only, never on `skywave-proto`. `Core::open` also
-//! starts the sync engine ([`EngineConfig`]), which pairs, pulls the log,
-//! drains the outbox and reconnects; heads that background call
-//! [`Core::suspend`] and [`Core::resume`]. A head with a thread that owns
-//! the replica opens the core with [`Core::open_with_reports`] and runs the
-//! [`SyncInbox`] there.
+//! depend on this crate only, never on `skywave-proto`. The core runs
+//! nothing: the head starts the [`SyncEngine`], which pairs, pulls the log,
+//! drains the outbox and reconnects, from what the core opened with, runs
+//! the [`SyncInbox`] that writes what it reports, and suspends, resumes and
+//! stops it.
 //!
 //! - [`view`]: the snapshot types heads render.
 //! - [`action`]: the user intents heads dispatch.
@@ -56,6 +55,7 @@ mod state_machine;
 mod storage;
 pub mod store;
 mod sync;
+mod sync_engine;
 mod sync_inbox;
 mod sync_messages;
 pub mod transcription;
@@ -66,7 +66,7 @@ mod worktrees;
 
 pub use action::{Action, Route};
 pub use blobs::{blob_dir, read_head};
-pub use client::{Core, CoreError, ShutdownError, SubscriptionId};
+pub use client::{Core, CoreError, Deliverer, StillInUse, SubscriptionId};
 pub use engine::backoff::Backoff;
 pub use engine::downloads::{BlobFacts, BlobQueueChange};
 pub use engine::link::WALL_CHECK;
@@ -83,7 +83,7 @@ pub use model::{
     ServerFacts, SessionSummary, SessionUsage, Settings, Snippet, SnippetId, TurnRecord,
 };
 pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_pair_uri};
-pub use seam::{LinkServer, Request, Seam};
+pub use seam::{EngineStart, LinkServer, Request, Seam};
 pub use search::Query;
 pub use skywave_proto::PROTOCOL_VERSION;
 pub use skywave_proto::{
@@ -95,6 +95,7 @@ pub use sync::{
     CONVERSATIONS_TIMEOUT, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT, RECLAIM_TIMEOUT,
     STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT, WallClock, default_device_name,
 };
+pub use sync_engine::{EngineRequests, InsideRuntime, SyncEngine, engine_requests};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,

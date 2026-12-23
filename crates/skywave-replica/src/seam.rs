@@ -21,8 +21,9 @@ use skywave_proto::{
 };
 
 use crate::attachment::attachment_path;
-use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files};
-use crate::client::{Core, CoreError, CoreTasks, State, blocking, lock};
+use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files, sweep_blob_files};
+use crate::client::{Core, CoreError, State, lock};
+use crate::engine::downloads::Queue;
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
 use crate::identity::{PairedCredentials, Pairing};
@@ -190,9 +191,45 @@ pub struct LinkServer {
     pub pairing: Arc<Pairing>,
 }
 
+/// What an engine starts from: the replica as it was when the core opened
+/// ([`Core::open`]). Later changes reach the engine as [`Request`]s.
+#[derive(Debug)]
+pub struct EngineStart {
+    /// Where this device's files are.
+    pub data_dir: PathBuf,
+    /// The paired server; `None` before pairing.
+    pub server: Option<LinkServer>,
+    /// The blobs to download.
+    pub downloads: Queue,
+}
+
 impl Seam {
     pub(crate) fn new(core: Core) -> Seam {
         Seam { core, epoch: None }
+    }
+
+    /// What an engine starts from, read here once. First it sweeps the blob
+    /// files no row owns: the rows just read say which are owned, and no
+    /// downloader writes one yet, so call it only before the engine starts.
+    pub fn engine_start(&self) -> EngineStart {
+        let read = self
+            .settings()
+            .and_then(|s| Ok((s, self.blobs()?, self.pending_crops()?)));
+        let downloads = match read {
+            Ok((settings, blobs, crops)) => {
+                sweep_blob_files(&self.data_dir(), &blobs);
+                Queue::restored(settings.blob_policy, &blobs, &crops)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "cannot read blobs; none queued");
+                Queue::default()
+            }
+        };
+        EngineStart {
+            data_dir: self.data_dir(),
+            server: self.link_server(),
+            downloads,
+        }
     }
 
     /// The server a link would connect to now; `None` before pairing.
@@ -212,11 +249,6 @@ impl Seam {
         }
     }
 
-    /// Where the engine spawns its tasks.
-    pub(crate) fn tasks(&self) -> CoreTasks {
-        CoreTasks::of(&self.core.shared)
-    }
-
     /// Asks the engine for `request`, behind what earlier changes asked.
     pub(crate) fn request(&self, request: Request) {
         self.core.shared.request(request);
@@ -227,9 +259,9 @@ impl Seam {
         self.epoch.is_none_or(|epoch| epoch == state.server_epoch)
     }
 
-    /// Locks the state for `access`, off the async workers (see `blocking`).
+    /// Locks the state for `access`.
     fn with_state<R>(&self, access: impl FnOnce(&mut State) -> R) -> R {
-        blocking(|| access(&mut lock(&self.core.shared.state)))
+        access(&mut lock(&self.core.shared.state))
     }
 
     /// The request channel. There is one receiver; later calls get `None`.
@@ -385,13 +417,13 @@ impl Seam {
         let data_dir = self.data_dir();
         // Before the state lock: copying and syncing a local image takes
         // long enough to hold off every dispatch and snapshot.
-        let mut candidates = blocking(|| own_image_candidates(&data_dir, batch));
+        let mut candidates = own_image_candidates(&data_dir, batch);
         if !candidates.is_empty() {
             // Only a blob this batch registers can use its file: skip the ones
             // the replica already knows instead of linking them for nothing.
             self.with_state(|state| candidates.retain(|(id, _)| !state.model.knows_blob(*id)));
         }
-        let prepared = blocking(|| prepare_own_images(&data_dir, &candidates));
+        let prepared = prepare_own_images(&data_dir, &candidates);
         let result = self.update(|state, requests| {
             let mut applied = state.store.apply_batch(batch, now)?;
             state.blobs_purged(&applied.purged);
@@ -442,17 +474,15 @@ impl Seam {
             own_images_available(state, &data_dir, &prepared, &mut applied);
             Ok(applied)
         });
-        blocking(|| {
-            for id in &prepared {
-                match std::fs::remove_file(own_image_temp(&data_dir, *id)) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        tracing::warn!(?id, %error, "cannot remove a local image's temporary file");
-                    }
+        for id in &prepared {
+            match std::fs::remove_file(own_image_temp(&data_dir, *id)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    tracing::warn!(?id, %error, "cannot remove a local image's temporary file");
                 }
             }
-        });
+        }
         result
     }
 
@@ -604,16 +634,16 @@ impl Seam {
     }
 
     pub fn set_link(&self, link: PairedLink) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 if self.current(state) {
                     let alerted = state.model.set_link(link);
                     mark_alerted(state, &alerted);
                 }
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::Workdir`] `req`, for `ask`. In one update:
@@ -691,13 +721,13 @@ impl Seam {
     /// The answer to [`Request::ListDirs`] `req`. Kept in memory only; an
     /// answer to an older request than the latest is ignored.
     pub fn dirs_listed(&self, req: u64, result: Result<DirsResult, TransportError>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.dirs_listed(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::ListConversations`] `req`. Kept in memory
@@ -708,71 +738,69 @@ impl Seam {
         req: u64,
         result: Result<ConversationsResult, TransportError>,
     ) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.conversations_listed(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::Storage`] `req`. Kept in memory only; an
     /// answer to an older request than the latest is ignored.
     pub fn storage_reported(&self, req: u64, result: Result<StorageReport, TransportError>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.storage_reported(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::DeviceStorage`] `req`. Kept in memory only;
     /// an answer to an older request than the latest is ignored.
     pub fn device_storage_read(&self, req: u64, result: Result<DeviceStorage, String>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.device_storage_read(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// Runs [`Store::reclaim_space`](crate::Store::reclaim_space) under the
     /// state lock, which can take seconds.
     pub fn reclaim_device_space(&self) -> Result<(), StoreError> {
-        blocking(|| {
-            self.core
-                .shared
-                .update::<(), StoreError>(|state, _| state.store.reclaim_space())
-        })
+        self.core
+            .shared
+            .update::<(), StoreError>(|state, _| state.store.reclaim_space())
     }
 
     /// The answer to [`Request::ReclaimStorage`] `req`. Kept in memory only;
     /// an answer to an older request than the latest is ignored.
     pub fn storage_reclaimed(&self, req: u64, result: Result<StorageReport, TransportError>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.storage_reclaimed(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::Worktrees`] `req`. Kept in memory only; an
     /// answer to an older request than the latest is ignored.
     pub fn worktrees_listed(&self, req: u64, result: Result<WorktreeList, TransportError>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.worktrees_listed(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::UsageLimits`] `req`. In one update: an
@@ -820,25 +848,25 @@ impl Seam {
     /// answer to a transcription that ended, or was tried again since, is
     /// dropped.
     pub fn transcribed(&self, req: u64, result: Result<TranscribeResult, TransportError>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.transcribed(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::LoginStart`] `req`. Kept in memory only;
     /// an answer to any request but the one the login waits on is ignored.
     pub fn login_started(&self, req: u64, result: Result<LoginStartResult, TransportError>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.login_started(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// The answer to [`Request::LoginFinish`] `req`. An answer to any
@@ -877,13 +905,13 @@ impl Seam {
     /// could not be read. Kept in memory only; an answer to any request but
     /// the one the crop page on screen waits on is ignored.
     pub fn lines_counted(&self, req: u64, result: Result<u64, String>) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.lines_counted(req, result);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// Pairing with the server at `address` returned these credentials:
@@ -951,13 +979,13 @@ impl Seam {
     /// Pairing failed; the pairing screen shows `reason`.
     pub fn pairing_failed(&self, reason: impl Into<String>) {
         let reason = reason.into();
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.pairing_failed(reason);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// Download progress, completion or failure of a blob.
@@ -1025,13 +1053,13 @@ impl Seam {
     /// resumed them; the views say so. Nothing is stored: a restart
     /// resumes.
     pub(crate) fn blobs_disk_full(&self, full: bool) {
-        blocking(|| {
-            self.core.shared.update::<(), Infallible>(|state, _| {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
                 state.model.set_blobs_disk_full(full);
                 Ok(())
             })
-        })
-        .unwrap_or_else(|never| match never {});
+            .unwrap_or_else(|never| match never {});
     }
 
     /// Runs a change that persists before touching the model, so a failed
@@ -1042,13 +1070,11 @@ impl Seam {
         &self,
         change: impl FnOnce(&mut State, &mut Vec<Request>) -> Result<R, CoreError>,
     ) -> Result<R, CoreError> {
-        blocking(|| {
-            self.core.shared.update(|state, requests| {
-                if !self.current(state) {
-                    return Err(CoreError::Superseded);
-                }
-                change(state, requests)
-            })
+        self.core.shared.update(|state, requests| {
+            if !self.current(state) {
+                return Err(CoreError::Superseded);
+            }
+            change(state, requests)
         })
     }
 }

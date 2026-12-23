@@ -9,7 +9,7 @@
 //!
 //! A panic in the task (an index out of range, an overflow: clippy denies
 //! only the explicit kinds), in opening the core, on the dispatch thread, on
-//! the worker's or on the core's own threads ([`skywave_replica::Core::on_failure`]) is caught
+//! the worker's, in the sync engine or on the delivery thread is caught
 //! where it happens: the core is closed, Dart gets `HubFailed`,
 //! and the task waits for the next `Boot` to open the core again with a
 //! fresh head. Intents Dart sent before it saw `HubFailed` never reach that
@@ -296,7 +296,7 @@ enum Served {
 
 /// Runs the loop over `hub` until `stop` fires, then closes the core. A
 /// panic, in the loop, on the dispatch thread, on the worker's or on the
-/// core's own threads, ends the loop where it
+/// threads beside the core, ends the loop where it
 /// happens, and the core is closed all the same: actions dispatched before
 /// it are applied (on the dispatch thread, those before the one that
 /// panicked), but nothing is asked of the head, so the stop's last draft
@@ -525,11 +525,11 @@ fn perform(
             }
             Out::Suspend => {
                 tracing::info!("app backgrounded: suspending the engine");
-                hub.core.suspend();
+                hub.engine.suspend();
             }
             Out::Resume => {
                 tracing::info!("app foregrounded: resuming the engine");
-                hub.core.resume();
+                hub.engine.resume();
             }
             Out::SavePrefs(prefs) => {
                 if let Err(err) = prefs::save(&hub.prefs_path, &prefs) {

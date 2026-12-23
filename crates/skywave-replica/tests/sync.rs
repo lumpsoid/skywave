@@ -638,7 +638,7 @@ async fn suspend_pauses_and_resume_syncs() {
     let client = Client::open(config());
     daemon.pair(&client, &proxy.address()).await;
 
-    client.core.suspend();
+    client.running.engine.suspend();
     client
         .core
         .dispatch(Action::CreateSession {
@@ -652,7 +652,7 @@ async fn suspend_pauses_and_resume_syncs() {
     assert_eq!(client.core.view().queued, 1);
     assert!(daemon.events().is_empty());
 
-    client.core.resume();
+    client.running.engine.resume();
     client
         .wait("the session opened after resume", |client, view| {
             view.queued == 0
@@ -1014,7 +1014,7 @@ async fn an_approval_pulled_while_offline_alerts_once_after_a_cold_start() {
         assert_eq!(core.view().attention.approvals.len(), 1);
         assert_eq!(core.view().attention.alerts, 0, "not online: no alert");
         drop(seam);
-        core.shutdown(SOON).unwrap();
+        core.close().unwrap();
         dir
     })
     .join()
@@ -1498,7 +1498,7 @@ async fn the_shell_flag_from_hello_is_kept_for_offline() {
             let core = Core::open_detached(dir.path()).unwrap();
             core.dispatch(Action::OpenSession(session)).unwrap();
             let view = core.view();
-            core.shutdown(SOON).unwrap();
+            core.close().unwrap();
             view
         })
         .join()

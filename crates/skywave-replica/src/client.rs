@@ -5,33 +5,22 @@
 use std::any::Any;
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::future::{Future, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::pin::pin;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError, Weak};
-use std::task::Poll;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 
 use chrono::Utc;
-use tokio::runtime::Runtime;
-use tokio::sync::{mpsc as async_mpsc, watch};
 
 use crate::action::Action;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{BlobLease, BlobPolicy, ServerAddresses};
-use crate::seam::{LinkServer, Request, Seam};
+use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
-use crate::sync::{Engine, EngineConfig};
-use crate::sync_inbox::SyncInbox;
-use crate::sync_messages::{SyncReport, SyncReports};
-use crate::transport::Connector;
 use crate::view::{BlobId, SessionId, ViewState};
 
 #[derive(Debug, thiserror::Error)]
@@ -43,8 +32,6 @@ pub enum CoreError {
     /// The data dir is locked, most likely by another client using it.
     #[error(transparent)]
     Lock(#[from] LockError),
-    #[error("cannot start the sync engine: {0}")]
-    Runtime(std::io::Error),
     /// The device paired with another server since this engine-side
     /// handle was bound ([`Seam::bound_to`]): what it would write belongs to
     /// the old server's replica, which is gone.
@@ -72,20 +59,12 @@ impl CoreError {
     }
 }
 
-/// Why [`Core::shutdown`] could not close the store.
+/// Why [`Core::close`] did not close the store: another handle still holds it
+/// (a clone of the core, a [`Seam`], a [`Deliverer`] still running), so it
+/// closes when that goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ShutdownError {
-    /// Called on a thread of an async runtime (an engine thread, say),
-    /// where it cannot block. The core was dropped instead: the engine
-    /// stops in the background.
-    #[error("cannot shut the core down from inside an async runtime")]
-    InsideRuntime,
-    /// The engine is stopped, but another handle still holds the store —
-    /// a clone of the core, a [`Seam`], or a delivery thread still inside
-    /// a callback — so it closes when that goes.
-    #[error("the core is still in use elsewhere; its store stays open")]
-    InUse,
-}
+#[error("the core is still in use elsewhere; its store stays open")]
+pub struct StillInUse;
 
 /// Handle returned by [`Core::subscribe`], for [`Core::unsubscribe`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -93,137 +72,45 @@ pub struct SubscriptionId(u64);
 
 type Callback = Box<dyn FnMut(ViewState) + Send>;
 
-type Watcher = Box<dyn FnOnce(String) + Send>;
-
-/// The client core. Cheap to clone; every clone is the same core. The sync
-/// engine stops when the last clone is dropped, in the background; use
-/// [`shutdown`](Core::shutdown) to wait for it.
+/// The client core. Cheap to clone; every clone is the same core. It runs
+/// nothing itself: whoever opens it runs the engine and, if it wants
+/// snapshots off the changing threads, a [`Deliverer`].
 #[derive(Clone)]
 pub struct Core {
     pub(crate) shared: Arc<Shared>,
-    /// `None` for a detached core, and in the engine's own handle (so the
-    /// engine does not keep itself alive).
-    engine: Option<Arc<EngineHandle>>,
 }
 
 pub(crate) struct Shared {
     pub(crate) data_dir: PathBuf,
     pub(crate) state: Mutex<State>,
-    requests: Requests,
+    /// Where requests go: to the engine, or to whoever took the receiver.
+    requests: Box<dyn Fn(Request) + Send + Sync>,
     /// A detached core's receiver, for [`Seam::take_requests`].
     pub(crate) request_rx: Mutex<Option<Receiver<Request>>>,
     delivery: Delivery,
-    failure: Mutex<Failure>,
     /// Last, so it is released only once the store above has closed.
     _lock: DataDirLock,
 }
 
-/// Where requests go: to the engine, or to whoever took the receiver.
-enum Requests {
-    Engine(async_mpsc::UnboundedSender<Request>),
-    Detached(Sender<Request>),
-}
-
-impl Requests {
-    fn send(&self, request: Request) {
-        // No receiver means nobody plays the engine; the outbox keeps the
-        // work for when one starts.
-        match self {
-            Requests::Engine(tx) => drop(tx.send(request)),
-            Requests::Detached(tx) => drop(tx.send(request)),
-        }
-    }
-}
-
-/// The running engine: its runtime, its suspend switch and the thread
-/// that delivers snapshots.
-struct EngineHandle {
-    /// `None` once [`Core::shutdown`] stopped it.
-    runtime: Mutex<Option<Runtime>>,
-    suspended: watch::Sender<bool>,
-    /// `None` once [`Core::shutdown`] stopped it.
-    deliverer: Mutex<Option<Deliverer>>,
-}
-
-impl Drop for EngineHandle {
-    fn drop(&mut self) {
-        let deliverer = self
-            .deliverer
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(deliverer) = deliverer.take() {
-            // Does not wait: this may run inside a callback on that thread.
-            deliverer.stop(None);
-        }
-        let runtime = self
-            .runtime
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(runtime) = runtime.take() {
-            // Does not block, so it is safe inside another runtime too.
-            runtime.shutdown_background();
-        }
-    }
-}
-
-/// An engine core's delivery thread, which alone runs subscriber callbacks
-/// while it lives.
-struct Deliverer {
-    shared: Arc<Shared>,
-    thread: JoinHandle<()>,
-    /// Disconnects when the thread ends.
-    exited: Receiver<()>,
-}
+/// Runs a core's subscriber callbacks on the thread that calls
+/// [`run`](Deliverer::run), and alone does so from
+/// [`Core::deliver_apart`] until it is dropped. A handle to the core: it must
+/// go before [`Core::close`].
+pub struct Deliverer(Arc<Shared>);
 
 impl Deliverer {
-    /// Name of the delivery thread, for logs and debuggers.
-    const NAME: &str = "skywave-deliver";
-
-    /// Starts the thread running `body`, [`Shared::deliver_until_stopped`]
-    /// but in tests. A panic in it (outside a callback, which is contained)
-    /// fails the core: nothing delivers any more.
-    fn start(shared: &Arc<Shared>, body: fn(&Shared)) -> std::io::Result<Deliverer> {
-        lock(&shared.delivery.pending).threaded = true;
-        let (alive, exited) = mpsc::channel::<()>();
-        let run = shared.clone();
-        let spawned = thread::Builder::new()
-            .name(Deliverer::NAME.into())
-            .spawn(move || {
-                let _alive = alive;
-                if let Err(panic) = catch_unwind(AssertUnwindSafe(|| body(&run))) {
-                    run.fail(format!(
-                        "the delivery thread panicked: {}",
-                        panic_reason(panic.as_ref())
-                    ));
-                }
-            });
-        match spawned {
-            Ok(thread) => Ok(Deliverer {
-                shared: shared.clone(),
-                thread,
-                exited,
-            }),
-            Err(err) => {
-                lock(&shared.delivery.pending).threaded = false;
-                Err(err)
-            }
-        }
+    /// Delivers until [`Core::stop_delivery`]. A panic in a callback is
+    /// logged and skipped; any other is the caller's to catch, and nothing
+    /// is delivered here any more.
+    pub fn run(self) {
+        self.0.deliver_until_stopped();
     }
+}
 
-    /// Stops the thread: from now on whoever publishes delivers. With a
-    /// `timeout`, waits that long for a callback in progress to return,
-    /// unless this is the delivery thread itself.
-    fn stop(self, timeout: Option<Duration>) {
-        lock(&self.shared.delivery.pending).threaded = false;
-        self.shared.delivery.wake.notify_all();
-        let Some(timeout) = timeout else { return };
-        if thread::current().id() == self.thread.thread().id() {
-            return;
-        }
-        if let Err(RecvTimeoutError::Disconnected) = self.exited.recv_timeout(timeout) {
-            // Every panic was caught on the thread, so this is always `Ok`.
-            let _ = self.thread.join();
-        }
+impl Drop for Deliverer {
+    fn drop(&mut self) {
+        // From now on whoever publishes delivers.
+        lock(&self.0.delivery.pending).apart = false;
     }
 }
 
@@ -252,105 +139,35 @@ pub(crate) struct State {
 }
 
 impl Core {
-    /// Opens the core over `data_dir` — the replica and, if the device is
-    /// paired, its identity — and starts the sync engine, reaching the
-    /// server through `connector` ([`EngineConfig::new`]). The first snapshot renders from local data alone;
-    /// the engine connects in the background once the device is paired.
-    pub fn open(data_dir: &Path, connector: impl Connector + 'static) -> Result<Core, CoreError> {
-        Core::open_with(data_dir, EngineConfig::new(connector))
-    }
-
-    /// [`open`](Core::open) with an engine tuned by `config`. A task of the
-    /// core writes what sync brings.
-    pub fn open_with(data_dir: &Path, config: EngineConfig) -> Result<Core, CoreError> {
-        Core::open_running(
-            data_dir,
-            |seam, requests, suspended| sync(seam, config, requests, suspended),
-            Shared::deliver_until_stopped,
-        )
-    }
-
-    /// [`open_with`](Core::open_with), but the caller writes what sync
-    /// brings: the engine hands each report to `reports`, in order, and the
-    /// caller passes it to the returned [`SyncInbox`]. Until it does, the
-    /// link waits and no page is answered.
+    /// Opens the core over `data_dir`: the replica and, if the device is
+    /// paired, its identity. The first snapshot renders from local data
+    /// alone. The core reaches no network; the returned [`EngineStart`] is
+    /// what an engine starts from ([`SyncEngine::start`]).
     ///
-    /// `reports` is called on the engine's threads, also before this returns,
-    /// and must not block. The inbox is a handle to the core: drop it before
-    /// [`shutdown`](Core::shutdown).
-    pub fn open_with_reports(
-        data_dir: &Path,
-        config: EngineConfig,
-        reports: impl Fn(SyncReport) + Send + Sync + 'static,
-    ) -> Result<(Core, SyncInbox), CoreError> {
-        let core = Core::open_running(
-            data_dir,
-            |seam, requests, suspended| {
-                let sink = SyncReports::new(reports);
-                Engine::new(&seam, sink, config, requests, suspended).run()
-            },
-            Shared::deliver_until_stopped,
-        )?;
-        let inbox = SyncInbox::new(Seam::new(Core {
-            shared: core.shared.clone(),
-            engine: None,
-        }));
-        Ok((core, inbox))
-    }
-
-    /// [`open_with`](Core::open_with) with the engine `engine` builds and
-    /// the delivery thread running `deliver`: the real ones but in tests.
-    fn open_running<E>(
-        data_dir: &Path,
-        engine: impl FnOnce(Seam, async_mpsc::UnboundedReceiver<Request>, watch::Receiver<bool>) -> E,
-        deliver: fn(&Shared),
-    ) -> Result<Core, CoreError>
-    where
-        E: Future<Output = ()> + Send + 'static,
-    {
-        let (requests, request_rx) = async_mpsc::unbounded_channel();
-        let shared = Shared::open(data_dir, Requests::Engine(requests), None)?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("skywave-replica")
-            .enable_all()
-            .build()
-            .map_err(CoreError::Runtime)?;
-        let deliverer = Deliverer::start(&shared, deliver).map_err(CoreError::Runtime)?;
-        let (suspended, suspended_rx) = watch::channel(false);
-        let seam = Seam::new(Core {
-            shared: shared.clone(),
-            engine: None,
-        });
-        runtime.spawn(failing_on_panic(
-            Arc::downgrade(&shared),
-            "the sync engine",
-            engine(seam, request_rx, suspended_rx),
-        ));
-        Ok(Core {
-            shared,
-            engine: Some(Arc::new(EngineHandle {
-                runtime: Mutex::new(Some(runtime)),
-                suspended,
-                deliverer: Mutex::new(Some(deliverer)),
-            })),
-        })
-    }
-
-    /// Opens the core without a sync engine: nothing touches the network,
-    /// and requests wait in [`Seam::take_requests`] for whoever plays the
-    /// engine (tests).
+    /// Every later [`Request`] goes to `requests`, in the order the changes
+    /// were made. It is called while the state is locked, so it must only
+    /// hand the request on: never block, nor call the core.
     ///
-    /// Nor has it a delivery thread: whoever changes the core delivers the
-    /// new snapshot before the call returns (see
-    /// [`subscribe`](Core::subscribe)), which keeps such tests synchronous.
+    /// [`SyncEngine::start`]: crate::SyncEngine::start
+    pub fn open(
+        data_dir: &Path,
+        requests: impl Fn(Request) + Send + Sync + 'static,
+    ) -> Result<(Core, EngineStart), CoreError> {
+        let shared = Shared::open(data_dir, Box::new(requests), None)?;
+        let core = Core { shared };
+        let start = core.seam().engine_start();
+        Ok((core, start))
+    }
+
+    /// Opens the core without a sync engine: requests wait in
+    /// [`Seam::take_requests`] for whoever plays the engine (tests).
     pub fn open_detached(data_dir: &Path) -> Result<Core, CoreError> {
         let (requests, request_rx) = mpsc::channel();
-        let shared = Shared::open(data_dir, Requests::Detached(requests), Some(request_rx))?;
-        Ok(Core {
-            shared,
-            engine: None,
-        })
+        // No receiver means nobody plays the engine; the outbox keeps the
+        // work for when one starts.
+        let requests = move |request| drop(requests.send(request));
+        let shared = Shared::open(data_dir, Box::new(requests), Some(request_rx))?;
+        Ok(Core { shared })
     }
 
     /// Starts the replica in `data_dir` again for the same server, after
@@ -371,24 +188,6 @@ impl Core {
         Ok(())
     }
 
-    /// Pauses the sync engine's network loops, e.g. while an Android app is
-    /// in the background. Nothing is lost: actions still persist and queue,
-    /// and an unanswered command is resent with its id later. No-op for a
-    /// detached core.
-    pub fn suspend(&self) {
-        if let Some(engine) = &self.engine {
-            engine.suspended.send_replace(true);
-        }
-    }
-
-    /// Undoes [`suspend`](Core::suspend): the link starts again from
-    /// `Connecting`, unless the server rejected the device.
-    pub fn resume(&self) {
-        if let Some(engine) = &self.engine {
-            engine.suspended.send_replace(false);
-        }
-    }
-
     /// Applies a user action. Everything the action changes is written to
     /// the local store before any request reaches the network side; when
     /// this returns `Ok`, the action survives a crash.
@@ -404,18 +203,17 @@ impl Core {
     /// again after every change. Snapshots arrive in order; one may be
     /// skipped in favour of a newer one (the first, too, if a change
     /// overtakes it). Callbacks may call [`dispatch`](Core::dispatch) but
-    /// must not call `subscribe`, `unsubscribe` or
-    /// [`shutdown`](Core::shutdown), which would wait for themselves.
+    /// must not call `subscribe` or `unsubscribe`, which would wait for
+    /// themselves.
     ///
-    /// An engine core ([`open`](Core::open)) runs every callback on its
-    /// delivery thread, `skywave-deliver`, one at a time — the first
-    /// snapshot too, so this returns without waiting for it. `dispatch`
-    /// and the engine only mark a change and return; the delivery thread
-    /// renders the latest snapshot and hands it on, skipping those that a
-    /// newer change overtook. A slow callback delays only later snapshots.
+    /// While a [`Deliverer`] is out ([`deliver_apart`](Core::deliver_apart)),
+    /// its thread runs every callback, one at a time — the first snapshot
+    /// too, so this returns without waiting for it. Whoever changes the core
+    /// only marks the change and returns; the deliverer renders the latest
+    /// snapshot and hands it on, skipping those that a newer change overtook.
+    /// A slow callback delays only later snapshots.
     ///
-    /// A detached core ([`open_detached`](Core::open_detached)) has no
-    /// delivery thread: whoever changes the core — or calls `subscribe` or
+    /// Without one, whoever changes the core — or calls `subscribe` or
     /// `unsubscribe` — runs the callbacks before returning, unless another
     /// thread is delivering already, which then delivers its snapshot too.
     pub fn subscribe(&self, callback: impl FnMut(ViewState) + Send + 'static) -> SubscriptionId {
@@ -447,8 +245,22 @@ impl Core {
         self.shared.deliver_inline();
     }
 
+    /// From now on snapshots are delivered by the returned [`Deliverer`]
+    /// alone, on the thread it is run on. Have one at a time.
+    pub fn deliver_apart(&self) -> Deliverer {
+        lock(&self.shared.delivery.pending).apart = true;
+        Deliverer(self.shared.clone())
+    }
+
+    /// Makes [`Deliverer::run`] return once the callback in progress has.
+    /// Does not wait for it: join its thread.
+    pub fn stop_delivery(&self) {
+        lock(&self.shared.delivery.pending).apart = false;
+        self.shared.delivery.wake.notify_all();
+    }
+
     /// The core's one database connection, for the modules that keep their
-    /// own tables in it. [`shutdown`](Core::shutdown) can't see who holds a
+    /// own tables in it. [`close`](Core::close) can't see who holds a
     /// clone: whoever took one drops every clone first, or the database
     /// stays open after the data dir's lock is released.
     pub fn db(&self) -> Db {
@@ -529,72 +341,15 @@ impl Core {
         found
     }
 
-    /// Calls `watcher` if the core fails: a panic in its sync engine (any
-    /// task on its runtime: the engine, the link, the blob downloader, a
-    /// listing or a pairing) or on its delivery thread outside a callback.
-    /// From then on sync, or snapshots, may have stopped for good, so a
-    /// head should close the core and say so rather than carry on.
-    ///
-    /// `watcher` gets what panicked and why. It is called at most once, on
-    /// the thread that failed, or here at once if the core has failed
-    /// already; it must not block. Only the first failure is reported.
-    /// [`shutdown`](Core::shutdown), dropping the core and a detached core
-    /// never fail: the watcher is dropped uncalled when the core's last
-    /// handle goes.
-    pub fn on_failure(&self, watcher: impl FnOnce(String) + Send + 'static) {
-        let mut failure = lock(&self.shared.failure);
-        match &failure.message {
-            Some(message) => {
-                let message = message.clone();
-                drop(failure);
-                watcher(message);
-            }
-            None => failure.watchers.push(Box::new(watcher)),
-        }
-    }
-
-    /// Stops the core for good and closes its store, so the same data dir
-    /// can be opened again at once. Blocks until every engine task and the
-    /// delivery thread have stopped — at most `timeout` in all for work in
-    /// the middle of a step or a callback — and then drops the store,
-    /// unless another handle still holds it.
-    ///
-    /// The engine stops even while other clones exist; they keep working
-    /// against the local store, but nothing syncs, and as in a detached
-    /// core their changes are delivered by whoever makes them. With other
-    /// clones (or a [`Seam`]) alive, or engine work or a callback still
-    /// running after `timeout`, the store closes when the last of them goes
-    /// and this returns [`ShutdownError::InUse`]. It must not be called on
-    /// a thread of an async runtime, where it would block a runtime thread
-    /// or wait for itself: there it only drops this handle and returns
-    /// [`ShutdownError::InsideRuntime`]. Nor should a callback call it: it
-    /// cannot wait for the delivery thread it runs on, so the store stays
-    /// open until the callback returns, and this returns
-    /// [`ShutdownError::InUse`].
-    pub fn shutdown(self, timeout: Duration) -> Result<(), ShutdownError> {
-        if tokio::runtime::Handle::try_current().is_ok() {
-            // Dropping `self` is the non-blocking fallback.
-            return Err(ShutdownError::InsideRuntime);
-        }
-        let deadline = Instant::now() + timeout;
-        let Core { shared, engine } = self;
-        if let Some(engine) = engine {
-            let runtime = lock(&engine.runtime).take();
-            if let Some(runtime) = runtime {
-                // Drops every task, and with them the engine's handles on
-                // `shared`.
-                runtime.shutdown_timeout(timeout);
-            }
-            let deliverer = lock(&engine.deliverer).take();
-            if let Some(deliverer) = deliverer {
-                // Its handle on `shared` goes when it ends.
-                deliverer.stop(Some(deadline.saturating_duration_since(Instant::now())));
-            }
-        }
+    /// Closes the store, so the same data dir can be opened again at once,
+    /// unless another handle still holds it. The caller stops what it runs
+    /// beside the core first: the engine, the [`Deliverer`] and the
+    /// [`SyncInbox`](crate::SyncInbox).
+    pub fn close(self) -> Result<(), StillInUse> {
         // The last handle closes the store (and its SQLite connection) here.
-        Arc::try_unwrap(shared)
+        Arc::try_unwrap(self.shared)
             .map(drop)
-            .map_err(|_| ShutdownError::InUse)
+            .map_err(|_| StillInUse)
     }
 
     /// The engine-side API (T13 transport and pairing, T14 sync, T15
@@ -607,7 +362,7 @@ impl Core {
 impl Shared {
     fn open(
         data_dir: &Path,
-        requests: Requests,
+        requests: Box<dyn Fn(Request) + Send + Sync>,
         request_rx: Option<Receiver<Request>>,
     ) -> Result<Arc<Shared>, CoreError> {
         let lock = DataDirLock::take(data_dir)?;
@@ -629,26 +384,8 @@ impl Shared {
             requests,
             request_rx: Mutex::new(request_rx),
             delivery: Delivery::default(),
-            failure: Mutex::default(),
             _lock: lock,
         }))
-    }
-
-    /// The core failed ([`Core::on_failure`]): tells every watcher, once.
-    fn fail(&self, message: String) {
-        let watchers = {
-            let mut failure = lock(&self.failure);
-            if failure.message.is_some() {
-                tracing::error!(%message, "the core failed again");
-                return;
-            }
-            failure.message = Some(message.clone());
-            std::mem::take(&mut failure.watchers)
-        };
-        tracing::error!(%message, "the core failed");
-        for watcher in watchers {
-            watcher(message.clone());
-        }
     }
 
     /// Runs `change` under the state lock, hands the requests it pushed to
@@ -681,7 +418,7 @@ impl Shared {
             requests.extend(state.model.count_wanted());
             requests.extend(state.model.want_captures());
             for request in requests {
-                self.requests.send(request);
+                (self.requests)(request);
             }
             result
         };
@@ -691,45 +428,45 @@ impl Shared {
 
     /// Asks the engine for `request`, behind what earlier changes asked.
     pub(crate) fn request(&self, request: Request) {
-        self.requests.send(request);
+        (self.requests)(request);
     }
 
-    /// Marks a snapshot due and has it delivered: by the delivery thread
-    /// if there is one, else right here.
+    /// Marks a snapshot due and has it delivered: by the
+    /// [`Deliverer`] if one is out, else right here.
     fn publish(&self) {
-        let threaded = {
+        let apart = {
             let mut pending = lock(&self.delivery.pending);
             pending.due = true;
-            pending.threaded
+            pending.apart
         };
-        if threaded {
+        if apart {
             self.delivery.wake.notify_one();
         } else {
             self.drain(false);
         }
     }
 
-    /// Delivers what is due here, unless a delivery thread does.
+    /// Delivers what is due here, unless a [`Deliverer`] does.
     fn deliver_inline(&self) {
-        if !lock(&self.delivery.pending).threaded {
+        if !lock(&self.delivery.pending).apart {
             self.drain(false);
         }
     }
 
-    /// The delivery thread's loop. Once stopped, it delivers what is left
+    /// [`Deliverer::run`]'s loop. Once stopped, it delivers what is left
     /// if nobody else is delivering, as any publisher would.
     fn deliver_until_stopped(&self) {
         let delivery = &self.delivery;
         loop {
             {
                 let mut pending = lock(&delivery.pending);
-                while !pending.due && pending.threaded {
+                while !pending.due && pending.apart {
                     pending = delivery
                         .wake
                         .wait(pending)
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                 }
-                if !pending.threaded {
+                if !pending.apart {
                     break;
                 }
                 pending.due = false;
@@ -1063,65 +800,12 @@ struct Delivery {
 struct Pending {
     /// Some subscriber may not have seen the latest snapshot.
     due: bool,
-    /// A delivery thread runs and alone delivers.
-    threaded: bool,
-}
-
-/// Whether the core failed, and who to tell when it does.
-#[derive(Default)]
-struct Failure {
-    /// The first failure's message; `None` while the core works.
-    message: Option<String>,
-    watchers: Vec<Watcher>,
-}
-
-/// Runs `work`, failing the core `shared` (if it is still there) when it
-/// panics, as `what` panicked. Tokio would only drop such a task's panic in
-/// its `JoinHandle`. A task cancelled (aborted, or its runtime shut down)
-/// is never polled again and fails nothing.
-async fn failing_on_panic(
-    shared: Weak<Shared>,
-    what: &'static str,
-    work: impl Future<Output = ()>,
-) {
-    let mut work = pin!(work);
-    let panicked = poll_fn(
-        |cx| match catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))) {
-            Ok(Poll::Pending) => Poll::Pending,
-            Ok(Poll::Ready(())) => Poll::Ready(None),
-            Err(panic) => Poll::Ready(Some(panic_reason(panic.as_ref()).to_owned())),
-        },
-    )
-    .await;
-    if let Some(reason) = panicked
-        && let Some(shared) = shared.upgrade()
-    {
-        shared.fail(format!("{what} panicked: {reason}"));
-    }
-}
-
-/// Spawns a core's tasks. Holds no handle to the core.
-#[derive(Clone)]
-pub(crate) struct CoreTasks(Weak<Shared>);
-
-impl CoreTasks {
-    pub(crate) fn of(shared: &Arc<Shared>) -> CoreTasks {
-        CoreTasks(Arc::downgrade(shared))
-    }
-
-    /// Spawns `work`, as `what`, on the current runtime; a panic in it
-    /// fails the core ([`Core::on_failure`]).
-    pub(crate) fn spawn(
-        &self,
-        what: &'static str,
-        work: impl Future<Output = ()> + Send + 'static,
-    ) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(failing_on_panic(self.0.clone(), what, work))
-    }
+    /// A [`Deliverer`] is out and alone delivers.
+    apart: bool,
 }
 
 /// A panic's message, if it has one.
-fn panic_reason(panic: &(dyn Any + Send)) -> &str {
+pub(crate) fn panic_reason(panic: &(dyn Any + Send)) -> &str {
     panic
         .downcast_ref::<String>()
         .map(String::as_str)
@@ -1137,47 +821,11 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The sync engine, with the replica's owner ([`SyncInbox`]) on a task of its
-/// own beside it, until the core goes away.
-fn sync(
-    seam: Seam,
-    config: EngineConfig,
-    requests: async_mpsc::UnboundedReceiver<Request>,
-    suspended: watch::Receiver<bool>,
-) -> impl Future<Output = ()> + Send + 'static {
-    let (reported, mut reports) = async_mpsc::unbounded_channel();
-    let sink = SyncReports::new(move |report| drop(reported.send(report)));
-    let mut inbox = SyncInbox::new(seam.clone());
-    let engine = Engine::new(&seam, sink, config, requests, suspended);
-    let tasks = seam.tasks();
-    async move {
-        tasks.spawn("the sync inbox", async move {
-            while let Some(report) = reports.recv().await {
-                inbox.take(report);
-            }
-        });
-        engine.run().await;
-    }
-}
-
-/// Runs blocking work (the store, the disk) from engine code. On the
-/// core's multi-thread runtime it runs in `block_in_place`, so the
-/// worker's other tasks (the link, downloads) move to another thread
-/// meanwhile. Elsewhere (a head's thread, a `current_thread` test
-/// runtime, where `block_in_place` would panic) it just runs.
-pub(crate) fn blocking<R>(work: impl FnOnce() -> R) -> R {
-    let multi_thread = tokio::runtime::Handle::try_current()
-        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
-    if multi_thread {
-        tokio::task::block_in_place(work)
-    } else {
-        work()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::sync::mpsc::Sender;
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
 
     use skywave_proto::{
         BlobRef, ContentHash, ContextId, Event, EventBatch, EventKind, Full, Seq, SessionId,
@@ -1186,7 +834,6 @@ mod tests {
 
     use super::*;
     use crate::action::Route;
-    use crate::fakes::Offline;
     use crate::store::DB_FILE;
     use crate::view::Screen;
 
@@ -1199,70 +846,6 @@ mod tests {
 
     fn navigate(core: &Core) {
         core.dispatch(Action::Navigate(Route::Settings)).unwrap();
-    }
-
-    /// With one worker, a plain blocking `recv` would leave the sender task
-    /// nowhere to run; `blocking` hands the worker over meanwhile.
-    #[test]
-    fn blocking_work_leaves_the_worker_to_other_tasks() {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .build()
-            .unwrap();
-        let received = runtime.block_on(async {
-            tokio::spawn(async {
-                let (tx, rx) = std::sync::mpsc::channel::<()>();
-                tokio::spawn(async move {
-                    let _ = tx.send(());
-                });
-                blocking(|| rx.recv_timeout(TIMEOUT))
-            })
-            .await
-            .unwrap()
-        });
-        assert_eq!(received, Ok(()));
-    }
-
-    /// `block_in_place` panics on a current-thread runtime; there the work
-    /// must just run.
-    #[tokio::test]
-    async fn blocking_runs_inline_on_a_current_thread_runtime() {
-        assert_eq!(blocking(|| 7), 7);
-    }
-
-    #[test]
-    fn shutdown_closes_the_store_so_the_dir_reopens_at_once() {
-        let dir = tempfile::tempdir().unwrap();
-        for _ in 0..3 {
-            let core = Core::open(dir.path(), Offline).unwrap();
-            navigate(&core);
-            let shared = Arc::downgrade(&core.shared);
-            assert!(wal_exists(dir.path()));
-            assert_eq!(core.shutdown(TIMEOUT), Ok(()));
-            // The engine's tasks, and their handles on the store, are gone.
-            assert!(shared.upgrade().is_none());
-            assert!(!wal_exists(dir.path()));
-        }
-    }
-
-    /// The inbox is a handle to the core like any other: the store closes
-    /// once it is gone.
-    #[test]
-    fn reports_go_to_the_caller_whose_inbox_must_go_before_the_core_closes() {
-        let dir = tempfile::tempdir().unwrap();
-        let (reported, reports) = mpsc::channel();
-        let sink = move |report| drop(reported.send(report));
-        let (core, inbox) =
-            Core::open_with_reports(dir.path(), EngineConfig::default(), sink).unwrap();
-        core.shared.request(Request::OutboxChanged);
-        assert!(
-            std::iter::from_fn(|| reports.recv_timeout(TIMEOUT).ok())
-                .any(|report| report == SyncReport::OutboxChanged)
-        );
-        assert_eq!(core.shutdown(TIMEOUT), Err(ShutdownError::InUse));
-        drop(inbox);
-        let again = Core::open(dir.path(), Offline).unwrap();
-        assert_eq!(again.shutdown(TIMEOUT), Ok(()));
     }
 
     #[test]
@@ -1283,49 +866,29 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_of_a_detached_core_closes_its_store() {
+    fn close_closes_the_store() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open_detached(dir.path()).unwrap();
         navigate(&core);
         let shared = Arc::downgrade(&core.shared);
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
+        assert_eq!(core.close(), Ok(()));
         assert!(shared.upgrade().is_none());
         assert!(!wal_exists(dir.path()));
     }
 
     #[test]
-    fn shutdown_stops_the_engine_but_leaves_the_store_to_a_live_clone() {
+    fn close_leaves_the_store_to_a_live_clone() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
+        let core = Core::open_detached(dir.path()).unwrap();
         let clone = core.clone();
-        let engine = Arc::downgrade(clone.engine.as_ref().unwrap());
         let shared = Arc::downgrade(&core.shared);
-        assert_eq!(core.shutdown(TIMEOUT), Err(ShutdownError::InUse));
-        assert!(lock(&engine.upgrade().unwrap().runtime).is_none());
+        assert_eq!(core.close(), Err(StillInUse));
         // The clone still works on the local store; the last one closes it.
         navigate(&clone);
         assert!(matches!(clone.view().screen, Screen::Pairing(_)));
         drop(clone);
         assert!(shared.upgrade().is_none());
         assert!(!wal_exists(dir.path()));
-    }
-
-    #[test]
-    fn shutdown_inside_a_runtime_falls_back_instead_of_panicking() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
-        let shared = Arc::downgrade(&core.shared);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let outcome = runtime.block_on(async { core.shutdown(TIMEOUT) });
-        assert_eq!(outcome, Err(ShutdownError::InsideRuntime));
-        // The background stop still lets go of the store soon after.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while shared.upgrade().is_some() {
-            assert!(Instant::now() < deadline, "the store never closed");
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
 
     /// A detached core over `dir` that knows one session, whose one tool
@@ -1448,6 +1011,42 @@ mod tests {
         }
     }
 
+    /// The name of the thread a [`Delivering`] core's callbacks run on.
+    const DELIVERY: &str = "deliver";
+
+    /// A core whose snapshots a thread of its own delivers, as in a head.
+    struct Delivering {
+        core: Core,
+        thread: JoinHandle<()>,
+    }
+
+    impl Delivering {
+        fn open(dir: &Path) -> Delivering {
+            let core = Core::open_detached(dir).unwrap();
+            let deliverer = core.deliver_apart();
+            let thread = thread::Builder::new()
+                .name(DELIVERY.into())
+                .spawn(move || deliverer.run())
+                .unwrap();
+            Delivering { core, thread }
+        }
+
+        /// Ends the thread, which lets the core close.
+        fn close(self) {
+            self.core.stop_delivery();
+            self.thread.join().unwrap();
+            assert_eq!(self.core.close(), Ok(()));
+        }
+    }
+
+    impl std::ops::Deref for Delivering {
+        type Target = Core;
+
+        fn deref(&self) -> &Core {
+            &self.core
+        }
+    }
+
     /// Every snapshot a subscriber received.
     #[derive(Clone, Default)]
     struct Views(Arc<Mutex<Vec<ViewState>>>);
@@ -1519,17 +1118,17 @@ mod tests {
     #[test]
     fn dispatch_returns_while_a_callback_blocks_the_delivery_thread() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
+        let core = Delivering::open(dir.path());
         let (gate, entered, release) = Gate::new();
         gate.subscribe(&core);
         // The first snapshot goes out on the delivery thread too, which the
         // gate now holds.
         let thread = entered.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(thread.as_deref(), Some(Deliverer::NAME));
+        assert_eq!(thread.as_deref(), Some(DELIVERY));
 
         let started = Instant::now();
         let dispatcher = thread::spawn({
-            let core = core.clone();
+            let core = core.core.clone();
             move || {
                 for _ in 0..10 {
                     navigate(&core);
@@ -1553,26 +1152,22 @@ mod tests {
             gate.returned.load(Ordering::SeqCst) >= 2
         });
         for thread in entered.try_iter() {
-            assert_eq!(thread.as_deref(), Some(Deliverer::NAME));
+            assert_eq!(thread.as_deref(), Some(DELIVERY));
         }
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
+        core.close();
     }
 
     #[test]
     fn every_subscriber_ends_on_the_latest_snapshot_under_concurrent_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
+        let core = Delivering::open(dir.path());
         let seam = core.seam();
         let (watching, _) = Views::subscribe(&core);
-        // A callback that dispatches from the delivery thread, through a
-        // handle that does not keep the engine alive.
+        // A callback that dispatches from the delivery thread.
         let (reacting, reacting_id) = {
             let views = Views::default();
             let sink = views.clone();
-            let handle = Core {
-                shared: core.shared.clone(),
-                engine: None,
-            };
+            let handle = core.core.clone();
             let id = core.subscribe(move |view| {
                 let mut seen = lock(&sink.0);
                 seen.push(view);
@@ -1605,20 +1200,20 @@ mod tests {
         // Its handle on the core goes with it.
         core.unsubscribe(reacting_id);
         drop(seam);
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
+        core.close();
     }
 
     #[test]
     fn unsubscribe_waits_for_a_callback_in_progress_and_ends_the_calls() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
+        let core = Delivering::open(dir.path());
         let (gate, entered, release) = Gate::new();
         let id = gate.subscribe(&core);
         entered.recv_timeout(TIMEOUT).unwrap();
 
         let (done_tx, done) = mpsc::channel();
         let unsubscriber = thread::spawn({
-            let core = core.clone();
+            let core = core.core.clone();
             move || {
                 core.unsubscribe(id);
                 let _ = done_tx.send(());
@@ -1641,13 +1236,13 @@ mod tests {
         navigate(&core);
         eventually("the change", || views.count() > before);
         assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
+        core.close();
     }
 
     #[test]
-    fn shutdown_waits_for_a_callback_in_progress_and_joins_the_thread() {
+    fn delivery_stops_once_the_callback_in_progress_returns() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
+        let core = Delivering::open(dir.path());
         navigate(&core);
         let (gate, entered, release) = Gate::new();
         gate.subscribe(&core);
@@ -1657,7 +1252,7 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             release.send(()).unwrap();
         });
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
+        core.close();
         assert_eq!(gate.returned.load(Ordering::SeqCst), 1);
         assert!(shared.upgrade().is_none());
         assert!(!wal_exists(dir.path()));
@@ -1665,29 +1260,9 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_gives_up_on_a_stuck_callback_and_the_store_closes_after_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
-        navigate(&core);
-        let (gate, entered, release) = Gate::new();
-        gate.subscribe(&core);
-        entered.recv_timeout(TIMEOUT).unwrap();
-        let shared = Arc::downgrade(&core.shared);
-        let started = Instant::now();
-        let outcome = core.shutdown(Duration::from_millis(100));
-        assert!(started.elapsed() < TIMEOUT / 2);
-        assert_eq!(outcome, Err(ShutdownError::InUse));
-        assert!(wal_exists(dir.path()));
-        release.send(()).unwrap();
-        // The delivery thread drops the last handle as it ends.
-        eventually("the store to close", || !wal_exists(dir.path()));
-        assert!(shared.upgrade().is_none());
-    }
-
-    #[test]
     fn a_panicking_callback_does_not_end_delivery() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path(), Offline).unwrap();
+        let core = Delivering::open(dir.path());
         core.subscribe(|_| panic!("callback blew up"));
         let (views, _) = Views::subscribe(&core);
         views.caught_up(&core);
@@ -1695,104 +1270,11 @@ mod tests {
         navigate(&core);
         eventually("a later snapshot", || views.count() > before);
         views.caught_up(&core);
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
-    }
-
-    /// A watcher on `core`'s failure: the message arrives on the receiver,
-    /// which disconnects if the watcher is dropped uncalled.
-    fn watch_failure(core: &Core) -> Receiver<String> {
-        let (tx, rx) = mpsc::channel();
-        core.on_failure(move |message| {
-            let _ = tx.send(message);
-        });
-        rx
-    }
-
-    fn real_engine(
-        seam: Seam,
-        requests: async_mpsc::UnboundedReceiver<Request>,
-        suspended: watch::Receiver<bool>,
-    ) -> impl Future<Output = ()> + Send + 'static {
-        sync(seam, EngineConfig::default(), requests, suspended)
+        core.close();
     }
 
     #[test]
-    fn a_panicking_engine_fails_the_core() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_running(
-            dir.path(),
-            |_, _, _| async { panic!("engine blew up") },
-            Shared::deliver_until_stopped,
-        )
-        .unwrap();
-        let failed = watch_failure(&core);
-        assert_eq!(
-            failed.recv_timeout(TIMEOUT).unwrap(),
-            "the sync engine panicked: engine blew up"
-        );
-        // A watcher that comes late hears of it at once.
-        assert!(watch_failure(&core).try_recv().is_ok());
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
-    }
-
-    #[test]
-    fn a_panic_in_a_task_the_engine_spawned_fails_the_core() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_running(
-            dir.path(),
-            |seam, requests, suspended| async move {
-                let link = seam
-                    .tasks()
-                    .spawn("the link", async { panic!("link blew up") });
-                // The engine itself carries on.
-                let _ = link.await;
-                let _alive = (requests, suspended);
-                std::future::pending::<()>().await;
-            },
-            Shared::deliver_until_stopped,
-        )
-        .unwrap();
-        let failed = watch_failure(&core);
-        assert_eq!(
-            failed.recv_timeout(TIMEOUT).unwrap(),
-            "the link panicked: link blew up"
-        );
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
-    }
-
-    #[test]
-    fn a_panic_on_the_delivery_thread_fails_the_core() {
-        let dir = tempfile::tempdir().unwrap();
-        let core =
-            Core::open_running(dir.path(), real_engine, |_| panic!("delivery blew up")).unwrap();
-        let failed = watch_failure(&core);
-        assert_eq!(
-            failed.recv_timeout(TIMEOUT).unwrap(),
-            "the delivery thread panicked: delivery blew up"
-        );
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
-    }
-
-    #[test]
-    fn a_shutdown_does_not_fail_the_core() {
-        let dir = tempfile::tempdir().unwrap();
-        let core =
-            Core::open_running(dir.path(), real_engine, Shared::deliver_until_stopped).unwrap();
-        let failed = watch_failure(&core);
-        let (views, _) = Views::subscribe(&core);
-        navigate(&core);
-        views.caught_up(&core);
-        assert_eq!(core.shutdown(TIMEOUT), Ok(()));
-        // The engine task was cancelled and the delivery thread stopped:
-        // the watcher went with the core, uncalled.
-        assert_eq!(
-            failed.recv_timeout(TIMEOUT),
-            Err(RecvTimeoutError::Disconnected)
-        );
-    }
-
-    #[test]
-    fn a_detached_core_delivers_before_the_call_returns() {
+    fn without_a_deliverer_the_caller_delivers_before_it_returns() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open_detached(dir.path()).unwrap();
         let caller = thread::current().id();

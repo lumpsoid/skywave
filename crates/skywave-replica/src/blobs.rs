@@ -176,7 +176,7 @@ use skywave_proto::ContentHash;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Notify, OnceCell, oneshot};
 
-use crate::client::{blocking, lock};
+use crate::client::lock;
 use crate::engine::downloads::{
     AfterFailure, BackingOff, BlobFacts, BlobQueueChange, FetchError, First, LetGo, Queue, Queued,
     Slot, Tries, body_start, check_fits, resume_from,
@@ -185,7 +185,7 @@ use crate::identity::Identity;
 use crate::model::{
     BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, PendingCrop, ServerAddress,
 };
-use crate::seam::{LinkServer, Seam};
+use crate::seam::LinkServer;
 use crate::sync::EngineConfig;
 use crate::sync_messages::{BlobAnswer, BlobAsk, OpenedBlob, SyncReport, SyncReports};
 use crate::transport::{ExpectedRun, Transport, TransportError};
@@ -506,26 +506,10 @@ pub(crate) struct Downloads {
 }
 
 impl Downloads {
-    /// With the queue as `seam`'s replica leaves it ([`Queue::restored`]),
-    /// read here once; `seam` is not kept. First it sweeps the blob files no
-    /// row owns ([`sweep_blob_files`]): it runs once per engine, before the
-    /// downloader starts.
-    pub(crate) fn restore(seam: &Seam, reports: SyncReports) -> Downloads {
-        let read = seam
-            .settings()
-            .and_then(|s| Ok((s, seam.blobs()?, seam.pending_crops()?)));
-        let queue = match read {
-            Ok((settings, blobs, crops)) => {
-                // Before any worker writes a blob file: the rows just read
-                // say which files are owned.
-                sweep_blob_files(&seam.data_dir(), &blobs);
-                Queue::restored(settings.blob_policy, &blobs, &crops)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "cannot read blobs; none queued");
-                Queue::default()
-            }
-        };
+    /// With `queue` as the replica leaves it ([`EngineStart::downloads`]).
+    ///
+    /// [`EngineStart::downloads`]: crate::EngineStart::downloads
+    pub(crate) fn new(queue: Queue, reports: SyncReports) -> Downloads {
         Downloads {
             queue: Arc::new(BlobQueue::new(queue, reports.clone())),
             answers: BlobAnswers::default(),
@@ -690,6 +674,20 @@ async fn give_up(ctx: &BlobCtx, id: BlobId, lease: Option<BlobLease>, error: &Fe
     match ctx.replica.write(id, lease, failed).await {
         Ok(()) | Err(BlobRefusal::Gone) => {}
         Err(error) => tracing::warn!(?id, %error, "cannot mark the blob failed"),
+    }
+}
+
+/// Runs blocking work (the disk) from engine code. On the
+/// engine's multi-thread runtime it runs in `block_in_place`, so the
+/// worker's other tasks (the link, downloads) move to another thread
+/// meanwhile. Elsewhere (a `current_thread` test runtime, where `block_in_place` would panic) it just runs.
+fn blocking<R>(work: impl FnOnce() -> R) -> R {
+    let multi_thread = tokio::runtime::Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if multi_thread {
+        tokio::task::block_in_place(work)
+    } else {
+        work()
     }
 }
 
@@ -1160,7 +1158,7 @@ mod tests {
     use crate::seam::Request;
     use crate::transport::{BlobBody, BlobDownload, BoxFuture};
     use crate::view::{BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem};
-    use crate::{Action, Core};
+    use crate::{Action, Core, Seam};
     use crate::{Backoff, Jitter};
 
     /// Serves one blob's content (claiming `total` as its size), honouring
@@ -1269,7 +1267,7 @@ mod tests {
     }
 
     /// The replica's owner over a detached core, for a downloader without an
-    /// engine: it takes each report at once, where the core's own task would,
+    /// engine: it takes each report at once, where a head's thread would,
     /// and hands its answers to the downloader. It holds no [`SyncReports`]:
     /// they hold it, so the store would stay open over a restart.
     struct Owner {
@@ -1297,7 +1295,7 @@ mod tests {
                 lock(&served.inbox).take(report);
                 served.serve();
             });
-            let downloads = Downloads::restore(seam, reports);
+            let downloads = Downloads::new(seam.engine_start().downloads, reports);
             let _ = owner.answers.set(downloads.answers.clone());
             (owner, downloads)
         }
@@ -2796,11 +2794,43 @@ mod tests {
             store.set_blob_policy(BlobPolicy::Eager).unwrap();
         }
         let core = Core::open_detached(dir.path()).unwrap();
-        let downloads = Downloads::restore(&core.seam(), SyncReports::new(|_| {}));
+        let downloads = Downloads::new(
+            core.seam().engine_start().downloads,
+            SyncReports::new(|_| {}),
+        );
         assert_eq!(
             waiting(downloads.queue()),
             [(diff_blob.id, true), (event_blob.id, false)]
         );
+    }
+
+    /// With one worker, a plain blocking `recv` would leave the sender task
+    /// nowhere to run; `blocking` hands the worker over meanwhile.
+    #[test]
+    fn blocking_work_leaves_the_worker_to_other_tasks() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let received = runtime.block_on(async {
+            tokio::spawn(async {
+                let (tx, rx) = std::sync::mpsc::channel::<()>();
+                tokio::spawn(async move {
+                    let _ = tx.send(());
+                });
+                blocking(|| rx.recv_timeout(Duration::from_secs(5)))
+            })
+            .await
+            .unwrap()
+        });
+        assert_eq!(received, Ok(()));
+    }
+
+    /// `block_in_place` panics on a current-thread runtime; there the work
+    /// must just run.
+    #[tokio::test]
+    async fn blocking_runs_inline_on_a_current_thread_runtime() {
+        assert_eq!(blocking(|| 7), 7);
     }
 
     /// Startup removes the blob files no row owns, by the row's status,
@@ -2937,7 +2967,10 @@ mod tests {
         std::fs::create_dir(&subdir).unwrap();
 
         let core = Core::open_detached(dir.path()).unwrap();
-        let _downloads = Downloads::restore(&core.seam(), SyncReports::new(|_| {}));
+        let _downloads = Downloads::new(
+            core.seam().engine_start().downloads,
+            SyncReports::new(|_| {}),
+        );
 
         let kept = |path: &PathBuf| path.exists();
         let expect = [

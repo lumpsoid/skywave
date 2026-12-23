@@ -25,7 +25,7 @@ use crate::view::{BlobId, CommandId, DeviceId, PairedLink};
 /// The one writer of what sync brings. Its orders go out as
 /// [`Request::Link`] and its answers to the blob downloader as
 /// [`Request::Blob`], on the core's request channel. It holds a handle to the
-/// core, so it must go before [`Core::shutdown`](crate::Core::shutdown).
+/// core, so it must go before [`Core::close`](crate::Core::close).
 pub struct SyncInbox {
     seam: Seam,
     /// The highest connection number heard of: reports of a lower one are
@@ -36,11 +36,8 @@ pub struct SyncInbox {
 }
 
 impl SyncInbox {
-    /// The owner of `seam`'s replica, with no connection open. An engine core
-    /// has one already: from [`Core::open_with_reports`], or on a task of its
-    /// own.
-    ///
-    /// [`Core::open_with_reports`]: crate::Core::open_with_reports
+    /// The owner of `seam`'s replica, with no connection open. Whoever
+    /// starts the engine makes one, and passes it every report.
     pub fn new(seam: Seam) -> SyncInbox {
         SyncInbox {
             seam,

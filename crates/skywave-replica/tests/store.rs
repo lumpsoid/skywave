@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
 use skywave_proto::{
@@ -25,7 +24,6 @@ use skywave_replica::{
     SafetyRule, Screen, ServerAddress, ServerFacts, Settings, Snippet, SnippetId, Store,
     StoreError,
 };
-use skywave_replica_https::HttpsConnector;
 
 fn event(session_id: SessionId, minute: u32, kind: EventKind) -> Event {
     Event {
@@ -209,14 +207,14 @@ fn a_second_core_on_one_data_dir_is_refused_until_the_first_closes() {
         err.to_string(),
         format!("another skywave client is using {}", dir.display())
     );
-    // An engine core is refused the same way.
+    // A core for an engine is refused the same way.
     assert!(matches!(
-        Core::open(&dir, HttpsConnector::default()).err().unwrap(),
+        Core::open(&dir, |_| {}).err().unwrap(),
         CoreError::Lock(LockError::InUse { .. })
     ));
     drop(first);
-    let again = Core::open(&dir, HttpsConnector::default()).unwrap();
-    again.shutdown(Duration::from_secs(5)).unwrap();
+    let (again, _) = Core::open(&dir, |_| {}).unwrap();
+    again.close().unwrap();
     Core::open_detached(&dir).unwrap();
 }
 

@@ -132,7 +132,7 @@ pub enum Out {
         query: String,
         scope: Option<SessionId>,
     },
-    /// Pause the engine's network loops (`Core::suspend`).
+    /// Pause the engine's network loops (`SyncEngine::suspend`).
     Suspend,
     /// Start them again (`Core::resume`).
     Resume,

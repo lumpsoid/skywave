@@ -393,10 +393,14 @@ fn encode_png(screen: &image::RgbaImage) -> Vec<u8> {
 
 // ---- client -----------------------------------------------------------------
 
+mod running;
+use running::Running;
+
 /// A core with its engine, its snapshots on a watch channel.
 pub struct Client {
     pub dir: TempDir,
     pub core: Core,
+    pub running: Running,
     pub seam: Seam,
     pub views: watch::Receiver<ViewState>,
 }
@@ -409,7 +413,7 @@ impl Client {
     /// A core over the data dir a [`stop`](Client::stop)ped one left: a
     /// cold start.
     pub fn open_in(dir: TempDir, config: EngineConfig) -> Client {
-        let core = Core::open_with(dir.path(), config).unwrap();
+        let (core, running) = Running::open(dir.path(), config);
         let (tx, views) = watch::channel(core.view());
         core.subscribe(move |view| {
             tx.send_replace(view);
@@ -418,6 +422,7 @@ impl Client {
             dir,
             seam: core.seam(),
             core,
+            running,
             views,
         }
     }
@@ -463,15 +468,12 @@ impl Client {
         let Client {
             dir,
             core,
+            running,
             seam,
             views,
         } = self;
         drop((seam, views));
-        // Off the runtime: a shutdown refuses to block a runtime thread.
-        std::thread::spawn(move || core.shutdown(SOON))
-            .join()
-            .unwrap()
-            .unwrap();
+        running.stop(core);
         dir
     }
 
