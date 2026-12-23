@@ -5,10 +5,10 @@
 //! [`Core::open`](crate::Core::open) starts it on the core's own tokio
 //! runtime. It answers requests as follows:
 //!
-//! - `Pair` runs [`pair_and_report`] with [`EngineConfig::device_name`];
-//!   success asks for `Connect` itself.
-//! - `Connect` (re)starts the link with the stored identity and address,
-//!   also after `Rejected`.
+//! - `Pair` runs [`pair`] with [`EngineConfig::device_name`] and reports the
+//!   outcome ([`SyncReport::Pairing`]); storing it asks for `Connect`.
+//! - `Connect` (re)starts the link to the server it names, also after
+//!   `Rejected`.
 //! - `OutboxChanged` is passed on to the replica's owner, which decides what
 //!   to send ([`SyncReport::OutboxChanged`]).
 //! - `Link` is an order of the replica's owner; it goes to the running link.
@@ -25,8 +25,12 @@
 //! - `ListConversations`, `Storage`, `ReclaimStorage`, `Worktrees`,
 //!   `UsageLimits`, `LoginStart`, `LoginFinish` and `Workdir` ask the server
 //!   the same way, each within its own timeout.
-//! - `DeviceStorage`, `ReclaimDeviceStorage` and `CountLines` read this
-//!   device's disk on a blocking thread and report the same way.
+//! - `DeviceStorage` and `CountLines` read this device's disk on a blocking
+//!   thread and report the same way.
+//! - `ReclaimDeviceStorage` is passed on to the replica's owner, who runs the
+//!   `VACUUM` ([`SyncReport::ReclaimDeviceSpace`]).
+//! - `PushWorkdirFile` and `Transcribe` each run on a task of their own, over
+//!   the side transport, and report as an answer too.
 //!
 //! **The link** runs while the device is paired, not rejected and not
 //! suspended. It never touches the replica: it reports what it brings to the
@@ -95,7 +99,8 @@
 //!
 //! What to do next is decided by pure rules, which the loops here ask and
 //! carry out: [`crate::engine::link`] when a connection ends,
-//! [`crate::engine::outbox`] when a send fails.
+//! [`crate::engine::outbox`] when a send fails, [`crate::engine::upload`] when
+//! an upload or a workdir write is answered.
 //!
 //! [`Core::suspend`](crate::Core::suspend) stops the link and the
 //! downloader (in-flight requests are dropped; an unanswered command is
@@ -104,8 +109,8 @@
 //! again from `Connecting`. Pairing runs regardless.
 //!
 //! Pairing with another server resets the replica
-//! ([`Seam::pairing_succeeded`]) while a link to the old one may still be
-//! running. The downloader writes through a [`Seam`] bound to the server it
+//! ([`Seam::pairing_succeeded`](crate::Seam::pairing_succeeded)) while a link to the old one may still be
+//! running. The downloader writes through a handle bound to the server it
 //! started for, and the link's reports name that server
 //! ([`ConnectionId::replica`]): both have their writes refused from then on,
 //! until the `Connect` that follows restarts them.
@@ -121,23 +126,26 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
-    Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, UploadResult,
-    WriteFileRequest, WriteFileResult,
+    Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, WriteFileRequest,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::attachment::attachment_path;
-use crate::blobs::{BlobCtx, BlobQueue, run_downloader};
+use crate::blobs::{Downloads, run_downloader};
+use crate::client::CoreTasks;
 use crate::engine::backoff::Backoff;
 use crate::engine::link::{Ended, LinkError, Next, Reconnect, synced};
 use crate::engine::outbox::{AfterFailure, Resends};
+use crate::engine::upload::{
+    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
+};
 use crate::https::{HttpsTransport, TransportConfig};
 use crate::identity::Identity;
 use crate::jitter::Jitter;
 use crate::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
-use crate::pairing::pair_and_report;
-use crate::seam::{Bound, Request, Seam};
+use crate::pairing::pair;
+use crate::seam::{LinkServer, Request, Seam};
 use crate::sync_messages::{
     ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport, SyncReports,
 };
@@ -323,7 +331,12 @@ pub fn default_device_name() -> String {
 
 /// The engine's state between requests. Runs on the core's runtime.
 pub(crate) struct Engine {
-    seam: Seam,
+    tasks: CoreTasks,
+    /// Where this device's files are.
+    data_dir: PathBuf,
+    /// The server of the last [`Request::Connect`], or the one the core
+    /// opened with; `None` before pairing.
+    server: Option<LinkServer>,
     reports: SyncReports,
     config: Arc<EngineConfig>,
     device_name: String,
@@ -340,7 +353,7 @@ pub(crate) struct Engine {
     /// The server refused the device; no link until the next `Connect`.
     rejected: watch::Sender<bool>,
     /// Blobs waiting for the downloader; outlives each downloader.
-    blobs: Arc<BlobQueue>,
+    blobs: Downloads,
     /// The transport kept for listings and workdir reads, built on the
     /// first; dropped whenever the link restarts, as the identity may have
     /// changed.
@@ -382,8 +395,9 @@ struct Transcribing {
 }
 
 impl Engine {
+    /// The engine of `seam`'s core. Only the blobs keep a handle to it.
     pub(crate) fn new(
-        seam: Seam,
+        seam: &Seam,
         reports: SyncReports,
         config: EngineConfig,
         requests: mpsc::UnboundedReceiver<Request>,
@@ -394,7 +408,9 @@ impl Engine {
             .clone()
             .unwrap_or_else(default_device_name);
         Engine {
-            seam: seam.clone(),
+            tasks: seam.tasks(),
+            data_dir: seam.data_dir(),
+            server: seam.link_server(),
             reports,
             config: Arc::new(config),
             device_name,
@@ -406,7 +422,7 @@ impl Engine {
             numbers: ConnectionNumbers::default(),
             downloader: None,
             rejected: watch::Sender::new(false),
-            blobs: Arc::new(BlobQueue::restore(&seam)),
+            blobs: Downloads::restore(seam),
             side: None,
             run: ExpectedRun::default(),
             pushes: HashMap::new(),
@@ -440,22 +456,17 @@ impl Engine {
                 code,
                 fingerprint,
             } => {
-                let seam = self.seam.clone();
+                let reports = self.reports.clone();
                 let config = self.config.clone();
                 let name = self.device_name.clone();
-                self.seam.spawn("pairing", async move {
-                    pair_and_report(
-                        &seam,
-                        &address,
-                        &code,
-                        &fingerprint,
-                        &name,
-                        &config.transport,
-                    )
-                    .await;
+                self.tasks.spawn("pairing", async move {
+                    let outcome =
+                        pair(&address, &code, &fingerprint, &name, &config.transport).await;
+                    reports.send(SyncReport::Pairing(outcome));
                 });
             }
-            Request::Connect => {
+            Request::Connect(server) => {
+                self.server = Some(server);
                 self.rejected.send_replace(false);
                 self.start_link();
             }
@@ -464,12 +475,12 @@ impl Engine {
             // Only a link already waiting is woken: no permit is stored, so
             // a press that lands mid-connect cannot skip the next wait.
             Request::RetryNow => self.retry_now.notify_waiters(),
-            Request::DownloadBlob(id) => self.blobs.want(id),
-            Request::StopBlob(id) => self.blobs.cancel(id),
-            Request::BlobsPurged(ids) => self.blobs.purged(&ids),
+            Request::DownloadBlob(id) => self.blobs.queue().want(id),
+            Request::StopBlob(id) => self.blobs.queue().cancel(id),
+            Request::BlobsPurged(ids) => self.blobs.queue().purged(&ids),
             Request::BlobsRegistered { ids, crops } => {
-                self.blobs.local_crops(&crops);
-                self.blobs.registered(&ids);
+                self.blobs.queue().local_crops(&crops);
+                self.blobs.queue().registered(&ids);
             }
             // Without a link the order is for one that was stopped.
             Request::Link { connection, order } => {
@@ -477,13 +488,7 @@ impl Engine {
                     let _ = link.orders.send((connection, order));
                 }
             }
-            Request::BlobPolicyChanged(policy) => {
-                let blobs = self.seam.blobs().unwrap_or_else(|error| {
-                    tracing::warn!(%error, "cannot read blobs; queueing none");
-                    Vec::new()
-                });
-                self.blobs.set_policy(policy, &blobs);
-            }
+            Request::BlobPolicyChanged(policy) => self.blobs.set_policy(policy),
             Request::ListDirs { req, dir } => self.ask(
                 "a directory listing",
                 DIRS_TIMEOUT,
@@ -507,7 +512,7 @@ impl Engine {
             ),
             // The scan of the events can take seconds.
             Request::DeviceStorage { req } => {
-                let data_dir = self.seam.data_dir();
+                let data_dir = self.data_dir.clone();
                 self.read_device(
                     "a device storage report",
                     req,
@@ -515,18 +520,8 @@ impl Engine {
                     PageAnswer::DeviceStorage,
                 );
             }
-            // `VACUUM` holds the state lock for seconds.
             Request::ReclaimDeviceStorage { req } => {
-                let seam = self.seam.clone();
-                self.read_device(
-                    "a device storage reclaim",
-                    req,
-                    move || {
-                        seam.reclaim_device_space()?;
-                        crate::store::read_device_storage(&seam.data_dir())
-                    },
-                    PageAnswer::DeviceStorage,
-                );
+                self.reports.send(SyncReport::ReclaimDeviceSpace { req });
             }
             Request::ReclaimStorage { req } => self.ask(
                 "a storage reclaim",
@@ -580,15 +575,23 @@ impl Engine {
                 path,
                 replace,
             } => {
-                let seam = self.seam.clone();
+                let reports = self.reports.clone();
+                let answer = move |path, result| {
+                    let answer = PageAnswer::Pushed {
+                        session,
+                        path,
+                        result,
+                    };
+                    reports.send(SyncReport::Answer { req, answer });
+                };
                 let Some(transport) = self.side_transport() else {
-                    answer_push(&seam, req, session, path, Err(not_connected()));
+                    answer(path, Err(not_connected()));
                     return;
                 };
                 let (cancel, cancelled) = oneshot::channel();
                 self.pushes.retain(|_, cancel| !cancel.is_closed());
                 self.pushes.insert(req, cancel);
-                self.seam.spawn("a workdir push", async move {
+                self.tasks.spawn("a workdir push", async move {
                     let result = push_workdir_file(
                         &*transport,
                         &source,
@@ -598,7 +601,7 @@ impl Engine {
                         cancelled,
                     )
                     .await;
-                    answer_push(&seam, req, session, path, result);
+                    answer(path, result);
                 });
             }
             Request::CancelPush { req } => {
@@ -626,7 +629,7 @@ impl Engine {
                 }
             }
             Request::DiscardRecording(path) => {
-                self.seam.spawn("a recording's removal", async move {
+                self.tasks.spawn("a recording's removal", async move {
                     let _ =
                         tokio::task::spawn_blocking(move || crate::transcription::discard(&path))
                             .await;
@@ -660,7 +663,7 @@ impl Engine {
             return;
         };
         let reports = self.reports.clone();
-        self.seam.spawn(what, async move {
+        self.tasks.spawn(what, async move {
             let result = tokio::time::timeout(limit, call(transport))
                 .await
                 .unwrap_or(Err(TransportError::Timeout));
@@ -682,7 +685,7 @@ impl Engine {
         E: fmt::Display + Send + 'static,
     {
         let reports = self.reports.clone();
-        self.seam.spawn(what, async move {
+        self.tasks.spawn(what, async move {
             let result = match tokio::task::spawn_blocking(read).await {
                 Ok(result) => result.map_err(|error| error.to_string()),
                 Err(error) => {
@@ -697,7 +700,7 @@ impl Engine {
 
     /// Starts (or restarts) the task sending transcription `req`, on the
     /// side transport; without one it waits for the next link start. Its
-    /// task answers the core and ends; a restart of one that ended does
+    /// task reports the answer and ends; a restart of one that ended does
     /// nothing, as it is gone from the map.
     fn send_transcription(&mut self, req: u64) {
         self.transcriptions
@@ -714,18 +717,19 @@ impl Engine {
         let (cancel, cancelled) = oneshot::channel();
         transcribing.cancel = Some(cancel);
         let recording = transcribing.recording.clone();
-        let seam = self.seam.clone();
+        let reports = self.reports.clone();
         let config = self.config.clone();
-        self.seam.spawn("a transcription", async move {
+        self.tasks.spawn("a transcription", async move {
             let result = crate::transcription::transcribe_recording(
                 &*transport,
                 &recording,
-                |failures| config.backoff_delay(failures),
+                &config,
                 cancelled,
             )
             .await;
             if let Some(result) = result {
-                seam.transcribed(req, result);
+                let answer = PageAnswer::Transcribed(result);
+                reports.send(SyncReport::Answer { req, answer });
             }
         });
     }
@@ -739,7 +743,7 @@ impl Engine {
         if let Some(transport) = &self.side {
             return Some(transport.clone());
         }
-        let pairing = self.seam.pairing()?;
+        let pairing = &self.server.as_ref()?.pairing;
         let address = pairing.addresses.current().clone();
         let transport = self
             .config
@@ -765,46 +769,32 @@ impl Engine {
         if *self.suspended.borrow() || *self.rejected.borrow() {
             return;
         }
-        // Bound: if the device pairs with another server, what this link and
-        // downloader bring is no longer written to the replica.
-        let Some(Bound {
-            seam,
-            replica,
-            pairing,
-        }) = self.seam.bind()
-        else {
+        let Some(server) = &self.server else {
             return;
         };
-        let address = pairing.addresses.current().clone();
-        let identity: Arc<dyn Identity> = pairing;
-        let blobs = BlobCtx {
-            seam,
-            config: self.config.clone(),
-            address: address.clone(),
-            identity: identity.clone(),
-            run: self.run.clone(),
-            queue: self.blobs.clone(),
-        };
-        let downloader = self.seam.spawn("the blob downloader", async move {
+        let blobs = self
+            .blobs
+            .ctx(server, self.config.clone(), self.run.clone());
+        let downloader = self.tasks.spawn("the blob downloader", async move {
             match run_downloader(blobs).await {}
         });
         let stop_downloader = downloader.abort_handle();
         self.downloader = Some(downloader);
         let ctx = LinkCtx {
             reports: self.reports.clone(),
-            replica,
+            replica: server.replica,
             numbers: self.numbers.clone(),
-            data_dir: self.seam.data_dir(),
+            data_dir: self.data_dir.clone(),
             config: self.config.clone(),
             drafts: self.drafts.clone(),
             retry_now: self.retry_now.clone(),
-            address,
-            identity,
+            address: server.pairing.addresses.current().clone(),
+            identity: server.pairing.clone(),
             run: self.run.clone(),
         };
         let rejected = self.rejected.clone();
         let (orders, ordered) = mpsc::unbounded_channel();
-        let task = self.seam.spawn("the link", async move {
+        let task = self.tasks.spawn("the link", async move {
             let rejection = run_link(ctx, ordered).await;
             tracing::warn!(?rejection, "the server refused this device; sync stopped");
             stop_downloader.abort();
@@ -855,18 +845,6 @@ async fn read_workdir(
             .workdir_download(&query)
             .await
             .map(WorkdirAnswer::File),
-    }
-}
-
-fn answer_push(
-    seam: &Seam,
-    req: u64,
-    session: SessionId,
-    path: String,
-    result: Result<PushOutcome, TransportError>,
-) {
-    if let Err(error) = seam.workdir_pushed(req, session, path, result) {
-        tracing::warn!(%error, "cannot keep a workdir push");
     }
 }
 
@@ -1237,7 +1215,7 @@ async fn pull(
 
 /// The outbox sender: sends each command it is handed and reports what became
 /// of it. The owner hands over one at a time, and claims it on disk first
-/// ([`Seam::command_sending`]), so the server never sees a command with
+/// ([`Seam::command_sending`](crate::Seam::command_sending)), so the server never sees a command with
 /// `tries == 0`.
 ///
 /// Sets `progress` once the server settles a command.
@@ -1331,16 +1309,6 @@ async fn stage_attachments(
     Ok(Staged::Post)
 }
 
-/// What staging one image came to.
-enum ImageStaging {
-    /// The server holds the image.
-    Staged,
-    /// A low disk stopped the upload.
-    DiskLow,
-    /// The image cannot be staged, and why.
-    Refused(AttachmentRefusal),
-}
-
 /// Stages one image: a HEAD, then, unless the server holds it, the local
 /// file is PUT. A missing, unreadable or oversized file is refused without an
 /// upload. A transport error is returned to the caller.
@@ -1367,20 +1335,12 @@ async fn stage_one(
             return Ok(ImageStaging::Refused(AttachmentRefusal::Missing));
         }
     };
-    if size > ATTACHMENT_MAX_BYTES {
+    if let Err(refusal) = check_size(size, ATTACHMENT_MAX_BYTES) {
         tracing::warn!(sha256 = %sha.to_hex(), size, "attachment is over the upload limit");
-        return Ok(ImageStaging::Refused(AttachmentRefusal::TooLarge));
+        return Ok(ImageStaging::Refused(refusal.into()));
     }
-    let answer = upload_resuming(transport, sha, UploadFile { path, len: size }, held).await?;
-    Ok(match answer {
-        UploadResult::Stored { .. } => ImageStaging::Staged,
-        UploadResult::DiskLow => ImageStaging::DiskLow,
-        UploadResult::TooLarge => ImageStaging::Refused(AttachmentRefusal::TooLarge),
-        UploadResult::HashMismatch => ImageStaging::Refused(AttachmentRefusal::HashMismatch),
-        UploadResult::OffsetMismatch { .. } => {
-            return Err(TransportError::Io("upload offset kept moving".to_owned()));
-        }
-    })
+    let uploaded = upload_resuming(transport, sha, UploadFile { path, len: size }, held).await?;
+    Ok(uploaded.into())
 }
 
 /// Writes the files a message carries into the workdir root, in order, so
@@ -1410,16 +1370,6 @@ async fn write_files(
         }
     }
     Ok(Staged::Post)
-}
-
-/// What writing one file of a message came to.
-enum FileWrite {
-    /// The workdir holds the file's content at its name.
-    Written,
-    /// The workdir holds other content at its name, with this hash.
-    Exists(ContentHash),
-    /// The file cannot be written, and why.
-    Refused(AttachmentRefusal),
 }
 
 /// A file that counts the bytes read from it, so an upload can send exactly
@@ -1454,33 +1404,28 @@ pub(crate) async fn hash_file(path: &Path) -> std::io::Result<(ContentHash, u64)
     .map_err(std::io::Error::other)?
 }
 
-/// Most PUTs one [`upload_resuming`] call makes before it gives up.
-const UPLOAD_ATTEMPTS: u32 = 3;
-
 /// Uploads `file` as `sha256` from the `held` bytes the server keeps of an
-/// interrupted upload (0 if more than the file). `OffsetMismatch { have }`
-/// re-PUTs from `have`; a `HashMismatch` to a resumed PUT restarts from 0 once,
-/// as the server dropped its partial. Still unsettled after
-/// [`UPLOAD_ATTEMPTS`] PUTs is a retryable error: the caller starts from the HEAD.
+/// interrupted upload, going on after each answer as [`Resume`] says. One it
+/// gives up on is a retryable error: the caller starts from the HEAD.
 pub(crate) async fn upload_resuming(
     transport: &dyn Transport,
     sha256: ContentHash,
     file: UploadFile,
     held: u64,
-) -> Result<UploadResult, TransportError> {
-    let mut from = if held <= file.len { held } else { 0 };
-    for _ in 0..UPLOAD_ATTEMPTS {
+) -> Result<Uploaded, TransportError> {
+    let mut resume = Resume::new(file.len, held);
+    loop {
         let answer = transport
-            .upload_attachment(sha256, file.clone(), from)
+            .upload_attachment(sha256, file.clone(), resume.from())
             .await?;
-        from = match answer {
-            UploadResult::OffsetMismatch { have } if have <= file.len => have,
-            UploadResult::OffsetMismatch { .. } => 0,
-            UploadResult::HashMismatch if from > 0 => 0,
-            other => return Ok(other),
-        };
+        match resume.after(&answer) {
+            AfterPut::Again => {}
+            AfterPut::Done(uploaded) => return Ok(uploaded),
+            AfterPut::GiveUp => {
+                return Err(TransportError::Io("upload offset kept moving".to_owned()));
+            }
+        }
     }
-    Err(TransportError::Io("upload offset kept moving".to_owned()))
 }
 
 /// Writes one file of a message into the workdir root as its name. The device
@@ -1498,11 +1443,12 @@ async fn write_one(
 ) -> Result<FileWrite, TransportError> {
     let path = attachment_path(data_dir, file.sha256);
     match tokio::fs::metadata(&path).await {
-        Ok(meta) if meta.len() > PUSH_MAX_BYTES => {
-            tracing::warn!(name = %file.name, "message file is over the upload limit");
-            return Ok(FileWrite::Refused(AttachmentRefusal::TooLarge));
+        Ok(meta) => {
+            if let Err(refusal) = check_size(meta.len(), PUSH_MAX_BYTES) {
+                tracing::warn!(name = %file.name, "message file is over the upload limit");
+                return Ok(FileWrite::Refused(refusal.into()));
+            }
         }
-        Ok(_) => {}
         Err(error) => {
             tracing::warn!(%error, name = %file.name, "message file cannot be read");
             return Ok(FileWrite::Refused(AttachmentRefusal::Missing));
@@ -1515,63 +1461,41 @@ async fn write_one(
             return Ok(FileWrite::Refused(AttachmentRefusal::Missing));
         }
     };
-    if hash != file.sha256 {
+    let mut send = FileSend::new(file.sha256);
+    if let Err(reason) = send.check_copy(hash) {
         tracing::warn!(name = %file.name, "message file no longer holds its content");
-        return Ok(FileWrite::Refused(AttachmentRefusal::Missing));
+        return Ok(FileWrite::Refused(reason));
     }
     let sha = file.sha256;
-    let mut round = 1;
+    let request = WriteFileRequest {
+        session,
+        path: file.name.clone(),
+        content: sha,
+        replace: file.replace,
+    };
+    let mut staged = transport.attachment_staged(sha).await?;
     loop {
-        // A second round follows a `NotStaged` write: no HEAD, and the upload
-        // starts from 0.
-        let state = if round > 1 {
-            StagedUpload::Missing { held: 0 }
-        } else {
-            transport.attachment_staged(sha).await?
-        };
-        if let StagedUpload::Missing { held } = state {
-            let file = UploadFile {
+        if let StagedUpload::Missing { held } = staged {
+            let upload = UploadFile {
                 path: path.clone(),
                 len,
             };
-            match upload_resuming(transport, sha, file, held).await? {
-                UploadResult::Stored { .. } => {}
-                UploadResult::TooLarge => {
-                    return Ok(FileWrite::Refused(AttachmentRefusal::TooLarge));
-                }
-                UploadResult::HashMismatch => {
-                    return Ok(FileWrite::Refused(AttachmentRefusal::HashMismatch));
-                }
-                UploadResult::DiskLow => {
-                    return Ok(FileWrite::Refused(AttachmentRefusal::ServerDiskLow));
-                }
-                UploadResult::OffsetMismatch { .. } => {
-                    return Err(TransportError::Io("upload offset kept moving".to_owned()));
-                }
+            match upload_resuming(transport, sha, upload, held).await? {
+                Uploaded::Stored => {}
+                Uploaded::Refused(refusal) => return Ok(FileWrite::Refused(refusal.into())),
             }
         }
-        let request = WriteFileRequest {
-            session,
-            path: file.name.clone(),
-            content: sha,
-            replace: file.replace,
-        };
         let answer = transport.write_workdir_file(&request).await?;
-        if matches!(answer, WriteFileResult::NotStaged) && round == 1 {
-            tracing::debug!(
-                name = %file.name,
-                "workdir write found the file unstaged; uploading it again"
-            );
-            round += 1;
-            continue;
+        match send.after_write(&answer) {
+            AfterWrite::UploadAgain => {
+                tracing::debug!(
+                    name = %file.name,
+                    "workdir write found the file unstaged; uploading it again"
+                );
+                staged = StagedUpload::Missing { held: 0 };
+            }
+            AfterWrite::Done(write) => return Ok(write),
         }
-        return Ok(match answer {
-            WriteFileResult::Written { .. } | WriteFileResult::Same { .. } => FileWrite::Written,
-            WriteFileResult::Exists { sha256, .. } if sha256 == sha => FileWrite::Written,
-            WriteFileResult::Exists { sha256, .. } => FileWrite::Exists(sha256),
-            WriteFileResult::DiskLow => FileWrite::Refused(AttachmentRefusal::ServerDiskLow),
-            _ => FileWrite::Refused(AttachmentRefusal::FileNotWritten),
-        });
     }
 }
 
@@ -1594,11 +1518,12 @@ pub(crate) async fn push_workdir_file(
 ) -> Result<PushOutcome, TransportError> {
     let staged = async {
         match tokio::fs::metadata(source).await {
-            Ok(meta) if meta.len() > PUSH_MAX_BYTES => {
-                tracing::warn!("workdir push file is over the upload limit");
-                return Ok(Err(PushOutcome::UploadRefused(UploadResult::TooLarge)));
+            Ok(meta) => {
+                if let Err(refusal) = check_size(meta.len(), PUSH_MAX_BYTES) {
+                    tracing::warn!("workdir push file is over the upload limit");
+                    return Ok(Err(PushOutcome::UploadRefused(refusal)));
+                }
             }
-            Ok(_) => {}
             Err(error) => {
                 tracing::warn!(%error, "workdir push file cannot be read");
                 return Ok(Err(PushOutcome::Unreadable {
@@ -1620,9 +1545,11 @@ pub(crate) async fn push_workdir_file(
                 path: source.to_path_buf(),
                 len,
             };
-            let answer = upload_resuming(transport, sha, file, held).await?;
-            if !matches!(answer, UploadResult::Stored { .. }) {
-                return Ok(Err(PushOutcome::UploadRefused(answer)));
+            match upload_resuming(transport, sha, file, held).await? {
+                Uploaded::Stored => {}
+                Uploaded::Refused(refusal) => {
+                    return Ok(Err(PushOutcome::UploadRefused(refusal)));
+                }
             }
         }
         Ok::<_, TransportError>(Ok(sha))
@@ -1827,6 +1754,7 @@ mod tests {
     use crate::client::CoreError;
     use crate::engine::link::WALL_CHECK;
     use crate::engine::outbox::MAX_SERVER_ERRORS;
+    use crate::engine::upload::UploadRefusal;
     use crate::identity::PairedCredentials;
     use crate::model::{AttachedImage, BlobStatus, OutboxEntry, OutboxStatus};
     use crate::store::Store;
@@ -2021,17 +1949,17 @@ mod tests {
             let owner = Owner::new(seam, move |connection, order| {
                 let _ = orders_tx.send((connection, order));
             });
-            let bound = seam.bind().unwrap();
+            let server = seam.link_server().unwrap();
             let ctx = LinkCtx {
                 reports: owner.reports(),
-                replica: bound.replica,
+                replica: server.replica,
                 numbers: ConnectionNumbers::default(),
                 data_dir: seam.data_dir(),
                 config: Arc::new(config),
                 drafts: Arc::new(Notify::new()),
                 retry_now: Arc::new(Notify::new()),
                 address: "srv:7443".parse().unwrap(),
-                identity: bound.pairing,
+                identity: server.pairing,
                 run: ExpectedRun::default(),
             };
             TestLink { owner, ctx, orders }
@@ -2132,13 +2060,7 @@ mod tests {
             let owner = Owner::new(seam, move |connection, order| {
                 let _ = orders.send(Request::Link { connection, order });
             });
-            let engine = Engine::new(
-                seam.clone(),
-                owner.reports(),
-                config,
-                requests_rx,
-                suspended_rx,
-            );
+            let engine = Engine::new(seam, owner.reports(), config, requests_rx, suspended_rx);
             TestEngine {
                 task: tokio::spawn(engine.run()),
                 requests,
@@ -2153,7 +2075,7 @@ mod tests {
     fn a_link_bound_to_the_old_server_cannot_write_after_pairing_elsewhere() {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let bound = seam.bind().unwrap().seam;
+        let bound = seam.bound_to(seam.link_server().unwrap().replica);
         let session_id = SessionId::new();
         let batch = |from| EventBatch {
             from: Seq(from),
@@ -2190,7 +2112,7 @@ mod tests {
         assert_eq!(seam.cursor().unwrap(), Seq::ZERO);
         assert_eq!(seam.core.view().link, Link::Connecting);
 
-        let fresh = seam.bind().unwrap().seam;
+        let fresh = seam.bound_to(seam.link_server().unwrap().replica);
         fresh.apply_events(&batch(1)).unwrap();
         assert_eq!(seam.cursor().unwrap(), Seq(1));
     }
@@ -2749,7 +2671,6 @@ mod tests {
             ..EngineConfig::default()
         };
         let engine = TestEngine::spawn(&seam, config);
-        engine.requests.send(Request::Connect).unwrap();
         tokio::time::sleep(Duration::from_secs(600)).await;
         assert_eq!(connects.load(Ordering::SeqCst), 0, "never tried");
         engine.task.abort();
@@ -2848,7 +2769,7 @@ mod tests {
         let (requests, requests_rx) = mpsc::unbounded_channel();
         let (_suspended, suspended_rx) = watch::channel(true);
         let engine = Engine::new(
-            seam,
+            &seam,
             sink,
             EngineConfig::default(),
             requests_rx,
@@ -4699,13 +4620,11 @@ mod tests {
         path: &std::path::Path,
         cancelled: oneshot::Receiver<()>,
     ) -> Option<Result<TranscribeResult, TransportError>> {
-        crate::transcription::transcribe_recording(
-            server,
-            path,
-            |failures| Backoff::default().delay(failures, 1.0),
-            cancelled,
-        )
-        .await
+        let config = EngineConfig {
+            jitter: Jitter::fixed(1.0),
+            ..EngineConfig::default()
+        };
+        crate::transcription::transcribe_recording(server, path, &config, cancelled).await
     }
 
     /// A recording the server lacks is asked for, staged, then asked for
@@ -5058,7 +4977,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(outcome, PushOutcome::UploadRefused(UploadResult::TooLarge));
+        assert_eq!(outcome, PushOutcome::UploadRefused(UploadRefusal::TooLarge));
         assert!(server.calls().is_empty(), "{:?}", server.calls());
     }
 
@@ -5085,7 +5004,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(server.calls(), [head_call(sha), put_call(sha)]);
-        assert_eq!(outcome, PushOutcome::UploadRefused(UploadResult::DiskLow));
+        assert_eq!(outcome, PushOutcome::UploadRefused(UploadRefusal::DiskLow));
         assert!(server.writes.lock().unwrap().is_empty());
     }
 

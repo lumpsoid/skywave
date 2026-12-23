@@ -8048,9 +8048,8 @@ mod workdir {
     use std::path::PathBuf;
 
     use skywave_present::workdir::NOT_FETCHED;
-    use skywave_proto::{
-        BlobRef, Commit, CommitLog, LogResult, Seq, UploadResult, WriteFileResult,
-    };
+    use skywave_proto::{BlobRef, Commit, CommitLog, LogResult, Seq, WriteFileResult};
+    use skywave_replica::engine::upload::UploadRefusal;
     use skywave_replica::workdir::PushOutcome;
     use skywave_replica::{
         BlobId, BlobState, BlobView, ChangeSet, ChangedFile, ChangesResult, DiffBody, DirEntry,
@@ -9172,7 +9171,7 @@ mod workdir {
             WorkdirPush {
                 path: "f.bin".into(),
                 source: source("f.bin"),
-                state: PushState::Done(PushOutcome::UploadRefused(UploadResult::TooLarge)),
+                state: PushState::Done(PushOutcome::UploadRefused(UploadRefusal::TooLarge)),
             },
             WorkdirPush {
                 path: "g.bin".into(),

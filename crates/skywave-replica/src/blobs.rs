@@ -172,7 +172,7 @@ use tokio::sync::{Notify, OnceCell};
 use crate::client::{BlobLease, CoreError, blocking, lock};
 use crate::identity::Identity;
 use crate::model::{BlobPolicy, BlobRecord, BlobStatus, PendingCrop, ServerAddress};
-use crate::seam::Seam;
+use crate::seam::{LinkServer, Seam};
 use crate::store::io_disk_full;
 use crate::sync::EngineConfig;
 use crate::transport::{ExpectedRun, Transport, TransportError};
@@ -925,6 +925,54 @@ impl Drop for Claim<'_> {
         self.let_go(&mut queue, LetGo::Unfinished);
         drop(queue);
         owner.wake.notify_waiters();
+    }
+}
+
+/// The blobs' part of the engine: the queue, and the handle to the replica
+/// that it and the downloader still write through.
+pub(crate) struct Downloads {
+    seam: Seam,
+    queue: Arc<BlobQueue>,
+}
+
+impl Downloads {
+    /// With the queue as the replica leaves it ([`BlobQueue::restore`]).
+    pub(crate) fn restore(seam: &Seam) -> Downloads {
+        Downloads {
+            seam: seam.clone(),
+            queue: Arc::new(BlobQueue::restore(seam)),
+        }
+    }
+
+    pub(crate) fn queue(&self) -> &BlobQueue {
+        &self.queue
+    }
+
+    /// The policy changed ([`BlobQueue::set_policy`]).
+    pub(crate) fn set_policy(&self, policy: BlobPolicy) {
+        let blobs = self.seam.blobs().unwrap_or_else(|error| {
+            tracing::warn!(%error, "cannot read blobs; queueing none");
+            Vec::new()
+        });
+        self.queue.set_policy(policy, &blobs);
+    }
+
+    /// What a downloader from `server` needs. Once the device pairs with
+    /// another server, what it brings is no longer written to the replica.
+    pub(crate) fn ctx(
+        &self,
+        server: &LinkServer,
+        config: Arc<EngineConfig>,
+        run: ExpectedRun,
+    ) -> BlobCtx {
+        BlobCtx {
+            seam: self.seam.bound_to(server.replica),
+            config,
+            address: server.pairing.addresses.current().clone(),
+            identity: server.pairing.clone(),
+            run,
+            queue: self.queue.clone(),
+        }
     }
 }
 

@@ -1065,9 +1065,8 @@ D9. The server owns a CA; every device holds a certificate it signed.
 `subscribe(ViewState)` and `search(text, scope)` (blocking, see **Search page**
 below), on its own tokio runtime. The state machine
 (`Model`) does no I/O: the network tasks receive `Request`s and report
-results, the link, the outbox and what a page asked for as `SyncReport`s to
-the replica's owner, `SyncInbox` (see **Sync engine**), the others (pairing, blob downloads, workdir pushes,
-transcriptions) through `core.seam()`, and every report is persisted, then pushed as
+results as `SyncReport`s to the replica's owner, `SyncInbox` (see **Sync
+engine**), but for blob downloads, which still go through `core.seam()`; every report is persisted, then pushed as
 a new `ViewState`.
 
 The core runs its engine (and every task it spawns: link, blob
@@ -1193,7 +1192,10 @@ no longer decodes rather than failing.
 - **Sync engine** (D7): it does the I/O and asks pure rules in
   `skywave-replica`'s `engine` what to do next: `engine::link` when a
   connection ends (wait, or stop), `engine::outbox` when a send fails (send
-  again, give up, or let the log settle it). The link and the outbox sender
+  again, give up, or let the log settle it), `engine::upload` when an upload
+  or a workdir write is answered (go on from an offset, refuse the file),
+  `engine::transcription` when a transcription is (upload, ask again, or
+  done). The link and the outbox sender
   never touch the replica (D72): they exchange messages (`sync_messages`)
   with its owner, `SyncInbox`. How the core is opened decides who runs it:
   after `Core::open_with` (the TUI) a task of the core does, beside the
@@ -1211,11 +1213,14 @@ no longer decodes rather than failing.
   no connection is open: one command in flight, so the server sees commands
   in the order they were made. A command to be sent again is claimed and
   handed over anew. What a page asked for (listings, storage, worktrees,
-  usage limits, login, workdir reads, a crop's line count) is reported the
+  usage limits, login, workdir reads and pushes, transcriptions, a crop's
+  line count) is reported the
   same way, as a `SyncReport::Answer` with the request's `req`: it belongs to
   no connection, and the inbox drops one the page no longer waits for.
-  Pairing, blob downloads, workdir pushes, transcriptions and this device's
-  `VACUUM` still write through `Seam` themselves. A pulled event naming an unanswered command settles it as
+  A pairing's outcome is a `SyncReport::Pairing`: the inbox stores it, and
+  the `Request::Connect` that follows carries the stored pairing to the
+  engine, which reads none itself. Only blob downloads still write through a
+  `Seam` of their own. A pulled event naming an unanswered command settles it as
   `Accepted` at its seq; a reply that stays unreadable is settled from the
   log, or failed as undeliverable once the replica has passed the log head
   read after it, so it is never resent into a duplicate. A refusal (4xx),
@@ -1714,8 +1719,8 @@ no longer decodes rather than failing.
   nothing meanwhile. The server's `507` (no free disk for a reclaim) is
   `Unavailable(NoRoomToReclaim)`, the report before kept.
   `ReclaimDeviceSpace` (on this screen, no server needed) runs `VACUUM` and
-  a WAL truncate on the `Store`'s own connection under the state lock, on a
-  blocking thread, so dispatch waits for it rather than failing on the 5 s
+  a WAL truncate on the `Store`'s own connection under the state lock, run by
+  the replica's owner (`SyncReport::ReclaimDeviceSpace`), so dispatch waits for it rather than failing on the 5 s
   busy timeout; then this device's report is read again and replaces
   `StorageView::device`. `device_reclaiming` is true meanwhile: a refresh
   asks no device report and a second reclaim nothing. Opening the screen
@@ -2286,7 +2291,7 @@ skywave-replica              all logic, sync, replica
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
   (`worker/follow.rs`). No page has moved yet, but the worker already writes
-  what the link, the outbox and page answers bring: it owns the core's
+  what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
   engine holds the queue weakly, as it outlives the worker. It runs beside `Head`

@@ -8,30 +8,31 @@
 //! unless the connection ends first. `Failed` answers whatever the replica
 //! could not take, and ends the connection.
 //!
-//! What a page asked for ([`PageAnswer`]) belongs to no connection and gets
-//! no order back.
+//! What a page asked for ([`PageAnswer`]) and a pairing belong to no
+//! connection and get no order back.
 
 use std::fmt;
 use std::sync::Arc;
 
 use skywave_proto::{
     Command, CommandResult, ContentHash, ConversationsResult, DirsResult, EventBatch,
-    HelloResponse, LoginFinishResult, LoginStartResult, RunId, StorageReport, UsageLimitsResult,
-    WorktreeList,
+    HelloResponse, LoginFinishResult, LoginStartResult, RunId, SessionId, StorageReport,
+    TranscribeResult, UsageLimitsResult, WorktreeList,
 };
 
 use crate::model::{AttachmentRefusal, OutboxFile};
+use crate::pairing::{PairError, Paired};
 use crate::transport::TransportError;
 use crate::view::{CommandId, DeviceStorage, PairedLink, Seq};
-use crate::workdir::{WorkdirAnswer, WorkdirAsk};
+use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
 /// One connection attempt of the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionId {
-    /// The server epoch the link is bound to ([`Seam::bind`]): what it brings
-    /// is only written to that server's replica.
+    /// The server epoch the link was started for ([`LinkServer::replica`]):
+    /// what it brings is only written to that server's replica.
     ///
-    /// [`Seam::bind`]: crate::Seam::bind
+    /// [`LinkServer::replica`]: crate::LinkServer::replica
     pub replica: u64,
     /// Counts up over every attempt of the engine, so a newer connection has
     /// a higher number.
@@ -55,6 +56,16 @@ pub enum SyncReport {
     /// belongs to no connection, and is dropped unless the page still waits
     /// for `req`.
     Answer { req: u64, answer: PageAnswer },
+    /// What came of a [`Request::Pair`](crate::Request::Pair).
+    Pairing(Result<Paired, PairError>),
+    /// The user wants the free pages of this device's database back on its
+    /// disk ([`Request::ReclaimDeviceStorage`]). The owner runs the `VACUUM`,
+    /// then asks for the storage report `req` waits on
+    /// ([`Request::DeviceStorage`]).
+    ///
+    /// [`Request::ReclaimDeviceStorage`]: crate::Request::ReclaimDeviceStorage
+    /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
+    ReclaimDeviceSpace { req: u64 },
 }
 
 /// What the engine read for a page, or why it could not. A failure to read
@@ -69,8 +80,7 @@ pub enum PageAnswer {
     Storage(Result<StorageReport, TransportError>),
     /// To [`Request::ReclaimStorage`](crate::Request::ReclaimStorage).
     StorageReclaimed(Result<StorageReport, TransportError>),
-    /// To [`Request::DeviceStorage`](crate::Request::DeviceStorage) and
-    /// [`Request::ReclaimDeviceStorage`](crate::Request::ReclaimDeviceStorage).
+    /// To [`Request::DeviceStorage`](crate::Request::DeviceStorage).
     DeviceStorage(Result<DeviceStorage, String>),
     /// To [`Request::Worktrees`](crate::Request::Worktrees).
     Worktrees(Result<WorktreeList, TransportError>),
@@ -85,6 +95,15 @@ pub enum PageAnswer {
         ask: WorkdirAsk,
         result: Result<WorkdirAnswer, TransportError>,
     },
+    /// To [`Request::PushWorkdirFile`](crate::Request::PushWorkdirFile), for
+    /// the push to `path` of `session`.
+    Pushed {
+        session: SessionId,
+        path: String,
+        result: Result<PushOutcome, TransportError>,
+    },
+    /// To [`Request::Transcribe`](crate::Request::Transcribe).
+    Transcribed(Result<TranscribeResult, TransportError>),
     /// To [`Request::CountLines`](crate::Request::CountLines).
     Lines(Result<u64, String>),
 }

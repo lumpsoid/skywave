@@ -15,8 +15,8 @@ use skywave_proto::{
 };
 use skywave_replica::{
     Action, BlobDownload, Core, ExpectedRun, HttpsTransport, Identity, PairError,
-    PairedCredentials, Pairing, PairingStatus, Request, Screen, ServerAddress, StagedUpload,
-    Transport, TransportConfig, TransportError, UploadFile, pair, pair_and_report,
+    PairedCredentials, Pairing, PairingStatus, Request, Screen, Seam, ServerAddress, StagedUpload,
+    SyncInbox, SyncReport, Transport, TransportConfig, TransportError, UploadFile, pair,
 };
 use skywave_testkit::{LinkProfile, LinkProxy, Rng, seed};
 use skywaved::agent::fake::FakeOutside;
@@ -129,6 +129,18 @@ fn recv(requests: &Receiver<Request>) -> Request {
     requests.recv_timeout(SOON).expect("a request")
 }
 
+/// Pairs as the engine does, and has the replica's owner take the outcome.
+async fn pair_as_engine(
+    seam: &Seam,
+    address: &ServerAddress,
+    code: &str,
+    fingerprint: &str,
+    device_name: &str,
+) {
+    let outcome = pair(address, code, fingerprint, device_name, &config()).await;
+    SyncInbox::new(seam.clone()).take(SyncReport::Pairing(outcome));
+}
+
 async fn read_all(mut download: BlobDownload) -> Vec<u8> {
     let mut out = Vec::new();
     while let Some(chunk) = download.body.next_chunk().await.unwrap() {
@@ -165,16 +177,8 @@ async fn pair_then_talk_to_the_server_until_revoked() {
     else {
         panic!("expected a pair request");
     };
-    pair_and_report(
-        &seam,
-        &address,
-        &code,
-        &fingerprint,
-        "test laptop",
-        &config(),
-    )
-    .await;
-    assert_eq!(recv(&requests), Request::Connect);
+    pair_as_engine(&seam, &address, &code, &fingerprint, "test laptop").await;
+    assert!(matches!(recv(&requests), Request::Connect(_)));
     assert!(
         matches!(core.view().screen, Screen::SessionList(_)),
         "{:?}",
@@ -1474,7 +1478,7 @@ async fn bad_input_is_reported_on_the_pairing_screen() {
     else {
         panic!("expected a pair request");
     };
-    pair_and_report(&seam, &address, &code, &fingerprint, "laptop", &config()).await;
+    pair_as_engine(&seam, &address, &code, &fingerprint, "laptop").await;
     let Screen::Pairing(view) = core.view().screen else {
         panic!("expected the pairing screen");
     };

@@ -125,6 +125,8 @@ pub(crate) enum Effect {
     /// ([`Store::reset_for_lost_history`](crate::Store::reset_for_lost_history)),
     /// then the model ([`Model::history_reset`]), and remove the blob files.
     ResetReplica,
+    /// Have the engine connect with the pairing as stored by now.
+    Connect,
     /// Hand to the engine once every persistence effect succeeded.
     Request(Request),
 }
@@ -717,7 +719,7 @@ impl Model {
                 paired.link = PairedLink::Connecting;
                 vec![
                     Effect::SaveServerAddresses(paired.addresses.clone()),
-                    Effect::Request(Request::Connect),
+                    Effect::Connect,
                 ]
             }
             Action::ForgetServerAddress { address } => {
@@ -1615,7 +1617,7 @@ impl Model {
                 // restored) since: ask it again.
                 Link::Rejected(rejection) if rejection.can_retry() => {
                     self.link_to(PairedLink::Connecting);
-                    vec![Effect::Request(Request::Connect)]
+                    vec![Effect::Connect]
                 }
                 _ => Vec::new(),
             },
@@ -1626,7 +1628,7 @@ impl Model {
                 Link::Rejected(LinkRejection::HistoryLost { .. }) => {
                     self.place = Place::session_list();
                     self.last_list = ListKind::Active;
-                    vec![Effect::ResetReplica, Effect::Request(Request::Connect)]
+                    vec![Effect::ResetReplica, Effect::Connect]
                 }
                 _ => Vec::new(),
             },
@@ -10648,10 +10650,7 @@ mod tests {
         switched.switch_to(&addr("10.0.0.7:7443"));
         assert_eq!(
             f.dispatch(set(" 10.0.0.7:7443 ")),
-            vec![
-                Effect::SaveServerAddresses(switched),
-                Effect::Request(Request::Connect),
-            ]
+            vec![Effect::SaveServerAddresses(switched), Effect::Connect,]
         );
         let view = f.model.view();
         assert_eq!(view.link, Link::Connecting);
@@ -13102,7 +13101,7 @@ mod tests {
             f.model.set_link(PairedLink::Rejected(rejection));
             assert_eq!(
                 f.dispatch(Action::RetryNow),
-                vec![Effect::Request(Request::Connect)],
+                vec![Effect::Connect],
                 "{rejection:?}"
             );
             assert_eq!(f.model.view().link, Link::Connecting);
@@ -13135,7 +13134,7 @@ mod tests {
         assert!(f.dispatch(Action::RetryNow).is_empty());
         assert_eq!(
             f.dispatch(Action::ResetReplica),
-            vec![Effect::ResetReplica, Effect::Request(Request::Connect)]
+            vec![Effect::ResetReplica, Effect::Connect]
         );
         // Rejected until the reset is stored.
         assert!(matches!(

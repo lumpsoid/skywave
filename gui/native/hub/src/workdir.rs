@@ -15,7 +15,8 @@ use skywave_present::workdir::{
     fetch_label, file_wording, head_label, list_truncated, list_wording, log_capped, log_label,
     log_wording, sorted_entries, taken_label,
 };
-use skywave_proto::{LogResult, UploadResult, WriteFileResult};
+use skywave_proto::{LogResult, WriteFileResult};
+use skywave_replica::engine::upload::UploadRefusal;
 use skywave_replica::workdir::PushOutcome;
 use skywave_replica::{
     BlobId, BlobState, BlobView, ChangedFile, ChangesResult, EntryKind, FileBody, FileChange,
@@ -412,11 +413,11 @@ fn push_row(push: &WorkdirPush) -> WorkdirPushRow {
             None,
             true,
         ),
-        PushState::Done(PushOutcome::UploadRefused(UploadResult::TooLarge)) => {
+        PushState::Done(PushOutcome::UploadRefused(UploadRefusal::TooLarge)) => {
             ("Too large to send".to_owned(), false, false, None, true)
         }
         PushState::Done(
-            PushOutcome::UploadRefused(UploadResult::DiskLow)
+            PushOutcome::UploadRefused(UploadRefusal::DiskLow)
             | PushOutcome::Written(WriteFileResult::DiskLow),
         ) => (
             "The server's disk is low".to_owned(),
@@ -425,16 +426,13 @@ fn push_row(push: &WorkdirPush) -> WorkdirPushRow {
             None,
             true,
         ),
-        PushState::Done(PushOutcome::UploadRefused(UploadResult::HashMismatch)) => (
+        PushState::Done(PushOutcome::UploadRefused(UploadRefusal::HashMismatch)) => (
             "The file changed while it was sent".to_owned(),
             false,
             false,
             None,
             true,
         ),
-        PushState::Done(PushOutcome::UploadRefused(
-            UploadResult::Stored { .. } | UploadResult::OffsetMismatch { .. },
-        )) => ("Push failed".to_owned(), false, false, None, true),
         PushState::Done(PushOutcome::Cancelled) => (
             "Cancelled before writing: nothing written. Retry resumes the upload.".to_owned(),
             false,

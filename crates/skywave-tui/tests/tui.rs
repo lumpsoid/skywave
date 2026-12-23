@@ -650,7 +650,11 @@ fn settings_change_the_server_address_without_re_pairing() {
         })
     );
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
-    assert_eq!(h.drain_requests(), vec![Request::Connect]);
+    let requests = h.drain_requests();
+    assert!(
+        matches!(requests[..], [Request::Connect(_)]),
+        "{requests:?}"
+    );
     let screen = h.screen();
     assert_contains(&screen, "Server:      10.0.0.7:7443");
     assert!(matches!(h.app.view().screen, Screen::Settings(_)));
@@ -730,7 +734,11 @@ fn identity_faults_get_the_re_pair_screen_saying_why() {
     assert_contains(&screen, "try again");
     h.drain_requests();
     assert_eq!(h.key_with(ctrl('r')), Some(Action::RetryNow));
-    assert_eq!(h.drain_requests(), vec![Request::Connect]);
+    let requests = h.drain_requests();
+    assert!(
+        matches!(requests[..], [Request::Connect(_)]),
+        "{requests:?}"
+    );
 
     h.seam
         .set_link(PairedLink::Rejected(LinkRejection::NameMismatch));

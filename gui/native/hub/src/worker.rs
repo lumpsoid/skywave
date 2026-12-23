@@ -174,12 +174,13 @@ pub(crate) mod tests {
 
     use skywave_proto::{
         CommandResult, Event, EventBatch, EventKind, HelloResponse, LogId, LogRun, RunId,
-        RunsSince, ServerId,
+        RunsSince, ServerId, TranscribeResult,
     };
     use skywave_replica::{
         Action, ConnectionId, ContextId, Core, DeviceId, LinkOrder, LinkReport, OutboxStatus,
-        PROTOCOL_VERSION, PageAnswer, PairedCredentials, PairedLink, Request as CoreRequest, Route,
-        SendOutcome, Seq, SessionId, TransportError,
+        PROTOCOL_VERSION, PageAnswer, PairError, Paired, PairedCredentials, PairedLink, PushState,
+        Request as CoreRequest, Route, Screen, SendOutcome, Seq, SessionId, TranscriptionState,
+        TransportError, workdir::PushOutcome,
     };
 
     use super::probe::{EchoIntent, EchoShown, ProbeIntent, ProbeShown};
@@ -433,6 +434,131 @@ pub(crate) mod tests {
         };
         assert_eq!(synced.worker.answer(Request::Sync(report)), []);
         assert!(core.view() != waiting, "the page shows the answer");
+    }
+
+    fn answer(req: u64, answer: PageAnswer) -> Request {
+        Request::Sync(SyncReport::Answer { req, answer })
+    }
+
+    #[test]
+    fn a_pairing_is_stored_by_the_worker() {
+        let replica = Replica::new();
+        let seam = replica.core.seam();
+        let requests = seam.take_requests().unwrap();
+        let mut worker = replica.worker(COUNTING);
+
+        let refused = SyncReport::Pairing(Err(PairError::CodeRejected));
+        assert_eq!(worker.answer(Request::Sync(refused)), []);
+        assert!(seam.pairing().is_none());
+        assert_eq!(requests.try_iter().count(), 0);
+
+        let paired = SyncReport::Pairing(Ok(Paired {
+            address: "srv:7443".parse().unwrap(),
+            credentials: PairedCredentials {
+                device_id: DeviceId::new(),
+                device_key_pem: "KEY".into(),
+                device_cert_pem: "CERT".into(),
+                ca_cert_pem: "CA".into(),
+            },
+        }));
+        assert_eq!(worker.answer(Request::Sync(paired)), []);
+        let asked: Vec<_> = requests.try_iter().collect();
+        let [CoreRequest::Connect(server)] = &asked[..] else {
+            panic!("expected one Connect, got {asked:?}");
+        };
+        assert_eq!(Some(&server.pairing), seam.pairing().as_ref());
+    }
+
+    #[test]
+    fn a_reclaim_runs_on_the_worker_then_the_storage_is_read() {
+        let mut synced = Synced::new();
+        synced.requests.try_iter().for_each(drop);
+        let reclaim = SyncReport::ReclaimDeviceSpace { req: 7 };
+        assert_eq!(synced.worker.answer(Request::Sync(reclaim)), []);
+        let asked: Vec<_> = synced.requests.try_iter().collect();
+        assert_eq!(asked, [CoreRequest::DeviceStorage { req: 7 }]);
+    }
+
+    /// A push and a transcription, each asked for by the open session's page
+    /// and answered through the worker.
+    #[test]
+    fn what_a_transfer_ends_as_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+        let session_id = SessionId::new();
+        let created = Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session_id),
+            kind: EventKind::SessionCreated {
+                workdir: "/srv/b".into(),
+                context_name: "start".into(),
+                from: None,
+                worktree: None,
+            },
+        };
+        synced.report(LinkReport::Hello(hello()));
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(1),
+            events: vec![created],
+        }));
+        let core = synced.replica.core.clone();
+        core.dispatch(Action::OpenSession(session_id)).unwrap();
+        synced.requests.try_iter().for_each(drop);
+
+        core.dispatch(Action::Transcribe {
+            session_id,
+            recording: "words.ogg".into(),
+        })
+        .unwrap();
+        core.dispatch(Action::PushWorkdirFile {
+            session_id,
+            source: "notes.md".into(),
+            path: "notes.md".into(),
+            replace: None,
+        })
+        .unwrap();
+        let (mut transcribe, mut push) = (None, None);
+        for request in synced.requests.try_iter() {
+            match request {
+                CoreRequest::Transcribe { req, .. } => transcribe = Some(req),
+                CoreRequest::PushWorkdirFile { req, .. } => push = Some(req),
+                _ => {}
+            }
+        }
+
+        let words = TranscribeResult::Text {
+            text: "the words".into(),
+        };
+        let transcribed = PageAnswer::Transcribed(Ok(words));
+        synced
+            .worker
+            .answer(answer(transcribe.unwrap(), transcribed));
+        let Screen::Session(view) = core.view().screen else {
+            panic!("expected the session");
+        };
+        assert_eq!(
+            view.transcription,
+            Some(TranscriptionState::Ready("the words".into()))
+        );
+
+        // A push shows on the workdir page.
+        core.dispatch(Action::OpenWorkdir { session_id }).unwrap();
+        let push_state = || match core.view().screen {
+            Screen::Workdir(view) => view.pushes[0].state.clone(),
+            other => panic!("expected the workdir, got {other:?}"),
+        };
+        let pushed = PageAnswer::Pushed {
+            session: session_id,
+            path: "notes.md".into(),
+            result: Ok(PushOutcome::Cancelled),
+        };
+        let req = push.unwrap();
+        synced.worker.answer(answer(req + 1, pushed.clone()));
+        assert_eq!(push_state(), PushState::Pushing, "an answer to another");
+        synced.worker.answer(answer(req, pushed));
+        assert_eq!(push_state(), PushState::Done(PushOutcome::Cancelled));
     }
 
     #[test]

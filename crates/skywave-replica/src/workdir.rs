@@ -14,9 +14,10 @@ use std::time::Duration;
 
 use skywave_proto::{
     BlobRef, ChangesResult, ContentHash, DiffBody, FileBody, FileResult, ListResult, LogResult,
-    SessionId, UploadResult, WorkdirQuery, WriteFileResult,
+    SessionId, WorkdirQuery, WriteFileResult,
 };
 
+use crate::engine::upload::UploadRefusal;
 use crate::seam::Request;
 use crate::transport::TransportError;
 use crate::view::{PushState, WorkdirFetch, WorkdirPush};
@@ -161,9 +162,8 @@ impl WorkdirAnswer {
 pub enum PushOutcome {
     /// The device file could not be read; nothing was sent.
     Unreadable { reason: String },
-    /// The upload was refused (`TooLarge`, `DiskLow`, `HashMismatch`);
-    /// nothing was written.
-    UploadRefused(UploadResult),
+    /// The upload was refused; nothing was written.
+    UploadRefused(UploadRefusal),
     /// The server's answer to the write.
     Written(WriteFileResult),
     /// Cancelled by the user before its write was sent: nothing was

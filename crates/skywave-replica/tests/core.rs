@@ -72,6 +72,15 @@ fn credentials() -> PairedCredentials {
     }
 }
 
+/// `requests` only ask to connect, with the pairing as `seam`'s core has it.
+#[track_caller]
+fn assert_connects(requests: &[Request], seam: &Seam) {
+    let [Request::Connect(server)] = requests else {
+        panic!("expected one Connect, got {requests:?}");
+    };
+    assert_eq!(Some(&server.pairing), seam.pairing().as_ref());
+}
+
 fn drain(requests: &Receiver<Request>) -> Vec<Request> {
     let mut out = Vec::new();
     loop {
@@ -173,7 +182,7 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
     let creds = credentials();
     let device = creds.device_id;
     seam.pairing_succeeded(&addr("srv:7443"), creds).unwrap();
-    assert_eq!(drain(&requests).last(), Some(&Request::Connect));
+    assert!(matches!(drain(&requests).last(), Some(Request::Connect(_))));
     let view = views.last();
     assert_eq!(view.link, Link::Connecting);
     assert!(matches!(view.screen, Screen::SessionList(_)));
@@ -212,7 +221,7 @@ fn a_new_server_address_reconnects_keeps_the_pairing_and_survives_restart() {
         address: " 10.0.0.7:7443 ".into(),
     })
     .unwrap();
-    assert_eq!(drain(&requests), vec![Request::Connect]);
+    assert_connects(&drain(&requests), &seam);
     let settings = settings_view(&core);
     assert_eq!(settings.server_address, Some(addr("10.0.0.7:7443")));
     assert_eq!(settings.device_id, Some(device));
@@ -773,7 +782,7 @@ fn pairing_with_another_server_drops_the_old_sessions_from_the_view() {
         ..credentials()
     };
     seam.pairing_succeeded(&addr("other:7443"), creds).unwrap();
-    assert_eq!(drain(&requests), vec![Request::Connect]);
+    assert_connects(&drain(&requests), &seam);
     assert_eq!(rows(&core), vec![], "nothing of the old server shows");
 
     // The new server's log starts at seq 1; only its sessions show.

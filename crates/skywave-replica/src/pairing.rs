@@ -4,8 +4,9 @@
 //! [`pair`] generates an ECDSA P-256 key and CSR, connects without a client
 //! certificate and trusts the server only if it presents the CA with the
 //! entered fingerprint (checked before the code is sent), then redeems the
-//! code via `POST /v1/pair`. [`pair_and_report`] runs it for a
-//! [`Request::Pair`](crate::Request::Pair) and reports to the [`Seam`].
+//! code via `POST /v1/pair`. The engine runs it for a
+//! [`Request::Pair`](crate::Request::Pair) and reports the outcome to the
+//! replica's owner, who stores it.
 //!
 //! Also the input helpers heads share: [`normalize_code`] and
 //! [`parse_pair_uri`] for the QR code's `skywave://pair?...` URI.
@@ -21,7 +22,6 @@ use skywave_proto::{Fingerprint, PairRequest, PairResponse, path};
 use crate::https::{Http, TransportConfig};
 use crate::identity::PairedCredentials;
 use crate::model::{AddressError, ServerAddress};
-use crate::seam::Seam;
 use crate::tls;
 use crate::transport::TransportError;
 
@@ -193,8 +193,8 @@ pub struct Paired {
 
 /// Pairs with the server at `address` using the one-time `code`, trusting
 /// it only if its CA has `fingerprint`. Inputs are normalised and checked
-/// before anything touches the network. Nothing is stored; see
-/// [`pair_and_report`].
+/// before anything touches the network. Nothing is stored:
+/// that is [`Seam::pairing_succeeded`](crate::Seam::pairing_succeeded).
 pub async fn pair(
     address: &ServerAddress,
     code: &str,
@@ -277,28 +277,6 @@ pub async fn pair(
             ca_cert_pem: resp.ca_cert_pem,
         },
     })
-}
-
-/// Handles a [`Request::Pair`](crate::Request::Pair): runs [`pair`] and
-/// reports the outcome through `seam` — on success the identity is saved
-/// ([`Seam::pairing_succeeded`], which also asks for a connection), on
-/// failure the pairing screen shows the reason.
-pub async fn pair_and_report(
-    seam: &Seam,
-    address: &ServerAddress,
-    code: &str,
-    fingerprint: &str,
-    device_name: &str,
-    config: &TransportConfig,
-) {
-    match pair(address, code, fingerprint, device_name, config).await {
-        Ok(paired) => {
-            if let Err(e) = seam.pairing_succeeded(&paired.address, paired.credentials) {
-                seam.pairing_failed(format!("paired, but could not save the identity: {e}"));
-            }
-        }
-        Err(e) => seam.pairing_failed(e.to_string()),
-    }
 }
 
 #[cfg(test)]

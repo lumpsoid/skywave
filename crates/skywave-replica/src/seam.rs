@@ -21,7 +21,7 @@ use skywave_proto::{
 
 use crate::attachment::attachment_path;
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files};
-use crate::client::{BlobLease, Core, CoreError, State, blocking, failing_on_panic, lock};
+use crate::client::{BlobLease, Core, CoreError, CoreTasks, State, blocking, lock};
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
 use crate::identity::{PairedCredentials, Pairing};
@@ -52,16 +52,17 @@ pub(crate) struct CropSource {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// Pair with the server at `address`, verifying its certificate against
-    /// `fingerprint`. Answer with [`Seam::pairing_succeeded`] or
-    /// [`Seam::pairing_failed`].
+    /// `fingerprint`. Answer with [`SyncReport::Pairing`].
+    ///
+    /// [`SyncReport::Pairing`]: crate::SyncReport::Pairing
     Pair {
         address: ServerAddress,
         code: String,
         fingerprint: String,
     },
-    /// A (new) pairing is in place, or its address changed: (re)connect
-    /// with it.
-    Connect,
+    /// A (new) pairing is in place, or its address changed, or a refused
+    /// link is to be tried again: (re)connect to this server.
+    Connect(LinkServer),
     /// A command was queued; the sender should drain the outbox.
     OutboxChanged,
     /// A draft gained images: the stager should upload the ones the server
@@ -125,8 +126,10 @@ pub enum Request {
     },
     /// Give this device's database's free pages back to the disk (`VACUUM`
     /// under the state lock, so dispatch waits for it), then read this
-    /// device's storage again, off the lock. Needs no server. Answer with
-    /// [`Seam::device_storage_read`], naming `req`.
+    /// device's storage again, off the lock. Needs no server. It goes back to
+    /// the replica's owner, who runs the `VACUUM`, as
+    /// [`SyncReport::ReclaimDeviceSpace`](crate::SyncReport::ReclaimDeviceSpace),
+    /// naming `req`.
     ReclaimDeviceStorage {
         req: u64,
     },
@@ -206,18 +209,18 @@ pub enum Request {
 #[derive(Clone)]
 pub struct Seam {
     pub(crate) core: Core,
-    /// The server epoch this handle is bound to ([`Seam::bind`]); `None`
+    /// The server epoch this handle is bound to ([`Seam::bound_to`]); `None`
     /// for an unbound handle, which may always write.
     epoch: Option<u64>,
 }
 
-/// What [`Seam::bind`] read of the pairing.
-pub(crate) struct Bound {
-    /// Writes only while the device stays paired with this server.
-    pub(crate) seam: Seam,
-    /// The server epoch `seam` is bound to.
-    pub(crate) replica: u64,
-    pub(crate) pairing: Arc<Pairing>,
+/// The server the engine connects to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkServer {
+    /// The server epoch it is paired in: what a link to it brings is refused
+    /// once the device paired with another server.
+    pub replica: u64,
+    pub pairing: Arc<Pairing>,
 }
 
 impl Seam {
@@ -225,26 +228,16 @@ impl Seam {
         Seam { core, epoch: None }
     }
 
-    /// The pairing, with a handle bound to it for a link or a downloader
-    /// using it; `None` before pairing. Once the device pairs with another
-    /// server, every write through the bound handle fails with
-    /// [`CoreError::Superseded`] and its link changes are ignored, so work
-    /// still running for the old server cannot reach the new replica.
-    pub(crate) fn bind(&self) -> Option<Bound> {
-        self.with_state(|state| {
-            let pairing = state.pairing.clone()?;
-            let replica = state.server_epoch;
-            Some(Bound {
-                seam: self.bound_to(replica),
-                replica,
-                pairing,
-            })
-        })
+    /// The server a link would connect to now; `None` before pairing.
+    pub(crate) fn link_server(&self) -> Option<LinkServer> {
+        self.with_state(|state| state.link_server())
     }
 
-    /// A handle bound to the server epoch `replica`, as [`Seam::bind`] read
-    /// it earlier: its writes fail once the device paired with another server
-    /// since.
+    /// A handle bound to the server epoch `replica`
+    /// ([`LinkServer::replica`]). Once the device pairs with another server,
+    /// every write through it fails with [`CoreError::Superseded`] and its
+    /// link changes are ignored, so work still running for the old server
+    /// cannot reach the new replica.
     pub(crate) fn bound_to(&self, replica: u64) -> Seam {
         Seam {
             core: self.core.clone(),
@@ -252,18 +245,14 @@ impl Seam {
         }
     }
 
-    /// Spawns `work`, as `what`, on the current runtime; a panic in it
-    /// fails the core ([`Core::on_failure`]).
-    pub(crate) fn spawn(
-        &self,
-        what: &'static str,
-        work: impl Future<Output = ()> + Send + 'static,
-    ) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(failing_on_panic(
-            Arc::downgrade(&self.core.shared),
-            what,
-            work,
-        ))
+    /// Where the engine spawns its tasks.
+    pub(crate) fn tasks(&self) -> CoreTasks {
+        CoreTasks::of(&self.core.shared)
+    }
+
+    /// Asks the engine for `request`, behind what earlier changes asked.
+    pub(crate) fn request(&self, request: Request) {
+        self.core.shared.request(request);
     }
 
     /// Whether this handle may still write to `state`.
@@ -786,11 +775,13 @@ impl Seam {
     }
 
     /// Runs [`Store::reclaim_space`](crate::Store::reclaim_space) under the
-    /// state lock; call it from a blocking thread.
+    /// state lock, which can take seconds.
     pub fn reclaim_device_space(&self) -> Result<(), StoreError> {
-        self.core
-            .shared
-            .update::<(), StoreError>(|state, _| state.store.reclaim_space())
+        blocking(|| {
+            self.core
+                .shared
+                .update::<(), StoreError>(|state, _| state.store.reclaim_space())
+        })
     }
 
     /// The answer to [`Request::ReclaimStorage`] `req`. Kept in memory only;
@@ -937,7 +928,7 @@ impl Seam {
     /// one — or with none known — first resets the replica
     /// ([`Store::reset_for_server`](crate::Store::reset_for_server)) and
     /// removes the blob files, so the device starts over like a fresh
-    /// install; handles bound to the old server stop writing ([`Seam::bind`]).
+    /// install; handles bound to the old server stop writing ([`Seam::bound_to`]).
     ///
     /// The new pairing replaces the old one whole, last
     /// ([`Pairing`]): if storing it fails, the device keeps its old pairing
@@ -981,11 +972,12 @@ impl Seam {
                     Pairing::new(credentials, address.clone())
                 }
             };
+            let saved = state.save_pairing(&data_dir, pairing);
             // With the new pairing, or, if it cannot be saved, the old one
             // its handles may no longer write for once the replica was
             // reset.
-            requests.push(Request::Connect);
-            Ok(state.save_pairing(&data_dir, pairing)?)
+            requests.extend(state.link_server().map(Request::Connect));
+            Ok(saved?)
         })
     }
 
@@ -1275,7 +1267,10 @@ mod tests {
         let old_address: ServerAddress = "old:7443".parse().unwrap();
         let old = credentials("CA");
         seam.pairing_succeeded(&old_address, old.clone()).unwrap();
-        assert_eq!(requests.try_iter().last(), Some(Request::Connect));
+        assert!(matches!(
+            requests.try_iter().last(),
+            Some(Request::Connect(_))
+        ));
         let (id, blob) = (SessionId::new(), BlobId::new());
         let event = |kind: EventKind| skywave_proto::Event {
             session_id: id,
@@ -1321,7 +1316,11 @@ mod tests {
         assert_eq!(seam.pairing().as_deref(), Some(&expected));
         assert_eq!(
             requests.try_iter().collect::<Vec<_>>(),
-            [Request::BlobsPurged(vec![blob]), Request::Connect]
+            [
+                Request::BlobsPurged(vec![blob]),
+                Request::Connect(seam.link_server().unwrap())
+            ],
+            "the old pairing, bound to the replica as reset"
         );
         let settings = |core: &Core| {
             core.dispatch(Action::Navigate(Route::Settings)).unwrap();

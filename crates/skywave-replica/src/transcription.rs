@@ -23,20 +23,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use skywave_proto::{SessionId, TranscribeRequest, TranscribeResult, UploadResult};
+use skywave_proto::{ContentHash, SessionId, TranscribeRequest, TranscribeResult};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use crate::engine::transcription::{Asking, Step};
+use crate::engine::upload::Uploaded;
 use crate::seam::Request;
+use crate::sync::EngineConfig;
 use crate::transport::{StagedUpload, Transport, TransportError, UploadFile};
 
 /// Longest one `POST /v1/transcribe` may take: above the server's own 20 s
 /// wait, so its 503 arrives before this gives up.
 pub const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How long the engine waits before asking again for a recording the
-/// server is still transcribing (a 503 after its 20 s wait).
-const STILL_TRANSCRIBING_PAUSE: Duration = Duration::from_secs(1);
 
 /// Where a transcription stands, as a session's view shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,15 +213,13 @@ fn refusal(result: &TranscribeResult) -> &str {
 
 /// Asks for the words of the recording at `path`, staging it when the
 /// server lacks it, until the server settles it: an answer, or an error the
-/// link cannot fix (a 4xx, a revoked device). Every other failure waits
-/// `backoff` of the failures in a row and tries again from the start
-/// ([`attempt`]), so a dropped link costs a resumed upload at most; a 503 from `POST /v1/transcribe` (still
-/// transcribing) asks again after a short pause. A cancel
-/// sent on `cancelled` ends it with `None`; a dropped sender is no cancel.
+/// link cannot fix. What each answer leads to is [`Asking`]'s to say. A
+/// recording that cannot be read ends it too. A cancel sent on `cancelled`
+/// ends it with `None`; a dropped sender is no cancel.
 pub(crate) async fn transcribe_recording(
     transport: &dyn Transport,
     path: &Path,
-    backoff: impl Fn(u32) -> Duration,
+    config: &EngineConfig,
     cancelled: oneshot::Receiver<()>,
 ) -> Option<Result<TranscribeResult, TransportError>> {
     let cancel = async {
@@ -230,94 +227,65 @@ pub(crate) async fn transcribe_recording(
             std::future::pending::<()>().await;
         }
     };
-    let settle = async {
-        let mut failures = 0;
-        loop {
-            match attempt(transport, path).await {
-                Ok(result) => return Ok(result),
-                // Not a failure, but a pause all the same: a proxy that
-                // answers 503 at once must not make this spin.
-                Err(Retry::Now) => {
-                    failures = 0;
-                    tokio::time::sleep(STILL_TRANSCRIBING_PAUSE).await;
-                }
-                Err(Retry::Later(error)) if error.is_retryable() => {
-                    failures += 1;
-                    tracing::debug!(%error, "transcription will be tried again");
-                    tokio::time::sleep(backoff(failures)).await;
-                }
-                Err(Retry::Later(error)) => return Err(error),
-            }
-        }
-    };
     tokio::select! {
         biased;
         () = cancel => None,
-        settled = settle => Some(settled),
+        settled = settle(transport, path, config) => Some(settled),
     }
 }
 
-/// What a failed [`attempt`] asks of the next.
-enum Retry {
-    /// The server is still transcribing: ask again at once.
-    Now,
-    /// The request failed: try again after a backoff if it is retryable.
-    Later(TransportError),
-}
-
-impl From<TransportError> for Retry {
-    fn from(error: TransportError) -> Retry {
-        Retry::Later(error)
-    }
-}
-
-/// One try: the words asked for, and the recording staged first only when
-/// the server says it lacks it (`NotStaged`), then asked for again. Asking
-/// first lets a retry after a lost reply collect the transcript the server
-/// kept without sending the recording again (the server drops it once
-/// transcribed).
-async fn attempt(transport: &dyn Transport, path: &Path) -> Result<TranscribeResult, Retry> {
-    let (audio, len) = match crate::sync::hash_file(path).await {
-        Ok(hashed) => hashed,
-        Err(error) => {
-            return Ok(TranscribeResult::Failed {
-                reason: format!("the recording cannot be read: {error}"),
-            });
-        }
-    };
-    let request = TranscribeRequest { audio };
-    let mut staged = false;
+/// Carries out the steps of one transcription until it is over.
+async fn settle(
+    transport: &dyn Transport,
+    path: &Path,
+    config: &EngineConfig,
+) -> Result<TranscribeResult, TransportError> {
+    let backoff = &config.backoff;
+    let mut asking = Asking::default();
     loop {
-        match transport.transcribe(&request).await {
-            Ok(TranscribeResult::NotStaged) if !staged => {}
-            Ok(result) => return Ok(result),
-            Err(TransportError::BadStatus(503)) => return Err(Retry::Now),
-            Err(error) => return Err(error.into()),
-        }
-        let file = UploadFile {
-            path: path.to_path_buf(),
-            len,
-        };
-        if let StagedUpload::Missing { held } = transport.attachment_staged(audio).await? {
-            match crate::sync::upload_resuming(transport, audio, file, held).await? {
-                UploadResult::Stored { .. } => {}
-                UploadResult::TooLarge => return Ok(TranscribeResult::TooLarge),
-                UploadResult::DiskLow => {
-                    return Ok(TranscribeResult::Failed {
-                        reason: "the server's disk is low".into(),
-                    });
-                }
-                // A file changed while it was sent; an offset that kept
-                // moving is an error `upload_resuming` returns itself.
-                UploadResult::HashMismatch | UploadResult::OffsetMismatch { .. } => {
-                    return Ok(TranscribeResult::Failed {
-                        reason: "the recording changed while it was sent".into(),
-                    });
-                }
+        let (audio, len) = match crate::sync::hash_file(path).await {
+            Ok(hashed) => hashed,
+            Err(error) => {
+                return Ok(TranscribeResult::Failed {
+                    reason: format!("the recording cannot be read: {error}"),
+                });
             }
+        };
+        let mut step = Step::Ask;
+        loop {
+            step = match step {
+                Step::Ask => {
+                    let answer = transport.transcribe(&TranscribeRequest { audio }).await;
+                    asking.answered(answer, backoff, config.jitter.sample())
+                }
+                Step::Stage => {
+                    let staged = stage(transport, path, audio, len).await;
+                    asking.staged(staged, backoff, config.jitter.sample())
+                }
+                Step::StartOver(after) => {
+                    tracing::debug!(?after, "transcription will be tried again");
+                    tokio::time::sleep(after).await;
+                    break;
+                }
+                Step::Done(result) => return result,
+            };
         }
-        staged = true;
     }
+}
+
+/// Uploads the recording at `path`, unless the server holds it.
+async fn stage(
+    transport: &dyn Transport,
+    path: &Path,
+    audio: ContentHash,
+    len: u64,
+) -> Result<Uploaded, TransportError> {
+    let held = match transport.attachment_staged(audio).await? {
+        StagedUpload::Staged => return Ok(Uploaded::Stored),
+        StagedUpload::Missing { held } => held,
+    };
+    let path = path.to_path_buf();
+    crate::sync::upload_resuming(transport, audio, UploadFile { path, len }, held).await
 }
 
 #[cfg(test)]

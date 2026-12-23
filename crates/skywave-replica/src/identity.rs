@@ -9,6 +9,7 @@
 //! result.
 
 use std::borrow::Cow;
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,12 +46,22 @@ pub enum DeviceKey<'a> {
 }
 
 /// Credentials returned by pairing, ready to persist.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct PairedCredentials {
     pub device_id: DeviceId,
     pub device_key_pem: String,
     pub device_cert_pem: String,
     pub ca_cert_pem: String,
+}
+
+/// Leaves the private key out: requests and reports that carry credentials
+/// may be logged.
+impl fmt::Debug for PairedCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PairedCredentials")
+            .field("device_id", &self.device_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PairedCredentials {

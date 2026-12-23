@@ -24,7 +24,7 @@ use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::ServerAddresses;
-use crate::seam::{Request, Seam};
+use crate::seam::{LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
@@ -45,7 +45,7 @@ pub enum CoreError {
     #[error("cannot start the sync engine: {0}")]
     Runtime(std::io::Error),
     /// The device paired with another server since this engine-side
-    /// handle was bound ([`Seam::bind`]): what it would write belongs to
+    /// handle was bound ([`Seam::bound_to`]): what it would write belongs to
     /// the old server's replica, which is gone.
     #[error("the device paired with another server; this work belongs to the old one")]
     Superseded,
@@ -292,7 +292,7 @@ impl Core {
             data_dir,
             |seam, requests, suspended| {
                 let sink = SyncReports::new(reports);
-                Engine::new(seam, sink, config, requests, suspended).run()
+                Engine::new(&seam, sink, config, requests, suspended).run()
             },
             Shared::deliver_until_stopped,
         )?;
@@ -837,6 +837,14 @@ impl State {
         self.leases.len()
     }
 
+    /// The server a link would connect to now; `None` before pairing.
+    pub(crate) fn link_server(&self) -> Option<LinkServer> {
+        Some(LinkServer {
+            replica: self.server_epoch,
+            pairing: self.pairing.clone()?,
+        })
+    }
+
     /// Stores `pairing` as the device's, replacing the record whole, and
     /// only then shows it: the model switches to it.
     pub(crate) fn save_pairing(
@@ -977,6 +985,10 @@ impl State {
                     self.model.history_reset(self.store.load()?);
                     Ok(())
                 }),
+                Effect::Connect => {
+                    requests.extend(self.link_server().map(Request::Connect));
+                    Ok(())
+                }
                 Effect::Request(request) => {
                     requests.push(request);
                     Ok(())
@@ -1059,7 +1071,7 @@ struct Failure {
 /// panics, as `what` panicked. Tokio would only drop such a task's panic in
 /// its `JoinHandle`. A task cancelled (aborted, or its runtime shut down)
 /// is never polled again and fails nothing.
-pub(crate) async fn failing_on_panic(
+async fn failing_on_panic(
     shared: Weak<Shared>,
     what: &'static str,
     work: impl Future<Output = ()>,
@@ -1077,6 +1089,26 @@ pub(crate) async fn failing_on_panic(
         && let Some(shared) = shared.upgrade()
     {
         shared.fail(format!("{what} panicked: {reason}"));
+    }
+}
+
+/// Spawns a core's tasks. Holds no handle to the core.
+#[derive(Clone)]
+pub(crate) struct CoreTasks(Weak<Shared>);
+
+impl CoreTasks {
+    pub(crate) fn of(shared: &Arc<Shared>) -> CoreTasks {
+        CoreTasks(Arc::downgrade(shared))
+    }
+
+    /// Spawns `work`, as `what`, on the current runtime; a panic in it
+    /// fails the core ([`Core::on_failure`]).
+    pub(crate) fn spawn(
+        &self,
+        what: &'static str,
+        work: impl Future<Output = ()> + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(failing_on_panic(self.0.clone(), what, work))
     }
 }
 
@@ -1108,9 +1140,10 @@ fn sync(
     let (reported, mut reports) = async_mpsc::unbounded_channel();
     let sink = SyncReports::new(move |report| drop(reported.send(report)));
     let mut inbox = SyncInbox::new(seam.clone());
-    let engine = Engine::new(seam.clone(), sink, config, requests, suspended);
+    let engine = Engine::new(&seam, sink, config, requests, suspended);
+    let tasks = seam.tasks();
     async move {
-        seam.spawn("the sync inbox", async move {
+        tasks.spawn("the sync inbox", async move {
             while let Some(report) = reports.recv().await {
                 inbox.take(report);
             }
@@ -1666,7 +1699,9 @@ mod tests {
         let core = Core::open_running(
             dir.path(),
             |seam, requests, suspended| async move {
-                let link = seam.spawn("the link", async { panic!("link blew up") });
+                let link = seam
+                    .tasks()
+                    .spawn("the link", async { panic!("link blew up") });
                 // The engine itself carries on.
                 let _ = link.await;
                 let _alive = (requests, suspended);

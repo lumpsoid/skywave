@@ -10,6 +10,7 @@ use skywave_proto::{EventBatch, HelloResponse};
 
 use crate::client::CoreError;
 use crate::engine::outbox::{HandOver, Step};
+use crate::pairing::{PairError, Paired};
 use crate::seam::{Request, Seam};
 use crate::store::LogCheck;
 use crate::sync_messages::{
@@ -76,6 +77,8 @@ impl SyncInbox {
                     tracing::warn!(%error, req, "cannot keep a page's answer");
                 }
             }
+            SyncReport::Pairing(outcome) => self.pairing_ended(outcome),
+            SyncReport::ReclaimDeviceSpace { req } => self.reclaim_device_space(req),
         }
     }
 
@@ -95,9 +98,44 @@ impl SyncInbox {
             PageAnswer::LoginStarted(result) => seam.login_started(req, result),
             PageAnswer::LoginFinished(result) => seam.login_finished(req, result)?,
             PageAnswer::Workdir { ask, result } => seam.workdir_answered(req, ask, result)?,
+            PageAnswer::Pushed {
+                session,
+                path,
+                result,
+            } => seam.workdir_pushed(req, session, path, result)?,
+            PageAnswer::Transcribed(result) => seam.transcribed(req, result),
             PageAnswer::Lines(result) => seam.lines_counted(req, result),
         }
         Ok(())
+    }
+
+    /// Stores a new pairing, which asks for a connection; or the pairing
+    /// screen shows why there is none.
+    fn pairing_ended(&self, outcome: Result<Paired, PairError>) {
+        match outcome {
+            Ok(Paired {
+                address,
+                credentials,
+            }) => {
+                if let Err(error) = self.seam.pairing_succeeded(&address, credentials) {
+                    let reason = format!("paired, but could not save the identity: {error}");
+                    self.seam.pairing_failed(reason);
+                }
+            }
+            Err(error) => self.seam.pairing_failed(error.to_string()),
+        }
+    }
+
+    /// Gives the database's free pages back to the disk, then asks the engine
+    /// for the storage report `req` waits on. If that fails, so does `req`.
+    fn reclaim_device_space(&self, req: u64) {
+        match self.seam.reclaim_device_space() {
+            Ok(()) => self.seam.request(Request::DeviceStorage { req }),
+            Err(error) => {
+                tracing::warn!(%error, "cannot reclaim this device's storage");
+                self.seam.device_storage_read(req, Err(error.to_string()));
+            }
+        }
     }
 
     /// Whether connection `number` is the newest heard of. A newer one than

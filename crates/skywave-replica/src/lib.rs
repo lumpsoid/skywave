@@ -16,7 +16,8 @@
 //! - [`store`]: the local replica (SQLite) — events, session projection,
 //!   outbox, cursor, blobs, settings — over the one connection, [`Db`].
 //! - [`engine`]: the pure rules, such as the fold from events to session
-//!   summaries, when the link connects again and what a failed send means.
+//!   summaries, when the link connects again, and what a failed send or an
+//!   upload's answer means.
 //! - [`identity`]: the device's pairing — its credentials behind
 //!   [`Identity`] and the server's addresses — as one stored record.
 //! - [`transport`]: the [`Transport`] trait to the server and its typed
@@ -81,10 +82,8 @@ pub use model::{
     SafetyRule, ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage,
     Settings, Snippet, SnippetId, TurnRecord,
 };
-pub use pairing::{
-    PairError, PairUri, Paired, normalize_code, pair, pair_and_report, parse_pair_uri,
-};
-pub use seam::{Request, Seam};
+pub use pairing::{PairError, PairUri, Paired, normalize_code, pair, parse_pair_uri};
+pub use seam::{LinkServer, Request, Seam};
 pub use search::Query;
 pub use skywave_proto::PROTOCOL_VERSION;
 pub use skywave_proto::{
