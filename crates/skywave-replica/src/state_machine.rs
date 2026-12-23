@@ -53,13 +53,14 @@ use crate::view::{
     PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
-    ScreenRequestState, Seq, SessionAskView, SessionFrameView, SessionId, SessionInfoView,
-    SessionListView, SessionNowView, SessionRef, SessionRow, SessionSettingsView, SessionState,
-    SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView,
-    Snippet, SnippetId, StepView, StorageReport, StorageSession, StorageView, SubagentHeader,
-    SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView,
-    UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView, ViewState,
-    WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
+    ScreenRequestState, Seq, SessionAskView, SessionContextsView, SessionFrameView, SessionId,
+    SessionInfoView, SessionListView, SessionNowView, SessionRef, SessionRow, SessionSettingsView,
+    SessionState, SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState,
+    ShellView, Snippet, SnippetId, StepView, StorageReport, StorageSession, StorageView,
+    SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome,
+    ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView,
+    ViewState, WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane,
+    WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -4069,12 +4070,6 @@ impl Model {
         let state = session_state(&summary);
         let interrupt = self.session_interrupt(id, &state);
         let stop = self.session_stop(id);
-        let clear = self.latest_outgoing(
-            |kind| matches!(kind, CommandKind::ClearContext { session_id, .. } if *session_id == id),
-        );
-        let switch = self.latest_outgoing(
-            |kind| matches!(kind, CommandKind::SwitchContext { session_id, .. } if *session_id == id),
-        );
         let context = self.target_context(&summary);
         let viewing = scope.context;
         let title = self.title(&summary);
@@ -4131,11 +4126,14 @@ impl Model {
                 TimelineItem::Logged { .. } => None,
             });
         }
-        let can_clear = contexts.iter().any(|c| c.current && c.messages > 0);
-        let contexts = contexts
-            .into_iter()
-            .filter(|c| c.current || c.messages > 0)
-            .collect();
+        let SessionContextsView {
+            contexts,
+            context,
+            viewing,
+            can_clear,
+            clear,
+            switch,
+        } = self.offered_contexts(id, contexts, context, viewing);
         Some(SessionView {
             id,
             title: title.text,
@@ -4607,6 +4605,40 @@ impl Model {
             task_stops: self.task_stops(&summary, events),
             rules: granted_rules(events),
         })
+    }
+
+    /// Session `id`'s contexts, wherever the head is; only from loaded events.
+    pub(crate) fn session_contexts(&self, id: SessionId) -> Option<SessionContextsView> {
+        let summary = self.session_or_creating(id)?;
+        let context = self.target_context(&summary);
+        let contexts = self.contexts(id, self.events(id), context);
+        Some(self.offered_contexts(id, contexts, context, self.scope_of(id).context))
+    }
+
+    /// What a picker offers of `contexts`, every one session `id` has, while
+    /// messages go to `context` and the timeline shows `viewing`.
+    fn offered_contexts(
+        &self,
+        id: SessionId,
+        contexts: Vec<ContextView>,
+        context: ContextId,
+        viewing: Option<ContextId>,
+    ) -> SessionContextsView {
+        SessionContextsView {
+            can_clear: contexts.iter().any(|c| c.current && c.messages > 0),
+            contexts: contexts
+                .into_iter()
+                .filter(|c| c.current || c.messages > 0)
+                .collect(),
+            context,
+            viewing,
+            clear: self.latest_outgoing(
+                |kind| matches!(kind, CommandKind::ClearContext { session_id, .. } if *session_id == id),
+            ),
+            switch: self.latest_outgoing(
+                |kind| matches!(kind, CommandKind::SwitchContext { session_id, .. } if *session_id == id),
+            ),
+        }
     }
 
     /// What session `id`'s agent does now, in the scope the screen shows of it.

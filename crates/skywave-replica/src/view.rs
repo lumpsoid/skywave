@@ -1811,6 +1811,23 @@ pub struct SessionFrameView {
     pub rules: Vec<RuleSuggestion>,
 }
 
+/// The contexts of a session, for a head's page of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionContextsView {
+    /// As [`SessionView::contexts`].
+    pub contexts: Vec<ContextView>,
+    /// As [`SessionView::context`].
+    pub context: ContextId,
+    /// As [`SessionView::viewing`].
+    pub viewing: Option<ContextId>,
+    /// As [`SessionView::can_clear`].
+    pub can_clear: bool,
+    /// As [`SessionView::clear`].
+    pub clear: Option<Outgoing>,
+    /// As [`SessionView::switch`].
+    pub switch: Option<Outgoing>,
+}
+
 /// What a session's agent does right now, for a head's page of its own. It is
 /// the subagent's that the core's screen shows, if it shows one. What needs
 /// events comes from those the core's screen has loaded.

@@ -7,12 +7,11 @@ use std::time::Duration;
 use chrono::{DateTime, TimeZone, Utc};
 use skywave_replica::{
     AgentSetting, AgentView, AgentWork, AttachmentRefusal, BackgroundTask, BlobState, CallId,
-    CompactionOutcome, CompactionTrigger, ContextFill, ContextView, ConversationItem,
+    CompactionOutcome, CompactionTrigger, ContextFill, ContextId, ContextView, ConversationItem,
     ConversationPicker, ConversationsStatus, ConversationsUnavailable, Decision, Delivery,
     DeviceRef, Effort, FailReason, ImportOutcome, Outgoing, Pause, PendingChange, PendingSession,
     PermissionMode, RejectReason, RuleScope, RuleSuggestion, RunWhen, Schedule, SessionId,
-    SessionRef, SessionUsage, SessionView, ShellEnd, ShellRun, ShellRunState, SubagentStatus,
-    TaskId, TaskKind,
+    SessionRef, SessionUsage, ShellEnd, ShellRun, ShellRunState, SubagentStatus, TaskId, TaskKind,
 };
 
 use crate::text::clean_line;
@@ -1106,18 +1105,22 @@ pub fn context_row(context: &ContextView) -> String {
     }
 }
 
-/// The hint while the timeline shows a context other than the one messages
-/// go to: `Viewing start — messages go to velvet walrus`. `None` while the
+/// The hint while the timeline shows `viewing`, a context other than the one
+/// messages go to (`current`), both among `contexts`: `Viewing start — messages go to velvet walrus`. `None` while the
 /// whole session or the current context shows.
-pub fn viewing_hint(view: &SessionView) -> Option<String> {
-    let viewing = view.viewing.filter(|viewing| *viewing != view.context)?;
+pub fn viewing_hint(
+    contexts: &[ContextView],
+    current: ContextId,
+    viewing: Option<ContextId>,
+) -> Option<String> {
+    let viewing = viewing.filter(|viewing| *viewing != current)?;
     let name = |id| {
-        view.contexts
+        contexts
             .iter()
             .find(|c| c.id == id)
             .map(|c| c.name.as_str())
     };
-    let target = name(view.context)?;
+    let target = name(current)?;
     Some(match name(viewing) {
         Some(shown) => format!("Viewing {shown} — messages go to {target}"),
         None => format!("Viewing an earlier context — messages go to {target}"),
@@ -2216,7 +2219,7 @@ mod tests {
 
     #[test]
     fn context_dividers_rows_and_the_viewing_hint() {
-        use skywave_replica::{ContextId, DeviceId, SessionId, SessionState};
+        use skywave_replica::{DeviceId, SessionId};
 
         let laptop = DeviceRef {
             id: DeviceId::new(),
@@ -2295,56 +2298,11 @@ mod tests {
             "Continues agent conversation 3f2a from outside Skywave"
         );
 
-        let mut view = SessionView {
-            subagent: None,
-            id: sid,
-            title: "x".into(),
-            named: false,
-            rename: None,
-            archived: false,
-            workdir: None,
-            state: SessionState::Idle,
-            creating: None,
-            covered: false,
-            timeline: Vec::new(),
-            contexts,
-            context: walrus,
-            viewing: None,
-            can_clear: false,
-            clear: None,
-            switch: None,
-            pending_approval: None,
-            pending_question: None,
-            compacting: false,
-            rules: Vec::new(),
-            usage: None,
-            agent: AgentView::default(),
-            safety_check: false,
-            safety_check_change: None,
-            interrupt: None,
-            stop: None,
-            work: Default::default(),
-            task_stops: Vec::new(),
-            mode: skywave_replica::ComposerMode::Agent,
-            draft: None,
-            draft_images: Vec::new(),
-            draft_files: Vec::new(),
-            shell_draft: None,
-            draft_rev: 0,
-            shell: Default::default(),
-            screen_enabled: false,
-            transcribe_offered: false,
-            transcription: None,
-            app_screen: Default::default(),
-            last_seq: skywave_replica::Seq(1),
-            unread_from: None,
-        };
-        assert_eq!(viewing_hint(&view), None, "the whole session");
-        view.viewing = Some(walrus);
-        assert_eq!(viewing_hint(&view), None, "the current context");
-        view.viewing = Some(start);
+        let hint = |viewing| viewing_hint(&contexts, walrus, viewing);
+        assert_eq!(hint(None), None, "the whole session");
+        assert_eq!(hint(Some(walrus)), None, "the current context");
         assert_eq!(
-            viewing_hint(&view).as_deref(),
+            hint(Some(start)).as_deref(),
             Some("Viewing start — messages go to velvet walrus")
         );
     }

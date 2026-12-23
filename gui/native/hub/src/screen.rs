@@ -109,7 +109,8 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             .collect(),
         context_id: session.context.0.to_string(),
         viewing_id: session.viewing.map(|v| v.0.to_string()),
-        viewing_hint: viewing_hint(session).map(|h| clean_line(&h)),
+        viewing_hint: viewing_hint(&session.contexts, session.context, session.viewing)
+            .map(|h| clean_line(&h)),
         subagent: session
             .subagent
             .as_ref()

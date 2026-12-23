@@ -230,7 +230,7 @@ fn status_line(session: &SessionView, ui: &SessionUi, width: usize) -> Line<'sta
             ));
         }
     }
-    if let Some(hint) = viewing_hint(session) {
+    if let Some(hint) = viewing_hint(&session.contexts, session.context, session.viewing) {
         spans.push(Span::raw(format!(" · {}", clean(&hint))).yellow());
     }
     // Read-only: only what was granted here; `?` lists them.

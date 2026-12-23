@@ -1169,3 +1169,218 @@ fn a_question_is_declined_and_an_answer_not_saved_says_so() {
     let label = question_of(&screen).answer.unwrap().label;
     assert!(label.starts_with("you declined · "), "{label}");
 }
+impl Fixture {
+    fn asks(&self, text: &str) {
+        self.log(EventKind::UserMessage {
+            device_id: self.me,
+            text: text.into(),
+            attachments: Vec::new(),
+        });
+    }
+
+    fn start(&self) -> ContextId {
+        ContextId::first_of(self.session)
+    }
+
+    fn new_context(&mut self) -> Contexts {
+        let session = self.session;
+        let answer = self.call(|page, modules| page.new_context(session, modules));
+        answer.unwrap().unwrap().contexts
+    }
+
+    fn switch_context(&mut self, context: ContextId) -> Contexts {
+        let session = self.session;
+        let answer = self.call(|page, modules| page.switch_context(session, context, modules));
+        answer.unwrap().unwrap().contexts
+    }
+
+    fn move_context(&mut self, context: ContextId) -> Contexts {
+        let session = self.session;
+        let answer = self.call(|page, modules| page.move_context(session, context, modules));
+        answer.unwrap().unwrap().contexts
+    }
+
+    fn view_context(&mut self, context: Option<ContextId>) -> Contexts {
+        let session = self.session;
+        let answer = self.call(|page, modules| page.view_context(session, context, modules));
+        answer.unwrap().unwrap().contexts
+    }
+}
+
+#[test]
+fn a_new_context_starts_once_the_current_one_has_a_message() {
+    let mut f = Fixture::new();
+    let empty = f.on_screen().contexts;
+    assert!(!empty.can_start);
+    assert_eq!(empty.start_label, "This context is empty");
+    assert_eq!(empty.current_label.as_deref(), Some("start"));
+    f.new_context();
+    assert_eq!(f.queued(), []);
+
+    f.asks("fix the flaky test\nplease");
+    let used = f.synced().unwrap().contexts;
+    assert!(used.can_start);
+    assert_eq!(used.start_label, "Clear the agent's context");
+    assert_eq!(used.rows[0].label, "start · fix the flaky test");
+
+    let started = f.new_context();
+    assert_eq!(started.start_label, "new context queued");
+    let current: Vec<_> = started.rows.iter().map(|row| row.current).collect();
+    assert_eq!(current, [false, true]);
+    assert_eq!(started.rows[1].outgoing_label.as_deref(), Some("queued"));
+
+    // A second tap: the new one is empty.
+    f.new_context();
+    assert!(matches!(f.queued()[..], [CommandKind::ClearContext { .. }]));
+}
+
+#[test]
+fn switching_back_is_queued_once_and_only_to_a_listed_context() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.asks("fix it");
+    let start = f.start();
+    let rows = f.new_context().rows;
+    assert_eq!((rows[0].can_switch, rows[1].can_switch), (true, false));
+
+    f.switch_context(rows[1].id);
+    f.switch_context(ContextId::new());
+    assert_eq!(f.queued().len(), 1, "the current one, and an unknown one");
+
+    let back = f.switch_context(start);
+    assert_eq!(back.switch_label.as_deref(), Some("switch queued"));
+    assert!(back.rows[0].current);
+    f.switch_context(start);
+    let queued = f.queued();
+    assert!(
+        matches!(
+            queued[..],
+            [
+                CommandKind::ClearContext { .. },
+                CommandKind::SwitchContext { context, .. },
+            ] if context == start
+        ),
+        "{queued:?}"
+    );
+}
+
+#[test]
+fn viewing_a_context_narrows_the_timeline_and_the_current_one_shows_it_all() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.asks("fix it");
+    let start = f.start();
+    let rows = f.new_context().rows;
+    let current = rows[1].id;
+    assert_eq!((rows[0].can_view, rows[1].can_view), (true, false));
+
+    let unknown = f.view_context(Some(ContextId::new()));
+    assert_eq!(unknown.viewing_hint, None, "not listed");
+
+    let narrowed = f.view_context(Some(start));
+    let hint = narrowed.viewing_hint.unwrap();
+    assert!(
+        hint.starts_with("Viewing start — messages go to "),
+        "{hint}"
+    );
+    let rows = &narrowed.rows;
+    assert_eq!((rows[0].can_view, rows[1].can_view), (false, true));
+
+    assert_eq!(f.view_context(Some(current)).viewing_hint, None);
+    f.view_context(Some(start));
+    assert_eq!(f.view_context(None).viewing_hint, None);
+}
+
+#[test]
+fn a_context_viewed_that_becomes_the_current_one_can_be_left() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.asks("fix it");
+    let start = f.start();
+    f.new_context();
+    f.view_context(Some(start));
+    let back = f.switch_context(start);
+    assert_eq!(back.viewing_hint, None);
+    assert!(back.rows[0].can_view, "the timeline is still narrowed");
+    assert!(!f.view_context(Some(start)).rows[0].can_view);
+}
+
+#[test]
+fn a_context_moves_once_its_agent_answered_and_a_queued_move_can_be_discarded() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.asks("fix it");
+    f.log(EventKind::BackgroundTasksChanged {
+        tasks: vec![task("t1", None, false)],
+    });
+    let start = f.start();
+    let row = f.move_context(start).rows.remove(0);
+    assert_eq!(f.queued(), [], "no turn answered yet");
+    assert!(!row.can_move);
+    assert!(row.move_refusal.unwrap().starts_with("can't move yet"));
+
+    f.state_is(skywave_proto::SessionState::AgentWorking);
+    f.says("done");
+    let row = f.synced().unwrap().contexts.rows.remove(0);
+    assert!(row.can_move);
+    assert_eq!(row.move_refusal, None);
+    assert!(row.move_warning.is_some(), "it ends the task");
+
+    let moved = f.move_context(start);
+    f.move_context(start);
+    let queued = f.queued();
+    assert!(
+        matches!(
+            queued[..],
+            [
+                CommandKind::ClearContext { .. },
+                CommandKind::MoveContext { context, .. },
+            ] if context == start
+        ),
+        "{queued:?}"
+    );
+    let row = &moved.rows[0];
+    assert!(row.can_discard_move && !row.can_move);
+    assert_eq!(row.move_warning, None, "no longer the current one");
+
+    let session = f.session;
+    let kept = f
+        .call(|page, modules| page.discard_move(session, start, modules))
+        .unwrap()
+        .unwrap();
+    assert!(!kept.contexts.rows[0].can_discard_move);
+    assert!(matches!(f.queued()[..], [CommandKind::ClearContext { .. }]));
+}
+
+#[test]
+fn a_moved_context_names_where_it_went_and_takes_no_messages() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.asks("fix it");
+    let new = SessionId::new();
+    f.create(new);
+    f.log(EventKind::ContextMoved { to: new, by: f.me });
+    let row = f.synced().unwrap().contexts.rows.remove(0);
+    assert_eq!(row.moved_to, Some(new));
+    assert_eq!(row.moved_label.as_deref(), Some("moved → “work”"));
+    assert!(!row.can_move && !row.can_switch);
+    assert_eq!(row.move_refusal, None, "moved says so in its label");
+}
+
+#[test]
+fn a_change_of_the_contexts_that_can_t_be_saved_names_the_context() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.asks("fix it");
+    let (session, start) = (f.session, f.start());
+    f.new_context();
+    f.core.db().refuse_writes().unwrap();
+    let refused = f.call(|page, modules| page.switch_context(session, start, modules));
+    assert_eq!(
+        refused,
+        Err(SessionPageError::ContextNotSwitched {
+            context: "start · fix it".into()
+        })
+    );
+    assert_eq!(f.synced(), None);
+}

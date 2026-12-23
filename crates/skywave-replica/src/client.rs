@@ -29,9 +29,9 @@ use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind,
-    PairingView, SessionAskView, SessionFrameView, SessionId, SessionInfoView, SessionListView,
-    SessionNowView, SessionSettingsView, StorageView, UsageLimitsView, UsageView, ViewState,
-    WorkdirPane, WorkdirView,
+    PairingView, SessionAskView, SessionContextsView, SessionFrameView, SessionId, SessionInfoView,
+    SessionListView, SessionNowView, SessionSettingsView, StorageView, UsageLimitsView, UsageView,
+    ViewState, WorkdirPane, WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -363,6 +363,14 @@ impl Core {
     /// has loaded.
     pub fn session_frame(&self, id: SessionId) -> Option<SessionFrameView> {
         lock(&self.shared.state).model.session_frame(id)
+    }
+
+    /// Session `id`'s contexts, with this device's changes of them on their way,
+    /// as of now; `None` for one the replica does not hold. It moves no screen
+    /// and reads no events from the store: the contexts come from those the
+    /// core's screen has loaded.
+    pub fn session_contexts(&self, id: SessionId) -> Option<SessionContextsView> {
+        lock(&self.shared.state).model.session_contexts(id)
     }
 
     /// What session `id`'s agent does now, or the subagent's that the core's

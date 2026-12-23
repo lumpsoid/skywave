@@ -1,8 +1,9 @@
-//! The session page. So far its header, the session panel, the Now strip with
-//! what the agent asks the user, and how the session's agent is set, with what
-//! the user can do in each; the rest of the page is still the head's.
+//! The session page. So far its header, the session panel, its contexts, the Now
+//! strip with what the agent asks the user, and how the session's agent is set,
+//! with what the user can do in each; the rest of the page is still the head's.
 
 mod ask;
+mod contexts;
 mod frame;
 mod now;
 mod settings;
@@ -11,8 +12,8 @@ use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::policy::question_unanswered;
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    Action, AgentView, ApprovalId, Core, Decision, Effort, PermissionMode, QuestionPrompt,
-    SessionAskView, SessionFrameView, SessionId, TaskId,
+    Action, AgentView, ApprovalId, ContextId, Core, Decision, Effort, PermissionMode,
+    QuestionPrompt, SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
 pub use ask::{
@@ -20,6 +21,8 @@ pub use ask::{
     QuestionPart,
 };
 use ask::{Picks, approval, ask, one_tap, tapped};
+pub use contexts::{ContextRow, Contexts};
+use contexts::{can_switch, contexts, discardable_move, label, listed, new_scope};
 pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
 use frame::{background_work, frame};
 pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
@@ -33,6 +36,7 @@ pub struct SessionScreen {
     pub session: SessionId,
     pub frame: Frame,
     pub work: BackgroundWork,
+    pub contexts: Contexts,
     pub now: Now,
     /// What the agent waits on the user for; `None` for nothing, and until the
     /// core's screen has loaded the session.
@@ -64,6 +68,21 @@ pub enum SessionPageError {
     TaskNotStopped { task: String },
     #[error("The turn was not stopped: this device could not save the stop. Try again.")]
     TurnNotStopped,
+    #[error("No new context was started: this device could not save it. Try again.")]
+    ContextNotStarted,
+    #[error(
+        "Messages still go where they went: this device could not save the switch to “{context}”. \
+         Try again."
+    )]
+    ContextNotSwitched { context: String },
+    #[error("“{context}” was not moved: this device could not save the move. Try again.")]
+    ContextNotMoved { context: String },
+    #[error(
+        "The move of “{context}” was not discarded: this device could not save that. Try again."
+    )]
+    MoveNotDiscarded { context: String },
+    #[error("The view was not changed: this device could not read its own data. Try again.")]
+    ViewNotChanged,
     #[error("The link was not retried: this device could not read its own data. Try again.")]
     LinkNotRetried,
     #[error("Your answer could not be saved on this device. Answer again.")]
@@ -292,6 +311,97 @@ impl SessionPage {
         })
     }
 
+    /// Queues a new context for `session`'s agent, stored before this returns:
+    /// messages go to it from then on. One whose current context has no message
+    /// (a second tap) changes nothing, as for a session the page is not open on.
+    pub fn new_context(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        self.change_contexts(session, modules, |view| {
+            let action = Action::ClearContext {
+                session_id: session,
+            };
+            view.can_clear
+                .then_some((action, SessionPageError::ContextNotStarted))
+        })
+    }
+
+    /// Queues making `context` the one `session`'s messages go to, stored before
+    /// this returns. The one that already is, or waits to be (a second tap), and
+    /// one moved or not listed change nothing.
+    pub fn switch_context(
+        &mut self,
+        session: SessionId,
+        context: ContextId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.change_contexts(session, modules, |view| {
+            let target = listed(view, context).filter(|target| can_switch(target))?;
+            let action = Action::SwitchContext {
+                session_id: session,
+                context,
+            };
+            let failure = SessionPageError::ContextNotSwitched {
+                context: label(target),
+            };
+            Some((action, failure))
+        })
+    }
+
+    /// Queues the move of `context` into a session of its own, stored before this
+    /// returns; the replica opens that session once it has it. Moving the current
+    /// one starts a new context here. One that can't move (a second tap) changes
+    /// nothing.
+    pub fn move_context(
+        &mut self,
+        session: SessionId,
+        context: ContextId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.change_contexts(session, modules, |view| {
+            let moved = listed(view, context).filter(|moved| moved.can_move)?;
+            let action = Action::MoveContext {
+                session_id: session,
+                context,
+            };
+            let failure = SessionPageError::ContextNotMoved {
+                context: label(moved),
+            };
+            Some((action, failure))
+        })
+    }
+
+    /// Drops this device's move of `context` that the server refused or never
+    /// saw. Without one (a second tap) nothing changes.
+    pub fn discard_move(
+        &mut self,
+        session: SessionId,
+        context: ContextId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.change_contexts(session, modules, |view| {
+            let (command, context) = discardable_move(view, context)?;
+            let failure = SessionPageError::MoveNotDiscarded { context };
+            Some((Action::Discard(command), failure))
+        })
+    }
+
+    /// Narrows `session`'s timeline to `context`; `None`, or the current context,
+    /// shows the whole session. Where messages go stays. One not listed, or
+    /// already shown, changes nothing.
+    pub fn view_context(
+        &mut self,
+        session: SessionId,
+        context: Option<ContextId>,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.change_contexts(session, modules, |view| {
+            let action = Action::ViewContext {
+                session_id: session,
+                context: new_scope(view, context)?,
+            };
+            Some((action, SessionPageError::ViewNotChanged))
+        })
+    }
+
     /// Queues interrupting the turn of `session`'s agent, stored before this
     /// returns. An agent with no turn, or an interrupt on its way (a second
     /// tap), changes nothing, as for a session the page is not open on.
@@ -474,6 +584,19 @@ impl SessionPage {
         })
     }
 
+    /// [`SessionPage::run`] with what `action` makes of the session's contexts as
+    /// they are now.
+    fn change_contexts(
+        &mut self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+        action: impl FnOnce(&SessionContextsView) -> Option<(Action, SessionPageError)>,
+    ) -> Answer {
+        self.run(session, modules, || {
+            action(&modules.core.session_contexts(session)?)
+        })
+    }
+
     /// The question `asked`, while the page is open on `session`, which waits on
     /// it, and this device may answer.
     fn waiting_question(
@@ -568,10 +691,15 @@ fn look(
 ) -> Option<SessionScreen> {
     let settings = modules.core.session_settings(session)?;
     let view = modules.core.session_frame(session)?;
+    let work = background_work(&view);
     Some(SessionScreen {
         session,
         frame: frame(&view, settings.agent.model.is_none()),
-        work: background_work(&view),
+        contexts: contexts(
+            &modules.core.session_contexts(session)?,
+            work.stop_warning.as_deref(),
+        ),
+        work,
         now: now(
             &modules.core.session_now(session)?,
             &view,
