@@ -29,11 +29,12 @@ use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
-    ListKind, PairingView, SessionAskView, SessionContextsView, SessionFrameView, SessionId,
-    SessionInfoView, SessionListView, SessionNowView, SessionScopeView, SessionSettingsView,
-    StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane, WorkdirView,
+    ListKind, PairingView, SessionAskView, SessionComposerView, SessionContextsView,
+    SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView,
+    SessionScopeView, SessionSettingsView, StorageView, UsageLimitsView, UsageView, ViewState,
+    WorkdirPane, WorkdirView,
 };
-use crate::view::{DraftAttachments, SettingsView};
+use crate::view::{ComposerMode, DraftAttachments, SettingsView};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -380,6 +381,22 @@ impl Core {
     /// those the core's screen has loaded.
     pub fn session_scope(&self, id: SessionId) -> Option<SessionScopeView> {
         lock(&self.shared.state).model.session_scope(id)
+    }
+
+    /// What session `id`'s composer starts from and offers on this device, as of
+    /// now; `None` for one the replica does not hold. It moves no screen and
+    /// reads no events from the store: the shell's cwd comes from those the
+    /// core's screen has loaded.
+    pub fn session_composer(&self, id: SessionId) -> Option<SessionComposerView> {
+        lock(&self.shared.state).model.session_composer(id)
+    }
+
+    /// What session `id`'s composer recalls in `mode`, newest first: its
+    /// messages as the core's screen shows them, or its shell commands. It
+    /// moves no screen and reads no events from the store; it folds the
+    /// timeline, so ask once per browse, not per screen.
+    pub fn session_recalls(&self, id: SessionId, mode: ComposerMode) -> Vec<String> {
+        lock(&self.shared.state).model.session_recalls(id, mode)
     }
 
     /// What session `id`'s next message carries on this device besides its text,

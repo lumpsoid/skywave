@@ -53,12 +53,12 @@ use crate::view::{
     PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
-    ScreenRequestState, Seq, SessionAskView, SessionContextsView, SessionFrameView, SessionId,
-    SessionInfoView, SessionListView, SessionNowView, SessionRef, SessionRow, SessionScopeView,
-    SessionSettingsView, SessionState, SessionView, SettingChange, SettingsView, ShellAlert,
-    ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StepView, StorageReport,
-    StorageSession, StorageView, SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem,
-    ToolApproval, ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable,
+    ScreenRequestState, Seq, SessionAskView, SessionComposerView, SessionContextsView,
+    SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView, SessionRef,
+    SessionRow, SessionScopeView, SessionSettingsView, SessionState, SessionView, SettingChange,
+    SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StepView,
+    StorageReport, StorageSession, StorageView, SubagentHeader, SubagentStatus, SubagentUsage,
+    TimelineItem, ToolApproval, ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable,
     UsageLimitsView, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
     WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
@@ -4658,6 +4658,61 @@ impl Model {
             screen_enabled: self.settings.server.screen_enabled,
             subagent,
         })
+    }
+
+    /// What session `id`'s composer starts from and offers, wherever the head
+    /// is; the shell's cwd only from loaded events, and only in shell mode.
+    pub(crate) fn session_composer(&self, id: SessionId) -> Option<SessionComposerView> {
+        let summary = self.session_or_creating(id)?;
+        let mode = self.composer_mode(id);
+        let cwd = match mode {
+            ComposerMode::Agent => None,
+            ComposerMode::Shell => self
+                .shell_view(id, self.events(id))
+                .cwd
+                .or_else(|| summary.workdir.clone()),
+        };
+        Some(SessionComposerView {
+            mode,
+            draft: self.drafts.get(&(id, mode)).cloned(),
+            draft_rev: self.draft_rev,
+            cwd,
+            subagent: self.scope_of(id).subagent.is_some(),
+            transcribe_offered: self.settings.server.transcribe_offered,
+            transcription: self.transcriptions.state(id),
+            snippets: self
+                .snippets
+                .list()
+                .iter()
+                .filter(|snippet| snippet.kind == mode)
+                .cloned()
+                .collect(),
+            shell_history: self.shell_history.list(),
+        })
+    }
+
+    /// What session `id`'s composer recalls in `mode`, newest first: the
+    /// messages sent into it as the screen shows them
+    /// ([`SessionView::prompts`]), or its shell commands
+    /// ([`ShellView::commands`](crate::ShellView::commands)). Empty for a
+    /// session the replica does not hold.
+    pub(crate) fn session_recalls(&self, id: SessionId, mode: ComposerMode) -> Vec<String> {
+        let owned = |list: Vec<&str>| list.into_iter().map(str::to_owned).collect();
+        match mode {
+            ComposerMode::Shell => owned(self.shell_view(id, self.events(id)).commands()),
+            ComposerMode::Agent => {
+                let (open, scope) = match &self.place {
+                    Place::Session {
+                        id: shown,
+                        open,
+                        scope,
+                    } if *shown == id => (open.as_ref(), *scope),
+                    _ => (None, Scope::default()),
+                };
+                self.session_view(id, open, scope)
+                    .map_or_else(Vec::new, |view| owned(view.prompts()))
+            }
+        }
     }
 
     /// The images and files of session `id`'s next message.

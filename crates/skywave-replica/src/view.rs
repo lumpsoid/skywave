@@ -1836,6 +1836,33 @@ pub struct SessionScopeView {
     pub subagent: Option<SubagentHeader>,
 }
 
+/// What a session's composer starts from and offers on this device, for a
+/// head's page of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionComposerView {
+    /// As [`SessionView::mode`].
+    pub mode: ComposerMode,
+    /// The draft of `mode`: [`SessionView::draft`] or
+    /// [`SessionView::shell_draft`].
+    pub draft: Option<Draft>,
+    /// As [`SessionView::draft_rev`].
+    pub draft_rev: u64,
+    /// As [`SessionView::shell_cwd`], in shell mode only; `None` in agent
+    /// mode, which needs none.
+    pub cwd: Option<String>,
+    /// The core's screen shows a subagent's view of the session.
+    pub subagent: bool,
+    /// As [`SessionView::transcribe_offered`].
+    pub transcribe_offered: bool,
+    /// As [`SessionView::transcription`].
+    pub transcription: Option<TranscriptionState>,
+    /// This device's snippets of `mode`'s kind, as [`ViewState::snippets`]
+    /// orders them.
+    pub snippets: Vec<Snippet>,
+    /// As [`ViewState::shell_history`].
+    pub shell_history: Arc<Vec<String>>,
+}
+
 /// The contexts of a session, for a head's page of its own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionContextsView {
