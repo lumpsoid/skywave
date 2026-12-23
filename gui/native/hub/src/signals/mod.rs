@@ -95,21 +95,19 @@ pub use pairing::{
     PairedWithView, PairingAttemptView, PairingFieldView, PairingFilledView, PairingIntent,
     PairingProblemsView, PairingShown,
 };
-pub use screen::{
-    AgentState, ComposerModeView, ComposerTranscription, ComposerView, HistoryRowView,
-    HistorySearchView, ScreenUpdate, ScreenView, SessionScreen, ShellPromptView, SnippetView,
-};
+pub use screen::{AgentState, ScreenUpdate, ScreenView, SessionScreen};
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
     AgentSettingsView, AskView, AttachmentsView, BackgroundWorkView, ComposerFile, ComposerImage,
-    ComposerScreenView, ContextRow, ContextsView, EffortOption, EffortView, GivenAnswerView,
-    LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
-    OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView,
-    SafetyCheckView, SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView,
-    SessionShown, SessionViewKind, ShownView, StopHeadings, StopTarget, SubagentHeaderView,
-    TaskRow, ViewTab,
+    ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow, ContextsView,
+    EffortOption, EffortView, GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow,
+    ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView,
+    PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView, SafetyCheckView,
+    SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView, SessionShown,
+    SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings, StopTarget,
+    SubagentHeaderView, TaskRow, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,

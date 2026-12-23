@@ -1871,3 +1871,297 @@ fn a_shell_command_runs_and_its_condition_goes_back_to_always() {
     ));
     assert_eq!(shown.composer.prompt.unwrap().when_label, None);
 }
+
+impl Fixture {
+    /// The composer as `op`, an operation of the page on its session, answers.
+    fn composer_after(
+        &mut self,
+        op: impl FnOnce(&mut SessionPage, SessionId, SessionModules<'_>) -> Answer,
+    ) -> ComposerScreen {
+        let session = self.session;
+        self.call(|page, modules| op(page, session, modules))
+            .unwrap()
+            .unwrap()
+            .composer
+    }
+
+    fn recall(&mut self, older: bool) -> ComposerScreen {
+        self.composer_after(|page, session, modules| {
+            page.recall(session, older, Instant::now(), modules)
+        })
+    }
+
+    /// Types `text` with the cursor `cursor` chars in, in the field filled at
+    /// `rev`; the composer as it then stands.
+    fn type_at(&mut self, rev: u32, text: &str, cursor: usize) -> ComposerScreen {
+        let session = self.session;
+        let edit = DraftEdit {
+            rev,
+            text: text.into(),
+            cursor,
+        };
+        self.call(|page, modules| page.edit_draft(session, edit, false, Instant::now(), modules));
+        self.shown_composer()
+    }
+
+    /// The composer of the screen the page showed last, a keystroke's patch in.
+    fn shown_composer(&self) -> ComposerScreen {
+        let State::Open { shown, .. } = &self.page.state else {
+            panic!("the page is closed");
+        };
+        (**shown).clone().expect("nothing shown").composer
+    }
+
+    /// Logs the shell command `command`, sent by this device, in `session`.
+    fn ran_in(&self, session: SessionId, command: &str) {
+        let event = Event {
+            session_id: session,
+            at: chrono::Utc::now(),
+            command_id: Some(skywave_proto::CommandId::new()),
+            context: ContextId::first_of(session),
+            kind: EventKind::ShellRequested {
+                command: command.into(),
+                when: skywave_replica::RunWhen::Always,
+                by: self.me,
+            },
+        };
+        self.seam
+            .apply_events(&EventBatch {
+                from: Seq(self.seam.cursor().unwrap().0 + 1),
+                events: vec![event],
+            })
+            .unwrap();
+    }
+
+    /// The composer in shell mode, on the session's screen.
+    fn in_shell(&mut self) -> ComposerScreen {
+        self.hello_offering(false, true);
+        self.on_screen();
+        let composer = self.show_view(ViewKind::Shell).unwrap().unwrap().composer;
+        assert_eq!(composer.mode, ComposerMode::Shell);
+        composer
+    }
+}
+
+#[test]
+fn a_new_session_here_keeps_the_draft_typed_just_before() {
+    let mut f = Fixture::new();
+    let rev = f.on_screen().composer.rev;
+    f.type_in(rev, "unsent", false, Instant::now());
+    assert_eq!(f.saved_draft(), None, "still within the debounce");
+    let session = f.session;
+    f.call(|page, modules| page.create_like(session, Instant::now(), modules))
+        .unwrap();
+    let view = f.core.session_composer(session).unwrap();
+    assert_eq!(
+        view.draft.map(|draft| draft.text).as_deref(),
+        Some("unsent")
+    );
+}
+
+#[test]
+fn earlier_messages_are_recalled_and_what_was_written_comes_back() {
+    let mut f = Fixture::new();
+    let mut rev = f.on_screen().composer.rev;
+    for message in ["oldest", "123\n123", "newest"] {
+        f.type_in(rev, message, false, Instant::now());
+        rev = f.send(rev).composer.rev;
+    }
+    f.type_in(rev, "123\n123\n1", false, Instant::now());
+    let shown = f.recall(true);
+    assert_eq!(shown.text, "newest");
+    assert_eq!(shown.history_label.as_deref(), Some("1 of 3"));
+    let shown = f.recall(true);
+    assert_eq!(shown.text, "123\n123");
+    assert_eq!(shown.history_label.as_deref(), Some("2 of 3"));
+    // Up inside a recalled message of several lines moves the caret only.
+    let shown = f.type_at(shown.rev, "123\n123", 3);
+    assert_eq!(shown.history_label.as_deref(), Some("2 of 3"));
+    let shown = f.recall(true);
+    assert_eq!(shown.text, "oldest");
+    assert_eq!(shown.history_label.as_deref(), Some("3 of 3"));
+    for _ in 0..3 {
+        f.recall(false);
+    }
+    let shown = f.shown_composer();
+    assert_eq!(shown.text, "123\n123\n1");
+    assert_eq!(shown.history_label, None);
+
+    // An edit of the text ends browsing.
+    let shown = f.recall(true);
+    let shown = f.type_at(shown.rev, "newest!", 7);
+    assert_eq!(shown.history_label, None);
+    assert_eq!(f.recall(false).text, "newest!");
+}
+
+#[test]
+fn a_mode_switch_saves_what_was_typed_under_the_old_mode_and_shows_the_other() {
+    let mut f = Fixture::new();
+    f.hello_offering(false, true);
+    let rev = f.on_screen().composer.rev;
+    f.type_in(rev, "half a message", false, Instant::now());
+    let shell = f.show_view(ViewKind::Shell).unwrap().unwrap().composer;
+    assert_eq!((shell.mode, shell.text.as_str()), (ComposerMode::Shell, ""));
+    let drafts = |f: &Fixture| match f.core.view().screen {
+        skywave_replica::Screen::Session(view) => (
+            view.draft.map(|draft| draft.text),
+            view.shell_draft.map(|draft| draft.text),
+        ),
+        other => panic!("not on the session: {other:?}"),
+    };
+    assert_eq!(drafts(&f).0.as_deref(), Some("half a message"));
+    f.type_in(shell.rev, "make", false, Instant::now());
+    let chat = f.show_view(ViewKind::Chat).unwrap().unwrap().composer;
+    assert_eq!(
+        (chat.mode, chat.text.as_str()),
+        (ComposerMode::Agent, "half a message")
+    );
+    assert_eq!(drafts(&f).1.as_deref(), Some("make"));
+}
+
+#[test]
+fn the_history_picker_spans_sessions_and_puts_a_command_in_without_running_it() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    let opened = |f: &mut Fixture| {
+        f.composer_after(|page, session, modules| {
+            page.open_history_search(session, Instant::now(), modules)
+        })
+    };
+    f.ran_in(session, "ls -la");
+    f.hello_offering(false, true);
+    f.on_screen();
+    assert_eq!(opened(&mut f).history_search, None, "not in agent mode");
+
+    let rev = f.in_shell().rev;
+    let other = SessionId::new();
+    f.create(other);
+    f.ran_in(other, "git stash");
+    let picker = opened(&mut f).history_search.unwrap();
+    let commands: Vec<_> = picker.rows.iter().map(|row| row.command.as_str()).collect();
+    assert_eq!(commands, ["git stash", "ls -la"]);
+    assert_eq!(
+        (picker.selected, picker.count_label.as_str()),
+        (Some(0), "2/2")
+    );
+
+    let picker = f.type_at(rev, "gsh", 3).history_search.unwrap();
+    assert_eq!(picker.rows.len(), 1);
+    assert_eq!(picker.rows[0].matched, [0, 4, 8]);
+
+    let picker = f.type_at(rev, "", 0).history_search.unwrap();
+    assert_eq!(picker.selected, Some(0));
+    let moved = |f: &mut Fixture| {
+        f.composer_after(|page, session, modules| {
+            page.move_history_search(session, true, Instant::now(), modules)
+        })
+    };
+    moved(&mut f);
+    let picker = moved(&mut f).history_search.unwrap();
+    assert_eq!(picker.selected, Some(1), "clamped");
+    let shown = f.composer_after(|page, session, modules| {
+        page.accept_history_search(session, None, Instant::now(), modules)
+    });
+    assert_eq!(shown.text, "ls -la");
+    assert_eq!(shown.history_search, None);
+    assert!(f.queued().is_empty(), "nothing runs");
+
+    opened(&mut f);
+    let shown = f.show_view(ViewKind::Chat).unwrap().unwrap().composer;
+    assert_eq!(shown.history_search, None, "it goes with shell mode");
+}
+
+#[test]
+fn a_snippet_is_saved_from_the_composer_and_put_in_at_the_cursor() {
+    let mut f = Fixture::new();
+    let rev = f.on_screen().composer.rev;
+    f.type_in(rev, "run the tests", false, Instant::now());
+    f.composer_after(|page, session, modules| {
+        page.save_as_snippet(session, "tests".into(), Instant::now(), modules)
+    });
+    f.type_in(rev, "commit this\nand push", false, Instant::now());
+    let shown = f.composer_after(|page, session, modules| {
+        page.save_as_snippet(session, " ".into(), Instant::now(), modules)
+    });
+    let labels: Vec<_> = shown.snippets.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["commit this", "tests"]);
+
+    let tests = shown.snippets[1].id;
+    f.type_at(rev, "😀: now", 2);
+    let shown = f.composer_after(|page, session, modules| {
+        page.insert_snippet(session, tests, Instant::now(), modules)
+    });
+    assert_eq!(
+        (shown.text.as_str(), shown.cursor),
+        ("😀:run the tests now", 15)
+    );
+    assert_ne!(shown.rev, rev, "the field is set");
+    assert_eq!(shown.snippets[0].label, "tests", "used, so first");
+    assert_eq!(f.saved_draft().as_deref(), Some("😀:run the tests now"));
+}
+
+#[test]
+fn a_saved_shell_command_lists_in_shell_mode_and_runs_as_it_is() {
+    let mut f = Fixture::new();
+    let rev = f.in_shell().rev;
+    f.type_in(rev, "make test", false, Instant::now());
+    let shown = f.composer_after(|page, session, modules| {
+        page.save_as_snippet(session, "tests".into(), Instant::now(), modules)
+    });
+    let command = shown.snippets[0].id;
+    f.type_in(rev, "half", false, Instant::now());
+    let shown = f.composer_after(|page, session, modules| {
+        page.run_snippet(session, command, Instant::now(), modules)
+    });
+    assert!(matches!(
+        f.queued().as_slice(),
+        [CommandKind::RunShell { command, .. }] if command == "make test"
+    ));
+    assert_eq!(shown.text, "half", "what is written stays");
+    let chat = f.show_view(ViewKind::Chat).unwrap().unwrap().composer;
+    assert!(chat.snippets.is_empty(), "not among the messages");
+}
+
+#[test]
+fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    let rev = f.on_screen().composer.rev;
+    let recording = f._dir.path().join("recording.m4a");
+    std::fs::write(&recording, b"audio").unwrap();
+    let path = recording.clone();
+    let shown = f.composer_after(|page, session, modules| {
+        page.transcribe(session, path, Instant::now(), modules)
+    });
+    assert_eq!(shown.transcription, Some(Transcription { failure: None }));
+    let req = requests
+        .try_iter()
+        .find_map(|request| match request {
+            skywave_replica::Request::Transcribe { req, .. } => Some(req),
+            _ => None,
+        })
+        .expect("no transcription asked for");
+    // Typed while it was transcribing, not saved: kept.
+    f.type_at(rev, "please run now", 11);
+
+    f.seam.transcribed(
+        req,
+        Ok(skywave_proto::TranscribeResult::Text {
+            text: "the tests".into(),
+        }),
+    );
+    let shown = f.synced().unwrap().composer;
+    assert_eq!(
+        (shown.text.as_str(), shown.cursor),
+        ("please run the tests now", 20)
+    );
+    assert_eq!(shown.transcription, None);
+    assert_eq!(f.saved_draft().as_deref(), Some("please run the tests now"));
+    assert_eq!(
+        f.core.session_composer(f.session).unwrap().transcription,
+        None
+    );
+    // Synced again, it is not put in twice.
+    f.synced();
+    assert_eq!(f.open().composer.text, "please run the tests now");
+}

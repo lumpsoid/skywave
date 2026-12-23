@@ -15,14 +15,13 @@
 //!
 //! Leaving is treated like quitting on every platform, held or not: the
 //! system may kill a phone app within the draft saver's debounce, and a
-//! desktop window can be closed from the background. So the unsaved draft
-//! is saved and what was seen is marked read at once, both forced, as the
-//! TUI does on quit. They go to the dispatcher before the suspend; suspend
-//! only pauses the network loops, and a dispatch still writes the store
-//! after it.
+//! desktop window can be closed from the background. So what was seen is
+//! marked read at once, forced, as the TUI does on quit (the session page
+//! saves its unsaved draft the same way, on the worker's `OnScreen(false)`).
+//! The mark goes to the dispatcher before the suspend; suspend only pauses
+//! the network loops, and a dispatch still writes the store after it.
 //!
-//! Closing (the hub task stopping, whatever stopped it) saves and marks the
-//! same way, without counting on Dart having reported the app leaving
+//! Closing (the hub task stopping, whatever stopped it) marks the same way, without counting on Dart having reported the app leaving
 //! first: closing the core applies every action still queued, these last.
 
 use skywave_replica::Action;
@@ -55,8 +54,6 @@ pub enum Moved {
 /// What to do to the core, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
-    /// Save the open session's unsaved draft now, without the debounce.
-    SaveDraft,
     /// Mark what the open session shows read now, unthrottled.
     MarkRead,
     /// `SyncEngine::suspend`.
@@ -115,7 +112,7 @@ impl Awake {
     pub fn moved(&mut self, moved: Moved) -> Vec<Call> {
         match moved {
             Moved::Backgrounded => {
-                let mut calls = vec![Call::SaveDraft, Call::MarkRead];
+                let mut calls = vec![Call::MarkRead];
                 calls.extend(self.set(Holder::Visible, false));
                 calls
             }
@@ -134,7 +131,7 @@ impl Awake {
                 calls
             }
             // No suspend: the core shuts down right after.
-            Moved::Closed => vec![Call::SaveDraft, Call::MarkRead],
+            Moved::Closed => vec![Call::MarkRead],
         }
     }
 
@@ -171,7 +168,7 @@ impl Awake {
 mod tests {
     use super::*;
 
-    const SAVE: [Call; 2] = [Call::SaveDraft, Call::MarkRead];
+    const SAVE: [Call; 1] = [Call::MarkRead];
 
     fn resume() -> Vec<Call> {
         vec![Call::Resume, Call::Dispatch(Action::RetryNow)]
@@ -192,7 +189,7 @@ mod tests {
         let mut awake = Awake::new(Target::Mobile);
         assert_eq!(
             awake.moved(Moved::Backgrounded),
-            vec![Call::SaveDraft, Call::MarkRead, Call::Suspend]
+            vec![Call::MarkRead, Call::Suspend]
         );
         assert_eq!(awake.moved(Moved::Foregrounded), resume());
     }

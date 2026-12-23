@@ -1,21 +1,17 @@
 //! The screen as [`ScreenUpdate`]: core's [`Screen`] with the head's own
-//! state (the open prompts, the composer), every label
+//! state (the open prompt), every label
 //! worded here as the TUI words it without its key hints.
 
-use skywave_replica::{Effort, PermissionMode, Screen, SessionId, SessionView, Snippet, ViewState};
+use skywave_replica::{Effort, PermissionMode, Screen, SessionId, SessionView, ViewState};
 
 use crate::signals::{
-    ComposerModeView, ComposerView, CreatePrompt, EffortView, PermissionModeView, ScreenUpdate,
-    ScreenView, SessionScreen, SnippetView,
+    CreatePrompt, EffortView, PermissionModeView, ScreenUpdate, ScreenView, SessionScreen,
 };
-use skywave_present::text::clean_line;
 
 /// The head's own state the screen shows.
 #[derive(Debug, Clone, Copy)]
 pub struct Ui<'a> {
     pub recreate: Option<&'a RecreateUi>,
-    /// The open session's composer.
-    pub composer: Option<&'a ComposerView>,
 }
 
 /// The prompt that recreates a refused session, its fields as the hub knows
@@ -38,7 +34,7 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         Screen::Pairing(_) => ScreenView::Unpaired,
         Screen::SessionList(_) => ScreenView::SessionList,
         Screen::Session(session) => ScreenView::Session {
-            session: session_view(session, view, ui),
+            session: session_view(session, ui),
         },
         // The TUI's. The GUI never sends the core there: they are pages of
         // Dart's, over the session list or a session.
@@ -69,63 +65,17 @@ fn recreate_prompt(recreate: &RecreateUi) -> CreatePrompt {
     }
 }
 
-fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScreen {
+fn session_view(session: &SessionView, ui: Ui) -> SessionScreen {
     SessionScreen {
         session_id: session.id.0.to_string(),
         subagent: session
             .subagent
             .as_ref()
             .map(|header| header.call.0.to_string()),
-        composer: ui.composer.cloned().unwrap_or_else(|| ComposerView {
-            text: String::new(),
-            cursor_utf16: 0,
-            rev: 0,
-            history_label: None,
-            history_search: None,
-            to_label: None,
-            mode: ComposerModeView::Agent,
-            prompt: None,
-            microphone: false,
-            transcription: None,
-        }),
-        // The composer's kind only: saved prompts in agent mode, saved
-        // commands in shell mode.
-        snippets: view
-            .snippets
-            .iter()
-            .filter(|s| s.kind == session.mode)
-            .map(snippet_view)
-            .collect(),
         create: ui
             .recreate
             .filter(|recreate| recreate.session == session.id)
             .map(recreate_prompt),
-    }
-    .with_recipient(session)
-}
-
-fn snippet_view(snippet: &Snippet) -> SnippetView {
-    let first = clean_line(snippet.text.trim_start());
-    SnippetView {
-        snippet_id: snippet.id.0.to_string(),
-        label: snippet
-            .name
-            .as_deref()
-            .map_or_else(|| first.clone(), clean_line),
-        detail: snippet.name.is_some().then_some(first),
-        name: snippet.name.clone(),
-        text: snippet.text.clone(),
-    }
-}
-
-impl SessionScreen {
-    /// Says on the composer, in a subagent's view, who a message goes to.
-    fn with_recipient(mut self, session: &SessionView) -> SessionScreen {
-        self.composer.to_label = session
-            .subagent
-            .is_some()
-            .then(|| "to the main agent".to_owned());
-        self
     }
 }
 

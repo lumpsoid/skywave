@@ -1,20 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use chrono::{TimeZone, Utc};
-use skywave_present::policy::DRAFT_SAVE_AFTER;
 use skywave_proto::{
     CommandId, CommandKind, CommandResult, Event, EventBatch, EventKind, RejectReason,
 };
 use skywave_replica::{
-    CaptureFormat, ContentHash, Core, CoreError, DeviceId, PairedCredentials, ScreenAction,
-    ScreenDevice, ScreenImage, ScreenOutcome, ScreenShot, Seam,
+    CaptureFormat, ContentHash, Core, CoreError, DeviceId, PairedCredentials, RunWhen,
+    ScreenAction, ScreenDevice, ScreenImage, ScreenOutcome, ScreenShot, Seam,
 };
 
 use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
-    ActionIntent, ComposerTranscription, CreatePrompt, CreatePromptIntent, RowKind, ScreenView,
-    ShellPromptView, ToolState,
+    ActionIntent, CreatePrompt, CreatePromptIntent, RowKind, ScreenView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -414,35 +412,15 @@ impl Rig {
         self.apply(outs)
     }
 
-    fn edit(&mut self, text: &str) {
-        self.intent(GuiIntent::DraftEdited {
-            session_id: self.session.0.to_string(),
+    /// A message sent from the session page's composer, as the core takes it,
+    /// and the view that follows.
+    fn send(&mut self, text: &str) {
+        let action = Action::SendMessage {
+            session_id: self.session,
             text: text.into(),
-            cursor_utf16: u32::try_from(text.encode_utf16().count()).unwrap(),
-        });
-    }
-
-    fn submit(&mut self) -> Vec<Out> {
-        self.intent(GuiIntent::ComposerSubmit {
-            session_id: self.session.0.to_string(),
-        })
-    }
-
-    /// The composer as the head last told Dart.
-    fn composer(&self) -> ComposerView {
-        match &self.head.sent.screen.as_ref().unwrap().screen {
-            ScreenView::Session { session } => session.composer.clone(),
-            other => panic!("not a session: {other:?}"),
-        }
-    }
-
-    /// The shell prompt; the composer must be in shell mode.
-    fn prompt(&self) -> ShellPromptView {
-        self.composer().prompt.expect("no shell prompt")
-    }
-
-    fn text(&self) -> String {
-        self.head.session.as_ref().unwrap().composer.text.clone()
+        };
+        self.core.dispatch(action).unwrap();
+        self.view();
     }
 
     fn kinds(&self) -> Vec<&'static str> {
@@ -464,18 +442,6 @@ impl Rig {
                 Action::AttachFile { .. } => "attach file",
                 Action::DetachFile { .. } => "detach file",
                 _ => "other",
-            })
-            .collect()
-    }
-
-    fn queued_messages(&self) -> Vec<String> {
-        self.seam
-            .pending_outbox()
-            .unwrap()
-            .into_iter()
-            .filter_map(|entry| match entry.command.kind {
-                CommandKind::SendMessage { text, .. } => Some(text),
-                _ => None,
             })
             .collect()
     }
@@ -509,122 +475,6 @@ fn a_malformed_id_is_an_error_not_an_action() {
 }
 
 #[test]
-fn an_idle_draft_is_saved_before_the_message_that_follows() {
-    let mut rig = Rig::new();
-    rig.edit("hello");
-    assert!(rig.actions.is_empty(), "saved per keystroke");
-    rig.wait(DRAFT_SAVE_AFTER + Duration::from_millis(10));
-    rig.submit();
-    assert_eq!(rig.kinds(), ["save draft", "send"]);
-    rig.results();
-    rig.view();
-    // Applied in that order: the enqueue dropped the saved draft.
-    assert_eq!(rig.queued_messages(), ["hello"]);
-    let Screen::Session(view) = rig.core.view().screen else {
-        panic!("left the session");
-    };
-    assert_eq!(view.draft, None);
-}
-
-#[test]
-fn leaving_saves_the_draft_first() {
-    let mut rig = Rig::new();
-    rig.edit("unsent");
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    let kinds = rig.kinds();
-    assert_eq!(kinds.first(), Some(&"save draft"));
-    assert_eq!(kinds.last(), Some(&"back"));
-    rig.results();
-    rig.view();
-    let Screen::SessionList(list) = rig.core.view().screen else {
-        panic!("still in the session");
-    };
-    assert!(list.sessions[0].has_draft);
-}
-
-#[test]
-fn a_session_the_worker_opens_leaves_the_draft_typed_just_before() {
-    let mut rig = Rig::new();
-    let left = rig.session;
-    rig.edit("unsent");
-    assert!(rig.actions.is_empty(), "still within the debounce");
-    // As the session page's "New session here" does, past the head.
-    rig.core.dispatch(Action::CreateSessionLike(left)).unwrap();
-    rig.view();
-    assert!(matches!(
-        &rig.actions[..],
-        [Action::SaveDraft { session_id, text, .. }] if *session_id == left && text == "unsent"
-    ));
-    assert_eq!(rig.text(), "", "the new session's own composer");
-    rig.results();
-    rig.core.dispatch(Action::OpenSession(left)).unwrap();
-    rig.view();
-    assert_eq!(rig.text(), "unsent");
-}
-
-#[test]
-fn backgrounding_saves_an_unsaved_draft_at_once_before_any_suspend() {
-    let mut rig = Rig::new();
-    rig.edit("unsent");
-    assert!(rig.actions.is_empty(), "still within the debounce");
-    let outs = rig.head.on_intent(GuiIntent::AppBackgrounded, rig.clock);
-    let save = outs
-        .iter()
-        .position(|out| matches!(out, Out::Dispatch(_, Action::SaveDraft { .. })));
-    let suspend = outs.iter().position(|out| matches!(out, Out::Suspend));
-    assert!(save.is_some(), "no save in {outs:?}");
-    assert!(suspend.is_none_or(|s| save < Some(s)), "suspended first");
-    rig.apply(outs);
-    assert_eq!(rig.kinds(), ["save draft"]);
-    assert!(matches!(
-        &rig.actions[0],
-        Action::SaveDraft { text, .. } if text == "unsent"
-    ));
-    rig.results();
-    let Screen::Session(view) = rig.core.view().screen else {
-        panic!("left the session");
-    };
-    assert_eq!(view.draft.map(|d| d.text).as_deref(), Some("unsent"));
-}
-
-#[test]
-fn stopping_saves_an_unsaved_draft_at_once() {
-    let mut rig = Rig::new();
-    rig.edit("typed then closed");
-    assert!(rig.actions.is_empty(), "still within the debounce");
-    let outs = rig.head.on_stop(rig.clock);
-    assert!(
-        outs.iter().all(|out| matches!(out, Out::Dispatch(..))),
-        "only dispatches once Dart may be gone: {outs:?}"
-    );
-    rig.apply(outs);
-    assert_eq!(rig.kinds(), ["save draft"]);
-    rig.results();
-    let Screen::Session(view) = rig.core.view().screen else {
-        panic!("left the session");
-    };
-    assert_eq!(
-        view.draft.map(|d| d.text).as_deref(),
-        Some("typed then closed")
-    );
-}
-
-#[test]
-fn backgrounding_without_an_unsaved_draft_dispatches_nothing() {
-    let mut rig = Rig::new();
-    rig.intent(GuiIntent::AppBackgrounded);
-    assert!(rig.actions.is_empty(), "{:?}", rig.actions);
-    rig.edit("saved");
-    rig.wait(DRAFT_SAVE_AFTER + Duration::from_millis(10));
-    rig.results();
-    rig.actions.clear();
-    rig.intent(GuiIntent::AppBackgrounded);
-    assert!(rig.actions.is_empty(), "{:?}", rig.actions);
-}
-
-#[test]
 fn a_fresh_head_holds_the_link_on_screen_without_the_service() {
     for head in [Head::default(), Head::with_target(Target::Mobile)] {
         assert!(head.awake().holds(Holder::Visible));
@@ -653,25 +503,23 @@ fn core_calls(outs: &[Out]) -> Vec<String> {
 }
 
 #[test]
-fn a_phone_saves_then_suspends_when_backgrounded_without_the_service() {
+fn a_phone_suspends_when_backgrounded_without_the_service() {
     let mut rig = Rig::mobile();
-    rig.edit("unsent");
     let outs = rig.head.on_intent(GuiIntent::AppBackgrounded, rig.clock);
-    assert_eq!(core_calls(&outs), ["SaveDraft", "Suspend"]);
+    assert_eq!(core_calls(&outs), ["Suspend"]);
     let outs = rig.head.on_intent(GuiIntent::AppForegrounded, rig.clock);
     assert_eq!(core_calls(&outs), ["Resume", "RetryNow"]);
 }
 
 #[test]
-fn a_phone_with_the_service_running_saves_but_does_not_suspend_when_backgrounded() {
+fn a_phone_with_the_service_running_does_not_suspend_when_backgrounded() {
     let mut rig = Rig::mobile();
     let outs = rig
         .head
         .on_intent(GuiIntent::BackgroundService { running: true }, rig.clock);
     assert_eq!(core_calls(&outs), Vec::<String>::new());
-    rig.edit("unsent");
     let outs = rig.head.on_intent(GuiIntent::AppBackgrounded, rig.clock);
-    assert_eq!(core_calls(&outs), ["SaveDraft"]);
+    assert_eq!(core_calls(&outs), Vec::<String>::new());
 }
 
 #[test]
@@ -750,166 +598,9 @@ fn a_service_holds_the_link_until_kotlin_reports_it_stopped() {
 }
 
 #[test]
-fn the_composer_clears_only_once_the_send_is_taken() {
+fn a_message_row_is_saved_as_a_snippet() {
     let mut rig = Rig::new();
-    rig.edit("hello");
-    rig.submit();
-    assert_eq!(rig.kinds(), ["send"]);
-    // Dispatched, no result yet: the text stays.
-    assert_eq!(rig.text(), "hello");
-    let rev = rig.composer().rev;
-    rig.results();
-    let composer = rig.composer();
-    assert_eq!((composer.text.as_str(), composer.cursor_utf16), ("", 0));
-    assert!(composer.rev > rev, "Dart's field is not reset");
-}
-
-#[test]
-fn a_message_over_the_cap_is_refused_here_and_kept() {
-    let mut rig = Rig::new();
-    let longest = "x".repeat(skywave_proto::limits::MESSAGE_MAX_BYTES);
-    rig.edit(&format!("{longest}y"));
-    let outs = rig.submit();
-    assert!(rig.actions.is_empty(), "{:?}", rig.kinds());
-    assert!(outs.iter().any(|o| matches!(
-        o,
-        Out::Effect(PlatformEffect::Notice { text })
-            if text == "message too long: the limit is 256.0 KiB"
-    )));
-    assert_eq!(rig.text().len(), longest.len() + 1, "the text stays");
-
-    // Positive control: at the cap it goes.
-    rig.edit(&longest);
-    rig.submit();
-    assert_eq!(rig.kinds(), ["send"]);
-}
-
-#[test]
-fn a_refused_send_keeps_the_text_and_is_not_resent() {
-    let mut rig = Rig::new();
-    rig.edit("hello");
-    rig.submit();
-    // The core refused it (Err: nothing was persisted).
-    let tag = rig.done.remove(0).tag;
-    let outs = rig.head.on_dispatched(
-        Dispatched {
-            tag,
-            result: Err(CoreError::Superseded),
-        },
-        rig.clock,
-    );
-    assert_eq!(errors(&outs).len(), 1, "{outs:?}");
-    assert_eq!(rig.text(), "hello");
-    rig.wait(Duration::from_secs(5));
-    rig.results();
-    let sends = rig.kinds().into_iter().filter(|k| *k == "send").count();
-    assert_eq!(sends, 1);
-}
-
-#[test]
-fn a_failed_draft_save_is_retried() {
-    let mut rig = Rig::new();
-    rig.edit("draft");
-    rig.wait(DRAFT_SAVE_AFTER + Duration::from_millis(10));
-    assert_eq!(rig.kinds(), ["save draft"]);
-    let tag = rig.done.remove(0).tag;
-    let outs = rig.head.on_dispatched(
-        Dispatched {
-            tag,
-            result: Err(CoreError::Superseded),
-        },
-        rig.clock,
-    );
-    assert_eq!(errors(&outs).len(), 1);
-    assert!(rig.head.next_wake(rig.clock).is_some());
-    rig.wait(DRAFT_SAVE_AFTER + Duration::from_millis(10));
-    assert_eq!(rig.kinds(), ["save draft", "save draft"]);
-}
-
-#[test]
-fn an_emoji_cursor_crosses_in_utf16() {
-    let mut rig = Rig::new();
-    rig.intent(GuiIntent::DraftEdited {
-        session_id: rig.session.0.to_string(),
-        text: "a😀b".into(),
-        cursor_utf16: 3,
-    });
-    assert_eq!(rig.head.session.as_ref().unwrap().composer.cursor, 2);
-}
-
-#[test]
-fn history_recalls_and_restores_the_stash() {
-    let mut rig = Rig::new();
-    rig.edit("first");
-    rig.submit();
-    rig.results();
-    rig.view();
-    rig.edit("half");
-    rig.intent(GuiIntent::HistoryOlder);
-    assert_eq!(rig.composer().text, "first");
-    assert_eq!(rig.composer().history_label.as_deref(), Some("1 of 1"));
-    rig.intent(GuiIntent::HistoryNewer);
-    assert_eq!(rig.composer().text, "half");
-    assert_eq!(rig.composer().history_label, None);
-}
-
-#[test]
-fn a_caret_move_keeps_browsing_history() {
-    let mut rig = Rig::new();
-    for prompt in ["oldest", "123\n123", "newest"] {
-        rig.edit(prompt);
-        rig.submit();
-        rig.results();
-        rig.view();
-    }
-    rig.edit("123\n123\n1");
-    rig.intent(GuiIntent::HistoryOlder);
-    assert_eq!(rig.composer().text, "newest");
-    assert_eq!(rig.composer().history_label.as_deref(), Some("1 of 3"));
-    rig.intent(GuiIntent::HistoryOlder);
-    assert_eq!(rig.composer().text, "123\n123");
-    assert_eq!(rig.composer().history_label.as_deref(), Some("2 of 3"));
-    // Up inside the recalled multi-line prompt moves the caret, not the text.
-    rig.intent(GuiIntent::DraftEdited {
-        session_id: rig.session.0.to_string(),
-        text: "123\n123".into(),
-        cursor_utf16: 3,
-    });
-    assert_eq!(rig.composer().history_label.as_deref(), Some("2 of 3"));
-    rig.intent(GuiIntent::HistoryOlder);
-    assert_eq!(rig.composer().text, "oldest");
-    assert_eq!(rig.composer().history_label.as_deref(), Some("3 of 3"));
-    for _ in 0..3 {
-        rig.intent(GuiIntent::HistoryNewer);
-    }
-    assert_eq!(rig.composer().text, "123\n123\n1");
-    assert_eq!(rig.composer().history_label, None);
-}
-
-#[test]
-fn a_text_edit_still_ends_browsing() {
-    let mut rig = Rig::new();
-    rig.edit("first");
-    rig.submit();
-    rig.results();
-    rig.view();
-    rig.edit("half");
-    rig.intent(GuiIntent::HistoryOlder);
-    assert_eq!(rig.composer().history_label.as_deref(), Some("1 of 1"));
-    rig.edit("first!");
-    assert_eq!(rig.composer().history_label, None);
-    rig.intent(GuiIntent::HistoryNewer);
-    // Dart's field keeps what Dart typed, so the head's own draft is checked.
-    assert_eq!(rig.head.session.as_ref().unwrap().composer.text, "first!");
-}
-
-#[test]
-fn snippets_are_saved_from_rows_and_the_composer_and_inserted_at_the_cursor() {
-    let mut rig = Rig::new();
-    rig.edit("run the tests");
-    rig.submit();
-    rig.results();
-    rig.view();
+    rig.send("run the tests");
     // Row 0 is the session's creation; row 1 is the message just sent.
     let key = rig.head.sent.timeline.as_ref().unwrap().2[1].key.clone();
     let outs = rig.intent(GuiIntent::SaveSnippet {
@@ -920,53 +611,21 @@ fn snippets_are_saved_from_rows_and_the_composer_and_inserted_at_the_cursor() {
         o,
         Out::Effect(PlatformEffect::Notice { text }) if text == "saved as a snippet"
     )));
-    rig.edit("commit this\nand push");
-    rig.intent(GuiIntent::SaveComposerSnippet {
-        session_id: rig.session.0.to_string(),
-        name: " ".into(),
-    });
-    rig.view();
-    let snippets = |rig: &Rig| match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::Session { session } => session.snippets.clone(),
-        other => panic!("not a session: {other:?}"),
-    };
-    let listed: Vec<_> = snippets(&rig)
+    let saved: Vec<_> = rig
+        .core
+        .view()
+        .snippets
         .into_iter()
-        .map(|s| (s.label, s.detail))
+        .map(|s| (s.name, s.text, s.kind))
         .collect();
     assert_eq!(
-        listed,
-        [
-            ("commit this".to_owned(), None),
-            ("tests".to_owned(), Some("run the tests".to_owned())),
-        ]
+        saved,
+        [(
+            Some("tests".to_owned()),
+            "run the tests".to_owned(),
+            ComposerMode::Agent
+        )]
     );
-
-    rig.intent(GuiIntent::DraftEdited {
-        session_id: rig.session.0.to_string(),
-        text: "😀: now".into(),
-        cursor_utf16: 3,
-    });
-    let tests = snippets(&rig)[1].snippet_id.clone();
-    rig.actions.clear();
-    rig.intent(GuiIntent::InsertSnippet {
-        session_id: rig.session.0.to_string(),
-        snippet_id: tests,
-    });
-    assert_eq!(rig.text(), "😀:run the tests now");
-    assert_eq!(rig.head.session.as_ref().unwrap().composer.cursor, 15);
-    assert_eq!(
-        rig.composer().text,
-        "😀:run the tests now",
-        "the field is set"
-    );
-    assert_eq!(
-        rig.kinds(),
-        ["save draft", "use snippet"],
-        "the draft is kept first"
-    );
-    rig.view();
-    assert_eq!(snippets(&rig)[0].label, "tests", "used, so first");
 }
 
 #[test]
@@ -2479,11 +2138,6 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
     assert_eq!((other.opens, other.status), (None, None));
     let main_keys: Vec<String> = rig.rows().iter().map(|r| r.key.clone()).collect();
 
-    // Typed and not saved yet: only the hub's copy of Dart's text has it.
-    rig.edit("half a thought");
-    assert!(!rig.kinds().contains(&"save draft"), "{:?}", rig.actions);
-    let rev = rig.composer().rev;
-
     let outs = rig.view_subagent(Some(agent));
     let shown = snapshots(&outs);
     assert_eq!(
@@ -2494,11 +2148,6 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
     assert_eq!(shown[0].len(), 1, "its one step: {shown:?}");
     assert_eq!(rig.tool_row("Bash").opens, None);
     assert_eq!(rig.open_session().subagent, Some(agent.0.to_string()));
-    // The subagent page's new field takes the text under a new rev.
-    let composer = rig.composer();
-    assert_eq!(composer.text, "half a thought");
-    assert!(composer.rev > rev, "{} after {rev}", composer.rev);
-    assert_eq!(composer.to_label.as_deref(), Some("to the main agent"));
 
     // Positive control: staying in the view, a new step is a diff.
     let outs = rig.log(vec![a_call(
@@ -2511,7 +2160,6 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
     assert!(snapshots(&outs).is_empty(), "{outs:?}");
     // Its row, and its unfolded run's `Hide 2 steps`.
     assert_eq!(upserts(&outs), 2, "{outs:?}");
-    let rev = rig.composer().rev;
 
     let outs = rig.intent(GuiIntent::Act {
         action: ActionIntent::Back,
@@ -2521,10 +2169,6 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
     let outs = rig.view();
     assert_eq!(snapshots(&outs), [main_keys]);
     assert_eq!(rig.open_session().subagent, None);
-    let composer = rig.composer();
-    assert_eq!(composer.text, "half a thought");
-    assert!(composer.rev > rev);
-    assert_eq!(composer.to_label, None);
 }
 
 #[test]
@@ -2760,7 +2404,6 @@ impl Rig {
     fn switch_to_shell(&mut self) {
         self.shell_enabled(true);
         self.set_mode(ComposerMode::Shell);
-        assert_eq!(self.composer().mode, ComposerModeView::Shell);
         self.actions.clear();
     }
 
@@ -2817,284 +2460,6 @@ fn shell_updates(outs: &[Out]) -> Vec<String> {
 }
 
 #[test]
-fn a_mode_switch_saves_what_was_typed_under_the_old_mode_and_loads_the_other_draft() {
-    let mut rig = Rig::new();
-    rig.shell_enabled(true);
-    rig.core
-        .dispatch(Action::SaveDraft {
-            session_id: rig.session,
-            mode: ComposerMode::Shell,
-            text: "cargo test".into(),
-            cursor: 5,
-            when: RunWhen::OnSuccess,
-        })
-        .unwrap();
-    rig.view();
-    rig.edit("half a message");
-    assert!(rig.actions.is_empty(), "still within the debounce");
-    let rev = rig.composer().rev;
-    rig.edit("half a message, more");
-    rig.set_mode(ComposerMode::Shell);
-    assert!(
-        matches!(
-            rig.actions.as_slice(),
-            [Action::SaveDraft { mode: ComposerMode::Agent, text, .. }] if text == "half a message, more"
-        ),
-        "{:?}",
-        rig.actions
-    );
-    rig.results();
-    let composer = rig.composer();
-    assert_eq!(composer.mode, ComposerModeView::Shell);
-    assert_eq!(
-        (composer.text.as_str(), composer.cursor_utf16),
-        ("cargo test", 5)
-    );
-    assert!(composer.rev > rev, "Dart's field is not reset");
-    assert_eq!(
-        composer.prompt,
-        Some(ShellPromptView {
-            // No run yet: the first starts in the workdir.
-            cwd: Some("work".into()),
-            when_label: Some("if ok ✓".into()),
-            sigil: "$".into(),
-        })
-    );
-    let Screen::Session(view) = rig.core.view().screen else {
-        panic!("left the session");
-    };
-    assert_eq!(view.draft.unwrap().text, "half a message, more");
-
-    // Back out works with the server's shell off, and swaps back.
-    rig.shell_enabled(false);
-    rig.actions.clear();
-    rig.set_mode(ComposerMode::Agent);
-    rig.results();
-    rig.view();
-    let composer = rig.composer();
-    assert_eq!(composer.mode, ComposerModeView::Agent);
-    assert_eq!(composer.text, "half a message, more");
-    assert_eq!(composer.prompt, None);
-}
-
-#[test]
-fn a_shell_submit_runs_on_the_chip_condition_which_then_resets() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    let id = rig.session.0.to_string();
-    rig.edit("make test");
-    rig.intent(GuiIntent::CycleCondition {
-        session_id: id.clone(),
-    });
-    assert_eq!(rig.prompt().when_label.as_deref(), Some("if ok ✓"));
-    rig.intent(GuiIntent::CycleCondition {
-        session_id: id.clone(),
-    });
-    assert_eq!(rig.prompt().when_label.as_deref(), Some("if failed ✗"));
-    // The condition is saved with the draft.
-    rig.wait(DRAFT_SAVE_AFTER + Duration::from_millis(10));
-    assert!(matches!(
-        rig.last_action(),
-        Action::SaveDraft { mode: ComposerMode::Shell, when: RunWhen::OnFailure, text, .. }
-            if text == "make test"
-    ));
-    rig.results();
-    rig.actions.clear();
-
-    rig.submit();
-    assert_eq!(rig.kinds(), ["run shell"]);
-    assert!(matches!(
-        rig.last_action(),
-        Action::RunShell { command, when: RunWhen::OnFailure, .. } if command == "make test"
-    ));
-    rig.results();
-    let composer = rig.composer();
-    assert_eq!(composer.text, "");
-    assert_eq!(
-        composer.prompt.unwrap().when_label,
-        None,
-        "the chip resets after a send"
-    );
-
-    // Nothing to run: no action, and a picked condition stays.
-    rig.actions.clear();
-    rig.intent(GuiIntent::CycleCondition { session_id: id });
-    rig.submit();
-    assert!(!rig.kinds().contains(&"run shell"), "{:?}", rig.actions);
-    assert_eq!(rig.prompt().when_label.as_deref(), Some("if ok ✓"));
-}
-
-#[test]
-fn shell_history_recalls_commands_not_prompts() {
-    let mut rig = Rig::new();
-    rig.edit("a prompt");
-    rig.submit();
-    rig.results();
-    rig.view();
-    rig.switch_to_shell();
-    rig.edit("ls -la");
-    rig.submit();
-    rig.results();
-    rig.view();
-    rig.edit("half");
-    rig.intent(GuiIntent::HistoryOlder);
-    assert_eq!(rig.composer().text, "ls -la");
-    assert_eq!(rig.composer().history_label.as_deref(), Some("1 of 1"));
-    rig.intent(GuiIntent::HistoryOlder);
-    assert_eq!(rig.composer().text, "ls -la", "no prompt among them");
-    rig.intent(GuiIntent::HistoryNewer);
-    assert_eq!(rig.composer().text, "half");
-}
-
-/// A shell command `command` requested by this device, as the log has it.
-fn requested(rig: &Rig, command: &str) -> EventKind {
-    EventKind::ShellRequested {
-        command: command.into(),
-        when: RunWhen::Always,
-        by: rig.me,
-    }
-}
-
-/// The shell history picker as the head last sent Dart; `None` while closed.
-fn picker(rig: &Rig) -> Option<HistorySearchView> {
-    rig.composer().history_search
-}
-
-#[test]
-fn history_search_spans_sessions() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    let mine = requested(&rig, "git status");
-    rig.log(vec![mine]);
-    let other = SessionId::new();
-    let created = EventKind::SessionCreated {
-        workdir: "/srv/work".into(),
-        context_name: "start".into(),
-        from: None,
-        worktree: None,
-    };
-    let theirs = requested(&rig, "git stash");
-    rig.log_in(other, vec![created, theirs]);
-
-    rig.intent(GuiIntent::HistorySearchOpen);
-    let open = picker(&rig).expect("the picker is open");
-    let commands: Vec<&str> = open.rows.iter().map(|row| row.command.as_str()).collect();
-    assert_eq!(commands, ["git stash", "git status"]);
-    assert_eq!(open.selected, Some(0));
-    assert_eq!(open.count_label, "2/2");
-    assert!(
-        open.rows.iter().all(|row| row.matched.is_empty()),
-        "{:?}",
-        open.rows
-    );
-
-    rig.edit("gsh");
-    let open = picker(&rig).expect("the picker is open");
-    assert_eq!(open.rows.len(), 1, "{:?}", open.rows);
-    assert_eq!(open.rows[0].command, "git stash");
-    assert_eq!(open.count_label, "1/2");
-    assert_eq!(
-        open.rows[0].matched,
-        [
-            Utf16Range { start: 0, end: 1 },
-            Utf16Range { start: 4, end: 5 },
-            Utf16Range { start: 8, end: 9 },
-        ]
-    );
-
-    rig.edit("git");
-    let open = picker(&rig).expect("the picker is open");
-    assert_eq!(open.rows.len(), 2, "{:?}", open.rows);
-    for row in &open.rows {
-        assert_eq!(row.matched, [Utf16Range { start: 0, end: 3 }]);
-    }
-}
-
-#[test]
-fn history_search_accepts_without_running() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    rig.log(vec![requested(&rig, "ls -la")]);
-    rig.log(vec![requested(&rig, "make test")]);
-    rig.actions.clear();
-
-    rig.intent(GuiIntent::HistorySearchOpen);
-    rig.intent(GuiIntent::HistorySearchMove { older: true });
-    assert_eq!(picker(&rig).and_then(|p| p.selected), Some(1));
-    rig.intent(GuiIntent::HistorySearchMove { older: true });
-    assert_eq!(picker(&rig).and_then(|p| p.selected), Some(1), "clamped");
-    rig.intent(GuiIntent::HistorySearchAccept);
-
-    assert_eq!(rig.composer().text, "ls -la");
-    assert!(picker(&rig).is_none());
-    assert!(
-        !rig.actions
-            .iter()
-            .any(|a| matches!(a, Action::RunShell { .. })),
-        "{:?}",
-        rig.actions
-    );
-    // Positive control: the same field, sent, does run.
-    rig.submit();
-    assert!(
-        rig.actions
-            .iter()
-            .any(|a| matches!(a, Action::RunShell { command, .. } if command == "ls -la")),
-        "{:?}",
-        rig.actions
-    );
-}
-
-#[test]
-fn history_search_pick_and_close() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    rig.log(vec![requested(&rig, "ls -la")]);
-    rig.log(vec![requested(&rig, "make test")]);
-
-    rig.intent(GuiIntent::HistorySearchOpen);
-    rig.intent(GuiIntent::HistorySearchPick { index: 1 });
-    assert_eq!(rig.composer().text, "ls -la");
-    assert!(picker(&rig).is_none());
-
-    rig.edit("half");
-    rig.intent(GuiIntent::HistorySearchOpen);
-    assert!(picker(&rig).is_some());
-    rig.intent(GuiIntent::HistorySearchClose);
-    assert!(picker(&rig).is_none());
-    // Dart's field keeps its text until a `rev`; the typed text is the hub's.
-    assert_eq!(rig.text(), "half");
-}
-
-#[test]
-fn history_search_needs_shell_mode() {
-    let mut rig = Rig::new();
-    rig.log(vec![requested(&rig, "ls")]);
-    rig.intent(GuiIntent::HistorySearchOpen);
-    assert!(picker(&rig).is_none(), "no picker in agent mode");
-
-    rig.switch_to_shell();
-    rig.intent(GuiIntent::HistorySearchOpen);
-    assert!(picker(&rig).is_some());
-    rig.set_mode(ComposerMode::Agent);
-    assert!(picker(&rig).is_none());
-}
-
-#[test]
-fn history_search_typing_resets_the_selection() {
-    let mut rig = Rig::new();
-    rig.switch_to_shell();
-    rig.log(vec![requested(&rig, "git status")]);
-    rig.log(vec![requested(&rig, "git stash")]);
-
-    rig.intent(GuiIntent::HistorySearchOpen);
-    rig.intent(GuiIntent::HistorySearchMove { older: true });
-    assert_eq!(picker(&rig).and_then(|p| p.selected), Some(1));
-    rig.edit("git");
-    assert_eq!(picker(&rig).and_then(|p| p.selected), Some(0));
-}
-
-#[test]
 fn the_stops_take_back_a_pending_run_and_stop_a_running_one() {
     let mut rig = Rig::new();
     rig.switch_to_shell();
@@ -3105,13 +2470,13 @@ fn the_stops_take_back_a_pending_run_and_stop_a_running_one() {
     assert!(rig.actions.is_empty(), "{:?}", rig.actions);
 
     // This device's run, not sent yet: the stop takes it back.
-    rig.edit("sleep 60");
-    rig.submit();
-    rig.results();
+    let action = Action::RunShell {
+        session_id: rig.session,
+        command: "sleep 60".into(),
+        when: RunWhen::Always,
+    };
+    rig.core.dispatch(action).unwrap();
     rig.view();
-    // The sent clear is saved first, so only the stops dispatch below.
-    rig.wait(DRAFT_SAVE_AFTER + Duration::from_millis(10));
-    rig.results();
     let row = rig.runs()[0].clone();
     assert_eq!(row.state, crate::signals::ShellRunKind::Pending);
     assert!(row.can_stop && row.discardable, "{row:?}");
@@ -3153,11 +2518,6 @@ fn the_stops_take_back_a_pending_run_and_stop_a_running_one() {
     let row = rig.runs()[0].clone();
     assert_eq!(row.state, crate::signals::ShellRunKind::Running);
     assert!(row.by_label.is_some_and(|by| by.starts_with("by device")));
-    let prompt = rig.prompt();
-    assert_eq!(
-        (prompt.cwd.as_deref(), prompt.sigil.as_str()),
-        (Some("work"), "$")
-    );
     rig.actions.clear();
     rig.intent(GuiIntent::StopShellRun {
         session_id: id.clone(),
@@ -3492,75 +2852,6 @@ fn with_all_off_an_approval_posts_nothing() {
 }
 
 #[test]
-fn shell_mode_lists_and_saves_shell_snippets_and_a_long_press_runs_one() {
-    let mut rig = Rig::new();
-    rig.edit("an agent prompt");
-    rig.intent(GuiIntent::SaveComposerSnippet {
-        session_id: rig.session.0.to_string(),
-        name: String::new(),
-    });
-    rig.switch_to_shell();
-    rig.edit("cargo build");
-    let outs = rig.intent(GuiIntent::SaveComposerSnippet {
-        session_id: rig.session.0.to_string(),
-        name: "build".into(),
-    });
-    assert!(matches!(
-        rig.last_action(),
-        Action::SaveSnippet { kind: ComposerMode::Shell, text, .. } if text == "cargo build"
-    ));
-    assert!(outs.iter().any(|o| matches!(
-        o,
-        Out::Effect(PlatformEffect::Notice { text }) if text == "saved as a command"
-    )));
-    rig.results();
-    rig.view();
-    let snippets = rig.open_session().snippets;
-    assert_eq!(
-        snippets
-            .iter()
-            .map(|s| s.label.as_str())
-            .collect::<Vec<_>>(),
-        ["build"],
-        "only the shell kind"
-    );
-
-    rig.edit("half");
-    rig.actions.clear();
-    rig.intent(GuiIntent::RunSnippet {
-        session_id: rig.session.0.to_string(),
-        snippet_id: snippets[0].snippet_id.clone(),
-    });
-    assert_eq!(rig.kinds(), ["run shell", "save draft", "use snippet"]);
-    assert!(matches!(
-        &rig.actions[0],
-        Action::RunShell { command, when: RunWhen::Always, .. } if command == "cargo build"
-    ));
-    rig.results();
-    rig.view();
-    assert_eq!(rig.text(), "half", "the composer keeps its text");
-    let Screen::Session(view) = rig.core.view().screen else {
-        panic!("left the session");
-    };
-    assert_eq!(
-        view.shell_draft.map(|d| d.text).as_deref(),
-        Some("half"),
-        "and so does the core's draft"
-    );
-
-    // Back in agent mode, the agent's.
-    rig.set_mode(ComposerMode::Agent);
-    let snippets = rig.open_session().snippets;
-    assert_eq!(
-        snippets
-            .iter()
-            .map(|s| s.label.as_str())
-            .collect::<Vec<_>>(),
-        ["an agent prompt"]
-    );
-}
-
-#[test]
 fn a_shell_command_saves_as_a_shell_snippet_and_blank_is_ignored() {
     let mut rig = Rig::new();
     let outs = rig.intent(GuiIntent::SaveShellCommand {
@@ -3588,26 +2879,8 @@ fn a_shell_command_saves_as_a_shell_snippet_and_blank_is_ignored() {
         Out::Effect(PlatformEffect::Notice { text }) if text == "saved as a command"
     )));
     rig.results();
-    rig.view();
-    let agent_snippets = rig.open_session().snippets;
-    assert!(
-        !agent_snippets.iter().any(|s| s.label == "tests"),
-        "not among the agent prompts: {:?}",
-        agent_snippets
-            .iter()
-            .map(|s| s.label.as_str())
-            .collect::<Vec<_>>()
-    );
-    rig.switch_to_shell();
-    let snippets = rig.open_session().snippets;
-    assert!(
-        snippets.iter().any(|s| s.label == "tests"),
-        "listed among the shell commands: {:?}",
-        snippets
-            .iter()
-            .map(|s| s.label.as_str())
-            .collect::<Vec<_>>()
-    );
+    let kinds: Vec<_> = rig.core.view().snippets.iter().map(|s| s.kind).collect();
+    assert_eq!(kinds, [ComposerMode::Shell]);
 }
 
 impl Rig {
@@ -4532,171 +3805,4 @@ fn a_session_hit_opens_without_a_search() {
     let update = sent_search(&rig);
     assert!(!update.open, "{update:?}");
     assert!(update.query.is_empty(), "{update:?}");
-}
-
-impl Rig {
-    /// The server's `hello`, saying it transcribes recordings.
-    fn transcribing_server(&mut self) {
-        self.seam
-            .hello_received(&skywave_proto::HelloResponse {
-                protocol_version: skywave_proto::PROTOCOL_VERSION,
-                server_id: skywave_proto::ServerId::new(),
-                device_id: self.me,
-                head: Seq::ZERO,
-                log: skywave_proto::LogRun {
-                    log: skywave_proto::LogId::new(),
-                    run: skywave_proto::RunId::new(),
-                    since: None,
-                },
-                devices: Vec::new(),
-                shell: true,
-                screen: false,
-                bypass: false,
-                login_expires: None,
-                agent_login_offered: false,
-                agent_logged_out: false,
-                transcribe: true,
-            })
-            .unwrap();
-        self.view();
-    }
-
-    /// Hands the recording `bytes` over as Dart does once it stops, and
-    /// gives the request the core made of it.
-    fn record(&mut self, requests: &std::sync::mpsc::Receiver<skywave_replica::Request>) -> u64 {
-        let path = self._dir.path().join("recording.m4a");
-        std::fs::write(&path, b"audio").unwrap();
-        self.intent(GuiIntent::Transcribe {
-            session_id: self.session.0.to_string(),
-            path: path.display().to_string(),
-        });
-        self.results();
-        self.view();
-        requests
-            .try_iter()
-            .find_map(|request| match request {
-                skywave_replica::Request::Transcribe { req, recording } => {
-                    assert_eq!(recording, path);
-                    Some(req)
-                }
-                _ => None,
-            })
-            .expect("no transcription asked for")
-    }
-}
-
-#[test]
-fn the_microphone_shows_in_agent_mode_when_the_server_transcribes() {
-    let mut rig = Rig::new();
-    assert!(!rig.composer().microphone, "not before the server says so");
-    rig.transcribing_server();
-    assert!(rig.composer().microphone);
-    rig.set_mode(ComposerMode::Shell);
-    assert!(!rig.composer().microphone, "not for a shell command");
-}
-
-#[test]
-fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.transcribing_server();
-    rig.intent(GuiIntent::DraftEdited {
-        session_id: rig.session.0.to_string(),
-        text: "please now".into(),
-        cursor_utf16: 6,
-    });
-    let req = rig.record(&requests);
-    assert_eq!(
-        rig.composer().transcription,
-        Some(ComposerTranscription { failure: None })
-    );
-    // Typed while it was transcribing, never saved: kept.
-    rig.intent(GuiIntent::DraftEdited {
-        session_id: rig.session.0.to_string(),
-        text: "please run now".into(),
-        cursor_utf16: 10,
-    });
-    rig.actions.clear();
-
-    rig.seam.transcribed(
-        req,
-        Ok(skywave_proto::TranscribeResult::Text {
-            text: "the tests".into(),
-        }),
-    );
-    rig.view();
-    assert_eq!(rig.text(), "please run the tests now");
-    assert_eq!(rig.head.session.as_ref().unwrap().composer.cursor, 20);
-    assert_eq!(
-        rig.composer().text,
-        "please run the tests now",
-        "the field is set"
-    );
-    assert_eq!(rig.composer().transcription, None);
-    let ends = |rig: &Rig| {
-        rig.actions
-            .iter()
-            .filter(|a| matches!(a, Action::EndTranscription { .. }))
-            .count()
-    };
-    assert_eq!(ends(&rig), 1);
-    assert!(
-        matches!(rig.actions.first(), Some(Action::SaveDraft { .. })),
-        "the draft is kept first: {:?}",
-        rig.actions
-    );
-    // Views before the end lands do not put it in again.
-    rig.view();
-    rig.results();
-    rig.view();
-    assert_eq!(rig.text(), "please run the tests now");
-    assert_eq!(ends(&rig), 1);
-}
-
-#[test]
-fn a_failed_transcription_shows_why_and_can_be_retried_or_given_up() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.transcribing_server();
-    let req = rig.record(&requests);
-    rig.seam
-        .transcribed(req, Ok(skywave_proto::TranscribeResult::TooLarge));
-    rig.view();
-    assert_eq!(
-        rig.composer().transcription,
-        Some(ComposerTranscription {
-            failure: Some("the recording is too long".into())
-        })
-    );
-    rig.intent(GuiIntent::RetryTranscription {
-        session_id: rig.session.0.to_string(),
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(
-        rig.composer().transcription,
-        Some(ComposerTranscription { failure: None })
-    );
-    rig.intent(GuiIntent::EndTranscription {
-        session_id: rig.session.0.to_string(),
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(rig.composer().transcription, None);
-    assert!(
-        requests
-            .try_iter()
-            .any(|r| matches!(r, skywave_replica::Request::DiscardRecording(_))),
-        "the recording goes"
-    );
-}
-
-#[test]
-fn spoken_words_are_spaced_from_their_neighbours() {
-    assert_eq!(insert_spoken("", 0, "hi"), ("hi".into(), 2));
-    assert_eq!(insert_spoken("say", 3, "hi"), ("say hi".into(), 6));
-    assert_eq!(insert_spoken("say ", 4, "hi"), ("say hi".into(), 6));
-    assert_eq!(insert_spoken("now", 0, "hi"), ("hi now".into(), 2));
-    assert_eq!(insert_spoken("a b", 1, "hi"), ("a hi b".into(), 4));
-    assert_eq!(insert_spoken("😀x", 1, "hi"), ("😀 hi x".into(), 4));
 }

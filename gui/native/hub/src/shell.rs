@@ -8,18 +8,17 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use skywave_present::format::{
-    outgoing_label, queued_label, shell_end_label, shell_prompt, shell_took, when_marker,
+    outgoing_label, queued_label, shell_end_label, shell_took, when_marker,
 };
 use skywave_present::output::{
     OUTPUT_SHOW_BYTES, WholeOutput, lines_before, output_download, output_lines, output_text,
     whole_output,
 };
 use skywave_replica::{
-    Action, BlobId, BlobState, CommandId, FullView, RunWhen, SessionView, ShellEnd, ShellRun,
-    ShellRunState,
+    Action, BlobId, BlobState, CommandId, FullView, SessionView, ShellEnd, ShellRun, ShellRunState,
 };
 
-use crate::signals::{ShellPromptView, ShellRunKind, ShellRunRow, ShellUpdate};
+use crate::signals::{ShellRunKind, ShellRunRow, ShellUpdate};
 use skywave_present::text::{clean_line, clean_text};
 
 use skywave_present::sections::deleted_note;
@@ -191,27 +190,6 @@ pub fn live(view: &SessionView) -> bool {
         .runs
         .iter()
         .any(|run| run.state == ShellRunState::Running)
-}
-
-/// The shell composer's prompt for `view`, the next command running on
-/// `when`.
-pub fn prompt(view: &SessionView, when: RunWhen) -> ShellPromptView {
-    let prompt = shell_prompt(view.shell_cwd(), when);
-    ShellPromptView {
-        cwd: prompt.cwd.map(clean_line),
-        when_label: prompt.marker.map(str::to_owned),
-        sigil: prompt.sigil.to_owned(),
-    }
-}
-
-/// The condition after `when` in the chip's cycle: always → if ok → if
-/// failed → always.
-pub fn next_when(when: RunWhen) -> RunWhen {
-    match when {
-        RunWhen::Always => RunWhen::OnSuccess,
-        RunWhen::OnSuccess => RunWhen::OnFailure,
-        RunWhen::OnFailure => RunWhen::Always,
-    }
 }
 
 /// What one run's own stop does, as [`shell_stop`] would for it: this

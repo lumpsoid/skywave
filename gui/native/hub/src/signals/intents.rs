@@ -6,8 +6,8 @@ use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
 
 /// Everything the GUI tells the hub after boot, in one type: rinf orders
-/// signals only within a type, and the order matters (an edit before the
-/// `Back` that saves it, a typed query before the step through it).
+/// signals only within a type, and the order matters (a typed query before
+/// the step through it).
 ///
 /// Ids and keys are strings as the hub sent them; one that does not parse
 /// is answered with `PlatformEffect::Error`, never acted on.
@@ -19,43 +19,6 @@ pub enum GuiIntent {
     /// A plain core action.
     Act {
         action: ActionIntent,
-    },
-    /// The composer's text or cursor changed (every keystroke). Saved as
-    /// the draft once typing pauses, or before leaving.
-    DraftEdited {
-        session_id: String,
-        text: String,
-        cursor_utf16: u32,
-    },
-    /// Send the composer's text: a message in agent mode, a shell command
-    /// on the condition shown in shell mode (blank runs nothing). It
-    /// clears once the core took it, and the condition goes back to
-    /// always; if the core refuses, it stays, and nothing is resent.
-    ComposerSubmit {
-        session_id: String,
-    },
-    /// Recall the next older or newer earlier prompt into the composer;
-    /// in shell mode, the earlier shell commands.
-    HistoryOlder,
-    HistoryNewer,
-    /// Opens the shell history picker (Ctrl-R); the composer text is its query.
-    HistorySearchOpen,
-    /// Moves the picker's selection: `older` to the next row, else the previous.
-    HistorySearchMove {
-        older: bool,
-    },
-    /// Puts the selected command into the composer, without running it.
-    HistorySearchAccept,
-    /// Puts row `index`'s command into the composer (a tap).
-    HistorySearchPick {
-        index: u32,
-    },
-    /// Closes the picker, keeping the text as typed.
-    HistorySearchClose,
-    /// Step the shell command's condition: always → if ok → if failed →
-    /// always. Kept with the shell draft.
-    CycleCondition {
-        session_id: String,
     },
     /// The shell composer's stop: stops the running run, else takes back
     /// or stops the newest waiting one; nothing when nothing runs or
@@ -138,22 +101,10 @@ pub enum GuiIntent {
         session_id: String,
         request_id: String,
     },
-    /// Run a shell snippet's text as a command at once, on no condition;
-    /// the composer keeps what it holds.
-    RunSnippet {
-        session_id: String,
-        snippet_id: String,
-    },
     /// Keep a message's text (a `UserMessage` or `PendingMessage` row's)
     /// as a snippet named `name`, blank for none.
     SaveSnippet {
         key: String,
-        name: String,
-    },
-    /// Keep the composer's text as a snippet, as `SaveSnippet`; in shell
-    /// mode as a saved shell command.
-    SaveComposerSnippet {
-        session_id: String,
         name: String,
     },
     /// Keep `command` (a shell run's, as it was sent) as a saved shell
@@ -161,29 +112,6 @@ pub enum GuiIntent {
     SaveShellCommand {
         command: String,
         name: String,
-    },
-    /// Put a snippet's text into the composer at its cursor, to edit or
-    /// send; the snippet lists first.
-    InsertSnippet {
-        session_id: String,
-        snippet_id: String,
-    },
-    /// Transcribe the recording at `path`, a file Dart recorded and hands
-    /// over: the core removes it once its transcription ends (D69). The
-    /// words go into the composer at the cursor when they come. For a
-    /// session not open the file is only removed.
-    Transcribe {
-        session_id: String,
-        path: String,
-    },
-    /// Try the session's failed transcription again.
-    RetryTranscription {
-        session_id: String,
-    },
-    /// Give up on the session's transcription: one under way stops, and the
-    /// recording goes.
-    EndTranscription {
-        session_id: String,
     },
     /// Show the finished steps a `Steps` row folds, each as its own row
     /// under it; or fold them into it again.

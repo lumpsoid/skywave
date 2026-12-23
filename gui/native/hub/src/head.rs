@@ -1,6 +1,5 @@
 //! The head: core's latest snapshot plus what the GUI head keeps itself
-//! (present's policies, the composer, the open prompts, what was sent to
-//! Dart), driven the way the TUI drives them. Snapshots, intents, dispatch
+//! (present's policies, the open prompt, what was sent to Dart), driven the way the TUI drives them. Snapshots, intents, dispatch
 //! results and wake-ups go in; signals for Dart and actions for the
 //! dispatcher come out, in order. No rinf and no clock here: the loop in
 //! `run` sends what comes out, and time comes in as a [`Clock`].
@@ -12,16 +11,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use skywave_pages::preferences::{NotificationSwitches, Preferences};
 use skywave_present::app_screen::{self as present, Input};
 use skywave_present::policy::{
-    AlertWatcher, DraftSaver, ExpandFetch, IdleWatcher, Jump, PromptHistory, ReadMarker, Recall,
-    ShellAlertWatcher, TimelineSearch, message_refusal, search_history, shell_stop,
+    AlertWatcher, ExpandFetch, IdleWatcher, Jump, ReadMarker, ShellAlertWatcher, TimelineSearch,
+    shell_stop,
 };
 use skywave_present::sections::{ItemKey, call_content, find, main_content, sections, wanted_blob};
 use skywave_present::steps;
-use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_replica::searched_text;
 use skywave_replica::{
-    Action, BlobState, BlobView, CallId, CommandId, ComposerMode, Entry, Outgoing, RunWhen, Screen,
-    Seq, SessionId, SessionView, SnippetId, TimelineItem, TranscriptionState, ViewState,
+    Action, BlobState, BlobView, CallId, CommandId, ComposerMode, Entry, Outgoing, Screen, Seq,
+    SessionId, SessionView, TimelineItem, ViewState,
 };
 
 use crate::chat::parse_steps_key;
@@ -34,10 +32,9 @@ use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
 use crate::screen::{RecreateUi, Ui};
 use crate::signals::{
-    AppScreenTextResult, AppScreenUpdate, ComposerModeView, ComposerTranscription, ComposerView,
-    CopyWhat, CreatePromptIntent, GuiIntent, HistoryRowView, HistorySearchView, NotifyKind,
+    AppScreenTextResult, AppScreenUpdate, CopyWhat, CreatePromptIntent, GuiIntent, NotifyKind,
     PlatformEffect, ScreenUpdate, SearchUpdate, ShellRunRow, ShellUpdate, TimelineRow,
-    TimelineUpdate, Utf16Range,
+    TimelineUpdate,
 };
 
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -45,9 +42,6 @@ use crate::{app_screen, chat, intents, item_row, screen, search, shell};
 /// How often running clocks on screen (a tool's elapsed time, how long a
 /// message has waited) are brought up to date.
 pub const TICK: Duration = Duration::from_secs(1);
-
-/// The most rows the shell history picker sends, newest first.
-const HISTORY_SEARCH_ROWS: usize = 100;
 
 /// The time a step happens at: monotonic for the policies, wall-clock
 /// (ms since the Unix epoch) for the labels counting against core's
@@ -117,85 +111,18 @@ struct Reveal {
 /// What a dispatched action was for, so its result reaches its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
-    /// A message from the composer of this session.
-    Send(SessionId),
     /// Typed text of the app screen, by the GUI's number for it.
     ScreenText(u32),
-    /// A draft save of the open session.
-    Draft,
     /// The prompt that recreates this refused session.
     Recreate(SessionId),
     /// Anything else; only a failure matters.
     Plain,
 }
 
-/// The composer's text as the hub knows it: what Dart reported last, and
-/// what the hub last set Dart's field to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Composer {
-    text: String,
-    /// In `char`s, as the core counts.
-    cursor: usize,
-    /// What Dart's field was last set to; changes only with `rev`.
-    shown: ComposerView,
-}
-
-impl Composer {
-    /// Sets Dart's field to `text` with the cursor `cursor` chars in.
-    fn new(text: String, cursor: usize, rev: u32) -> Composer {
-        Composer {
-            shown: ComposerView {
-                cursor_utf16: u32::try_from(chars_to_utf16(&text, cursor)).unwrap_or(u32::MAX),
-                text: text.clone(),
-                rev,
-                history_label: None,
-                // The picker is the open session's, set when published.
-                history_search: None,
-                to_label: None,
-                // The mode's own fields are the open session's, set when
-                // published.
-                mode: ComposerModeView::Agent,
-                prompt: None,
-                microphone: false,
-                transcription: None,
-            },
-            text,
-            cursor,
-        }
-    }
-
-    /// The core's draft of `view`'s mode.
-    fn of(view: &SessionView, rev: u32) -> Composer {
-        let draft = match view.mode {
-            ComposerMode::Agent => &view.draft,
-            ComposerMode::Shell => &view.shell_draft,
-        };
-        match draft {
-            Some(draft) => Composer::new(draft.text.clone(), draft.cursor, rev),
-            None => Composer::new(String::new(), 0, rev),
-        }
-    }
-}
-
 /// The open session's head-side state.
 #[derive(Debug)]
 struct SessionHead {
     id: SessionId,
-    composer: Composer,
-    saver: DraftSaver,
-    history: PromptHistory<(String, usize)>,
-    /// What the composer writes, as the core last said
-    /// ([`SessionView::mode`]). Followed only once the core switched, after
-    /// the old mode's draft was saved: switching on the intent would save
-    /// the new mode's text under the old mode.
-    mode: ComposerMode,
-    /// The condition the shell command being written runs on, saved with
-    /// the shell draft; back to always after each run sent.
-    when: RunWhen,
-    /// Earlier shell commands being recalled, apart from the prompts.
-    shell_history: PromptHistory<(String, usize)>,
-    /// The shell history picker's selected row, while it is open.
-    history_search: Option<usize>,
     marker: ReadMarker,
     /// The newest row is on screen (Dart says so).
     following: bool,
@@ -218,24 +145,12 @@ struct SessionHead {
     /// The device the app screen shows, as the user picked it; `None` for
     /// the default device.
     app_screen_device: Option<String>,
-    /// The composer's message waiting for its result.
-    sending: Option<Tag>,
-    /// The ready transcript the view shows was put into the composer, and
-    /// its end dispatched: it is not put in twice while that is on its way.
-    transcript_taken: bool,
 }
 
 impl SessionHead {
-    fn new(view: &SessionView, rev: u32) -> SessionHead {
+    fn new(view: &SessionView) -> SessionHead {
         SessionHead {
             id: view.id,
-            composer: Composer::of(view, rev),
-            saver: DraftSaver::new(view),
-            history: PromptHistory::new(),
-            mode: view.mode,
-            when: when_of(view),
-            shell_history: PromptHistory::new(),
-            history_search: None,
             marker: ReadMarker::new(view.id),
             following: false,
             subagent: view.subagent.as_ref().map(|s| s.call),
@@ -248,8 +163,6 @@ impl SessionHead {
             shell_expanded: HashSet::new(),
             outputs: shell::Outputs::default(),
             app_screen_device: None,
-            sending: None,
-            transcript_taken: false,
         }
     }
 
@@ -259,54 +172,6 @@ impl SessionHead {
     fn following(&self, view: &SessionView) -> bool {
         self.following && view.subagent.is_none() && !view.covered
     }
-
-    /// Ends browsing earlier prompts or commands: the shown one stays.
-    fn end_history(&mut self) {
-        self.history.end();
-        self.shell_history.end();
-    }
-
-    /// Loads the composer from the core's draft of `view`'s mode, with its
-    /// condition, under a new `rev`.
-    fn load(&mut self, view: &SessionView, rev: u32) {
-        self.composer = Composer::of(view, rev);
-        self.when = when_of(view);
-        self.end_history();
-    }
-
-    fn shell(&self) -> bool {
-        self.mode == ComposerMode::Shell
-    }
-}
-
-/// `text` with `words` put in at `cursor` (in `char`s), a space on either
-/// side where they would touch other words, and the cursor after them.
-fn insert_spoken(text: &str, cursor: usize, words: &str) -> (String, usize) {
-    let at = text
-        .char_indices()
-        .nth(cursor)
-        .map_or(text.len(), |(at, _)| at);
-    let (before, after) = text.split_at(at);
-    let lead = if before.is_empty() || before.ends_with(char::is_whitespace) {
-        ""
-    } else {
-        " "
-    };
-    let trail = if after.is_empty() || after.starts_with(char::is_whitespace) {
-        ""
-    } else {
-        " "
-    };
-    let inserted = format!("{lead}{words}{trail}");
-    let cursor = before.chars().count() + lead.chars().count() + words.chars().count();
-    (format!("{before}{inserted}{after}"), cursor)
-}
-
-/// The condition the shell draft was saved with.
-fn when_of(view: &SessionView) -> RunWhen {
-    view.shell_draft
-        .as_ref()
-        .map_or(RunWhen::Always, |d| d.when)
 }
 
 /// What Dart was sent last, so only changes go out.
@@ -490,66 +355,13 @@ impl Head {
             .zip(self.session.as_ref())
             .and_then(|(view, session)| find(view, session.search.as_ref()?.current?));
         self.view = Some(view);
-        let left = self.session.as_ref().is_some_and(|session| {
-            open_session(&self.view).is_none_or(|view| view.id != session.id)
-        });
-        if left {
-            // The worker can move the core itself (the session page's new
-            // session): no action of this head's saved the draft first.
-            self.save_draft(clock, true, &mut out);
-        }
         self.follow_session();
-        let mut transcribed = None;
-        let switched = open_session(&self.view)
-            .zip(self.session.as_ref())
-            .is_some_and(|(view, session)| view.mode != session.mode);
-        if switched {
-            // The session page switches the core itself. What was typed until
-            // then is the old mode's: saved under it before the composer swaps.
-            self.save_draft(clock, true, &mut out);
-        }
-        if let (Some(view), Some(session)) = (open_session(&self.view), &mut self.session) {
-            // The core switched modes: the other mode's draft shows, with
-            // its condition. Both drafts stay in the core.
-            if view.mode != session.mode {
-                session.mode = view.mode;
-                session.history_search = None;
-                self.revs += 1;
-                session.load(view, self.revs);
-            }
-            if session.saver.refill(view) {
-                self.revs += 1;
-                session.load(view, self.revs);
-            }
-            // A transcript goes in at the cursor, as a snippet does: the hub
-            // holds every keystroke, so none is lost to it. Only into the
-            // agent draft; in shell mode it waits.
-            match &view.transcription {
-                Some(TranscriptionState::Ready(words))
-                    if session.mode == ComposerMode::Agent && !session.transcript_taken =>
-                {
-                    let (text, cursor) =
-                        insert_spoken(&session.composer.text, session.composer.cursor, words);
-                    self.revs += 1;
-                    session.composer = Composer::new(text, cursor, self.revs);
-                    session.saver.edited(clock.now);
-                    session.end_history();
-                    session.transcript_taken = true;
-                    transcribed = Some(session.id);
-                }
-                Some(TranscriptionState::Ready(_)) => {}
-                _ => session.transcript_taken = false,
-            }
-            if let Some(search) = &mut session.search {
-                search.refresh(view, old_match, searched_text);
-            }
+        if let (Some(view), Some(session)) = (open_session(&self.view), &mut self.session)
+            && let Some(search) = &mut session.search
+        {
+            search.refresh(view, old_match, searched_text);
         }
         self.reveal_hit();
-        if let Some(session_id) = transcribed {
-            // Saving the draft first keeps the words in it.
-            let action = Action::EndTranscription { session_id };
-            self.dispatch_user(action, Purpose::Plain, clock, &mut out);
-        }
         self.fetch_expanded(clock, &mut out);
         self.after(clock, &mut out);
         out
@@ -558,14 +370,10 @@ impl Head {
     /// A GUI intent.
     pub fn on_intent(&mut self, intent: GuiIntent, clock: Clock) -> Vec<Out> {
         let mut out = Vec::new();
-        // A keystroke changes no row: the timeline is not mapped again.
-        let rows = !matches!(intent, GuiIntent::DraftEdited { .. });
         if let Err(text) = self.intent(intent, clock, &mut out) {
             out.push(Out::Effect(PlatformEffect::Error { text }));
         }
-        self.save_draft(clock, false, &mut out);
-        self.mark_read(clock, false, &mut out);
-        self.publish(clock, rows, &mut out);
+        self.after(clock, &mut out);
         out
     }
 
@@ -574,27 +382,6 @@ impl Head {
         let mut out = Vec::new();
         let purpose = self.pending.remove(&done.tag).unwrap_or(Purpose::Plain);
         match purpose {
-            Purpose::Send(id) => {
-                if let Some(session) = self
-                    .session
-                    .as_mut()
-                    .filter(|s| s.id == id && s.sending == Some(done.tag))
-                {
-                    session.sending = None;
-                    if done.result.is_ok() {
-                        // The enqueue dropped the core's draft. Clearing
-                        // counts as an edit: if the core refused a blank
-                        // message instead, the next save drops its draft.
-                        self.revs += 1;
-                        session.composer = Composer::new(String::new(), 0, self.revs);
-                        // A run's condition is for that run only.
-                        if session.shell() {
-                            session.when = RunWhen::Always;
-                        }
-                        session.saver.edited(clock.now);
-                    }
-                }
-            }
             Purpose::ScreenText(seq) => {
                 // Only the newest send's answer counts; an older one's
                 // result arriving late must not replace it.
@@ -603,13 +390,6 @@ impl Head {
                         seq,
                         queued: done.result.is_ok(),
                     });
-                }
-            }
-            Purpose::Draft => {
-                if done.result.is_err()
-                    && let Some(session) = &mut self.session
-                {
-                    session.saver.failed(clock.now);
                 }
             }
             Purpose::Recreate(session) => {
@@ -646,15 +426,14 @@ impl Head {
         out
     }
 
-    /// When something is due without input: a draft save, a read mark, a
-    /// running clock on screen. `None`: nothing is. Never
+    /// When something is due without input: a read mark, a running clock on
+    /// screen. `None`: nothing is. Never
     /// the link while offline: nothing about it counts down.
     pub fn next_wake(&self, clock: Clock) -> Option<Instant> {
         self.view.as_ref()?;
         let open = open_session(&self.view);
         let session = self.session.as_ref();
         [
-            session.and_then(|s| s.saver.next_wake()),
             session
                 .zip(open)
                 .and_then(|(s, v)| s.marker.next_wake(clock.now, v.last_seq, s.following(v))),
@@ -683,92 +462,6 @@ impl Head {
                     self.reveal = None;
                 }
                 self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::DraftEdited {
-                session_id,
-                text,
-                cursor_utf16,
-            } => {
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                let cursor = utf16_to_chars(&text, cursor_utf16.into());
-                let composer = &mut session.composer;
-                // Setting the field from `rev` may echo back: no edit.
-                if composer.text != text {
-                    composer.text = text;
-                    composer.cursor = cursor;
-                    session.saver.edited(clock.now);
-                    session.end_history();
-                    // The picker's query changed: back to its newest match.
-                    if session.history_search.is_some() {
-                        session.history_search = Some(0);
-                    }
-                } else if composer.cursor != cursor {
-                    // A caret move is not an edit: it keeps history browsing.
-                    composer.cursor = cursor;
-                    session.saver.edited(clock.now);
-                }
-            }
-            GuiIntent::ComposerSubmit { session_id } => {
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                session.end_history();
-                session.history_search = None;
-                let id = session.id;
-                let text = session.composer.text.clone();
-                let action = if session.shell() {
-                    // Nothing to run: the condition picked stays.
-                    if text.trim().is_empty() {
-                        return Ok(());
-                    }
-                    Action::RunShell {
-                        session_id: id,
-                        command: text,
-                        when: session.when,
-                    }
-                } else if let Some(text) = message_refusal(&text) {
-                    // Refused here, not by the server, so it stays in the
-                    // composer to cut down.
-                    out.push(Out::Effect(PlatformEffect::Notice { text }));
-                    return Ok(());
-                } else {
-                    // A blank message is refused by the core.
-                    Action::SendMessage {
-                        session_id: id,
-                        text,
-                    }
-                };
-                let tag = self.dispatch_user(action, Purpose::Send(id), clock, out);
-                if let Some(session) = &mut self.session {
-                    session.sending = Some(tag);
-                }
-            }
-            GuiIntent::HistoryOlder => self.recall(true, clock),
-            GuiIntent::HistoryNewer => self.recall(false, clock),
-            GuiIntent::HistorySearchOpen => {
-                if let Some(session) = self.session.as_mut().filter(|s| s.shell()) {
-                    session.end_history();
-                    session.history_search = Some(0);
-                }
-            }
-            GuiIntent::HistorySearchMove { older } => self.move_history_search(older),
-            GuiIntent::HistorySearchAccept => self.accept_history_search(None, clock),
-            GuiIntent::HistorySearchPick { index } => {
-                self.accept_history_search(Some(index), clock);
-            }
-            GuiIntent::HistorySearchClose => {
-                if let Some(session) = self.session.as_mut() {
-                    session.history_search = None;
-                }
-            }
-            GuiIntent::CycleCondition { session_id } => {
-                if let Some(session) = self.open_head(&session_id).filter(|s| s.shell()) {
-                    session.when = shell::next_when(session.when);
-                    // Saved with the draft, blank or not.
-                    session.saver.edited(clock.now);
-                }
             }
             GuiIntent::StopShell { session_id } => {
                 let action = open_session(&self.view)
@@ -923,37 +616,6 @@ impl Head {
                     self.dispatch_user(Action::Discard(request), Purpose::Plain, clock, out);
                 }
             }
-            GuiIntent::RunSnippet {
-                session_id,
-                snippet_id,
-            } => {
-                let id: SnippetId = intents::id("snippet", &snippet_id)?;
-                let Some(command) = self
-                    .view
-                    .as_ref()
-                    .and_then(|view| view.snippets.iter().find(|s| s.id == id))
-                    .filter(|s| s.kind == ComposerMode::Shell)
-                    .map(|s| s.text.clone())
-                else {
-                    return Ok(());
-                };
-                let Some(session) = self.open_head(&session_id).filter(|s| s.shell()) else {
-                    return Ok(());
-                };
-                let action = Action::RunShell {
-                    session_id: session.id,
-                    command,
-                    when: RunWhen::Always,
-                };
-                self.dispatch_user(action, Purpose::Plain, clock, out);
-                // The enqueue dropped the core's shell draft, which the
-                // composer still shows: it is unsaved again, and saved
-                // before the `UseSnippet` that follows.
-                if let Some(session) = &mut self.session {
-                    session.saver.edited(clock.now);
-                }
-                self.dispatch_user(Action::UseSnippet(id), Purpose::Plain, clock, out);
-            }
             GuiIntent::SaveSnippet { key, name } => {
                 let key = parse_key(&key)?;
                 let text = open_session(&self.view)
@@ -963,77 +625,8 @@ impl Head {
                     self.save_snippet(name, text, ComposerMode::Agent, clock, out);
                 }
             }
-            GuiIntent::SaveComposerSnippet { session_id, name } => {
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                let (text, kind) = (session.composer.text.clone(), session.mode);
-                self.save_snippet(name, text, kind, clock, out);
-            }
             GuiIntent::SaveShellCommand { command, name } => {
                 self.save_snippet(name, command, ComposerMode::Shell, clock, out);
-            }
-            GuiIntent::InsertSnippet {
-                session_id,
-                snippet_id,
-            } => {
-                let id: SnippetId = intents::id("snippet", &snippet_id)?;
-                let Some(snippet) = self
-                    .view
-                    .as_ref()
-                    .and_then(|view| view.snippets.iter().find(|s| s.id == id))
-                    .map(|s| s.text.clone())
-                else {
-                    return Ok(());
-                };
-                self.revs += 1;
-                let rev = self.revs;
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                let composer = &session.composer;
-                let at = composer
-                    .text
-                    .char_indices()
-                    .nth(composer.cursor)
-                    .map_or(composer.text.len(), |(at, _)| at);
-                let mut text = composer.text.clone();
-                text.insert_str(at, &snippet);
-                let cursor = composer.cursor + snippet.chars().count();
-                session.composer = Composer::new(text, cursor, rev);
-                session.saver.edited(clock.now);
-                session.end_history();
-                // Saving the draft first keeps the inserted text too.
-                self.dispatch_user(Action::UseSnippet(id), Purpose::Plain, clock, out);
-            }
-            GuiIntent::Transcribe { session_id, path } => {
-                let path = PathBuf::from(path);
-                match self.open_head(&session_id).map(|s| s.id) {
-                    Some(id) => {
-                        let action = Action::Transcribe {
-                            session_id: id,
-                            recording: path,
-                        };
-                        self.dispatch_user(action, Purpose::Plain, clock, out);
-                    }
-                    None => {
-                        if let Err(error) = std::fs::remove_file(&path) {
-                            tracing::warn!(%error, "cannot remove a recording");
-                        }
-                    }
-                }
-            }
-            GuiIntent::RetryTranscription { session_id } => {
-                if let Some(id) = self.open_head(&session_id).map(|s| s.id) {
-                    let action = Action::RetryTranscription { session_id: id };
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::EndTranscription { session_id } => {
-                if let Some(id) = self.open_head(&session_id).map(|s| s.id) {
-                    let action = Action::EndTranscription { session_id: id };
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
             }
             GuiIntent::UnfoldSteps { key } => {
                 let seq = parse_steps_key(&key)?;
@@ -1237,9 +830,8 @@ impl Head {
         Ok(())
     }
 
-    /// Dispatches a user's `action`: the open session's draft is saved
-    /// first, unless it is a message, whose enqueue drops the draft anyway;
-    /// leaving the session marks what was seen read first.
+    /// Dispatches a user's `action`: leaving the session marks what was seen
+    /// read first. The session page saves its own draft.
     fn dispatch_user(
         &mut self,
         action: Action,
@@ -1247,9 +839,6 @@ impl Head {
         clock: Clock,
         out: &mut Vec<Out>,
     ) -> Tag {
-        if DraftSaver::flushes_before(&action) {
-            self.save_draft(clock, true, out);
-        }
         if ReadMarker::marks_before(&action) {
             self.mark_read(clock, true, out);
         }
@@ -1263,12 +852,11 @@ impl Head {
         self.call(calls, clock, out);
     }
 
-    /// Makes `calls` in order, so a save is queued on the dispatcher before
-    /// the suspend.
+    /// Makes `calls` in order, so the read mark is queued on the dispatcher
+    /// before the suspend.
     fn call(&mut self, calls: Vec<Call>, clock: Clock, out: &mut Vec<Out>) {
         for call in calls {
             match call {
-                Call::SaveDraft => self.save_draft(clock, true, out),
                 Call::MarkRead => self.mark_read(clock, true, out),
                 Call::Suspend => out.push(Out::Suspend),
                 Call::Resume => out.push(Out::Resume),
@@ -1313,28 +901,6 @@ impl Head {
             }
             .to_owned(),
         }));
-    }
-
-    /// Saves the open session's draft when [`DraftSaver::save`] says so.
-    fn save_draft(&mut self, clock: Clock, force: bool, out: &mut Vec<Out>) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        let composer = &session.composer;
-        let when = match session.mode {
-            ComposerMode::Agent => RunWhen::Always,
-            ComposerMode::Shell => session.when,
-        };
-        if let Some(action) = session.saver.save(
-            clock.now,
-            force,
-            session.mode,
-            &composer.text,
-            composer.cursor,
-            when,
-        ) {
-            self.dispatch(action, Purpose::Draft, out);
-        }
     }
 
     /// Marks the open session read when [`ReadMarker::mark`] says so.
@@ -1396,7 +962,6 @@ impl Head {
     /// The end of every step: what is due unforced, then what changed for
     /// Dart.
     fn after(&mut self, clock: Clock, out: &mut Vec<Out>) {
-        self.save_draft(clock, false, out);
         self.mark_read(clock, false, out);
         self.publish(clock, true, out);
     }
@@ -1408,42 +973,8 @@ impl Head {
             return;
         };
         let open = open_session(&self.view);
-        let composer = self.session.as_ref().map(|s| {
-            let history = if s.shell() {
-                &s.shell_history
-            } else {
-                &s.history
-            };
-            let shell = open.filter(|_| s.shell());
-            ComposerView {
-                history_label: history.position().map(|(at, of)| format!("{at} of {of}")),
-                history_search: s.history_search.map(|selected| {
-                    history_search_view(&view.shell_history, &s.composer.text, selected)
-                }),
-                mode: match s.mode {
-                    ComposerMode::Agent => ComposerModeView::Agent,
-                    ComposerMode::Shell => ComposerModeView::Shell,
-                },
-                prompt: shell.map(|view| shell::prompt(view, s.when)),
-                microphone: !s.shell()
-                    && open.is_some_and(|view| view.id == s.id && view.transcribe_offered),
-                transcription: open.filter(|view| view.id == s.id).and_then(|view| {
-                    match &view.transcription {
-                        Some(TranscriptionState::Transcribing) => {
-                            Some(ComposerTranscription { failure: None })
-                        }
-                        Some(TranscriptionState::Failed(reason)) => Some(ComposerTranscription {
-                            failure: Some(reason.clone()),
-                        }),
-                        Some(TranscriptionState::Ready(_)) | None => None,
-                    }
-                }),
-                ..s.composer.shown.clone()
-            }
-        });
         let ui = Ui {
             recreate: self.recreate.as_ref(),
-            composer: composer.as_ref(),
         };
         let shown = screen::update(view, ui);
         if self.sent.screen.as_ref() != Some(&shown) {
@@ -1534,21 +1065,15 @@ impl Head {
 
     /// A fresh session head when another session opens; none off a session.
     /// Another view of the same session (a subagent's, or back to the main
-    /// view) is another page in Dart, whose new composer field takes only a
-    /// new `rev`: the text Dart reported last goes out again under one.
+    /// view) keeps its head.
     fn follow_session(&mut self) {
         match open_session(&self.view) {
             Some(view) if self.session.as_ref().is_none_or(|s| s.id != view.id) => {
-                self.revs += 1;
-                self.session = Some(SessionHead::new(view, self.revs));
+                self.session = Some(SessionHead::new(view));
             }
             Some(view) => {
-                let call = view.subagent.as_ref().map(|s| s.call);
-                if let Some(session) = self.session.as_mut().filter(|s| s.subagent != call) {
-                    session.subagent = call;
-                    self.revs += 1;
-                    let Composer { text, cursor, .. } = &session.composer;
-                    session.composer = Composer::new(text.clone(), *cursor, self.revs);
+                if let Some(session) = &mut self.session {
+                    session.subagent = view.subagent.as_ref().map(|s| s.call);
                 }
             }
             None => self.session = None,
@@ -1609,95 +1134,6 @@ impl Head {
                 Ok(false)
             }
         }
-    }
-
-    /// Shows the next older (`older`) or newer earlier prompt; newer than
-    /// the newest is the text that was being written. The shown text is
-    /// the draft: it is saved like typed text.
-    fn recall(&mut self, older: bool, clock: Clock) {
-        let Some((view, session)) = open_session(&self.view).zip(self.session.as_mut()) else {
-            return;
-        };
-        let composer = &session.composer;
-        let stash = (composer.text.clone(), composer.cursor);
-        let shell = session.shell();
-        // Shell commands from a history of their own.
-        let history = if shell {
-            &mut session.shell_history
-        } else {
-            &mut session.history
-        };
-        let next = if older {
-            let source = || {
-                if shell {
-                    view.shell.commands()
-                } else {
-                    view.prompts()
-                }
-            };
-            history
-                .older(source, || stash)
-                .map(|prompt| (prompt.to_owned(), prompt.chars().count()))
-        } else {
-            history.newer().map(|recall| match recall {
-                Recall::Prompt(prompt) => (prompt.to_owned(), prompt.chars().count()),
-                Recall::Stash(stash) => stash,
-            })
-        };
-        let Some((text, cursor)) = next else {
-            return;
-        };
-        self.revs += 1;
-        session.composer = Composer::new(text, cursor, self.revs);
-        session.saver.edited(clock.now);
-    }
-
-    /// Moves the open picker's selection to the next row (`older`, a row
-    /// further down the matches) or the previous one, clamped at both ends.
-    fn move_history_search(&mut self, older: bool) {
-        let (Some(view), Some(session)) = (&self.view, self.session.as_mut()) else {
-            return;
-        };
-        let Some(selected) = session.history_search else {
-            return;
-        };
-        let matching = search_history(
-            &view.shell_history,
-            &session.composer.text,
-            HISTORY_SEARCH_ROWS,
-        )
-        .len();
-        session.history_search = Some(if older {
-            (selected + 1).min(matching.saturating_sub(1))
-        } else {
-            selected.saturating_sub(1)
-        });
-    }
-
-    /// Puts row `index` of the open picker (its selected row when `None`)
-    /// into the composer, without running it, and closes the picker. Ignored
-    /// while the picker is closed; a row with no match just closes it.
-    fn accept_history_search(&mut self, index: Option<u32>, clock: Clock) {
-        let (Some(view), Some(session)) = (&self.view, self.session.as_mut()) else {
-            return;
-        };
-        if session.history_search.is_none() {
-            return;
-        }
-        let row = match index {
-            Some(index) => usize::try_from(index).ok(),
-            None => session.history_search,
-        };
-        let command =
-            row.and_then(|row| history_row(&view.shell_history, &session.composer.text, row));
-        session.history_search = None;
-        let Some(command) = command else {
-            return;
-        };
-        let cursor = command.chars().count();
-        self.revs += 1;
-        session.composer = Composer::new(command, cursor, self.revs);
-        session.saver.edited(clock.now);
     }
 
     /// The open session's logged entry at `seq`.
@@ -1808,63 +1244,6 @@ fn logged(key: ItemKey) -> Option<Seq> {
         ItemKey::Logged(seq) => Some(seq),
         ItemKey::Pending(_) => None,
     }
-}
-
-/// The command of row `row` of the picker's matches of `query` over
-/// `commands`, if there is such a row.
-fn history_row(commands: &[String], query: &str, row: usize) -> Option<String> {
-    search_history(commands, query, HISTORY_SEARCH_ROWS)
-        .get(row)
-        .map(|found| found.command.to_owned())
-}
-
-/// The picker as shown for `query` over `commands` (newest first), with
-/// `selected` highlighted, clamped to the rows sent.
-fn history_search_view(commands: &[String], query: &str, selected: usize) -> HistorySearchView {
-    let matches = search_history(commands, query, usize::MAX);
-    let matching = matches.len();
-    let rows: Vec<HistoryRowView> = matches
-        .iter()
-        .take(HISTORY_SEARCH_ROWS)
-        .map(|found| HistoryRowView {
-            command: found.command.to_owned(),
-            matched: utf16_ranges(found.command, &found.matched),
-        })
-        .collect();
-    let selected =
-        (!rows.is_empty()).then(|| u32::try_from(selected.min(rows.len() - 1)).unwrap_or(u32::MAX));
-    let empty_label = if commands.is_empty() {
-        Some("No shell commands yet".to_owned())
-    } else if rows.is_empty() {
-        Some("No match".to_owned())
-    } else {
-        None
-    };
-    HistorySearchView {
-        rows,
-        selected,
-        count_label: format!("{matching}/{}", commands.len()),
-        empty_label,
-    }
-}
-
-/// The UTF-16 ranges of the chars at `chars` (char indices, ascending) of
-/// `text`; adjacent chars make one range.
-fn utf16_ranges(text: &str, chars: &[usize]) -> Vec<Utf16Range> {
-    let mut ranges: Vec<Utf16Range> = Vec::new();
-    let mut offset = 0;
-    for (index, c) in text.chars().enumerate() {
-        let start = offset;
-        offset += u32::try_from(c.len_utf16()).unwrap_or(u32::MAX);
-        if !chars.contains(&index) {
-            continue;
-        }
-        match ranges.last_mut() {
-            Some(last) if last.end == start => last.end = offset,
-            _ => ranges.push(Utf16Range { start, end: offset }),
-        }
-    }
-    ranges
 }
 
 #[cfg(test)]

@@ -4,10 +4,8 @@ use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 use super::intents::DecisionView;
-use super::screen::{
-    AgentState, ComposerModeView, ComposerTranscription, HistorySearchView, ShellPromptView,
-    SnippetView,
-};
+use super::screen::AgentState;
+use super::search::Utf16Range;
 use super::session_info::InfoFieldView;
 use super::session_list::NoteView;
 use super::timeline::{OutgoingView, SectionView};
@@ -311,6 +309,69 @@ pub enum SessionShown {
 /// `DraftEdited`); it takes `text` and `cursor_utf16` only when `rev` changes:
 /// the page opened, the core rewrote the draft, something was recalled or put
 /// in, or a sent message emptied it.
+/// A saved prompt, as the composer's picker lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct SnippetView {
+    pub snippet_id: String,
+    /// Its name, or else its text's first line.
+    pub label: String,
+    /// Its text's first line under a name; `None` without one.
+    pub detail: Option<String>,
+    /// Its name and whole text as saved, for the editor.
+    pub name: Option<String>,
+    pub text: String,
+}
+
+/// A recording of the composer's session being transcribed, or failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ComposerTranscription {
+    /// Why it failed, for the person to try again (`RetryTranscription`) or
+    /// give up (`EndTranscription`); `None` while it is under way.
+    pub failure: Option<String>,
+}
+
+/// The shell history picker, as shown above the composer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct HistorySearchView {
+    /// Row 0 is the newest; at most a hundred.
+    pub rows: Vec<HistoryRowView>,
+    /// None when there are no rows.
+    pub selected: Option<u32>,
+    /// `matching/total`, e.g. `3/120`.
+    pub count_label: String,
+    /// Shown instead of rows: "No shell commands yet" when the history is
+    /// empty, "No match" when nothing matches.
+    pub empty_label: Option<String>,
+}
+
+/// One command the picker shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct HistoryRowView {
+    pub command: String,
+    /// The chars the query matched, in UTF-16 code units.
+    pub matched: Vec<Utf16Range>,
+}
+
+/// The shell prompt in its parts, shown in order: `work [if ok ✓] $`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ShellPromptView {
+    /// The last part of the session's cwd: `work`; `None` before any is
+    /// known.
+    pub cwd: Option<String>,
+    /// The condition chip's label: `if ok ✓`, `if failed ✗`; `None` for
+    /// always. `CycleCondition` steps it; it resets after each run sent.
+    pub when_label: Option<String>,
+    /// What closes the prompt: `$`.
+    pub sigil: String,
+}
+
+/// What a session's composer writes on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum ComposerModeView {
+    Agent,
+    Shell,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct ComposerScreenView {
     /// What it writes: a message to the agent, or a shell command (the Shell
