@@ -1914,7 +1914,7 @@ no longer decodes rather than failing.
   or expired, `Start again` once a login ended other than logged in.
   Below it the
   GUI's `AgentLoginPanel` shows the flow on the Settings screen itself,
-  so the core stays on Settings, the only place it acts on the login
+  the only place the GUI sends the login
   intents: the lines as Rust words them, the URL with copy and open in
   the browser, a field for the code with `Send code` while open,
   `Retry` for a code that got no answer, and `Close`
@@ -1930,7 +1930,7 @@ no longer decodes rather than failing.
   intents and actions with `Debug`.
 - **Logging the agent in from a device** (`SettingsView::login`, a
   `LoginView`: `offered`, `logged_out` and `expires` as the last `hello`
-  said, plus the `flow`): on the settings screen, `StartAgentLogin` posts
+  said, plus the `flow`): whatever screen the core is on, `StartAgentLogin` posts
   `/v1/agent-login/start` and `FinishAgentLogin { code }` posts the
   pasted code with the flow the start opened, each on the side transport
   within `LOGIN_TIMEOUT` (25 s, above the server's 20 s). `login.rs` holds

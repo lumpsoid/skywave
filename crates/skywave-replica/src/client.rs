@@ -26,6 +26,7 @@ use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
+use crate::view::SettingsView;
 use crate::view::{
     BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionListView,
     ViewState,
@@ -318,6 +319,11 @@ impl Core {
     /// The link and what else is said on every page, as of now.
     pub fn link_facts(&self) -> LinkFacts {
         lock(&self.shared.state).model.link_facts()
+    }
+
+    /// What Settings shows of the replica, as of now.
+    pub fn settings(&self) -> SettingsView {
+        lock(&self.shared.state).model.settings_view()
     }
 
     /// The device's pairing, and how the last attempt to pair went.

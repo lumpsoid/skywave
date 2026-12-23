@@ -4,4 +4,5 @@ pub mod link;
 pub mod notifications;
 pub mod pairing;
 pub mod sessions;
+pub mod settings;
 pub mod worktrees;

@@ -940,7 +940,7 @@ impl Model {
                     .collect()
             }
             Action::StartAgentLogin => {
-                if self.device().is_none() || self.place != Place::Settings {
+                if self.device().is_none() {
                     return Vec::new();
                 }
                 let online = self.online();
@@ -951,7 +951,7 @@ impl Model {
                     .collect()
             }
             Action::FinishAgentLogin { code } => {
-                if self.device().is_none() || self.place != Place::Settings {
+                if self.device().is_none() {
                     return Vec::new();
                 }
                 let online = self.online();
@@ -962,7 +962,7 @@ impl Model {
                     .collect()
             }
             Action::RetryAgentLogin => {
-                if self.device().is_none() || self.place != Place::Settings {
+                if self.device().is_none() {
                     return Vec::new();
                 }
                 let online = self.online();
@@ -3471,34 +3471,39 @@ impl Model {
         ApprovalsView { items }
     }
 
+    /// What Settings shows of the replica, whatever screen is on.
+    pub(crate) fn settings_view(&self) -> SettingsView {
+        SettingsView {
+            blob_policy: self.settings.blob_policy,
+            default_mode: self.settings.default_mode,
+            default_safety_check: self.settings.default_safety_check,
+            bypass_allowed: self.settings.server.bypass_allowed,
+            blobs_disk_full: self.blobs_disk_full,
+            server_address: self.paired.as_ref().map(|p| p.addresses.current().clone()),
+            other_addresses: self
+                .paired
+                .as_ref()
+                .map(|p| p.addresses.others().to_vec())
+                .unwrap_or_default(),
+            device_id: self.device(),
+            server_fingerprint: self.paired.as_ref().and_then(|p| p.server),
+            login: LoginView {
+                offered: self.settings.server.agent_login_offered,
+                logged_out: self.settings.server.agent_logged_out,
+                expires: self.settings.server.login_expires,
+                flow: self.login.view(),
+            },
+            safety_rules: self.safety_rule_views(),
+        }
+    }
+
     fn screen(&self) -> Screen {
         if self.device().is_none() {
             return Screen::Pairing(self.pairing_view());
         }
         match &self.place {
             Place::Pairing => Screen::Pairing(self.pairing_view()),
-            Place::Settings => Screen::Settings(SettingsView {
-                blob_policy: self.settings.blob_policy,
-                default_mode: self.settings.default_mode,
-                default_safety_check: self.settings.default_safety_check,
-                bypass_allowed: self.settings.server.bypass_allowed,
-                blobs_disk_full: self.blobs_disk_full,
-                server_address: self.paired.as_ref().map(|p| p.addresses.current().clone()),
-                other_addresses: self
-                    .paired
-                    .as_ref()
-                    .map(|p| p.addresses.others().to_vec())
-                    .unwrap_or_default(),
-                device_id: self.device(),
-                server_fingerprint: self.paired.as_ref().and_then(|p| p.server),
-                login: LoginView {
-                    offered: self.settings.server.agent_login_offered,
-                    logged_out: self.settings.server.agent_logged_out,
-                    expires: self.settings.server.login_expires,
-                    flow: self.login.view(),
-                },
-                safety_rules: self.safety_rule_views(),
-            }),
+            Place::Settings => Screen::Settings(self.settings_view()),
             Place::ServerAddresses => Screen::ServerAddresses(ServerAddressesView {
                 current: self.paired.as_ref().map(|p| p.addresses.current().clone()),
                 others: self
@@ -15652,15 +15657,10 @@ mod tests {
     }
 
     #[test]
-    fn a_login_code_is_sent_only_for_an_open_flow_on_the_settings_screen() {
+    fn a_login_code_is_sent_only_for_an_open_flow() {
         use crate::view::LoginFlowView;
 
         let mut f = Fixture::paired();
-        assert_eq!(
-            login_start_req(&f.dispatch(Action::StartAgentLogin)),
-            None,
-            "not on the settings screen"
-        );
         f.dispatch(Action::Navigate(Route::Settings));
         assert_eq!(login_finish_req(&f.dispatch(code("a#b"))), None, "idle");
         assert_eq!(login_finish_req(&f.dispatch(Action::RetryAgentLogin)), None);
@@ -15693,13 +15693,12 @@ mod tests {
             }
         );
 
-        // Off the settings screen nothing is sent; back on it, the code goes.
+        // Whatever screen the core is on: the GUI's settings page is not one.
         f.dispatch(Action::Navigate(Route::SessionList));
-        assert_eq!(login_finish_req(&f.dispatch(code("a#b"))), None);
-        f.dispatch(Action::Navigate(Route::Settings));
         let (_, finish) = login_finish_req(&f.dispatch(code("a#b"))).unwrap();
         assert_eq!(finish.flow, flow);
         assert_eq!(finish.code, "a#b");
+        f.dispatch(Action::Navigate(Route::Settings));
 
         // Dismissed: forgotten, and nothing is sent for it.
         assert_eq!(f.dispatch(Action::DismissAgentLogin), vec![]);

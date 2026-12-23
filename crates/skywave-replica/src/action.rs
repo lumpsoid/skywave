@@ -104,15 +104,13 @@ pub enum Action {
     /// new one; offline the page is `Unavailable` at once and nothing is
     /// asked later.
     RefreshUsageLimits,
-    /// Start logging the server's agent in, on the settings screen (paired
-    /// only): the settings view's [`login`](crate::SettingsView::login)
+    /// Start logging the server's agent in (paired only): the settings view's [`login`](crate::SettingsView::login)
     /// shows the URL to log in at once the server opens it. Sending it
     /// again starts over (the server joins the login it has open); an
     /// older answer is then ignored. Offline the login ends `Offline` at
     /// once and nothing is asked later.
     StartAgentLogin,
-    /// Send the code the login page showed, on the settings screen, for
-    /// the login open there, trimmed. Nothing is sent while none is open;
+    /// Send the code the login page showed, for the open login, trimmed. Nothing is sent while none is open;
     /// a blank code or one over the server's cap is not sent either, and
     /// the login stays open saying why
     /// ([`LoginCodeRefused`](crate::LoginCodeRefused)). Offline nothing is
