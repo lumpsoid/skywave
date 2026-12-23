@@ -117,6 +117,13 @@ pub(crate) struct Followers {
 /// - Which rows of the session page are expanded or unfolded shows on it alone,
 ///   and so does the download an expand asks for, as the crop page's own. The
 ///   search through its timeline, and what its jumps expand, too.
+/// - A row's own downloads show on the session page alone, as an expand's. The
+///   delete of a row's output joins the link page's queue, and the storage and
+///   crop pages say it is on its way. Taking back what a row has on its way
+///   leaves the queue, and can be a session's create (the session list), a
+///   switch (the info page) or a delete or crop (the storage and crop pages).
+///   A resend and safety feedback join the queue; a trusted command too, and
+///   the settings page lists it.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -298,6 +305,31 @@ pub(crate) fn followers(request: &Request) -> Followers {
             link: true,
             ..Followers::default()
         },
+        Request::Session(SessionIntent::DeleteBlob { .. }) => Followers {
+            crop: true,
+            link: true,
+            storage: true,
+            ..Followers::default()
+        },
+        Request::Session(SessionIntent::Discard { .. }) => Followers {
+            crop: true,
+            link: true,
+            session_info: true,
+            sessions: true,
+            storage: true,
+            ..Followers::default()
+        },
+        Request::Session(
+            SessionIntent::ResendReplacing { .. } | SessionIntent::SafetyCheckFeedback { .. },
+        ) => Followers {
+            link: true,
+            ..Followers::default()
+        },
+        Request::Session(SessionIntent::TrustCommand { .. }) => Followers {
+            link: true,
+            settings: true,
+            ..Followers::default()
+        },
         Request::UsageLimits(UsageLimitsIntent::Open { .. } | UsageLimitsIntent::Refresh) => {
             Followers {
                 session_info: true,
@@ -414,7 +446,9 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::CollapseItem { .. }
             | SessionIntent::UnfoldSteps { .. }
             | SessionIntent::StepSearch { .. }
-            | SessionIntent::CloseSearch { .. },
+            | SessionIntent::CloseSearch { .. }
+            | SessionIntent::DownloadItem { .. }
+            | SessionIntent::DownloadBlob { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(

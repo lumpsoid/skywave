@@ -12,7 +12,7 @@ use skywave_pages::pages::session::{
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_replica::attachment::{AttachSource, Attached};
-use skywave_replica::{ComposerMode, Seq, SnippetId, TaskId};
+use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SnippetId, TaskId};
 
 mod rows;
 
@@ -83,7 +83,14 @@ impl PageIntent for SessionIntent {
             | SessionIntent::CollapseItem { .. }
             | SessionIntent::UnfoldSteps { .. }
             | SessionIntent::StepSearch { .. }
-            | SessionIntent::CloseSearch { .. } => None,
+            | SessionIntent::CloseSearch { .. }
+            | SessionIntent::DownloadItem { .. }
+            | SessionIntent::DownloadBlob { .. }
+            | SessionIntent::DeleteBlob { .. }
+            | SessionIntent::Discard { .. }
+            | SessionIntent::ResendReplacing { .. }
+            | SessionIntent::SafetyCheckFeedback { .. }
+            | SessionIntent::TrustCommand { .. } => None,
         }
     }
 }
@@ -117,6 +124,8 @@ fn screen(
     let snippet = |id: &str| intents::id::<SnippetId>("snippet", id);
     let asked = |id: &str| intents::id("approval", id);
     let context = |id: &str| intents::id("context", id);
+    let blob = |id: &str| intents::id::<BlobId>("blob", id);
+    let command = |id: &str| intents::id::<CommandId>("command", id);
     let answer = match intent {
         SessionIntent::Open {
             epoch: _,
@@ -338,6 +347,42 @@ fn screen(
         }
         SessionIntent::CloseSearch { session_id } => {
             page.close_search(session(&session_id)?, modules)
+        }
+        SessionIntent::DownloadItem { session_id, key } => {
+            let session = session(&session_id)?;
+            match rows::logged_item(&key)? {
+                Some(seq) => page.download_item(session, seq, modules),
+                None => return Ok(None),
+            }
+        }
+        SessionIntent::DownloadBlob {
+            session_id,
+            blob_id,
+        } => page.download_blob(session(&session_id)?, blob(&blob_id)?, modules),
+        SessionIntent::DeleteBlob {
+            session_id,
+            blob_id,
+        } => page.delete_blob(session(&session_id)?, blob(&blob_id)?, modules),
+        SessionIntent::Discard {
+            session_id,
+            command_id,
+        } => page.discard(session(&session_id)?, command(&command_id)?, modules),
+        SessionIntent::ResendReplacing {
+            session_id,
+            command_id,
+        } => page.resend_replacing(session(&session_id)?, command(&command_id)?, modules),
+        SessionIntent::SafetyCheckFeedback {
+            session_id,
+            call,
+            note,
+        } => page.send_feedback(
+            session(&session_id)?,
+            intents::id("call", &call)?,
+            note,
+            modules,
+        ),
+        SessionIntent::TrustCommand { session_id, words } => {
+            page.trust_command(session(&session_id)?, words, modules)
         }
     };
     answer.map_err(|error| error.to_string())
@@ -870,8 +915,8 @@ mod tests {
     use super::*;
     use crate::signals::{
         ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent, ListKindView,
-        PermissionModeView, RowKind, SearchHit, SessionInfoIntent, SessionsIntent, TimelineRow,
-        TimelineSearchView,
+        PermissionModeView, RowKind, SearchHit, SessionInfoIntent, SessionsIntent, SettingsIntent,
+        TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -2143,5 +2188,129 @@ mod tests {
         );
         let end = SessionIntent::EndTranscription { session_id: id() };
         assert_eq!(composer(&answer(&mut synced, end)).transcription, None);
+    }
+
+    #[test]
+    fn each_row_action_reaches_its_operation_and_moves_the_pages_it_queues_for() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let blob = BlobId::new();
+        ran(&mut synced, session, 2, "cargo test", Some(blob));
+        let call = CallId::new();
+        let checked = [
+            EventKind::ToolCall(ToolCall {
+                call: Some(call),
+                parent: None,
+                name: "Bash".into(),
+                display: ToolDisplay {
+                    kind: ToolKind::Shell,
+                    title: "cat a".into(),
+                    detail: None,
+                    body: None,
+                },
+                input: None,
+            }),
+            EventKind::SafetyCheckApproved {
+                call: Some(call),
+                tool: "Bash".into(),
+                summary: "cat a".into(),
+                reason: "read-only".into(),
+                shell: Some("cat a".into()),
+            },
+        ];
+        for (seq, kind) in (4..).zip(checked) {
+            synced.report(logged(session, seq, kind));
+        }
+        synced
+            .replica
+            .core
+            .dispatch(Action::OpenSession(session))
+            .unwrap();
+        synced
+            .worker
+            .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
+        synced
+            .worker
+            .answer(Request::Settings(SettingsIntent::Open {
+                epoch: 0,
+                visit: 1,
+            }));
+        answer(&mut synced, open(session));
+        let outs = answer(
+            &mut synced,
+            SessionIntent::UnfoldSteps {
+                session_id: session_id.clone(),
+                key: "g:2".into(),
+                unfold: true,
+            },
+        );
+        let words = row_of(&outs, "cat a")
+            .unwrap()
+            .tool
+            .as_ref()
+            .unwrap()
+            .rule_candidates[0]
+            .clone();
+        synced.requests.try_iter().for_each(drop);
+
+        let download = SessionIntent::DownloadBlob {
+            session_id: session_id.clone(),
+            blob_id: blob.0.to_string(),
+        };
+        let outs = answer(&mut synced, download);
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        let downloads: Vec<_> = synced
+            .requests
+            .try_iter()
+            .filter_map(|request| match request {
+                CoreRequest::DownloadBlob(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(downloads, [blob]);
+
+        let feedback = |call: &str| SessionIntent::SafetyCheckFeedback {
+            session_id: session_id.clone(),
+            call: call.into(),
+            note: None,
+        };
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a call id: \"c1\"".into(),
+        });
+        assert_eq!(answer(&mut synced, feedback("c1")), [failed]);
+        let outs = answer(&mut synced, feedback(&call.0.to_string()));
+        assert!(matches!(&outs[1..], [Out::Link(_)]), "{outs:?}");
+
+        let trust = SessionIntent::TrustCommand {
+            session_id: session_id.clone(),
+            words: words.clone(),
+        };
+        let outs = answer(&mut synced, trust);
+        assert!(
+            outs[1..].iter().any(|out| matches!(out, Out::Link(_))),
+            "{outs:?}"
+        );
+        assert!(
+            outs[1..].iter().any(|out| matches!(out, Out::Settings(_))),
+            "{outs:?}"
+        );
+        assert!(
+            matches!(
+                &queued(&synced)[..],
+                [
+                    CommandKind::SafetyCheckFeedback { call: sent, .. },
+                    CommandKind::SetSafetyRule { words: trusted, on: true, .. },
+                ] if *sent == call && *trusted == words
+            ),
+            "{:?}",
+            queued(&synced)
+        );
+
+        let discard = SessionIntent::Discard {
+            session_id: session_id.clone(),
+            command_id: skywave_replica::CommandId::new().0.to_string(),
+        };
+        answer(&mut synced, discard);
+        assert_eq!(queued(&synced).len(), 2, "no row takes that back");
     }
 }

@@ -289,6 +289,54 @@ pub enum SessionIntent {
     CloseSearch {
         session_id: String,
     },
+    /// Download what the row `key` names needs to show whole, as `ExpandItem`
+    /// would, and leave it collapsed. A row with nothing more to show, or one
+    /// on its way, changes nothing.
+    DownloadItem {
+        session_id: String,
+        key: String,
+    },
+    /// Download the blob of a row's section or image, or of the preview of the
+    /// call to approve (a `BlobFacts`'s `blob_id`, a `RowImage`'s). One the
+    /// screen offers no download of changes nothing.
+    DownloadBlob {
+        session_id: String,
+        blob_id: String,
+    },
+    /// Delete a row's output (its `blob_target`'s `blob_id`) from the server
+    /// and every device. Sent only once its `delete_question` was confirmed.
+    DeleteBlob {
+        session_id: String,
+        blob_id: String,
+    },
+    /// Take back what a row has on its way (its `command_id` while
+    /// `discardable`, or its `blob_target`'s `discard_id`), or dismiss it once
+    /// refused.
+    Discard {
+        session_id: String,
+        command_id: String,
+    },
+    /// Send the row's refused message (`command_id`, while
+    /// `can_resend_replacing`) again, replacing the files found in the
+    /// workdir; the head asks the user first.
+    ResendReplacing {
+        session_id: String,
+        command_id: String,
+    },
+    /// Tell the server the safety check judged the shell call of a row's
+    /// `feedback.call` wrong, as the row's `feedback.judgment` says, with an
+    /// optional note.
+    SafetyCheckFeedback {
+        session_id: String,
+        call: String,
+        note: Option<String>,
+    },
+    /// Trust shell commands starting with `words` (one of a row's
+    /// `rule_candidates`) in every session.
+    TrustCommand {
+        session_id: String,
+        words: Vec<String>,
+    },
 }
 
 /// An image as pasted. `Debug` prints its size: a picture can be megabytes.

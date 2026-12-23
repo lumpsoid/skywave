@@ -2248,7 +2248,11 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   with the contexts, and the Now strip; the rest of the page is still `Head`'s
   (`SessionScreen`). `SessionShown` carries the Chat tab's rows too (`rows`,
   whole on each change, no diff), with `ExpandItem`, `CollapseItem` and
-  `UnfoldSteps` on `SessionIntent`, and the search through them (`search`,
+  `UnfoldSteps` on `SessionIntent`, and a row's core actions (`DownloadItem`,
+  `DownloadBlob`, `DeleteBlob`, `Discard`, `ResendReplacing`,
+  `SafetyCheckFeedback`, `TrustCommand`), each refused unless the last
+  screen's rows offer it; Dart still sends them to `Head` until
+  corehead-55. And the search through them (`search`,
   marks named by row key), with `StepSearch` and `CloseSearch`; a jump
   expands and unfolds through the page's own rows. Dart still draws the
   head's timeline and search until corehead-55, and a search page hit still
