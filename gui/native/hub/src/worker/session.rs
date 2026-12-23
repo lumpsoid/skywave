@@ -898,7 +898,9 @@ mod tests {
     fn the_views_are_changed_from_the_page() {
         let (mut synced, session) = synced();
         let session_id = session.0.to_string();
+        // One whose log is behind the replica's would be refused.
         synced.report(LinkReport::Hello(HelloResponse {
+            head: Seq(1),
             shell: true,
             ..hello()
         }));
