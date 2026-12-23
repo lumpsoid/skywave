@@ -34,7 +34,7 @@ use crate::view::{
     SessionScopeView, SessionSettingsView, SessionTimelineView, StorageView, UsageLimitsView,
     UsageView, ViewState, WorkdirPane, WorkdirView,
 };
-use crate::view::{ComposerMode, DraftAttachments, SettingsView};
+use crate::view::{ComposerMode, DraftAttachments, SettingsView, ShellView};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -417,6 +417,13 @@ impl Core {
     /// empty until it has. It moves no screen.
     pub fn session_app_screen(&self, id: SessionId) -> AppScreenView {
         lock(&self.shared.state).model.session_app_screen(id)
+    }
+
+    /// Session `id`'s shell runs: every device's logged runs, from the events
+    /// the core's screen has loaded (none before), then this device's not in
+    /// the log yet. It moves no screen.
+    pub fn session_shell(&self, id: SessionId) -> ShellView {
+        lock(&self.shared.state).model.session_shell(id)
     }
 
     /// What session `id`'s agent does now, or the subagent's that the core's

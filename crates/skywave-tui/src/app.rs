@@ -2647,7 +2647,7 @@ impl App {
                 session.composer.edited = true;
                 return None;
             }
-            KeyCode::Char('x') if ctrl && shell => return shell_stop(view),
+            KeyCode::Char('x') if ctrl && shell => return shell_stop(view.id, &view.shell),
             KeyCode::Char('x') if ctrl => {
                 return Some(Action::Interrupt {
                     session_id: view.id,

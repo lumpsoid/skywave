@@ -1,13 +1,15 @@
-//! What the screen the user saw offers to do to its rows and to what the agent
-//! asks: a row action is checked here before it is dispatched, so one naming
+//! What the screen the user saw offers to do to its rows, its shell runs and to
+//! what the agent asks: a row action is checked here before it is dispatched, so one naming
 //! something the screen does not offer (a late or second tap, a row folded
 //! away) changes nothing.
 
 use skywave_present::sections::ItemKey;
 use skywave_replica::{BlobId, CallId, CommandId, SafetyJudgment, Seq};
 
-use super::timeline::{RowKey, RowKind, SafetyJudgmentView, TimelineRow, can_download};
-use super::{Ask, SessionScreen};
+use super::timeline::{
+    BlobTargetView, RowKey, RowKind, SafetyJudgmentView, TimelineRow, can_download,
+};
+use super::{Ask, SessionScreen, ShellRunRow};
 
 /// Logged item `seq` shows, with more to show: a tap on it may download.
 pub(super) fn item_download(screen: &SessionScreen, seq: Seq) -> bool {
@@ -39,36 +41,64 @@ pub(super) fn download(screen: &SessionScreen, blob: BlobId) -> bool {
             .is_some_and(|view| view.id == blob && can_download(&view.state)),
         Some(Ask::Question(_)) | None => false,
     };
-    in_ask || screen.rows.iter().any(in_row)
+    let in_run = |run: &ShellRunRow| {
+        run.output
+            .as_ref()
+            .is_some_and(|facts| facts.blob_id == blob && facts.can_download)
+    };
+    in_ask || screen.rows.iter().any(in_row) || screen.shell.iter().any(in_run)
 }
 
-/// A row offers to delete `blob`, its output.
+/// A row or a shell run offers to delete `blob`, its output.
 pub(super) fn delete(screen: &SessionScreen, blob: BlobId) -> bool {
-    screen.rows.iter().any(|row| {
-        row.blob_target
-            .as_ref()
-            .is_some_and(|target| target.blob_id == blob && target.delete_question.is_some())
-    })
+    let offers = |target: Option<&BlobTargetView>| {
+        target.is_some_and(|target| target.blob_id == blob && target.delete_question.is_some())
+    };
+    screen
+        .rows
+        .iter()
+        .any(|row| offers(row.blob_target.as_ref()))
+        || screen.shell.iter().any(|run| offers(run.target.as_ref()))
 }
 
 /// A row takes `command` back: its own message, create or switch on its way,
-/// or the delete or crop of its output.
+/// or the delete or crop of its output; or a shell run does: itself, or the
+/// delete or crop of its output.
 pub(super) fn discard(screen: &SessionScreen, command: CommandId) -> bool {
+    let takes_back = |target: Option<&BlobTargetView>| {
+        target.is_some_and(|target| target.discard_id == Some(command))
+    };
     screen.rows.iter().any(|row| {
-        (row.discardable && row.command_id == Some(command))
-            || row
-                .blob_target
-                .as_ref()
-                .is_some_and(|target| target.discard_id == Some(command))
-    })
+        (row.discardable && row.command_id == Some(command)) || takes_back(row.blob_target.as_ref())
+    }) || screen
+        .shell
+        .iter()
+        .any(|run| (run.discardable && run.key == command) || takes_back(run.target.as_ref()))
 }
 
 /// A row offers to take `command`, this device's message on its way, back
-/// into the composer.
+/// into the composer, or a shell run, this device's run on its way.
 pub(super) fn edit_queued(screen: &SessionScreen, command: CommandId) -> bool {
     screen.rows.iter().any(|row| {
         row.kind == RowKind::PendingMessage && row.discardable && row.command_id == Some(command)
-    })
+    }) || screen
+        .shell
+        .iter()
+        .any(|run| run.discardable && run.key == command)
+}
+
+/// The shell run `run` shows: it can be expanded, copied and its command
+/// saved.
+pub(super) fn shell_run(screen: &SessionScreen, run: CommandId) -> bool {
+    screen.shell.iter().any(|shown| shown.key == run)
+}
+
+/// The shell run `run` shows with its own stop.
+pub(super) fn run_stop(screen: &SessionScreen, run: CommandId) -> bool {
+    screen
+        .shell
+        .iter()
+        .any(|shown| shown.key == run && shown.can_stop)
 }
 
 /// The row `key` names is a message the user wrote, whose text can be kept as

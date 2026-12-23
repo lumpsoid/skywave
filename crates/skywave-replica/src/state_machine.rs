@@ -4785,6 +4785,12 @@ impl Model {
         self.app_screen_view(id, self.events(id))
     }
 
+    /// Session `id`'s shell runs, wherever the head is: the logged ones only
+    /// from loaded events, then this device's not in them yet.
+    pub(crate) fn session_shell(&self, id: SessionId) -> ShellView {
+        self.shell_view(id, self.events(id))
+    }
+
     /// What session `id`'s agent does now, in the scope the screen shows of it.
     /// The timeline is folded for a subagent's view only, and from its call on:
     /// this is asked for on every event.

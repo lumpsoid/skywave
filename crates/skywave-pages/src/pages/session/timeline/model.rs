@@ -17,6 +17,9 @@ pub enum RowKey {
     Steps(Seq),
     /// A creating session's first row.
     Creating,
+    /// A shell run of the Shell tab, by its run's id: where a copy of its
+    /// output says how it went.
+    ShellRun(CommandId),
 }
 
 /// One timeline item as the GUI shows it; every label is final.

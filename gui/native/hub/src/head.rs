@@ -396,7 +396,7 @@ impl Head {
             GuiIntent::StopShell { session_id } => {
                 let action = open_session(&self.view)
                     .filter(|view| view.id.0.to_string() == session_id)
-                    .and_then(shell_stop);
+                    .and_then(|view| shell_stop(view.id, &view.shell));
                 if let Some(action) = action {
                     self.dispatch_user(action, Purpose::Plain, clock, out);
                 }

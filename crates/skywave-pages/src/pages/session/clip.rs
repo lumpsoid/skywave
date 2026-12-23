@@ -1,15 +1,16 @@
-//! What a row's Copy puts on the clipboard: present's copy target, read from
-//! the blob's file when it is one, never just its preview, at most
+//! What a row's Copy, or a shell run's, puts on the clipboard: present's copy
+//! target, read from the blob's file when it is one, never just its preview, at most
 //! [`COPY_MAX`] bytes. A blob not here yet is downloaded first, and copied on
 //! the next try.
 
 use std::fs::File;
 use std::path::Path;
 
-use skywave_present::clip::{ClipError, file_clip};
+use skywave_present::clip::{ClipError, file_clip, output_clip};
 use skywave_present::format::bytes;
+use skywave_present::output::{WholeOutput, whole_output};
 use skywave_present::sections::Content;
-use skywave_replica::{BlobId, BlobState};
+use skywave_replica::{BlobId, BlobState, ShellRun};
 
 use super::SessionPageError;
 
@@ -44,6 +45,41 @@ pub(super) fn copy(content: Content) -> Result<Copied, SessionPageError> {
     copy_at_most(content, COPY_MAX)
 }
 
+/// Copies `run`'s whole output ([`whole_output`]), at most [`COPY_MAX`] bytes
+/// of it: its blob ANSI stripped once downloaded, else the run's own text,
+/// stripped already. A copy of only part of it says so
+/// ([`WholeOutput::copy_note`]). A file that can't be read fails.
+pub(super) fn copy_output(run: &ShellRun) -> Result<Copied, SessionPageError> {
+    let whole = whole_output(run);
+    match &whole {
+        WholeOutput::Here(text) | WholeOutput::Partial { text, .. } => {
+            let copied = copy_at_most(Content::Text((*text).to_owned()), COPY_MAX)?;
+            Ok(match (copied, whole.copy_note()) {
+                (Copied::Text { text, note }, Some(part)) => Copied::Text {
+                    text,
+                    note: format!("{note} · {part}"),
+                },
+                (copied, _) => copied,
+            })
+        }
+        WholeOutput::Blob(blob) => match &blob.state {
+            BlobState::Available { path } => read_file(path, COPY_MAX, |file, size| {
+                output_clip(file, size, COPY_MAX)
+            }),
+            BlobState::NotDownloaded { .. }
+            | BlobState::Requested { .. }
+            | BlobState::Downloading { .. }
+            | BlobState::Failed { .. } => copy_at_most(
+                Content::Blob {
+                    blob: (*blob).clone(),
+                    strip: None,
+                },
+                COPY_MAX,
+            ),
+        },
+    }
+}
+
 fn copy_at_most(content: Content, max: usize) -> Result<Copied, SessionPageError> {
     let (blob, strip) = match content {
         Content::Text(text) if text.len() > max => {
@@ -64,6 +100,19 @@ fn copy_at_most(content: Content, max: usize) -> Result<Copied, SessionPageError
 }
 
 fn copy_file(path: &Path, strip: Option<&str>, max: usize) -> Result<Copied, SessionPageError> {
+    read_file(path, max, |file, size| {
+        file_clip(file, size, strip, max).map(|read| String::from_utf8_lossy(&read).into_owned())
+    })
+}
+
+/// Copies what `read` makes of the file at `path` (present's `clip` rules,
+/// given the file and its size), or says why not. A file that can't be read
+/// fails.
+fn read_file(
+    path: &Path,
+    max: usize,
+    read: impl FnOnce(File, u64) -> Result<String, ClipError>,
+) -> Result<Copied, SessionPageError> {
     let failed = |error: std::io::Error| {
         tracing::warn!(path = %path.display(), %error, "copy: file not read");
         SessionPageError::NotCopied {
@@ -73,8 +122,8 @@ fn copy_file(path: &Path, strip: Option<&str>, max: usize) -> Result<Copied, Ses
     };
     let file = File::open(path).map_err(failed)?;
     let size = file.metadata().map(|m| m.len()).unwrap_or(0);
-    match file_clip(file, size, strip, max) {
-        Ok(read) => Ok(text_copied(String::from_utf8_lossy(&read).into_owned())),
+    match read(file, size) {
+        Ok(text) => Ok(text_copied(text)),
         Err(ClipError::TooLarge { size }) => Ok(refused(too_large(size, max, Some(path)))),
         Err(ClipError::Read(error)) => Err(failed(error)),
     }

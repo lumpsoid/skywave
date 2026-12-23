@@ -18,12 +18,13 @@ use crate::signals::{
 const CREATING: &str = "creating";
 
 /// `key` as the contract carries it: `s:<seq>`, `p:<command id>`, `g:<seq>`
-/// for a run of steps, `creating`.
+/// for a run of steps, `creating`, `r:<command id>` for a shell run.
 fn key_view(key: page::RowKey) -> String {
     match key {
         page::RowKey::Item(item) => key_string(item),
         page::RowKey::Steps(run) => format!("g:{}", run.0),
         page::RowKey::Creating => CREATING.to_owned(),
+        page::RowKey::ShellRun(run) => format!("r:{}", run.0),
     }
 }
 

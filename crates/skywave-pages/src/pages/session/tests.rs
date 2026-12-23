@@ -2232,7 +2232,7 @@ fn row_of<'a>(rows: &'a [TimelineRow], title: &str) -> Option<&'a TimelineRow> {
 fn seq_of(row: &TimelineRow) -> Seq {
     match row.key {
         RowKey::Item(skywave_present::sections::ItemKey::Logged(seq)) => seq,
-        RowKey::Item(_) | RowKey::Steps(_) | RowKey::Creating => {
+        RowKey::Item(_) | RowKey::Steps(_) | RowKey::Creating | RowKey::ShellRun(_) => {
             panic!("not a logged item: {row:?}")
         }
     }
@@ -2244,7 +2244,7 @@ fn run_of(rows: &[TimelineRow]) -> Seq {
         .iter()
         .filter_map(|row| match row.key {
             RowKey::Steps(run) => Some(run),
-            RowKey::Item(_) | RowKey::Creating => None,
+            RowKey::Item(_) | RowKey::Creating | RowKey::ShellRun(_) => None,
         })
         .collect();
     assert_eq!(runs.len(), 1, "{rows:?}");
@@ -2796,7 +2796,7 @@ fn a_message_rows_text_is_kept_as_a_snippet_and_no_other_rows() {
     let rows = f.open().rows;
     let key = |kind: RowKind| match rows.iter().find(|row| row.kind == kind).unwrap().key {
         RowKey::Item(key) => key,
-        RowKey::Steps(_) | RowKey::Creating => panic!("not an item"),
+        RowKey::Steps(_) | RowKey::Creating | RowKey::ShellRun(_) => panic!("not an item"),
     };
 
     f.save_snippet(key(RowKind::AgentMessage), "agent");
@@ -2911,7 +2911,9 @@ impl Fixture {
 fn item_of(row: &TimelineRow) -> ItemKey {
     match row.key {
         RowKey::Item(key) => key,
-        RowKey::Steps(_) | RowKey::Creating => panic!("not an item: {row:?}"),
+        RowKey::Steps(_) | RowKey::Creating | RowKey::ShellRun(_) => {
+            panic!("not an item: {row:?}")
+        }
     }
 }
 
@@ -3065,4 +3067,241 @@ fn show_in_chat_unfolds_the_asked_calls_run_and_expands_it_once() {
         row_of(&f.open().rows, "cargo build").is_some(),
         "the run stays unfolded"
     );
+}
+
+impl Fixture {
+    /// Logs a shell run of `command` that another device asked for; returns its
+    /// id.
+    fn requested(&self, command: &str) -> CommandId {
+        let run = CommandId::new();
+        let event = Event {
+            session_id: self.session,
+            at: chrono::Utc::now(),
+            command_id: Some(run),
+            context: ContextId::first_of(self.session),
+            kind: EventKind::ShellRequested {
+                command: command.into(),
+                when: skywave_replica::RunWhen::Always,
+                by: DeviceId::new(),
+            },
+        };
+        self.seam
+            .apply_events(&EventBatch {
+                from: Seq(self.seam.cursor().unwrap().0 + 1),
+                events: vec![event],
+            })
+            .unwrap();
+        run
+    }
+
+    fn started(&self, run: CommandId) {
+        self.log(EventKind::ShellStarted {
+            run,
+            cwd: "/srv/work".into(),
+        });
+    }
+
+    /// Run `run` ends with exit 0, its preview `preview`, its whole output the
+    /// blob `output` if any.
+    fn finished(&self, run: CommandId, preview: &str, lines: u32, output: Option<BlobId>) {
+        self.log(EventKind::ShellFinished {
+            run,
+            by: DeviceId::new(),
+            started_at: Some(chrono::Utc::now()),
+            command_line: "make".into(),
+            end: skywave_replica::ShellEnd::Exited { code: 0 },
+            cwd: None,
+            preview: preview.into(),
+            lines,
+            output: output.map(|id| skywave_proto::BlobRef {
+                id,
+                size: 4096,
+                sha256: ContentHash::of(preview.as_bytes()),
+            }),
+            truncated: output.is_some(),
+        });
+    }
+
+    /// The screen `op`, an operation of the page on its session, answers.
+    fn shell_op(
+        &mut self,
+        op: impl FnOnce(&mut SessionPage, SessionId, SessionModules<'_>) -> Answer,
+    ) -> SessionScreen {
+        let session = self.session;
+        self.call(|page, modules| op(page, session, modules))
+            .unwrap()
+            .unwrap()
+    }
+}
+
+/// The shell run `run` of `screen`.
+fn run_in(screen: &SessionScreen, run: CommandId) -> ShellRunRow {
+    let found = screen.shell.iter().find(|shown| shown.key == run);
+    found.cloned().unwrap()
+}
+
+#[test]
+fn a_runs_tail_is_cut_and_a_running_run_says_since_when() {
+    let mut f = Fixture::new();
+    f.in_shell();
+    let run = f.requested("make");
+    f.started(run);
+    let tail: String = (1..=12).map(|n| format!("{n}\n")).collect();
+    f.log(EventKind::ShellOutput {
+        run,
+        tail,
+        lines: 40,
+        bytes: 100,
+    });
+
+    let running = run_in(&f.synced().unwrap(), run);
+    assert_eq!(running.state, ShellRunKind::Running);
+    assert!(
+        running.state_label.starts_with("running since "),
+        "{running:?}"
+    );
+    assert_eq!(running.tail, "5\n6\n7\n8\n9\n10\n11\n12");
+    assert_eq!(running.tail_note.as_deref(), Some("… 32 earlier lines"));
+    assert!(running.can_stop);
+    assert_eq!(f.synced(), None, "no label ticks");
+
+    f.finished(run, "done\n", 1, None);
+    let done = run_in(&f.synced().unwrap(), run);
+    assert_eq!(done.state, ShellRunKind::Succeeded);
+    assert!(done.state_label.starts_with("exit 0"), "{done:?}");
+    assert_eq!((done.tail.as_str(), done.tail_note), ("done", None));
+    assert!(!done.can_stop);
+}
+
+#[test]
+fn a_run_expands_with_its_whole_output_once_it_is_downloaded() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.in_shell();
+    let (run, output) = (f.requested("make"), BlobId::new());
+    f.started(run);
+    f.finished(run, "tail\n", 300, Some(output));
+    f.synced();
+
+    f.shell_op(|page, session, modules| page.expand_shell_run(session, CommandId::new(), modules));
+    assert_eq!(downloads(&requests), Vec::new(), "no such run");
+
+    let shown = f.shell_op(|page, session, modules| page.expand_shell_run(session, run, modules));
+    assert_eq!(downloads(&requests), vec![output]);
+    let expanded = run_in(&shown, run);
+    assert!(expanded.expanded);
+    assert_eq!(expanded.whole, None, "not here yet");
+
+    f.downloaded(output, "a\nb\n");
+    let here = run_in(&f.synced().unwrap(), run);
+    assert_eq!(here.whole.as_deref(), Some("a\nb\n"));
+    assert!(here.whole_note.is_some(), "{here:?}");
+
+    let shown = f.shell_op(|page, session, modules| page.collapse_shell_run(session, run, modules));
+    let collapsed = run_in(&shown, run);
+    assert!(!collapsed.expanded);
+    assert_eq!(collapsed.whole, None);
+}
+
+#[test]
+fn the_stop_key_and_a_runs_own_stop_queue_once() {
+    let mut f = Fixture::new();
+    f.in_shell();
+    let running = f.requested("sleep 9");
+    f.started(running);
+    f.synced();
+    let session_id = f.session;
+    let stop = |run| CommandKind::StopShell { session_id, run };
+
+    let shown = f.shell_op(|page, session, modules| page.stop_shell(session, modules));
+    assert_eq!(f.queued(), [stop(running)]);
+    let stopping = run_in(&shown, running);
+    assert!(!stopping.can_stop);
+    assert!(
+        stopping.state_label.ends_with(" · stopping"),
+        "{stopping:?}"
+    );
+    f.shell_op(|page, session, modules| page.stop_shell(session, modules));
+    f.shell_op(|page, session, modules| page.stop_shell_run(session, running, modules));
+    assert_eq!(f.queued().len(), 1, "nothing else to stop");
+
+    let waiting = f.requested("make");
+    f.synced();
+    f.shell_op(|page, session, modules| page.stop_shell_run(session, waiting, modules));
+    f.shell_op(|page, session, modules| page.stop_shell_run(session, waiting, modules));
+    f.shell_op(|page, session, modules| page.stop_shell_run(session, CommandId::new(), modules));
+    assert_eq!(f.queued(), [stop(running), stop(waiting)]);
+}
+
+#[test]
+fn a_runs_output_is_copied_and_its_command_saved() {
+    let mut f = Fixture::new();
+    f.in_shell();
+    let run = f.requested("echo ok");
+    f.started(run);
+    f.finished(run, "ok\n", 1, None);
+    f.synced();
+
+    let shown = f.shell_op(|page, session, modules| {
+        page.copy_shell_output(session, CommandId::new(), modules)
+    });
+    assert_eq!(shown.row_effect, None, "no such run");
+    let shown = f.shell_op(|page, session, modules| page.copy_shell_output(session, run, modules));
+    assert_eq!(
+        shown.row_effect,
+        Some(RowEffect {
+            number: 1,
+            key: RowKey::ShellRun(run),
+            kind: RowEffectKind::Copy {
+                text: "ok\n".into(),
+                note: "copied 3 B".into(),
+            },
+        })
+    );
+
+    let shown = f.shell_op(|page, session, modules| {
+        page.save_shell_command(session, run, "greet".into(), modules)
+    });
+    assert_eq!(shown.row_effect, None, "it went with this intent");
+    let saved: Vec<(&str, &str)> = shown
+        .composer
+        .snippets
+        .iter()
+        .map(|snippet| (snippet.label.as_str(), snippet.text.as_str()))
+        .collect();
+    assert_eq!(saved, [("greet", "echo ok")]);
+    f.shell_op(|page, session, modules| {
+        page.save_shell_command(session, CommandId::new(), "gone".into(), modules)
+    });
+    assert_eq!(f.open().composer.snippets.len(), 1, "no such run");
+}
+
+#[test]
+fn a_run_on_its_way_is_taken_back_or_edited_from_its_own_row() {
+    let mut f = Fixture::new();
+    let rev = f.in_shell().rev;
+    f.type_in(rev, "make", false, Instant::now());
+    let shown = f.send(rev);
+    let [pending] = shown.shell.as_slice() else {
+        panic!("{:?}", shown.shell);
+    };
+    assert_eq!(pending.state, ShellRunKind::Pending);
+    assert!(pending.discardable);
+    let run = pending.key;
+
+    f.discard(CommandId::new());
+    assert_eq!(f.queued().len(), 1, "no run takes that back");
+    let session = f.session;
+    let shown = f
+        .call(|page, modules| page.edit_queued(session, run, Instant::now(), modules))
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.queued(), [], "taken back");
+    assert_eq!(shown.composer.text, "make");
+    assert!(shown.shell.is_empty());
+
+    let shown = f.send(shown.composer.rev);
+    let run = shown.shell[0].key;
+    f.discard(run);
+    assert_eq!(f.queued(), []);
 }

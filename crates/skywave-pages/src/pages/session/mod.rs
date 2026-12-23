@@ -1,8 +1,8 @@
 //! The session page. So far its header, which view of the session it shows, the
 //! session panel, its contexts, the Now strip with what the agent asks the user,
-//! how the session's agent is set, the Chat tab's rows, and the composer with the
-//! next message's attachments, with what the user can do in each; the shell runs
-//! and the app screen are still the head's.
+//! how the session's agent is set, the Chat tab's rows, the Shell tab's runs, and
+//! the composer with the next message's attachments, with what the user can do in
+//! each; the app screen is still the head's.
 
 mod ask;
 mod attachments;
@@ -14,13 +14,14 @@ mod frame;
 mod now;
 mod offers;
 mod settings;
+mod shell;
 mod timeline;
 mod views;
 
 use std::time::Instant;
 
 use skywave_present::approval::{resolution, trust_and_approve};
-use skywave_present::policy::question_unanswered;
+use skywave_present::policy::{question_unanswered, shell_stop};
 use skywave_present::sections::ItemKey;
 use skywave_present::text::clean_line;
 use skywave_replica::attachment::{AttachSource, Attached};
@@ -53,6 +54,8 @@ pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
 use now::{can_interrupt, now};
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
+pub use shell::{ShellRunKind, ShellRunRow};
+use shell::{ShellRuns, run_stop};
 use timeline::Timeline;
 pub use timeline::{
     BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
@@ -85,8 +88,12 @@ pub struct SessionScreen {
     pub rows: Vec<TimelineRow>,
     /// The search through the rows, while one is open.
     pub search: Option<TimelineSearchScreen>,
-    /// What the user's last Copy, Open or Show in chat on a row came to, until
-    /// their next intent on the page.
+    /// The Shell tab's runs, oldest first, whichever view shows: every device's
+    /// logged runs once the core's screen has loaded the session, then this
+    /// device's not in the log yet.
+    pub shell: Vec<ShellRunRow>,
+    /// What the user's last Copy, Open or Show in chat on a row, or Copy of a
+    /// shell run's output, came to, until their next intent on the page.
     pub row_effect: Option<RowEffect>,
 }
 
@@ -168,6 +175,10 @@ pub enum SessionPageError {
     NotTrusted { words: String },
     #[error("Nothing was copied: this device could not read {path} ({reason}).")]
     NotCopied { path: String, reason: String },
+    #[error("The shell command was not stopped: this device could not save the stop. Try again.")]
+    RunNotStopped,
+    #[error("The command was not saved: this device could not store it. Save it again.")]
+    CommandNotSaved,
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -194,6 +205,9 @@ pub struct SessionPage {
     /// kept over a close and the views of that session, and dropped when it
     /// opens on another.
     timeline: Option<Timeline>,
+    /// What the page holds of the shell runs of the session it was last open
+    /// on, kept and dropped as `timeline` is.
+    shell: Option<ShellRuns>,
     /// What row actions asked of the head while the page is open.
     effects: Effects,
 }
@@ -1259,6 +1273,134 @@ impl SessionPage {
         Ok(self.current(modules))
     }
 
+    /// Shows the whole output of `run`, one of `session`'s shell runs, and asks
+    /// for the download it needs, again if it was asked for before: expanding
+    /// again is how a failed one is retried. A run not on the screen changes
+    /// nothing.
+    pub fn expand_shell_run(
+        &mut self,
+        session: SessionId,
+        run: CommandId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self
+            .shown_on(session)
+            .is_some_and(|screen| offers::shell_run(screen, run))
+        {
+            let shell = modules.core.session_shell(session);
+            if let Some(action) = self.shell_of(session).expand(run, &shell)
+                && let Err(error) = modules.core.dispatch(action)
+            {
+                tracing::warn!(session = %session.0, %error, "download not asked for");
+                return Err(SessionPageError::NotDownloaded);
+            }
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Shows `run`, one of `session`'s shell runs, with its tail only again.
+    pub fn collapse_shell_run(
+        &mut self,
+        session: SessionId,
+        run: CommandId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self.is_open_on(session) {
+            self.shell_of(session).collapse(run);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// The stop key in `session`'s shell: stops its running run, else takes back
+    /// or stops the newest one waiting, stored before this returns. Each press
+    /// passes over runs already stopping, so the next reaches the next run;
+    /// with nothing left to stop it changes nothing.
+    pub fn stop_shell(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        self.run(session, modules, || {
+            let action = shell_stop(session, &modules.core.session_shell(session))?;
+            Some((action, SessionPageError::RunNotStopped))
+        })
+    }
+
+    /// Stops `run`, one of `session`'s shell runs, with its own stop, stored
+    /// before this returns: this device's run the server never saw is taken
+    /// back, any other stopped. A run whose stop the screen does not offer
+    /// (over, stopping already: a second tap) changes nothing.
+    pub fn stop_shell_run(
+        &mut self,
+        session: SessionId,
+        run: CommandId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            if !offers::run_stop(screen, run) {
+                return None;
+            }
+            let action = run_stop(session, &modules.core.session_shell(session), run)?;
+            Some((action, SessionPageError::RunNotStopped))
+        })
+    }
+
+    /// Copies the whole output of `run`, one of `session`'s shell runs, at most
+    /// 1 MiB: the screen's `row_effect` puts it on the clipboard, or says why
+    /// not. A blob not on this device is asked for, to copy on the next try. A
+    /// run not on the screen changes nothing; a file that can't be read fails.
+    pub fn copy_shell_output(
+        &mut self,
+        session: SessionId,
+        run: CommandId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let found = self
+            .shown_on(session)
+            .filter(|screen| offers::shell_run(screen, run))
+            .and_then(|_| {
+                let shell = modules.core.session_shell(session);
+                shell.runs.into_iter().find(|shown| shown.run == run)
+            });
+        if let Some(found) = found {
+            let kind = match clip::copy_output(&found)? {
+                Copied::Text { text, note } => RowEffectKind::Copy { text, note },
+                Copied::Not { note, fetch } => {
+                    if let Some(blob) = fetch
+                        && let Err(error) = modules.core.dispatch(Action::DownloadBlob(blob))
+                    {
+                        tracing::warn!(session = %session.0, %error, "download not asked for");
+                        return Err(SessionPageError::NotDownloaded);
+                    }
+                    RowEffectKind::Note(note)
+                }
+            };
+            self.effects.give(RowKey::ShellRun(run), kind);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Keeps the command of `run`, one of `session`'s shell runs, as a saved
+    /// shell command named `name` (a blank one is named by its first line),
+    /// stored before this returns. A run not on the screen changes nothing.
+    pub fn save_shell_command(
+        &mut self,
+        session: SessionId,
+        run: CommandId,
+        name: String,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            if !offers::shell_run(screen, run) {
+                return None;
+            }
+            let shell = modules.core.session_shell(session);
+            let found = shell.runs.into_iter().find(|shown| shown.run == run)?;
+            let action = Action::SaveSnippet {
+                name,
+                text: found.command,
+                kind: ComposerMode::Shell,
+            };
+            Some((action, SessionPageError::CommandNotSaved))
+        })
+    }
+
     /// The last screen given, while the page is open on `session`.
     fn shown_on(&self, session: SessionId) -> Option<&SessionScreen> {
         match &self.state {
@@ -1471,6 +1613,9 @@ impl SessionPage {
         }
         let rows = timeline.rows(&view, modules.core.data_dir());
         let search = timeline.search_screen(&view, &rows);
+        let shell = self
+            .shell_of(session)
+            .rows(&modules.core.session_shell(session));
         let page = Looked {
             picks: self.picks.as_ref(),
             preparations: &self.preparations,
@@ -1478,7 +1623,15 @@ impl SessionPage {
             next_rev: self.revs + 1,
             row_effect: self.effects.last(),
         };
-        look(session, app_screen, page, (rows, search), modules)
+        look(session, app_screen, page, (rows, search, shell), modules)
+    }
+
+    /// What the page holds of `session`'s shell runs, in place of another
+    /// session's.
+    fn shell_of(&mut self, session: SessionId) -> &mut ShellRuns {
+        let kept = self.shell.take().filter(|kept| kept.session() == session);
+        self.shell
+            .insert(kept.unwrap_or_else(|| ShellRuns::new(session)))
     }
 
     /// What the page holds of `session`'s timeline, in place of another
@@ -1521,7 +1674,11 @@ fn look(
     session: SessionId,
     app_screen: bool,
     page: Looked<'_>,
-    (rows, search): (Vec<TimelineRow>, Option<TimelineSearchScreen>),
+    (rows, search, shell): (
+        Vec<TimelineRow>,
+        Option<TimelineSearchScreen>,
+        Vec<ShellRunRow>,
+    ),
     modules: SessionModules<'_>,
 ) -> Option<SessionScreen> {
     let Looked {
@@ -1573,6 +1730,7 @@ fn look(
         safety_check: safety_check(&settings),
         rows,
         search,
+        shell,
         row_effect: row_effect.cloned(),
     })
 }

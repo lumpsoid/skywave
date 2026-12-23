@@ -443,7 +443,8 @@ pub enum SessionShown {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct RowEffectView {
     pub number: u32,
-    /// The row it was asked on: where its note shows, or where to scroll.
+    /// The row it was asked on: where its note shows, or where to scroll. A
+    /// timeline row's key, or `r:<command id>` for a shell run's copy.
     pub key: String,
     pub kind: RowEffectKind,
 }

@@ -1004,7 +1004,7 @@ fn span(span: md::Span) -> MarkdownSpan {
 
 /// A section's blob with where its download stands ([`download_state`]):
 /// `not downloaded · 4.0 KiB`, `downloading · 1.0 KiB of 4.0 KiB (25%)`.
-pub(super) fn blob_facts(blob: &BlobView) -> BlobFacts {
+pub(in crate::pages::session) fn blob_facts(blob: &BlobView) -> BlobFacts {
     let state = match &blob.state {
         BlobState::NotDownloaded { .. } => BlobStateKind::NotDownloaded,
         BlobState::Requested { .. } => BlobStateKind::Requested,
@@ -1038,7 +1038,7 @@ pub(in crate::pages::session) fn can_download(state: &BlobState) -> bool {
 }
 
 /// `target` as a row offers it.
-fn target_view(target: &BlobTarget) -> BlobTargetView {
+pub(in crate::pages::session) fn target_view(target: &BlobTarget) -> BlobTargetView {
     let offered = |action| target.offers.contains(&action);
     BlobTargetView {
         blob_id: target.blob,

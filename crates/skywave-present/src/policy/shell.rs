@@ -1,7 +1,7 @@
 //! What the one stop key does in a session's shell runs, the same in every
 //! head.
 
-use skywave_replica::{Action, SessionView, ShellRun, ShellRunState};
+use skywave_replica::{Action, SessionId, ShellRun, ShellRunState, ShellView};
 
 /// The action one press of stop takes, or `None` when there is nothing to
 /// stop. Each press does one thing, passing over runs already
@@ -19,10 +19,10 @@ use skywave_replica::{Action, SessionView, ShellRun, ShellRunState};
 ///    device's run that was sent and not answered yet: the outbox sends one
 ///    entry at a time, so the stop cannot overtake the run, and if the run
 ///    is refused the stop is refused too (`UnknownRun`).
-pub fn shell_stop(view: &SessionView) -> Option<Action> {
-    let runs = &view.shell.runs;
+pub fn shell_stop(session: SessionId, shell: &ShellView) -> Option<Action> {
+    let runs = &shell.runs;
     let stop = |run: &ShellRun| Action::StopShell {
-        session_id: view.id,
+        session_id: session,
         run: run.run,
     };
     if let Some(running) = runs
@@ -46,7 +46,8 @@ pub fn shell_stop(view: &SessionView) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use skywave_replica::{
-        CommandId, DeviceId, DeviceRef, FailReason, Outgoing, RejectReason, RunWhen, ShellEnd,
+        CommandId, DeviceId, DeviceRef, FailReason, Outgoing, RejectReason, RunWhen, SessionView,
+        ShellEnd,
     };
 
     use super::*;
@@ -88,7 +89,7 @@ mod tests {
     /// away) and returns which run each press named.
     fn presses(mut view: SessionView) -> Vec<Action> {
         let mut actions = Vec::new();
-        while let Some(action) = shell_stop(&view) {
+        while let Some(action) = shell_stop(view.id, &view.shell) {
             let named = match &action {
                 Action::StopShell { run, .. } | Action::Discard(run) => *run,
                 other => panic!("unexpected {other:?}"),
@@ -163,7 +164,7 @@ mod tests {
             true,
             Some(Outgoing::Accepted(skywave_replica::Seq(3))),
         )]);
-        assert_eq!(shell_stop(&view), Some(stop_of(&view, 0)));
+        assert_eq!(shell_stop(view.id, &view.shell), Some(stop_of(&view, 0)));
     }
 
     #[test]
@@ -174,7 +175,7 @@ mod tests {
             Some(Outgoing::Sending),
         )]);
         assert!(!view.shell.runs[0].discardable);
-        assert_eq!(shell_stop(&view), Some(stop_of(&view, 0)));
+        assert_eq!(shell_stop(view.id, &view.shell), Some(stop_of(&view, 0)));
     }
 
     #[test]
@@ -182,7 +183,11 @@ mod tests {
         let refused = Outgoing::Failed(FailReason::Rejected(RejectReason::BadShellCommand));
         let alone = view(vec![run(ShellRunState::Pending, true, Some(refused))]);
         assert!(alone.shell.runs[0].discardable);
-        assert_eq!(shell_stop(&alone), None, "it never runs: nothing to stop");
+        assert_eq!(
+            shell_stop(alone.id, &alone.shell),
+            None,
+            "it never runs: nothing to stop"
+        );
 
         // Refused long ago, it still sorts after every logged run: the
         // second press must reach the queued run, not take the refused one.
@@ -211,11 +216,15 @@ mod tests {
         runs[1].stopping = true;
         runs[2].stopping = true;
         let view = view(runs);
-        assert_eq!(shell_stop(&view), Some(stop_of(&view, 0)));
+        assert_eq!(shell_stop(view.id, &view.shell), Some(stop_of(&view, 0)));
 
         let mut all = view.clone();
         all.shell.runs[0].stopping = true;
-        assert_eq!(shell_stop(&all), None, "every one is stopping");
+        assert_eq!(
+            shell_stop(all.id, &all.shell),
+            None,
+            "every one is stopping"
+        );
     }
 
     #[test]
@@ -224,7 +233,8 @@ mod tests {
             run(ShellRunState::Finished(ShellEnd::Stopped), true, None),
             run(ShellRunState::Finished(ShellEnd::Skipped), false, None),
         ]);
-        assert_eq!(shell_stop(&view), None);
-        assert_eq!(shell_stop(&session(Vec::new())), None);
+        assert_eq!(shell_stop(view.id, &view.shell), None);
+        let empty = session(Vec::new());
+        assert_eq!(shell_stop(empty.id, &empty.shell), None);
     }
 }
