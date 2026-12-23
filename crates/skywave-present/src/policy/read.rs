@@ -73,7 +73,7 @@ impl ReadMarker {
     }
 
     /// Whether what was seen is marked read (forced) before dispatching
-    /// `action`: before anything that leaves the session.
+    /// `action`: before anything that leaves the session or covers it.
     pub fn marks_before(action: &Action) -> bool {
         matches!(
             action,
@@ -82,6 +82,7 @@ impl ReadMarker {
                 | Action::OpenSession(_)
                 | Action::OpenNextApproval
                 | Action::OpenWorkdir { .. }
+                | Action::CoverSession(Some(_))
         )
     }
 }
@@ -145,6 +146,10 @@ mod tests {
         assert!(ReadMarker::marks_before(&Action::OpenWorkdir {
             session_id: SessionId::new()
         }));
+        assert!(ReadMarker::marks_before(&Action::CoverSession(Some(
+            SessionId::new()
+        ))));
+        assert!(!ReadMarker::marks_before(&Action::CoverSession(None)));
         assert!(!ReadMarker::marks_before(&Action::RetryNow));
     }
 }

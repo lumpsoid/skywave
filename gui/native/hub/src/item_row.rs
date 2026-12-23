@@ -1210,6 +1210,7 @@ pub(crate) mod tests {
             workdir: None,
             state: SessionState::Idle,
             creating: None,
+            covered: false,
             timeline,
             pending_approval: None,
             pending_question: None,

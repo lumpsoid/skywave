@@ -1342,6 +1342,10 @@ pub struct SessionView {
     /// Its create, while the server has not logged it (or refused it): the
     /// page is open and takes messages already. `None` once it is logged.
     pub creating: Option<PendingSession>,
+    /// A page of the head's own lies over it
+    /// ([`Action::CoverSession`](crate::Action::CoverSession)): the user does
+    /// not see what comes in, so none of it is read.
+    pub covered: bool,
     /// Log order; this device's messages not yet in the log come last.
     /// While [`viewing`](Self::viewing) a context, only that context's
     /// items, with no context dividers. Only the items of the agent shown:
@@ -2418,6 +2422,7 @@ mod tests {
             workdir: None,
             state: SessionState::Idle,
             creating: None,
+            covered: false,
             timeline: vec![
                 message(1, "first", true),
                 logged(

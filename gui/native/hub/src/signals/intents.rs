@@ -559,6 +559,11 @@ pub enum ActionIntent {
     ResendReplacing {
         command_id: String,
     },
+    /// The session a page of Dart's now lies over, so the user does not see
+    /// it; `None` once none does.
+    CoverSession {
+        session_id: Option<String>,
+    },
 }
 
 /// One question's answer: the options picked, by index, and text of the

@@ -4061,6 +4061,39 @@ fn nothing_is_marked_read_from_a_subagents_view() {
     assert!(rig.kinds().contains(&"mark read"), "{:?}", rig.actions);
 }
 
+#[test]
+fn a_session_under_a_page_of_darts_is_not_marked_read() {
+    let mut rig = Rig::new();
+    let said = |text: &str| EventKind::AgentMessage {
+        parent: None,
+        text: text.into(),
+        full: None,
+    };
+    let cover = |rig: &mut Rig, session_id: Option<String>| {
+        rig.intent(GuiIntent::Act {
+            action: ActionIntent::CoverSession { session_id },
+        });
+        rig.results();
+        rig.view();
+    };
+    rig.intent(GuiIntent::FollowingChanged { following: true });
+    // Within the throttle: only leaving marks it now.
+    rig.log(vec![said("seen")]);
+    rig.actions.clear();
+    let session = rig.session.0.to_string();
+    cover(&mut rig, Some(session));
+    assert_eq!(rig.kinds(), ["mark read", "other"], "{:?}", rig.actions);
+
+    rig.actions.clear();
+    rig.log(vec![said("under the page")]);
+    assert_eq!(rig.head.next_wake(rig.clock), None);
+    rig.wait(skywave_present::policy::READ_MARK_EVERY * 2);
+    assert!(rig.actions.is_empty(), "{:?}", rig.actions);
+
+    cover(&mut rig, None);
+    assert_eq!(rig.kinds(), ["other", "mark read"], "{:?}", rig.actions);
+}
+
 impl Rig {
     /// The server says whether it runs shell commands, as its `hello` does.
     fn shell_enabled(&mut self, shell: bool) {

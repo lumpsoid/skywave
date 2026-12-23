@@ -2296,6 +2296,7 @@ mod tests {
             workdir: None,
             state: SessionState::Idle,
             creating: None,
+            covered: false,
             timeline: Vec::new(),
             contexts,
             context: walrus,

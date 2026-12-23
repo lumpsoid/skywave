@@ -371,6 +371,9 @@ pub(crate) struct Model {
     paired: Option<Paired>,
     pairing: PairingStatus,
     place: Place,
+    /// The session a page of the head's lies over
+    /// ([`Action::CoverSession`]); in memory only.
+    covered: Option<SessionId>,
     /// The session list last shown, so back from a session returns to it:
     /// archiving or unarchiving the open session doesn't move the user to
     /// another list.
@@ -518,6 +521,7 @@ impl Model {
             paired,
             pairing: PairingStatus::Idle,
             place: Place::session_list(),
+            covered: None,
             last_list: ListKind::Active,
             settings: Settings::default(),
             cursor: Seq::ZERO,
@@ -623,6 +627,16 @@ impl Model {
             Place::Session { id, .. } => Some(*id),
             _ => None,
         }
+    }
+
+    /// The open session, unless a page of the head's lies over it: what the
+    /// user has in view.
+    fn watched_session(&self) -> Option<SessionId> {
+        self.open_session().filter(|id| !self.is_covered(*id))
+    }
+
+    fn is_covered(&self, id: SessionId) -> bool {
+        self.covered == Some(id)
     }
 
     /// The session whose events the screen shows: the open one, or the
@@ -1674,6 +1688,10 @@ impl Model {
                     .chain(loads)
                     .collect()
             }
+            Action::CoverSession(session) => {
+                self.covered = session;
+                Vec::new()
+            }
             Action::Back => {
                 // A subagent shown steps out to the one it runs under, then
                 // to the main timeline.
@@ -2506,7 +2524,7 @@ impl Model {
     /// The session of the approval [`Action::OpenNextApproval`] goes to.
     fn next_approval(&self) -> Option<SessionId> {
         let approvals = self.waiting_approvals();
-        let open = self.open_session();
+        let open = self.watched_session();
         let after = approvals
             .iter()
             .find(|(session, _)| Some(*session) == open)
@@ -2760,7 +2778,7 @@ impl Model {
         };
         let session_id = event.session_id;
         let ran = (event.at - *started_at).to_std().unwrap_or_default();
-        let watched = self.open_session() == Some(session_id)
+        let watched = self.watched_session() == Some(session_id)
             && self.composer_mode(session_id) == ComposerMode::Shell;
         if self.device() != Some(*by) || ran < SHELL_ALERT_AFTER || watched {
             return;
@@ -3404,7 +3422,7 @@ impl Model {
 
     /// The link and what else is said on every page.
     pub(crate) fn link_facts(&self) -> LinkFacts {
-        let open = self.open_session();
+        let open = self.watched_session();
         let count = self
             .waiting_approvals()
             .iter()
@@ -3431,7 +3449,7 @@ impl Model {
     }
 
     fn attention(&self) -> Attention {
-        let open = self.open_session();
+        let open = self.watched_session();
         let approvals: Vec<PendingApprovalRef> = self
             .waiting_approvals()
             .into_iter()
@@ -4162,6 +4180,7 @@ impl Model {
             workdir: summary.workdir.clone(),
             state,
             creating: self.creating(id),
+            covered: self.is_covered(id),
             timeline,
             pending_approval,
             pending_question,
@@ -14920,6 +14939,36 @@ mod tests {
         assert_eq!(f.model.view().attention.elsewhere, 0);
         assert_eq!(f.model.link_facts().elsewhere, None);
         assert_eq!(f.session_view().id, s1);
+    }
+
+    #[test]
+    fn a_covered_sessions_approval_waits_elsewhere() {
+        let mut f = Fixture::paired();
+        let (a, b) = (f.session("/a"), f.session("/b"));
+        f.log(a, vec![approval_requested(ApprovalId::new(), None)]);
+        f.open(a);
+        assert!(!f.session_view().covered);
+        assert_eq!(f.model.link_facts().elsewhere, None, "in view");
+
+        assert!(f.dispatch(Action::CoverSession(Some(a))).is_empty());
+        assert!(f.session_view().covered);
+        assert_eq!(f.model.view().attention.elsewhere, 1);
+        let elsewhere = f.model.link_facts().elsewhere.unwrap();
+        assert_eq!((elsewhere.count, elsewhere.next), (1, a));
+        assert_eq!(
+            f.dispatch(Action::OpenNextApproval),
+            [Effect::LoadSession(a)]
+        );
+        f.open(a);
+
+        f.dispatch(Action::CoverSession(None));
+        assert!(!f.session_view().covered);
+        assert_eq!(f.model.link_facts().elsewhere, None);
+
+        // The page over `a` says nothing of the session opened next.
+        f.dispatch(Action::CoverSession(Some(a)));
+        f.open(b);
+        assert!(!f.session_view().covered);
     }
 
     fn complete(f: &mut Fixture, input: &str) -> Option<(u64, String)> {

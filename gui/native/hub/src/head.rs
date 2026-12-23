@@ -280,9 +280,10 @@ impl SessionHead {
     }
 
     /// The newest row of the main view is on screen: a subagent's view
-    /// says nothing of the main view's news, so nothing is read there.
+    /// says nothing of the main view's news, and a page over the session
+    /// hides it, so nothing is read there.
     fn following(&self, view: &SessionView) -> bool {
-        self.following && view.subagent.is_none()
+        self.following && view.subagent.is_none() && !view.covered
     }
 
     /// Ends browsing earlier prompts or commands: the shown one stays.

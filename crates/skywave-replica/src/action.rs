@@ -591,6 +591,11 @@ pub enum Action {
     /// other link state.
     ResetReplica,
     Navigate(Route),
+    /// The session a page of the head's own lies over, or `None` once none
+    /// does. While it is the open one it stays open and loaded, but the user
+    /// does not see it: its approvals wait elsewhere, and a long shell run
+    /// that ends there alerts. In memory only.
+    CoverSession(Option<SessionId>),
     /// Go back from the screen shown: a subagent's timeline to the one of
     /// the agent that launched it, a workdir file to its directory, a diff
     /// to the changes, a directory to its parent, the changes or the

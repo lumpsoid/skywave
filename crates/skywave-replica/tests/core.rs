@@ -2371,6 +2371,40 @@ fn a_long_run_of_this_device_alerts_once_wherever_it_finished() {
     );
 }
 
+#[test]
+fn a_long_run_alerts_in_shell_mode_once_a_page_lies_over_its_session() {
+    let mut log = ShellLog::new();
+    let me = log.me;
+    log.core.dispatch(Action::OpenSession(log.sid)).unwrap();
+    log.core
+        .dispatch(Action::SetComposerMode {
+            session_id: log.sid,
+            mode: ComposerMode::Shell,
+        })
+        .unwrap();
+    let run = |log: &mut ShellLog, start: i64| {
+        let run = CommandId::new();
+        let end = ShellEnd::Exited { code: 0 };
+        log.batch(vec![
+            (start, Some(run), requested("make", me)),
+            (start + 1, None, started(run, "/srv/a")),
+            (
+                start + 20,
+                None,
+                finished(run, me, Some(start + 1), "make", end),
+            ),
+        ]);
+        log.attention().shell_alerts
+    };
+    assert_eq!(run(&mut log, 0), 0, "in view");
+    log.core
+        .dispatch(Action::CoverSession(Some(log.sid)))
+        .unwrap();
+    assert_eq!(run(&mut log, 100), 1);
+    log.core.dispatch(Action::CoverSession(None)).unwrap();
+    assert_eq!(run(&mut log, 200), 1, "in view again");
+}
+
 /// A [`ShellLog`]'s core, open session and log, fed with app screen events.
 struct ScreenLog {
     log: ShellLog,

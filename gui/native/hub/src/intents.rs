@@ -245,6 +245,12 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::ResendReplacing { command_id } => {
             Action::ResendReplacing(id("command", &command_id)?)
         }
+        ActionIntent::CoverSession { session_id } => Action::CoverSession(
+            session_id
+                .as_deref()
+                .map(|text| id("session", text))
+                .transpose()?,
+        ),
     })
 }
 
