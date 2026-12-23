@@ -104,8 +104,8 @@ pub enum Action {
     /// screen (paired only); the screen shows the fresh report after. Nothing
     /// while one runs.
     ReclaimServerSpace,
-    /// Compact this device's database (`VACUUM`), on the storage screen. The
-    /// device report shows the result.
+    /// Give the free space of this device's database back to its disk, on the
+    /// storage screen. The device report shows the result.
     ReclaimDeviceSpace,
     /// Ask the server for its agent's usage limits again, on the usage
     /// limits page or a session's info page (paired only). The stored answer stays shown until the

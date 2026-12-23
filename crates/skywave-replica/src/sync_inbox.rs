@@ -153,15 +153,12 @@ impl SyncInbox {
         }
     }
 
-    /// Gives the database's free pages back to the disk, then asks the engine
-    /// for the storage report `req` waits on. If that fails, so does `req`.
+    /// Takes one step of the reclaim `req` ([`Seam::reclaim_step`]). If that
+    /// fails, so does `req`.
     fn reclaim_device_space(&self, req: u64) {
-        match self.seam.reclaim_device_space() {
-            Ok(()) => self.seam.request(Request::DeviceStorage { req }),
-            Err(error) => {
-                tracing::warn!(%error, "cannot reclaim this device's storage");
-                self.seam.device_storage_read(req, Err(error.to_string()));
-            }
+        if let Err(error) = self.seam.reclaim_step(req) {
+            tracing::warn!(%error, "cannot reclaim this device's storage");
+            self.seam.device_storage_read(req, Err(error.to_string()));
         }
     }
 
@@ -1234,7 +1231,7 @@ mod tests {
         let req = ask(f, [Action::ReclaimServerSpace], asks!(ReclaimStorage));
         taken_only_for(f, req, &PageAnswer::StorageReclaimed(Err(DOWN)));
 
-        let device = crate::store::read_device_storage(&f.seam.data_dir()).unwrap();
+        let device = f.seam.device_reader().read().unwrap();
         let req = ask(f, [Action::RefreshStorage], asks!(DeviceStorage));
         taken_only_for(f, req, &PageAnswer::DeviceStorage(Ok(device)));
 

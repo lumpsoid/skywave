@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -21,12 +21,39 @@ pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
 
+/// A [`Db`] that does not keep the connection open.
+#[derive(Debug, Clone)]
+pub(super) struct WeakDb(Weak<Mutex<Connection>>);
+
+impl WeakDb {
+    /// The database, unless its last [`Db`] is gone. Hold it for one query: a
+    /// store that closes meanwhile stays open as long.
+    pub(super) fn upgrade(&self) -> Option<Db> {
+        self.0.upgrade().map(Db)
+    }
+}
+
 impl Db {
     /// Opens (creating if needed) the database in `data_dir` and migrates it
     /// to the current schema. Takes no lock on the data dir: see
     /// [`Store::open`](super::Store::open), which says what it refuses, too.
+    ///
+    /// A database of an older build is first turned into one that can give its
+    /// free pages back a few at a time
+    /// ([`Store::reclaim_step`](super::Store::reclaim_step)). That rewrites
+    /// the file, once. If it fails, most likely for lack of free disk, the
+    /// database works as before, and the next open tries again.
     pub fn open(data_dir: &Path) -> Result<Db, StoreError> {
-        Db::migrated(connect(data_dir)?)
+        let db = Db::migrated(connect(data_dir)?)?;
+        if let Err(error) = keep_pages_reclaimable(&db.lock()) {
+            tracing::warn!(%error, "the database cannot give its free pages back yet");
+        }
+        Ok(db)
+    }
+
+    /// A handle that does not keep the connection open.
+    pub(super) fn downgrade(&self) -> WeakDb {
+        WeakDb(Arc::downgrade(&self.0))
     }
 
     /// A database that lives only in memory, migrated: for tests.
@@ -65,10 +92,33 @@ pub(super) fn connect(data_dir: &Path) -> Result<Connection, StoreError> {
     let conn = Connection::open(data_dir.join(DB_FILE))?;
     // rusqlite's default too; stated so it does not depend on that.
     conn.busy_timeout(BUSY_TIMEOUT)?;
+    ask_reclaimable_pages(&conn)?;
     conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
     // Every user action must survive power loss once dispatch returns.
     conn.pragma_update(None, "synchronous", "FULL")?;
     Ok(conn)
+}
+
+/// What `PRAGMA auto_vacuum` reads in a database that gives its free pages
+/// back when asked (`INCREMENTAL`).
+const INCREMENTAL: i64 = 2;
+
+/// Makes a database created over `conn` one whose free pages can be given back
+/// a few at a time. Must come before anything is written. One that exists
+/// already changes at its next `VACUUM` over `conn`.
+pub(super) fn ask_reclaimable_pages(conn: &Connection) -> rusqlite::Result<()> {
+    conn.pragma_update(None, "auto_vacuum", INCREMENTAL)
+}
+
+/// Rewrites a database created before [`ask_reclaimable_pages`], which `conn`
+/// was already asked.
+fn keep_pages_reclaimable(conn: &Connection) -> rusqlite::Result<()> {
+    let mode: i64 = conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+    if mode != INCREMENTAL {
+        tracing::info!("rewriting the database so that its free pages can be given back");
+        conn.execute_batch("VACUUM;")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

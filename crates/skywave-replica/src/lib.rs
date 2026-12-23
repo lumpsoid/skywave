@@ -87,7 +87,7 @@ pub use skywave_proto::{
     CaptureFormat, ContentHash, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenImage,
     ScreenKey, ScreenOutcome, ScreenShot,
 };
-pub use store::{Applied, Db, LogCheck, Snapshot, Store, StoreError};
+pub use store::{Applied, Db, DeviceReader, LogCheck, Reclaim, Snapshot, Store, StoreError};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,

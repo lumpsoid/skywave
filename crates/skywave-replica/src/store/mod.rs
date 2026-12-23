@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use rusqlite::types::Type;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use skywave_proto::{
@@ -36,17 +36,19 @@ use crate::model::{
     TurnRecord,
 };
 use crate::shell_history::SHELL_HISTORY_MAX;
-use crate::view::{DeviceSessionStorage, DeviceStorage, RunWhen};
+use crate::view::RunWhen;
 use crate::workdir::{WorkdirAnswer, WorkdirAsk};
 
 mod db;
+mod device;
 mod migrations;
 pub mod schema;
 
 pub use db::{DB_FILE, Db};
+pub use device::DeviceReader;
 pub use migrations::SCHEMA_VERSION;
 
-use db::{BUSY_TIMEOUT, connect};
+use db::{ask_reclaimable_pages, connect};
 use migrations::{Stamp, migrate, migrate_in};
 use schema::*;
 
@@ -112,6 +114,15 @@ pub enum StoreError {
     /// [`Store::put_workdir`] was given an answer of another kind than its ask.
     #[error("a workdir answer of another kind than its ask")]
     WorkdirMismatch,
+    /// The database keeps its free pages: turning it into one that gives them
+    /// back failed when it was opened ([`Db::open`]).
+    #[error(
+        "the database cannot give its free space back until the app starts with more free disk"
+    )]
+    NotReclaimable,
+    /// A [`DeviceReader`] outlived the store it reads.
+    #[error("the replica is closed")]
+    Closed,
 }
 
 impl StoreError {
@@ -242,6 +253,20 @@ enum Settled {
 enum LocalResult {
     Undeliverable,
     AttachmentRefused { reason: AttachmentRefusal },
+}
+
+/// How many free pages one [`Store::reclaim_step`] gives back: 1 MiB at
+/// SQLite's default page size.
+const RECLAIM_STEP_PAGES: u32 = 256;
+
+/// What a [`Store::reclaim_step`] left to do.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reclaim {
+    /// Free pages are left: take another step.
+    More,
+    /// Every free page went back to the disk.
+    Done,
 }
 
 /// Result of a [`Store::put_workdir`] that wrote.
@@ -880,15 +905,39 @@ impl Store {
         Ok(blobs)
     }
 
-    /// Give the database's free pages back to the disk: `VACUUM`, then
-    /// truncate the WAL. Holds the database for its whole run.
-    pub fn reclaim_space(&mut self) -> Result<(), StoreError> {
+    /// Gives at most [`RECLAIM_STEP_PAGES`] of the database's free pages back
+    /// to the disk, so nobody waits long for the connection. The last step
+    /// truncates the WAL too. Call it until it answers [`Reclaim::Done`].
+    pub fn reclaim_step(&mut self) -> Result<Reclaim, StoreError> {
         let conn = self.db.lock();
-        conn.execute_batch("VACUUM;")?;
+        let free = |conn: &Connection| -> rusqlite::Result<u64> {
+            conn.query_row("PRAGMA freelist_count", [], |row| u64_col(row, 0))
+        };
+        let before = free(&conn)?;
+        {
+            // Each step of the statement frees one page: it must run to its end.
+            let mut stmt =
+                conn.prepare(&format!("PRAGMA incremental_vacuum({RECLAIM_STEP_PAGES})"))?;
+            let mut rows = stmt.query([])?;
+            while rows.next()?.is_some() {}
+        }
+        let left = free(&conn)?;
+        if left > 0 && left < before {
+            return Ok(Reclaim::More);
+        }
         // The pragma answers a row (busy, log and checkpointed frames); a
         // reader still in the WAL only leaves it to the next checkpoint.
         conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        Ok(())
+        if left > 0 {
+            return Err(StoreError::NotReclaimable);
+        }
+        Ok(Reclaim::Done)
+    }
+
+    /// What reads this device's storage report, for whoever runs off the
+    /// thread that owns the store.
+    pub fn device_reader(&self, data_dir: &Path) -> DeviceReader {
+        DeviceReader::new(&self.db, data_dir)
     }
 
     /// Every stored turn's usage, in log order.
@@ -2216,102 +2265,6 @@ const KEY_SERVER_ADDRESS: &str = "server_address";
 /// absent when empty.
 const KEY_OTHER_ADDRESSES: &str = "other_server_addresses";
 
-/// What this device keeps under `data_dir`, for the storage screen. Read in
-/// one transaction on its own read-only connection: the scan of every event
-/// can take seconds on a big replica, and WAL lets this reader run beside the
-/// engine's writer, so the engine's state lock is never held for it.
-pub fn read_device_storage(data_dir: &Path) -> Result<DeviceStorage, StoreError> {
-    let mut conn = Connection::open_with_flags(
-        data_dir.join(DB_FILE),
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    conn.busy_timeout(BUSY_TIMEOUT)?;
-    let tx = conn.transaction()?;
-    let database = file_len(&data_dir.join(DB_FILE)) + file_len(&data_dir.join("core.db-wal"));
-    let page_size = tx.query_row("PRAGMA page_size", [], |row| u64_col(row, 0))?;
-    let free_pages = tx.query_row("PRAGMA freelist_count", [], |row| u64_col(row, 0))?;
-    // What each blob holds on disk, by id.
-    let blob_disk: HashMap<BlobId, u64> = {
-        let mut stmt = tx.prepare(&format!("SELECT {ID}, {SIZE}, {STATE}, {GOT} FROM {BLOBS}"))?;
-        let rows = stmt.query_map([], |row| {
-            Ok((BlobId(uuid_col(row, 0)?), blob_on_disk(row)?))
-        })?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    let blobs: u64 = blob_disk.values().sum();
-    // The attachment files `kept_file_copies` keeps: an image row's, a draft
-    // file's, and those of an outbox entry not yet accepted. Equal hashes are
-    // one file, and equal hashes have equal sizes, so UNION counts it once.
-    let attachments = tx.query_row(
-        &format!("SELECT COALESCE(SUM({SIZE}), 0) FROM (
-            SELECT {SHA256}, {SIZE} FROM {ATTACHMENTS}
-            UNION SELECT {SHA256}, {SIZE} FROM {DRAFT_FILES}
-            UNION SELECT f.{SHA256}, f.{SIZE} FROM {OUTBOX_FILES} f JOIN {OUTBOX} o ON o.{COMMAND_ID} = f.{COMMAND_ID}
-            WHERE o.{RESULT} IS NULL
-               OR json_extract(o.{RESULT}, '$.result') IN ('rejected', 'undeliverable', 'attachment_refused'))"),
-        [],
-        |row| u64_col(row, 0),
-    )?;
-    // Per session: the bytes of its events, and the blobs they name.
-    let mut per_session: HashMap<SessionId, (u64, HashSet<BlobId>)> = HashMap::new();
-    {
-        let mut stmt = tx.prepare(&format!("SELECT {SESSION_ID}, {EVENT} FROM {EVENTS}"))?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let session = SessionId(uuid_col(row, 0)?);
-            let text: String = row.get(1)?;
-            let (bytes, named) = per_session.entry(session).or_default();
-            // The column is TEXT: its bytes are its UTF-8 length.
-            *bytes += text.len() as u64;
-            match serde_json::from_str::<Event>(&text) {
-                Ok(event) => named.extend(blob_refs(&event.kind).map(|blob| blob.id)),
-                Err(error) => tracing::warn!(%error, "sizing an event that does not decode"),
-            }
-        }
-    }
-    let mut sessions: Vec<DeviceSessionStorage> = per_session
-        .into_iter()
-        .map(|(session, (event_bytes, named))| DeviceSessionStorage {
-            session,
-            event_bytes,
-            blob_bytes: named.iter().filter_map(|id| blob_disk.get(id)).sum(),
-        })
-        .collect();
-    let size = |s: &DeviceSessionStorage| s.event_bytes + s.blob_bytes;
-    sessions.sort_by(|a, b| size(b).cmp(&size(a)).then(a.session.cmp(&b.session)));
-    Ok(DeviceStorage {
-        database,
-        reclaimable: page_size * free_pages,
-        blobs,
-        attachments,
-        sessions,
-    })
-}
-
-/// The size of the file at `path`; a file not there is 0. One that cannot be
-/// read is 0 too, with a warning: the device report is best effort.
-fn file_len(path: &Path) -> u64 {
-    match fs::metadata(path) {
-        Ok(meta) => meta.len(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "cannot size a database file");
-            0
-        }
-    }
-}
-
-/// A `blobs` row's bytes on disk, from the columns `size, state, got`: its
-/// whole size once available, else what its download got.
-fn blob_on_disk(row: &Row<'_>) -> rusqlite::Result<u64> {
-    let available = row.get::<_, String>(2)? == "available";
-    let bytes: Option<i64> = if available { row.get(1)? } else { row.get(3)? };
-    match bytes {
-        Some(bytes) => u64::try_from(bytes).map_err(|e| bad_value(3, Type::Integer, e)),
-        None => Ok(0),
-    }
-}
-
 /// Deletes what the server's log produced: the events and what is folded
 /// from them, the cursor, the outbox, blob rows, stored workdir answers,
 /// the stored usage limits, offered models, safety rules, the server's device
@@ -2410,6 +2363,7 @@ fn recreate_replica(data_dir: &Path) -> Result<(), StoreError> {
     {
         // The default rollback journal: the file stands alone once closed.
         let mut conn = Connection::open(&fresh)?;
+        ask_reclaimable_pages(&conn)?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         let tx = conn.transaction()?;
         migrate_in(&tx, Stamp::Check)?;

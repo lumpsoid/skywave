@@ -29,8 +29,8 @@
 //!   the same way, each within its own timeout.
 //! - `DeviceStorage` and `CountLines` read this device's disk on a blocking
 //!   thread and report the same way.
-//! - `ReclaimDeviceStorage` is passed on to the replica's owner, who runs the
-//!   `VACUUM` ([`SyncReport::ReclaimDeviceSpace`]).
+//! - `ReclaimDeviceStorage` is passed on to the replica's owner, who gives the
+//!   database's free pages back a step at a time ([`SyncReport::ReclaimDeviceSpace`]).
 //! - `PushWorkdirFile` and `Transcribe` each run on a task of their own, over
 //!   the side transport, and report as an answer too.
 //!
@@ -148,9 +148,9 @@ use skywave_replica::workdir::{
     PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
 };
 use skywave_replica::{
-    CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, EngineStart, LOGIN_TIMEOUT, LinkOrder,
-    LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT, SendOutcome,
-    SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
+    CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, DeviceReader, EngineStart, LOGIN_TIMEOUT,
+    LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT,
+    SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -251,6 +251,8 @@ pub(crate) struct Engine {
     tasks: EngineTasks,
     /// Where this device's files are.
     data_dir: PathBuf,
+    /// Reads this device's storage report.
+    device: DeviceReader,
     /// The server of the last [`Request::Connect`], or the one the core
     /// opened with; `None` before pairing.
     server: Option<LinkServer>,
@@ -328,6 +330,7 @@ impl Engine {
         Engine {
             tasks,
             data_dir: start.data_dir,
+            device: start.device,
             server: start.server,
             blobs: Downloads::new(start.downloads, reports.clone()),
             reports,
@@ -435,11 +438,11 @@ impl Engine {
             ),
             // The scan of the events can take seconds.
             Request::DeviceStorage { req } => {
-                let data_dir = self.data_dir.clone();
+                let device = self.device.clone();
                 self.read_device(
                     "a device storage report",
                     req,
-                    move || skywave_replica::store::read_device_storage(&data_dir),
+                    move || device.read(),
                     PageAnswer::DeviceStorage,
                 );
             }

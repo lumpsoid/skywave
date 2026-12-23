@@ -31,7 +31,7 @@ use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
-use crate::store::{Applied, LogCheck, StoreError};
+use crate::store::{Applied, DeviceReader, LogCheck, Reclaim, StoreError};
 use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
 use crate::view::{
@@ -118,10 +118,10 @@ pub enum Request {
     /// Reported as a `SyncReport::Answer` to `req`, written by
     /// [`Seam::storage_reclaimed`].
     ReclaimStorage { req: u64 },
-    /// Give this device's database's free pages back to the disk (`VACUUM`
-    /// under the state lock, so dispatch waits for it), then read this
-    /// device's storage again, off the lock. Needs no server. It goes back to
-    /// the replica's owner, who runs the `VACUUM`, as
+    /// Give a few of this device's database's free pages back to the disk, and
+    /// so on until none is left ([`Seam::reclaim_step`]), then read this
+    /// device's storage again. Needs no server. Each step goes back to the
+    /// replica's owner, behind what else it has to do, as
     /// [`SyncReport::ReclaimDeviceSpace`](crate::SyncReport::ReclaimDeviceSpace),
     /// naming `req`.
     ReclaimDeviceStorage { req: u64 },
@@ -205,6 +205,8 @@ pub struct EngineStart {
     pub server: Option<LinkServer>,
     /// The blobs to download.
     pub downloads: Queue,
+    /// Reads this device's storage report ([`Request::DeviceStorage`]).
+    pub device: DeviceReader,
 }
 
 impl Seam {
@@ -233,7 +235,13 @@ impl Seam {
             data_dir: self.data_dir(),
             server: self.link_server(),
             downloads,
+            device: self.device_reader(),
         }
+    }
+
+    /// What reads this device's storage report off the owner's thread.
+    pub fn device_reader(&self) -> DeviceReader {
+        self.with_state(|state| state.store.device_reader(&self.data_dir()))
     }
 
     /// The server a link would connect to now; `None` before pairing.
@@ -772,12 +780,17 @@ impl Seam {
             .unwrap_or_else(|never| match never {});
     }
 
-    /// Runs [`Store::reclaim_space`](crate::Store::reclaim_space) under the
-    /// state lock, which can take seconds.
-    pub fn reclaim_device_space(&self) -> Result<(), StoreError> {
-        self.core
-            .shared
-            .update::<(), StoreError>(|state, _| state.store.reclaim_space())
+    /// Gives a few of this device's database's free pages back to the disk for
+    /// the reclaim `req`, then asks the engine for the next step, or after the
+    /// last one for the report `req` waits on. The next step comes back
+    /// through the engine, so what else the owner has to do goes in between.
+    pub fn reclaim_step(&self, req: u64) -> Result<(), StoreError> {
+        let next = match self.with_state(|state| state.store.reclaim_step())? {
+            Reclaim::More => Request::ReclaimDeviceStorage { req },
+            Reclaim::Done => Request::DeviceStorage { req },
+        };
+        self.request(next);
+        Ok(())
     }
 
     /// The answer to [`Request::ReclaimStorage`] `req`. Kept in memory only;

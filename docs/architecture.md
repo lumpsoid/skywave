@@ -1740,20 +1740,28 @@ no longer decodes rather than failing.
   missing there is not on this device. Only the latest request's answer is kept;
   offline nothing is asked. Nothing is stored: opening the screen drops
   the last report and asks again. The same asks also read this device's
-  own report (`StorageView::device`, `store::read_device_storage`: the
+  own report (`StorageView::device`, `store::DeviceReader`: the
   replica with its WAL, blob bytes on disk, attachment files, and each
-  session's event and blob bytes), off the state lock on a read-only
-  connection, and work offline too.
+  session's event and blob bytes), and work offline too. The reader runs on a
+  blocking thread of the engine over the core's one connection, which it holds
+  for one query at a time, 500 events each, so the report is no snapshot of
+  one moment.
   `ReclaimServerSpace` (paired, online) asks `POST /v1/storage/reclaim`
   within `RECLAIM_TIMEOUT` (610 s, above the server's 600 s `VACUUM`) and
   shows `Reclaiming` until its answer; a refresh or a second reclaim asks
   nothing meanwhile. The server's `507` (no free disk for a reclaim) is
   `Unavailable(NoRoomToReclaim)`, the report before kept.
-  `ReclaimDeviceSpace` (on this screen, no server needed) runs `VACUUM` and
-  a WAL truncate on the `Store`'s own connection under the state lock, run by
-  the replica's owner (`SyncReport::ReclaimDeviceSpace`), so dispatch waits for it rather than failing on the 5 s
-  busy timeout; then this device's report is read again and replaces
-  `StorageView::device`. `device_reclaiming` is true meanwhile: a refresh
+  `ReclaimDeviceSpace` (on this screen, no server needed) gives the
+  database's free pages back 256 at a time (`Store::reclaim_step`,
+  `PRAGMA incremental_vacuum`), the WAL truncated after the last; then this
+  device's report is read again and replaces `StorageView::device`. Each step
+  is one `SyncReport::ReclaimDeviceSpace` to the replica's owner, which asks
+  the engine for the next, so what else the owner has to do goes in between.
+  A full `VACUUM` would hold the one connection, and so every page, for
+  seconds. A database needs `auto_vacuum = INCREMENTAL` for this: a new one is
+  created with it, and one of an older build is rewritten by one `VACUUM` when
+  it is opened (`Db::open`). If that fails the replica works as before, a
+  reclaim says so, and the next open tries again. `device_reclaiming` is true meanwhile: a refresh
   asks no device report and a second reclaim nothing. Opening the screen
   forgets a reclaim in flight; a failure keeps the report before it.
   `skywave_present::storage` words the

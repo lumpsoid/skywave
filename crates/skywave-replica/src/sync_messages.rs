@@ -64,9 +64,9 @@ pub enum SyncReport {
     /// What came of a [`Request::Pair`](crate::Request::Pair).
     Pairing(Result<Paired, PairError>),
     /// The user wants the free pages of this device's database back on its
-    /// disk ([`Request::ReclaimDeviceStorage`]). The owner runs the `VACUUM`,
-    /// then asks for the storage report `req` waits on
-    /// ([`Request::DeviceStorage`]).
+    /// disk ([`Request::ReclaimDeviceStorage`]). The owner gives a few back,
+    /// then asks for the next step, or after the last one for the storage
+    /// report `req` waits on ([`Request::DeviceStorage`]).
     ///
     /// [`Request::ReclaimDeviceStorage`]: crate::Request::ReclaimDeviceStorage
     /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
