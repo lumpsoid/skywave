@@ -2,19 +2,15 @@
 //! state (the open prompts, the composer), every label
 //! worded here as the TUI words it without its key hints.
 
-use skywave_present::format::{
-    TRAIL_SEPARATOR, context_moved_label, context_row, move_refusal, outgoing_label,
-    subagent_status, trail, viewing_hint,
-};
+use skywave_present::format::{TRAIL_SEPARATOR, subagent_status, trail};
 use skywave_replica::{
     ComposerMode, Effort, PermissionMode, Screen, SessionId, SessionView, Snippet, SubagentHeader,
     ViewState,
 };
 
 use crate::signals::{
-    ComposerModeView, ComposerView, ContextRow, CreatePrompt, EffortView, PermissionModeView,
-    ScreenUpdate, ScreenView, SessionScreen, SessionViewKind, SnippetView, SubagentHeaderView,
-    ViewTab,
+    ComposerModeView, ComposerView, CreatePrompt, EffortView, PermissionModeView, ScreenUpdate,
+    ScreenView, SessionScreen, SessionViewKind, SnippetView, SubagentHeaderView, ViewTab,
 };
 use skywave_present::text::clean_line;
 
@@ -82,35 +78,6 @@ fn recreate_prompt(recreate: &RecreateUi) -> CreatePrompt {
 fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScreen {
     SessionScreen {
         session_id: session.id.0.to_string(),
-        clear_label: session
-            .clear
-            .as_ref()
-            .map(|o| format!("new context {}", outgoing_label(o))),
-        switch_label: session
-            .switch
-            .as_ref()
-            .map(|o| format!("switch {}", outgoing_label(o))),
-        can_clear: session.can_clear,
-        contexts: session
-            .contexts
-            .iter()
-            .map(|c| ContextRow {
-                context_id: c.id.0.to_string(),
-                label: clean_line(&context_row(c)),
-                current: c.current,
-                outgoing_label: c.outgoing.as_ref().map(outgoing_label),
-                moved_to_session_id: c.moved_to.as_ref().map(|to| to.id.0.to_string()),
-                moved_label: context_moved_label(c).map(|l| clean_line(&l)),
-                can_move: c.can_move,
-                move_refusal: (!c.can_move && c.moved_to.is_none())
-                    .then(|| move_refusal(c).to_owned()),
-                discard_move: c.discard_move.map(|id| id.0.to_string()),
-            })
-            .collect(),
-        context_id: session.context.0.to_string(),
-        viewing_id: session.viewing.map(|v| v.0.to_string()),
-        viewing_hint: viewing_hint(&session.contexts, session.context, session.viewing)
-            .map(|h| clean_line(&h)),
         subagent: session
             .subagent
             .as_ref()

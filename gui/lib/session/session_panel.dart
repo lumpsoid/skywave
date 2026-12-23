@@ -31,7 +31,6 @@ typedef Stopping = Future<void> Function(
 /// panel on a wide one.
 class SessionPanel extends StatelessWidget {
   const SessionPanel({
-    required this.screen,
     required this.page,
     required this.send,
     required this.sendSession,
@@ -44,11 +43,9 @@ class SessionPanel extends StatelessWidget {
     super.key,
   });
 
-  /// For the contexts only.
-  final SessionScreen screen;
   final SessionShownPage page;
 
-  /// For the contexts, and a subagent's steps.
+  /// For a subagent's steps.
   final SendIntent send;
 
   /// Sends the page's own intents.
@@ -77,9 +74,8 @@ class SessionPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final SessionShownPage(sessionId: id, :frame, :work) = page;
+    final SessionShownPage(sessionId: id, :frame, :contexts, :work) = page;
     final archived = frame.archived;
-    final current = screen.contexts.where((c) => c.current).firstOrNull;
     VoidCallback leaving(VoidCallback action) => () {
       onLeave?.call();
       action();
@@ -152,45 +148,40 @@ class SessionPanel extends StatelessWidget {
             onTap: leaving(onDetails),
           ),
           const _Heading('Context'),
-          if (current != null)
+          if (contexts.currentLabel case final current?)
             ListTile(
               leading: const Icon(Icons.chat_bubble_outline),
-              title: Text(current.label),
+              title: Text(current),
             ),
-          if (screen.viewingHint case final hint?)
+          if (contexts.viewingHint case final hint?)
             ListTile(
               leading: const Icon(Icons.visibility_outlined),
               title: Text(hint),
               trailing: TextButton(
                 onPressed: leaving(
-                  () => send.act(ActionIntentViewContext(sessionId: id)),
+                  () => sendSession(SessionIntentViewContext(sessionId: id)),
                 ),
                 child: const Text('Show all'),
               ),
             ),
           ListTile(
-            enabled: screen.canClear,
+            enabled: contexts.canStart,
             leading: const Icon(Icons.alt_route),
             title: const Text('New context'),
-            subtitle: Text(
-              screen.clearLabel ??
-                  (screen.canClear
-                      ? "Clear the agent's context"
-                      : 'This context is empty'),
-            ),
+            subtitle: Text(contexts.startLabel),
             onTap: leaving(
               () => stopping(
                 (h) => h.newContext,
                 'New context',
-                () => send.act(ActionIntentClearContext(sessionId: id)),
+                () => sendSession(SessionIntentNewContext(sessionId: id)),
               ),
             ),
           ),
           ListTile(
             leading: const Icon(Icons.account_tree_outlined),
             title: const Text('Switch context…'),
-            subtitle: switch (screen.switchLabel) {
-              final label? => Text('switch $label'),
+            subtitle: switch (contexts.switchLabel) {
+              final label? => Text(label),
               null => null,
             },
             onTap: leaving(onPickContext),

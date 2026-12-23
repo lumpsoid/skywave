@@ -210,6 +210,53 @@ SessionFrameView frameWith({
   rulesLabel: rulesLabel,
 );
 
+/// A context that neither moves nor has moved, unless told otherwise; a switch
+/// and a view of it are offered as for one that is not the current.
+ContextRow contextRow(
+  String id,
+  String label, {
+  bool current = false,
+  bool? canView,
+  String? movedTo,
+  String? movedLabel,
+  bool canMove = false,
+  String? moveRefusal,
+  String? moveWarning,
+  bool canDiscardMove = false,
+}) => ContextRow(
+  contextId: id,
+  label: label,
+  current: current,
+  movedToSessionId: movedTo,
+  movedLabel: movedLabel,
+  canSwitch: !current && movedTo == null,
+  canView: canView ?? !current,
+  canMove: canMove,
+  moveRefusal: moveRefusal,
+  moveWarning: moveWarning,
+  canDiscardMove: canDiscardMove,
+);
+
+/// The session's contexts: the first one alone and empty, unless told
+/// otherwise.
+ContextsView contextsWith({
+  List<ContextRow>? rows,
+  bool canStart = false,
+  String startLabel = 'This context is empty',
+  String? switchLabel,
+  String? viewingHint,
+}) {
+  final all = rows ?? [contextRow('c1', 'start', current: true)];
+  return ContextsView(
+    rows: all,
+    currentLabel: all.where((row) => row.current).firstOrNull?.label,
+    canStart: canStart,
+    startLabel: startLabel,
+    switchLabel: switchLabel,
+    viewingHint: viewingHint,
+  );
+}
+
 /// The agent's background work, none unless given.
 BackgroundWorkView workWith({
   String? label,
@@ -234,22 +281,25 @@ BackgroundWorkView workWith({
 );
 
 /// Rust's side of the session page's channel: it answers each `Open` with
-/// [frame], [now], [work], [agent] and [safetyCheck] once the frame that sent
-/// it is over, and records what the page [sent].
+/// [frame], [contexts], [now], [work], [agent] and [safetyCheck] once the frame
+/// that sent it is over, and records what the page [sent].
 class FakeSession {
   FakeSession({
     SessionFrameView? frame,
+    ContextsView? contexts,
     NowStrip? now,
     this.ask,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     this.safetyCheck = safetyCheckOff,
   }) : frame = frame ?? frameWith(),
+       contexts = contexts ?? contextsWith(),
        now = now ?? nowWith(),
        work = work ?? workWith(),
        agent = agent ?? askAgent;
 
   SessionFrameView frame;
+  ContextsView contexts;
   NowStrip now;
 
   /// Set, then [show], to change what the agent waits on.
@@ -284,6 +334,7 @@ class FakeSession {
   /// Sends the page as it changes; what is not given stays.
   void show({
     SessionFrameView? frame,
+    ContextsView? contexts,
     NowStrip? now,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
@@ -291,6 +342,7 @@ class FakeSession {
     String sessionId = 's1',
   }) {
     this.frame = frame ?? this.frame;
+    this.contexts = contexts ?? this.contexts;
     this.now = now ?? this.now;
     this.work = work ?? this.work;
     this.agent = agent ?? this.agent;
@@ -304,6 +356,7 @@ class FakeSession {
     SessionShownPage(
       sessionId: sessionId,
       frame: frame,
+      contexts: contexts,
       now: now,
       ask: ask,
       work: work,
@@ -365,28 +418,12 @@ SessionScreen screenWith({
   ComposerView composer = composerAt1,
   List<SnippetView> snippets = const [],
   CreatePrompt? create,
-  bool canClear = false,
   bool shellEnabled = false,
   bool screenEnabled = false,
   SessionViewKind? view,
-  List<ContextRow> contexts = const [
-    ContextRow(contextId: 'c1', label: 'start', current: true, canMove: false),
-  ],
-  String contextId = 'c1',
-  String? viewingId,
-  String? viewingHint,
-  String? clearLabel,
-  String? switchLabel,
   SubagentHeaderView? subagent,
 }) => SessionScreen(
   sessionId: 's1',
-  canClear: canClear,
-  contexts: contexts,
-  contextId: contextId,
-  viewingId: viewingId,
-  viewingHint: viewingHint,
-  clearLabel: clearLabel,
-  switchLabel: switchLabel,
   composer: composer,
   snippets: snippets,
   subagent: subagent,

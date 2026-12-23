@@ -34,21 +34,6 @@ pub enum ScreenView {
 #[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
 pub struct SessionScreen {
     pub session_id: String,
-    /// `new context queued`, `new context failed: <why>`, while on its way.
-    pub clear_label: Option<String>,
-    /// `switch queued`, `switch failed: <why>`, while on its way.
-    pub switch_label: Option<String>,
-    /// Offer "New context"; false in a context with no message yet.
-    pub can_clear: bool,
-    /// The contexts the picker lists, in order.
-    pub contexts: Vec<ContextRow>,
-    /// The context messages go to.
-    pub context_id: String,
-    /// The context the timeline is filtered to; `None` for the whole session.
-    pub viewing_id: Option<String>,
-    /// `Viewing start — messages go to velvet walrus`; `None` while the
-    /// whole session or the current context shows.
-    pub viewing_hint: Option<String>,
     /// The subagent whose own steps the timeline shows; `None` in the main
     /// view.
     pub subagent: Option<SubagentHeaderView>,
@@ -103,30 +88,6 @@ pub struct SubagentHeaderView {
     /// a finished subagent and for a foreground one, which has no task
     /// (Interrupt ends it with the turn).
     pub task_id: Option<String>,
-}
-
-/// One context in the picker.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct ContextRow {
-    pub context_id: String,
-    /// `velvet walrus · fix the flaky test`, or the name alone.
-    pub label: String,
-    /// Messages go here.
-    pub current: bool,
-    /// `queued`, `sending`, ...: this device's clear or switch making it
-    /// current, while on its way.
-    pub outgoing_label: Option<String>,
-    /// The session it was moved to, when it was.
-    pub moved_to_session_id: Option<String>,
-    /// `moved → “fix the flaky test”`; `None` for one not moved.
-    pub moved_label: Option<String>,
-    /// Offer "Move to new session".
-    pub can_move: bool,
-    /// Why it cannot move; `None` while it can, or once moved.
-    pub move_refusal: Option<String>,
-    /// The command to discard to drop this device's refused or untried move
-    /// of it.
-    pub discard_move: Option<String>,
 }
 
 /// A saved prompt, as the composer's picker lists it.

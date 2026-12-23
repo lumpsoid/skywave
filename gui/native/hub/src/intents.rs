@@ -13,32 +13,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
     Ok(match intent {
         ActionIntent::Discard { command_id } => Action::Discard(id("command", &command_id)?),
         ActionIntent::EditQueued { command_id } => Action::EditQueued(id("command", &command_id)?),
-        ActionIntent::ClearContext { session_id } => Action::ClearContext {
-            session_id: id("session", &session_id)?,
-        },
-        ActionIntent::SwitchContext {
-            session_id,
-            context_id,
-        } => Action::SwitchContext {
-            session_id: id("session", &session_id)?,
-            context: id("context", &context_id)?,
-        },
-        ActionIntent::MoveContext {
-            session_id,
-            context_id,
-        } => Action::MoveContext {
-            session_id: id("session", &session_id)?,
-            context: id("context", &context_id)?,
-        },
-        ActionIntent::ViewContext {
-            session_id,
-            context_id,
-        } => Action::ViewContext {
-            session_id: id("session", &session_id)?,
-            context: context_id
-                .map(|context| id("context", &context))
-                .transpose()?,
-        },
         ActionIntent::ViewSubagent { session_id, call } => Action::ViewSubagent {
             session_id: id("session", &session_id)?,
             call: call.map(|call| id("call", &call)).transpose()?,
@@ -212,38 +186,10 @@ mod tests {
             Ok(Action::OpenSession(session))
         );
         assert_eq!(
-            action(ActionIntent::ClearContext {
+            action(ActionIntent::OpenSession {
                 session_id: "nope".into(),
             }),
             Err("not a session id: \"nope\"".to_owned())
-        );
-        let context = skywave_replica::ContextId::new();
-        assert_eq!(
-            action(ActionIntent::SwitchContext {
-                session_id: session.0.to_string(),
-                context_id: context.0.to_string(),
-            }),
-            Ok(Action::SwitchContext {
-                session_id: session,
-                context
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::ViewContext {
-                session_id: session.0.to_string(),
-                context_id: None,
-            }),
-            Ok(Action::ViewContext {
-                session_id: session,
-                context: None
-            })
-        );
-        assert!(
-            action(ActionIntent::ViewContext {
-                session_id: session.0.to_string(),
-                context_id: Some("nope".into()),
-            })
-            .is_err()
         );
         let call = skywave_replica::CallId::new();
         assert_eq!(

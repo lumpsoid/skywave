@@ -2,9 +2,9 @@
 //! screen to [`SessionShown`].
 
 use skywave_pages::pages::session::{
-    AgentSettings, ApprovalAsk, Ask, BackgroundWork, Frame, GivenAnswer, Now, NowState, Preview,
-    QuestionAsk, QuestionPart, SafetyCheck, SessionModules, SessionPage, SessionScreen,
-    StopTarget as PageStopTarget,
+    AgentSettings, ApprovalAsk, Ask, BackgroundWork, ContextRow as PageContextRow, Contexts, Frame,
+    GivenAnswer, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck, SessionModules,
+    SessionPage, SessionScreen, StopTarget as PageStopTarget,
 };
 use skywave_present::sections::ItemKey;
 use skywave_replica::{Seq, TaskId};
@@ -16,11 +16,11 @@ use crate::intents;
 use crate::item_row::{blob_facts, format_view, key_string, line_style_view, outgoing_view};
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
-    AgentSettingsView, AgentState, AskView, BackgroundWorkView, EffortOption, GivenAnswerView,
-    LoopRow, ModeOption, ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop,
-    NowStrip, OwnAnswerView, QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine,
-    SectionView, SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView,
-    SessionShown, StopHeadings, StopTarget, TaskRow, count,
+    AgentSettingsView, AgentState, AskView, BackgroundWorkView, ContextRow, ContextsView,
+    EffortOption, GivenAnswerView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
+    NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, QuestionChoiceView, QuestionPartView,
+    SafetyCheckView, SectionLine, SectionView, SessionApprovalView, SessionFrameView,
+    SessionIntent, SessionQuestionView, SessionShown, StopHeadings, StopTarget, TaskRow, count,
 };
 
 impl PageIntent for SessionIntent {
@@ -37,6 +37,11 @@ impl PageIntent for SessionIntent {
             | SessionIntent::CreateLike { .. }
             | SessionIntent::StopAgent { .. }
             | SessionIntent::StopTask { .. }
+            | SessionIntent::NewContext { .. }
+            | SessionIntent::SwitchContext { .. }
+            | SessionIntent::MoveContext { .. }
+            | SessionIntent::DiscardMove { .. }
+            | SessionIntent::ViewContext { .. }
             | SessionIntent::Interrupt { .. }
             | SessionIntent::RetryLink { .. }
             | SessionIntent::Resolve { .. }
@@ -66,6 +71,7 @@ fn screen(
     let modules = modules(shared);
     let session = |id: &str| intents::id("session", id);
     let asked = |id: &str| intents::id("approval", id);
+    let context = |id: &str| intents::id("context", id);
     let answer = match intent {
         SessionIntent::Open {
             epoch: _,
@@ -105,6 +111,29 @@ fn screen(
             session_id,
             task_id,
         } => page.stop_task(session(&session_id)?, &TaskId(task_id), modules),
+        SessionIntent::NewContext { session_id } => {
+            page.new_context(session(&session_id)?, modules)
+        }
+        SessionIntent::SwitchContext {
+            session_id,
+            context_id,
+        } => page.switch_context(session(&session_id)?, context(&context_id)?, modules),
+        SessionIntent::MoveContext {
+            session_id,
+            context_id,
+        } => page.move_context(session(&session_id)?, context(&context_id)?, modules),
+        SessionIntent::DiscardMove {
+            session_id,
+            context_id,
+        } => page.discard_move(session(&session_id)?, context(&context_id)?, modules),
+        SessionIntent::ViewContext {
+            session_id,
+            context_id,
+        } => page.view_context(
+            session(&session_id)?,
+            context_id.as_deref().map(context).transpose()?,
+            modules,
+        ),
         SessionIntent::Interrupt { session_id } => page.interrupt(session(&session_id)?, modules),
         SessionIntent::RetryLink { session_id } => page.retry_link(session(&session_id)?, modules),
         SessionIntent::Resolve {
@@ -179,6 +208,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
     SessionShown::Page {
         session_id: screen.session.0.to_string(),
         frame: Box::new(frame_view(screen.frame)),
+        contexts: Box::new(contexts_view(screen.contexts)),
         now: Box::new(now_strip(screen.now)),
         ask: screen.ask.map(ask_view),
         work: Box::new(work_view(screen.work)),
@@ -205,6 +235,34 @@ fn frame_view(frame: Frame) -> SessionFrameView {
         usage: frame.usage.into_iter().map(info_field).collect(),
         rules: frame.rules,
         rules_label: frame.rules_label,
+    }
+}
+
+fn contexts_view(contexts: Contexts) -> ContextsView {
+    ContextsView {
+        rows: contexts.rows.into_iter().map(context_row).collect(),
+        current_label: contexts.current_label,
+        can_start: contexts.can_start,
+        start_label: contexts.start_label,
+        switch_label: contexts.switch_label,
+        viewing_hint: contexts.viewing_hint,
+    }
+}
+
+fn context_row(row: PageContextRow) -> ContextRow {
+    ContextRow {
+        context_id: row.id.0.to_string(),
+        label: row.label,
+        current: row.current,
+        outgoing_label: row.outgoing_label,
+        moved_to_session_id: row.moved_to.map(|to| to.0.to_string()),
+        moved_label: row.moved_label,
+        can_switch: row.can_switch,
+        can_view: row.can_view,
+        can_move: row.can_move,
+        move_refusal: row.move_refusal,
+        move_warning: row.move_warning,
+        can_discard_move: row.can_discard_move,
     }
 }
 
@@ -455,7 +513,7 @@ fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{
-        CommandKind, Effort, Event, EventBatch, EventKind, PermissionMode, RuleScope,
+        CommandKind, DeviceId, Effort, Event, EventBatch, EventKind, PermissionMode, RuleScope,
         RuleSuggestion, SessionState,
     };
     use skywave_replica::{
@@ -674,6 +732,95 @@ mod tests {
                 CommandKind::CreateSession { .. },
             ]
         ));
+    }
+
+    /// The contexts, of a page that is the first of `outs`.
+    fn contexts(outs: &[Out]) -> &ContextsView {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { contexts, .. })) => contexts,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    #[test]
+    fn the_contexts_are_changed_from_the_page() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let said = EventKind::UserMessage {
+            device_id: DeviceId::new(),
+            text: "fix it".into(),
+            attachments: Vec::new(),
+        };
+        synced.report(logged(session, 2, said));
+        let working = EventKind::SessionStateChanged(SessionState::AgentWorking);
+        synced.report(logged(session, 3, working));
+        let answered = EventKind::AgentMessage {
+            parent: None,
+            text: "done".into(),
+            full: None,
+        };
+        synced.report(logged(session, 4, answered));
+        synced
+            .replica
+            .core
+            .dispatch(Action::OpenSession(session))
+            .unwrap();
+        answer(&mut synced, open(session));
+        let start = ContextId::first_of(session).0.to_string();
+
+        let new = SessionIntent::NewContext {
+            session_id: session_id.clone(),
+        };
+        let outs = answer(&mut synced, new);
+        let shown = contexts(&outs);
+        assert_eq!(shown.start_label, "new context queued");
+        assert_eq!(shown.rows[0].context_id, start);
+        assert!(shown.rows[0].can_switch && shown.rows[1].current);
+
+        let view = |context_id: Option<&str>| SessionIntent::ViewContext {
+            session_id: session_id.clone(),
+            context_id: context_id.map(str::to_owned),
+        };
+        let outs = answer(&mut synced, view(Some(&start)));
+        assert!(contexts(&outs).viewing_hint.is_some());
+        let outs = answer(&mut synced, view(None));
+        assert_eq!(contexts(&outs).viewing_hint, None);
+
+        let move_it = SessionIntent::MoveContext {
+            session_id: session_id.clone(),
+            context_id: start.clone(),
+        };
+        let outs = answer(&mut synced, move_it);
+        assert!(contexts(&outs).rows[0].can_discard_move);
+        let discard = SessionIntent::DiscardMove {
+            session_id: session_id.clone(),
+            context_id: start.clone(),
+        };
+        let outs = answer(&mut synced, discard);
+        assert!(!contexts(&outs).rows[0].can_discard_move);
+
+        let switch = SessionIntent::SwitchContext {
+            session_id: session_id.clone(),
+            context_id: start,
+        };
+        let outs = answer(&mut synced, switch);
+        assert!(contexts(&outs).rows[0].current);
+        assert!(matches!(
+            &queued(&synced)[..],
+            [
+                CommandKind::ClearContext { .. },
+                CommandKind::SwitchContext { .. },
+            ]
+        ));
+
+        let unknown = SessionIntent::SwitchContext {
+            session_id,
+            context_id: "c1".into(),
+        };
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a context id: \"c1\"".into(),
+        });
+        assert_eq!(answer(&mut synced, unknown), [failed]);
     }
 
     /// The Now strip, of a page that is the first of `outs`.

@@ -70,6 +70,33 @@ pub enum SessionIntent {
         session_id: String,
         task_id: String,
     },
+    /// Start a new, empty context: messages go to it from then on.
+    NewContext {
+        session_id: String,
+    },
+    /// Make `context_id` the context messages go to; the agent resumes its
+    /// conversation.
+    SwitchContext {
+        session_id: String,
+        context_id: String,
+    },
+    /// Continue `context_id` as a session of its own; here it stays as it was.
+    MoveContext {
+        session_id: String,
+        context_id: String,
+    },
+    /// Drop this device's move of `context_id` that the server refused or never
+    /// saw.
+    DiscardMove {
+        session_id: String,
+        context_id: String,
+    },
+    /// Show only `context_id`'s part of the timeline; `None`, or the current
+    /// context, shows the whole session. Where messages go stays.
+    ViewContext {
+        session_id: String,
+        context_id: Option<String>,
+    },
     /// End the agent's turn; the agent runs on.
     Interrupt {
         session_id: String,
@@ -126,6 +153,8 @@ pub enum SessionShown {
         /// The header, and what the session panel says of the session and
         /// offers to do to it.
         frame: Box<SessionFrameView>,
+        /// The session's contexts, and which of them the timeline shows.
+        contexts: Box<ContextsView>,
         /// The strip above the composer: what the agent does right now.
         now: Box<NowStrip>,
         /// What the agent waits on the user for: the strip shows it instead.
@@ -171,6 +200,54 @@ pub struct SessionFrameView {
     pub rules: Vec<String>,
     /// `2 rules`; `None` for none.
     pub rules_label: Option<String>,
+}
+
+/// The contexts of the session, and what may be done to each. No rows until
+/// the session is loaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ContextsView {
+    /// In log order.
+    pub rows: Vec<ContextRow>,
+    /// The one messages go to, as its row names it.
+    pub current_label: Option<String>,
+    /// `NewContext` can start one.
+    pub can_start: bool,
+    /// What starting one does, why there is nothing to start, or how this
+    /// device's stands: `new context queued`, `new context failed: <why>`.
+    pub start_label: String,
+    /// `switch queued`, `switch failed: <why>`, while on its way.
+    pub switch_label: Option<String>,
+    /// `Viewing start — messages go to velvet walrus`; `None` while the whole
+    /// session or the current context shows.
+    pub viewing_hint: Option<String>,
+}
+
+/// One context in the picker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ContextRow {
+    pub context_id: String,
+    /// `velvet walrus · fix the flaky test`, or the name alone.
+    pub label: String,
+    /// Messages go here.
+    pub current: bool,
+    /// `queued`, `sending`, ...: this device's change of it on its way.
+    pub outgoing_label: Option<String>,
+    /// The session it was moved to, when it was.
+    pub moved_to_session_id: Option<String>,
+    /// `moved → “fix the flaky test”`; `None` for one not moved.
+    pub moved_label: Option<String>,
+    /// `SwitchContext` can make it the current one.
+    pub can_switch: bool,
+    /// `ViewContext` would change what the timeline shows.
+    pub can_view: bool,
+    /// `MoveContext` can move it.
+    pub can_move: bool,
+    /// Why it can't move; `None` while it can, or once moved.
+    pub move_refusal: Option<String>,
+    /// What moving it does to the agent's work; `None` when nothing is lost.
+    pub move_warning: Option<String>,
+    /// `DiscardMove` has a move to drop.
+    pub can_discard_move: bool,
 }
 
 /// The Now strip above the composer, one row: the state icon, the step,

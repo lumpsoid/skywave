@@ -93,9 +93,12 @@ pub(crate) struct Followers {
 ///   it searches; once that is gone it searches every session. Its hits stay
 ///   those of its last search.
 /// - A switch of the agent's settings on the session page joins the link page's
-///   queue, and the session's info page lists the settings. Stopping the agent,
-///   its turn or one of its tasks there joins the queue too. A retry of the link
-///   there can move the link, as the link page's own: the reports tell.
+///   queue, and the session's info page lists the settings. So do a new context
+///   there, a switch or a move of one, and a move dropped: the info page lists
+///   the contexts. Which one is viewed shows on the session page alone.
+///   Stopping the agent, its turn or one of its tasks there joins the queue too.
+///   A retry of the link there can move the link, as the link page's own: the
+///   reports tell.
 /// - The session page shows its session's name and whether it is archived, which
 ///   the session list and the storage page change. Changed on the page, they
 ///   move the list, and what the list's own change of them moves. A session
@@ -261,7 +264,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
             SessionIntent::SetMode { .. }
             | SessionIntent::SetModel { .. }
             | SessionIntent::SetEffort { .. }
-            | SessionIntent::SetSafetyCheck { .. },
+            | SessionIntent::SetSafetyCheck { .. }
+            | SessionIntent::NewContext { .. }
+            | SessionIntent::SwitchContext { .. }
+            | SessionIntent::MoveContext { .. }
+            | SessionIntent::DiscardMove { .. },
         ) => Followers {
             link: true,
             session_info: true,
@@ -346,6 +353,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             SessionIntent::Open { .. }
             | SessionIntent::Close { .. }
             | SessionIntent::RetryLink { .. }
+            | SessionIntent::ViewContext { .. }
             | SessionIntent::WriteAnswer { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })

@@ -45,10 +45,11 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// count opens the background work alone, in a sheet on every width.
 ///
 /// The session's name and place, what the panel says of it and does to it,
-/// its background work, the Now strip with what the agent asks, and how the
-/// agent is set come and go by [channel]; the contexts, a subagent's header,
-/// the composer and the views still by [screen] and [send]. A session and its subagents'
-/// views, each a page of its own, share the channel: the one [onTop] opens it.
+/// its contexts and background work, the Now strip with what the agent asks,
+/// and how the agent is set come and go by [channel]; a subagent's header, the
+/// composer and the views still by [screen] and [send]. A session and its
+/// subagents' views, each a page of its own, share the channel: the one
+/// [onTop] opens it.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
 /// selected: then it cuts; in the Shell tab it stops the shell), Ctrl+F
@@ -373,21 +374,17 @@ class _SessionPageState extends State<SessionPage> {
     _send(SessionIntentInterrupt(sessionId: page.sessionId));
   }
 
-  /// The session panel over [screen] and [page]; [onLeave] closes its sheet.
-  Widget _panel(
-    SessionScreen screen,
-    SessionShownPage page, {
-    VoidCallback? onLeave,
-  }) {
+  /// The session panel over [page]; [onLeave] closes its sheet.
+  Widget _panel(SessionShownPage page, {VoidCallback? onLeave}) {
     return SessionPanel(
-      screen: screen,
       page: page,
       send: widget.send,
       sendSession: _send,
       onRename: () => setState(() => _renaming = page),
       stopping: _stopping,
       // The page's context: a sheet's is gone once it closes.
-      onPickContext: () => pickContext(context, screen, page.work, widget.send),
+      onPickContext: () =>
+          pickContext(context, page, sendSession: _send, send: widget.send),
       onDetails: widget.onDetails,
       onWorkdir: widget.onWorkdir,
       onLeave: onLeave,
@@ -408,14 +405,14 @@ class _SessionPageState extends State<SessionPage> {
       setState(() => _panelOpen = true);
       return;
     }
-    _openSheet((screen, page, leave) => _panel(screen, page, onLeave: leave));
+    _openSheet((page, leave) => _panel(page, onLeave: leave));
   }
 
   /// Opens the background work alone, as the Now strip's count asks: a
   /// sheet on every width, the side panel's other sections being no
   /// answer to the count.
   void _openWork() => _openSheet(
-    (_, page, leave) => BackgroundWorkSheet(
+    (page, leave) => BackgroundWorkSheet(
       page: page,
       send: widget.send,
       sendSession: _send,
@@ -425,7 +422,7 @@ class _SessionPageState extends State<SessionPage> {
 
   /// Opens the agent settings in a sheet; a setting's dialog opens over
   /// the page once it closes, and its switch is for the session it opened on.
-  void _openAgentSettings() => _openSheet((_, page, leave) {
+  void _openAgentSettings() => _openSheet((page, leave) {
     final SessionShownPage(:sessionId, :agent, :safetyCheck) = page;
     // The page's context: a sheet's is gone once it closes.
     return AgentSettingsSheet(
@@ -452,16 +449,11 @@ class _SessionPageState extends State<SessionPage> {
     );
   });
 
-  /// Opens a sheet built by [build] from the live screen and what Rust last
-  /// said of its session, so it follows both while open; empty until Rust has
-  /// answered. The callback [build] gets closes it.
+  /// Opens a sheet built by [build] from what Rust last said of the session
+  /// on screen, so it follows both while open; empty until Rust has answered.
+  /// The callback [build] gets closes it.
   void _openSheet(
-    Widget Function(
-      SessionScreen screen,
-      SessionShownPage page,
-      VoidCallback leave,
-    )
-    build,
+    Widget Function(SessionShownPage page, VoidCallback leave) build,
   ) {
     showModalBottomSheet<void>(
       context: context,
@@ -474,16 +466,9 @@ class _SessionPageState extends State<SessionPage> {
           ),
           child: ListenableBuilder(
             listenable: Listenable.merge([_work, _shown]),
-            builder: (_, _) {
-              final screen = _work.value;
-              return switch (_pageOf(screen.sessionId)) {
-                final page? => build(
-                  screen,
-                  page,
-                  () => Navigator.of(sheet).pop(),
-                ),
-                null => const SizedBox.shrink(),
-              };
+            builder: (_, _) => switch (_pageOf(_work.value.sessionId)) {
+              final page? => build(page, () => Navigator.of(sheet).pop()),
+              null => const SizedBox.shrink(),
             },
           ),
         ),
@@ -800,7 +785,7 @@ class _SessionPageState extends State<SessionPage> {
                         ),
                       ),
                     ),
-                  if (screen.viewingHint case final hint?)
+                  if (shown?.contexts.viewingHint case final hint?)
                     Material(
                       color: theme.colorScheme.tertiaryContainer,
                       child: Padding(
@@ -944,7 +929,7 @@ class _SessionPageState extends State<SessionPage> {
                       left: false,
                       child: shown == null
                           ? const SizedBox.shrink()
-                          : _panel(screen, shown),
+                          : _panel(shown),
                     ),
                   ),
                 ),

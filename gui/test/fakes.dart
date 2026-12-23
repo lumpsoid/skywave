@@ -216,18 +216,8 @@ ScreenUpdate sessionScreen({
   screen: ScreenViewSession(
     session: SessionScreen(
       sessionId: sessionId,
-      canClear: false,
       view: SessionViewKind.chat,
       tabs: subagent == null ? const [_chatTab] : const [],
-      contexts: const [
-        ContextRow(
-          contextId: 'c1',
-          label: 'start',
-          current: true,
-          canMove: false,
-        ),
-      ],
-      contextId: 'c1',
       composer: _composer,
       snippets: const [],
       subagent: subagent,

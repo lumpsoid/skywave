@@ -2820,94 +2820,97 @@ void main() {
   });
 
   group('contexts', () {
-    const two = [
-      ContextRow(
-        contextId: 'c1',
-        label: 'start · fix the test',
-        current: false,
-        canMove: false,
-      ),
-      ContextRow(
-        contextId: 'c2',
-        label: 'velvet walrus',
-        current: true,
-        canMove: false,
-      ),
+    final two = [
+      contextRow('c1', 'start · fix the test'),
+      contextRow('c2', 'velvet walrus', current: true),
     ];
 
-    Future<void> openOn(
-      WidgetTester tester,
-      SessionScreen screen,
-      List<GuiIntent> sent,
-    ) async {
+    /// Opens the panel on [contexts]; what is sent by the channel is the
+    /// session's `asked`, the rest `sent`.
+    Future<({List<GuiIntent> sent, FakeSession session})> openOn(
+      WidgetTester tester, [
+      ContextsView? contexts,
+    ]) async {
+      final sent = <GuiIntent>[];
+      final session = FakeSession(contexts: contexts);
       await pumpSession(
         tester,
-        screen: screen,
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
         sent: sent,
       );
       await openPanel(tester);
+      return (sent: sent, session: session);
     }
 
-    testWidgets('New context is disabled in an empty context, sends once '
-        'there is something to clear', (tester) async {
-      final sent = <GuiIntent>[];
-      await openOn(tester, screenWith(), sent);
+    testWidgets('New context is off while Rust says there is nothing to '
+        'clear', (tester) async {
+      final (sent: _, :session) = await openOn(tester);
       expect(find.text('This context is empty'), findsOneWidget);
       await tapInPanel(tester, 'New context');
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
-      await tester.tapAt(Offset.zero);
-      await tester.pumpAndSettle();
+      expect(session.asked, isEmpty);
+    });
 
-      await openOn(tester, screenWith(canClear: true), sent);
+    testWidgets('New context sends once Rust offers it', (tester) async {
+      final (sent: _, :session) = await openOn(
+        tester,
+        contextsWith(canStart: true, startLabel: "Clear the agent's context"),
+      );
+      expect(find.text("Clear the agent's context"), findsOneWidget);
       await tapInPanel(tester, 'New context');
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(action: ActionIntentClearContext(sessionId: 's1')),
-      ]);
+      expect(session.asked, [const SessionIntentNewContext(sessionId: 's1')]);
+    });
+
+    testWidgets('a new context and a switch on their way say so', (
+      tester,
+    ) async {
+      await openOn(
+        tester,
+        contextsWith(
+          startLabel: 'new context queued',
+          switchLabel: 'switch queued',
+        ),
+      );
+      expect(find.text('new context queued'), findsOneWidget);
+      expect(find.text('switch queued'), findsOneWidget);
     });
 
     testWidgets('the picker lists contexts; switching sends the intent, '
         'the current one offers no switch', (tester) async {
-      final sent = <GuiIntent>[];
-      await openOn(tester, screenWith(contexts: two, contextId: 'c2'), sent);
+      final (sent: _, :session) = await openOn(tester, contextsWith(rows: two));
       await tapInPanel(tester, 'Switch context…');
+      final picker = find.byType(AlertDialog);
       expect(find.text('start · fix the test'), findsOneWidget);
-      expect(find.text('velvet walrus'), findsOneWidget);
+      expect(
+        find.descendant(of: picker, matching: find.text('velvet walrus')),
+        findsOneWidget,
+      );
       expect(find.text('Switch'), findsOneWidget, reason: 'not on current');
       await tester.tap(find.text('Switch'));
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(
-          action: ActionIntentSwitchContext(sessionId: 's1', contextId: 'c1'),
-        ),
+      expect(session.asked, [
+        const SessionIntentSwitchContext(sessionId: 's1', contextId: 'c1'),
       ]);
     });
-
-    const movable = [
-      ContextRow(
-        contextId: 'c1',
-        label: 'start · fix the test',
-        current: false,
-        canMove: true,
-      ),
-      ContextRow(
-        contextId: 'c2',
-        label: 'velvet walrus',
-        current: true,
-        canMove: false,
-        moveRefusal: 'can\'t move yet: it needs an answered turn',
-      ),
-    ];
 
     testWidgets('moving asks first; cancelling sends nothing, confirming '
         'sends the intent; a row that cannot move has no enabled action', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
-      await openOn(
+      final (sent: _, :session) = await openOn(
         tester,
-        screenWith(contexts: movable, contextId: 'c2'),
-        sent,
+        contextsWith(
+          rows: [
+            contextRow('c1', 'start · fix the test', canMove: true),
+            contextRow(
+              'c2',
+              'velvet walrus',
+              current: true,
+              moveRefusal: "can't move yet: it needs an answered turn",
+            ),
+          ],
+        ),
       );
       await tapInPanel(tester, 'Switch context…');
       final buttons = find.widgetWithText(TextButton, 'Move to new session');
@@ -2923,46 +2926,32 @@ void main() {
       );
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(session.asked, isEmpty);
 
-      await tester.tap(
-        find.widgetWithText(TextButton, 'Move to new session').first,
-      );
+      await tester.tap(buttons.first);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, 'Move'));
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(
-          action: ActionIntentMoveContext(sessionId: 's1', contextId: 'c1'),
-        ),
+      expect(session.asked, [
+        const SessionIntentMoveContext(sessionId: 's1', contextId: 'c1'),
       ]);
     });
 
     testWidgets('a moved row names where it went and Open opens that '
         'session; Switch is not offered', (tester) async {
-      final sent = <GuiIntent>[];
-      await openOn(
+      final (:sent, :session) = await openOn(
         tester,
-        screenWith(
-          contexts: const [
-            ContextRow(
-              contextId: 'c1',
-              label: 'start',
-              current: false,
-              canMove: false,
-              movedToSessionId: 's2',
+        contextsWith(
+          rows: [
+            contextRow(
+              'c1',
+              'start',
+              movedTo: 's2',
               movedLabel: 'moved → “forked”',
             ),
-            ContextRow(
-              contextId: 'c2',
-              label: 'velvet walrus',
-              current: true,
-              canMove: false,
-            ),
+            contextRow('c2', 'velvet walrus', current: true),
           ],
-          contextId: 'c2',
         ),
-        sent,
       );
       await tapInPanel(tester, 'Switch context…');
       expect(find.text('moved → “forked”'), findsOneWidget);
@@ -2973,94 +2962,60 @@ void main() {
       expect(sent.whereType<GuiIntentAct>(), [
         const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's2')),
       ]);
+      expect(session.asked, isEmpty);
     });
 
-    testWidgets('Discard move sends Discard with the command, only on a row '
-        'that has one', (tester) async {
-      final sent = <GuiIntent>[];
-      await openOn(
+    testWidgets('Discard move names its context, only on a row that has one', (
+      tester,
+    ) async {
+      final (sent: _, :session) = await openOn(
         tester,
-        screenWith(
-          contexts: const [
-            ContextRow(
-              contextId: 'c1',
-              label: 'start',
-              current: true,
-              canMove: false,
-              discardMove: 'cmd-1',
-            ),
+        contextsWith(
+          rows: [
+            contextRow('c1', 'start', canDiscardMove: true),
+            contextRow('c2', 'velvet walrus', current: true),
           ],
         ),
-        sent,
       );
       await tapInPanel(tester, 'Switch context…');
       expect(find.text('Discard move'), findsOneWidget);
       await tester.tap(find.text('Discard move'));
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(action: ActionIntentDiscard(commandId: 'cmd-1')),
+      expect(session.asked, [
+        const SessionIntentDiscardMove(sessionId: 's1', contextId: 'c1'),
       ]);
     });
 
-    testWidgets('a row without a queued move offers no Discard move', (
+    testWidgets('View sends its context, and is off for what already shows', (
       tester,
     ) async {
-      await openOn(tester, screenWith(contexts: two, contextId: 'c2'), []);
+      final (sent: _, :session) = await openOn(tester, contextsWith(rows: two));
       await tapInPanel(tester, 'Switch context…');
-      expect(find.text('Discard move'), findsNothing);
-    });
-
-    testWidgets('viewing another context sends it, the current one shows '
-        'all', (tester) async {
-      final sent = <GuiIntent>[];
-      final screen = screenWith(contexts: two, contextId: 'c2');
-      await openOn(tester, screen, sent);
-      await tapInPanel(tester, 'Switch context…');
-      await tester.tap(find.text('View').first);
+      final views = find.widgetWithText(TextButton, 'View');
+      expect(
+        [for (final view in tester.widgetList<TextButton>(views)) view.enabled],
+        [true, false],
+      );
+      await tester.tap(views.first);
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(
-          action: ActionIntentViewContext(sessionId: 's1', contextId: 'c1'),
-        ),
-      ]);
-
-      sent.clear();
-      await openPanel(tester);
-      await tapInPanel(tester, 'Switch context…');
-      await tester.tap(find.text('View').last);
-      await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(action: ActionIntentViewContext(sessionId: 's1')),
+      expect(session.asked, [
+        const SessionIntentViewContext(sessionId: 's1', contextId: 'c1'),
       ]);
     });
 
-    testWidgets('viewing shows the hub\'s hint; the panel has the way back', (
+    testWidgets("viewing shows Rust's hint; the panel has the way back", (
       tester,
     ) async {
       const hint = 'Viewing start — messages go to velvet walrus';
-      final sent = <GuiIntent>[];
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: holding([]),
-        sent: sent,
-      );
-      await openPanel(tester);
+      final (sent: _, :session) = await openOn(tester);
       expect(find.text('Show all'), findsNothing, reason: 'not viewing');
       await tester.tapAt(Offset.zero);
       await tester.pumpAndSettle();
 
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          contexts: two,
-          contextId: 'c2',
-          viewingId: 'c1',
-          viewingHint: hint,
-        ),
-        timeline: holding([]),
-        sent: sent,
+      session.show(
+        contexts: contextsWith(rows: two, viewingHint: hint),
       );
+      await tester.pumpAndSettle();
       expect(find.text(hint), findsOneWidget, reason: 'the banner');
       expect(find.text('Show all'), findsNothing, reason: 'in the panel');
       await openPanel(tester);
@@ -3074,9 +3029,7 @@ void main() {
       );
       expect(find.text(hint), findsNWidgets(2));
       await tapInPanel(tester, 'Show all');
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(action: ActionIntentViewContext(sessionId: 's1')),
-      ]);
+      expect(session.asked, [const SessionIntentViewContext(sessionId: 's1')]);
     });
   });
 
@@ -4635,14 +4588,14 @@ void main() {
     /// session's `asked`, the rest `sent`.
     Future<({List<GuiIntent> sent, FakeSession session})> openOn(
       WidgetTester tester, {
-      SessionScreen? screen,
+      ContextsView? contexts,
       BackgroundWorkView? work,
     }) async {
       final sent = <GuiIntent>[];
-      final session = FakeSession(work: work);
+      final session = FakeSession(contexts: contexts, work: work);
       await pumpSession(
         tester,
-        screen: screen ?? screenWith(),
+        screen: screenWith(),
         session: session,
         timeline: holding([]),
         sent: sent,
@@ -4654,9 +4607,9 @@ void main() {
     testWidgets('Stop agent and New context ask first while there is work', (
       tester,
     ) async {
-      final (:sent, :session) = await openOn(
+      final (sent: _, :session) = await openOn(
         tester,
-        screen: screenWith(canClear: true),
+        contexts: contextsWith(canStart: true),
         work: workWith(
           label: '1 background task',
           stopWarning: warning,
@@ -4677,22 +4630,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(session.asked, [const SessionIntentStopAgent(sessionId: 's1')]);
 
-      sent.clear();
+      session.sent.clear();
       await openPanel(tester);
       await tapInPanel(tester, 'New context');
       expect(find.text('Start a new context?'), findsOneWidget);
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(session.asked, isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, 'New context'));
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(action: ActionIntentClearContext(sessionId: 's1')),
-      ]);
+      expect(session.asked, [const SessionIntentNewContext(sessionId: 's1')]);
     });
 
     testWidgets('without work they send at once', (tester) async {
       final (sent: _, :session) = await openOn(
         tester,
-        screen: screenWith(canClear: true),
+        contexts: contextsWith(canStart: true),
       );
       expect(find.text('Nothing is running in the background.'), findsOne);
       await tapInPanel(tester, 'Stop agent');
@@ -4790,23 +4741,20 @@ void main() {
     testWidgets('switching and moving the current context warn', (
       tester,
     ) async {
-      const contexts = [
-        ContextRow(
-          contextId: 'c1',
-          label: 'start',
-          current: false,
-          canMove: false,
-        ),
-        ContextRow(
-          contextId: 'c2',
-          label: 'walrus',
-          current: true,
-          canMove: true,
-        ),
-      ];
-      final (:sent, session: _) = await openOn(
+      final (sent: _, :session) = await openOn(
         tester,
-        screen: screenWith(contexts: contexts, contextId: 'c2'),
+        contexts: contextsWith(
+          rows: [
+            contextRow('c1', 'start'),
+            contextRow(
+              'c2',
+              'walrus',
+              current: true,
+              canMove: true,
+              moveWarning: warning,
+            ),
+          ],
+        ),
         work: workWith(stopWarning: warning, tasks: [task]),
       );
       await tapInPanel(tester, 'Switch context…');
@@ -4814,16 +4762,13 @@ void main() {
       await tester.tap(find.text('Switch'));
       await tester.pumpAndSettle();
       expect(find.text('Switch context?'), findsOneWidget);
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(session.asked, isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(
-          action: ActionIntentSwitchContext(sessionId: 's1', contextId: 'c1'),
-        ),
+      expect(session.asked, [
+        const SessionIntentSwitchContext(sessionId: 's1', contextId: 'c1'),
       ]);
 
-      sent.clear();
       await openPanel(tester);
       await tapInPanel(tester, 'Switch context…');
       await tester.tap(
