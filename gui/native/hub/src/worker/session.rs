@@ -14,6 +14,8 @@ use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{ComposerMode, Seq, SnippetId, TaskId};
 
+mod rows;
+
 use super::forward::PageIntent;
 use super::session_info::info_field;
 use super::{Out, Shared};
@@ -76,7 +78,10 @@ impl PageIntent for SessionIntent {
             | SessionIntent::SaveAsSnippet { .. }
             | SessionIntent::Transcribe { .. }
             | SessionIntent::RetryTranscription { .. }
-            | SessionIntent::EndTranscription { .. } => None,
+            | SessionIntent::EndTranscription { .. }
+            | SessionIntent::ExpandItem { .. }
+            | SessionIntent::CollapseItem { .. }
+            | SessionIntent::UnfoldSteps { .. } => None,
         }
     }
 }
@@ -302,6 +307,30 @@ fn screen(
         SessionIntent::EndTranscription { session_id } => {
             page.end_transcription(session(&session_id)?, now, modules)
         }
+        SessionIntent::ExpandItem { session_id, key } => {
+            let session = session(&session_id)?;
+            match rows::logged_item(&key)? {
+                Some(seq) => page.expand_item(session, seq, modules),
+                None => return Ok(None),
+            }
+        }
+        SessionIntent::CollapseItem { session_id, key } => {
+            let session = session(&session_id)?;
+            match rows::logged_item(&key)? {
+                Some(seq) => page.collapse_item(session, seq, modules),
+                None => return Ok(None),
+            }
+        }
+        SessionIntent::UnfoldSteps {
+            session_id,
+            key,
+            unfold,
+        } => page.unfold_steps(
+            session(&session_id)?,
+            rows::steps_run(&key)?,
+            unfold,
+            modules,
+        ),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -361,6 +390,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
+        rows: screen.rows.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -806,8 +836,9 @@ fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{
-        CallId, CommandKind, DeviceId, Effort, Event, EventBatch, EventKind, HelloResponse,
-        PermissionMode, RuleScope, RuleSuggestion, SessionState, ToolCall, ToolDisplay, ToolKind,
+        BlobId, BlobRef, Body, BodyFormat, CallId, CommandKind, DeviceId, Effort, Event,
+        EventBatch, EventKind, Full, HelloResponse, PermissionMode, RuleScope, RuleSuggestion,
+        SessionState, ToolCall, ToolDisplay, ToolKind, ToolResult,
     };
     use skywave_replica::model::{AttachedFile, AttachedImage};
     use skywave_replica::{
@@ -823,7 +854,7 @@ mod tests {
     use super::*;
     use crate::signals::{
         ApprovalsIntent, DecisionView, EffortView, LinkIntent, ListKindView, PermissionModeView,
-        SessionInfoIntent, SessionsIntent,
+        RowKind, SessionInfoIntent, SessionsIntent, TimelineRow,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -1654,6 +1685,131 @@ mod tests {
         assert_eq!(answer(&mut synced, SessionIntent::Close { visit: 1 }), []);
         assert_eq!(answer(&mut synced, check(&session.0.to_string())), []);
         assert_eq!(queued(&synced), []);
+    }
+
+    /// The rows, of a page that is the first of `outs`.
+    fn rows(outs: &[Out]) -> &[TimelineRow] {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { rows, .. })) => rows,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    /// The row of the call titled `title`, if it shows.
+    fn row_of<'a>(outs: &'a [Out], title: &str) -> Option<&'a TimelineRow> {
+        rows(outs)
+            .iter()
+            .find(|row| row.tool.as_ref().is_some_and(|tool| tool.title == title))
+    }
+
+    /// Logs a finished shell call titled `title` as events `seq` and `seq + 1`;
+    /// with `blob`, its display body is that blob, not downloaded.
+    fn ran(synced: &mut Synced, session: SessionId, seq: u64, title: &str, blob: Option<BlobId>) {
+        let body = blob.map(|id| Body {
+            format: BodyFormat::Text,
+            preview: "line 1\n".into(),
+            lines: 400,
+            full: Some(Full::Blob(BlobRef {
+                id,
+                size: 4096,
+                sha256: ContentHash::of(title.as_bytes()),
+            })),
+        });
+        let call = CallId::new();
+        let launch = EventKind::ToolCall(ToolCall {
+            call: Some(call),
+            parent: None,
+            name: "Bash".into(),
+            display: ToolDisplay {
+                kind: ToolKind::Shell,
+                title: title.into(),
+                detail: None,
+                body,
+            },
+            input: None,
+        });
+        synced.report(logged(session, seq, launch));
+        let result = EventKind::ToolResult(ToolResult {
+            call: Some(call),
+            is_error: false,
+            status: Some("exit 0".into()),
+            preview: String::new(),
+            lines: 0,
+            output: None,
+        });
+        synced.report(logged(session, seq + 1, result));
+    }
+
+    #[test]
+    fn each_row_intent_reaches_its_operation_and_a_bad_key_goes_out_as_failed() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let blob = BlobId::new();
+        ran(&mut synced, session, 2, "cargo test", Some(blob));
+        ran(&mut synced, session, 4, "cargo doc", None);
+        synced
+            .replica
+            .core
+            .dispatch(Action::OpenSession(session))
+            .unwrap();
+        let outs = answer(&mut synced, open(session));
+        let run = rows(&outs)
+            .iter()
+            .find(|row| row.kind == RowKind::Steps)
+            .map(|row| row.key.clone())
+            .unwrap();
+        assert_eq!(run, "g:2");
+        assert!(row_of(&outs, "cargo test").is_none(), "folded");
+
+        let unfold = |key: &str, unfold| SessionIntent::UnfoldSteps {
+            session_id: session_id.clone(),
+            key: key.into(),
+            unfold,
+        };
+        let outs = answer(&mut synced, unfold(&run, true));
+        let row = row_of(&outs, "cargo test").unwrap();
+        assert_eq!(row.key, "s:2");
+        assert!(row.expandable && !row.expanded);
+        synced.requests.try_iter().for_each(drop);
+
+        let expand = SessionIntent::ExpandItem {
+            session_id: session_id.clone(),
+            key: "s:2".into(),
+        };
+        let outs = answer(&mut synced, expand);
+        assert!(row_of(&outs, "cargo test").unwrap().expanded);
+        let downloads: Vec<_> = synced
+            .requests
+            .try_iter()
+            .filter_map(|request| match request {
+                CoreRequest::DownloadBlob(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(downloads, [blob]);
+
+        let collapse = SessionIntent::CollapseItem {
+            session_id: session_id.clone(),
+            key: "s:2".into(),
+        };
+        let outs = answer(&mut synced, collapse);
+        assert!(!row_of(&outs, "cargo test").unwrap().expanded);
+
+        let outs = answer(&mut synced, unfold(&run, false));
+        assert!(row_of(&outs, "cargo test").is_none(), "folded again");
+
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a timeline key: \"g:2\"".into(),
+        });
+        let expand_run = SessionIntent::ExpandItem {
+            session_id: session_id.clone(),
+            key: run.clone(),
+        };
+        assert_eq!(answer(&mut synced, expand_run), [failed]);
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a steps key: \"s:2\"".into(),
+        });
+        assert_eq!(answer(&mut synced, unfold("s:2", true)), [failed]);
     }
 
     fn composer(outs: &[Out]) -> &ComposerScreenView {

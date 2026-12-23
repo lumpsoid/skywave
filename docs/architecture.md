@@ -2246,7 +2246,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   (`skywave_pages::pages::session::SessionPage`, mapped in
   `worker/session.rs`), as do the header, the view tabs, the session panel
   with the contexts, and the Now strip; the rest of the page is still `Head`'s
-  (`SessionScreen`). The page decides whether a pick switches anything: one
+  (`SessionScreen`). `SessionShown` carries the Chat tab's rows too (`rows`,
+  whole on each change, no diff), with `ExpandItem`, `CollapseItem` and
+  `UnfoldSteps` on `SessionIntent`; Dart still draws the head's timeline
+  until corehead-55. The page decides whether a pick switches anything: one
   that asks for what the agent already is, or will be once a waiting switch
   lands, queues nothing, so the current option takes a waiting switch back
   and Dart sends every pick. A switch, or any other change on this channel,

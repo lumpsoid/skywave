@@ -440,6 +440,7 @@ class FakeSession {
       work: work,
       agent: agent,
       safetyCheck: safetyCheck,
+      rows: const [],
     ),
   );
 }

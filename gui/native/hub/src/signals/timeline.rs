@@ -39,7 +39,7 @@ pub enum TimelineUpdate {
 }
 
 /// One timeline item as the GUI shows it; every label is final.
-#[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct TimelineRow {
     pub key: String,
     pub kind: RowKind,

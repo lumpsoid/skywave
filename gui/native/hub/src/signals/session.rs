@@ -8,7 +8,7 @@ use super::screen::AgentState;
 use super::search::Utf16Range;
 use super::session_info::InfoFieldView;
 use super::session_list::NoteView;
-use super::timeline::{OutgoingView, SectionView};
+use super::timeline::{OutgoingView, SectionView, TimelineRow};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
 /// page is open and its session is on this device. The rest of the page still
@@ -259,6 +259,25 @@ pub enum SessionIntent {
     EndTranscription {
         session_id: String,
     },
+    /// Show the row `key` names whole, downloading what it needs first; again
+    /// retries a failed download. A row with nothing more to show, or one on
+    /// its way, changes nothing.
+    ExpandItem {
+        session_id: String,
+        key: String,
+    },
+    /// Show the row `key` names collapsed again.
+    CollapseItem {
+        session_id: String,
+        key: String,
+    },
+    /// Show the finished steps the `Steps` row `key` folds, each as its own
+    /// row under it, or fold them into it again, as `unfold` says.
+    UnfoldSteps {
+        session_id: String,
+        key: String,
+        unfold: bool,
+    },
 }
 
 /// An image as pasted. `Debug` prints its size: a picture can be megabytes.
@@ -299,6 +318,9 @@ pub enum SessionShown {
         agent: Box<AgentSettingsView>,
         /// Skywave's safety check: its switch and what a tap on it asks for.
         safety_check: SafetyCheckView,
+        /// The Chat tab's rows, oldest first. A row is named by its `key`,
+        /// never its place: rows reorder.
+        rows: Vec<TimelineRow>,
     },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.

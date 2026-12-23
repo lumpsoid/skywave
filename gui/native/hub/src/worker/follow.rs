@@ -114,6 +114,8 @@ pub(crate) struct Followers {
 ///   the session page. A draft saved because the app left the screen shows once
 ///   it is back. Recalling, the history picker and the condition change only
 ///   the field until the save.
+/// - Which rows of the session page are expanded or unfolded shows on it alone,
+///   and so does the download an expand asks for, as the crop page's own.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -406,7 +408,10 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::AcceptHistorySearch { .. }
             | SessionIntent::CloseHistorySearch { .. }
             | SessionIntent::CycleCondition { .. }
-            | SessionIntent::SaveAsSnippet { .. },
+            | SessionIntent::SaveAsSnippet { .. }
+            | SessionIntent::ExpandItem { .. }
+            | SessionIntent::CollapseItem { .. }
+            | SessionIntent::UnfoldSteps { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(

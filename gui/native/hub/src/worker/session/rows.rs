@@ -1,0 +1,373 @@
+//! The Chat tab's rows of the session page's screen, mapped to their signal
+//! twins, and a row key Dart sends back read into what the page names.
+
+use skywave_pages::pages::session as page;
+use skywave_present::sections::ItemKey;
+use skywave_replica::Seq;
+
+use crate::chat::{parse_steps_key, steps_key};
+use crate::item_row::{key_string, parse_key};
+use crate::signals::{
+    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
+    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
+    RowImage, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
+    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+};
+
+/// The key a creating session's first row goes by.
+const CREATING: &str = "creating";
+
+/// `key` as the contract carries it: `s:<seq>`, `p:<command id>`, `g:<seq>`
+/// for a run of steps, `creating`.
+fn key_view(key: page::RowKey) -> String {
+    match key {
+        page::RowKey::Item(item) => key_string(item),
+        page::RowKey::Steps(run) => steps_key(run),
+        page::RowKey::Creating => CREATING.to_owned(),
+    }
+}
+
+/// The logged item a row key Dart sent names; `None` for one on its way,
+/// which has nothing to expand.
+pub(super) fn logged_item(key: &str) -> Result<Option<Seq>, String> {
+    Ok(match parse_key(key)? {
+        ItemKey::Logged(seq) => Some(seq),
+        ItemKey::Pending(_) => None,
+    })
+}
+
+/// The run of steps a `Steps` row's key names.
+pub(super) fn steps_run(key: &str) -> Result<Seq, String> {
+    parse_steps_key(key)
+}
+
+impl From<page::TimelineRow> for TimelineRow {
+    fn from(row: page::TimelineRow) -> Self {
+        Self {
+            key: key_view(row.key),
+            kind: row.kind.into(),
+            author: row.author,
+            own: row.own,
+            text: row.text,
+            markdown: into_all(row.markdown),
+            readable: row.readable,
+            mark: row.mark,
+            time_label: row.time_label,
+            at_ms: row.at_ms,
+            turn_start: row.turn_start,
+            unread_rule: row.unread_rule,
+            selectable: row.selectable,
+            expandable: row.expandable,
+            expanded: row.expanded,
+            outgoing: row.outgoing.map(Into::into),
+            delivery_label: row.delivery_label,
+            discardable: row.discardable,
+            command_id: row.command_id.map(|id| id.0.to_string()),
+            tool: row.tool.map(Into::into),
+            sections: into_all(row.sections),
+            blob_target: row.blob_target.map(Into::into),
+            images: into_all(row.images),
+            files: into_all(row.files),
+            can_resend_replacing: row.can_resend_replacing,
+            steps_label: row.steps_label,
+            steps_state: row.steps_state.map(Into::into),
+        }
+    }
+}
+
+fn into_all<T, U: From<T>>(items: Vec<T>) -> Vec<U> {
+    items.into_iter().map(Into::into).collect()
+}
+
+impl From<page::RowKind> for RowKind {
+    fn from(kind: page::RowKind) -> Self {
+        match kind {
+            page::RowKind::UserMessage => Self::UserMessage,
+            page::RowKind::PendingMessage => Self::PendingMessage,
+            page::RowKind::AgentMessage => Self::AgentMessage,
+            page::RowKind::Tool => Self::Tool,
+            page::RowKind::ToolCall => Self::ToolCall,
+            page::RowKind::ToolResult => Self::ToolResult,
+            page::RowKind::Approval => Self::Approval,
+            page::RowKind::Interrupted => Self::Interrupted,
+            page::RowKind::Stopped => Self::Stopped,
+            page::RowKind::Renamed => Self::Renamed,
+            page::RowKind::Created => Self::Created,
+            page::RowKind::Creating => Self::Creating,
+            page::RowKind::Archived => Self::Archived,
+            page::RowKind::ContextDivider => Self::ContextDivider,
+            page::RowKind::AgentError => Self::AgentError,
+            page::RowKind::TurnUsage => Self::TurnUsage,
+            page::RowKind::AgentSetting => Self::AgentSetting,
+            page::RowKind::SettingRefused => Self::SettingRefused,
+            page::RowKind::AgentVersion => Self::AgentVersion,
+            page::RowKind::ImportedUserMessage => Self::ImportedUserMessage,
+            page::RowKind::ImportedAgentMessage => Self::ImportedAgentMessage,
+            page::RowKind::ImportedTool => Self::ImportedTool,
+            page::RowKind::Steps => Self::Steps,
+        }
+    }
+}
+
+impl From<page::RowFile> for RowFile {
+    fn from(file: page::RowFile) -> Self {
+        Self {
+            name: file.name,
+            size_label: file.size_label,
+            found: file.found,
+        }
+    }
+}
+
+impl From<page::RowImage> for RowImage {
+    fn from(image: page::RowImage) -> Self {
+        Self {
+            blob_id: image.blob_id.map(|id| id.0.to_string()),
+            path: image.path.map(|path| path.display().to_string()),
+            label: image.label,
+            can_download: image.can_download,
+        }
+    }
+}
+
+impl From<page::OutgoingView> for OutgoingView {
+    fn from(outgoing: page::OutgoingView) -> Self {
+        Self {
+            state: outgoing.state.into(),
+            label: outgoing.label,
+        }
+    }
+}
+
+impl From<page::OutgoingState> for OutgoingState {
+    fn from(state: page::OutgoingState) -> Self {
+        match state {
+            page::OutgoingState::Queued => Self::Queued,
+            page::OutgoingState::Sending => Self::Sending,
+            page::OutgoingState::Accepted => Self::Accepted,
+            page::OutgoingState::Failed => Self::Failed,
+        }
+    }
+}
+
+impl From<page::ToolFacts> for ToolFacts {
+    fn from(tool: page::ToolFacts) -> Self {
+        Self {
+            kind: tool.kind.into(),
+            name: tool.name,
+            title: tool.title,
+            detail: tool.detail,
+            state: tool.state.into(),
+            state_label: tool.state_label,
+            aside: tool.aside,
+            opens: tool.opens.map(|call| call.0.to_string()),
+            status: tool.status,
+            feedback: tool.feedback.map(Into::into),
+            rule_candidates: tool.rule_candidates,
+        }
+    }
+}
+
+impl From<page::SafetyFeedbackFacts> for SafetyFeedbackFacts {
+    fn from(feedback: page::SafetyFeedbackFacts) -> Self {
+        Self {
+            call: feedback.call.0.to_string(),
+            judgment: feedback.judgment.into(),
+        }
+    }
+}
+
+impl From<page::SafetyJudgmentView> for SafetyJudgmentView {
+    fn from(judgment: page::SafetyJudgmentView) -> Self {
+        match judgment {
+            page::SafetyJudgmentView::ShouldApprove => Self::ShouldApprove,
+            page::SafetyJudgmentView::ShouldAsk => Self::ShouldAsk,
+        }
+    }
+}
+
+impl From<page::ToolKindView> for ToolKindView {
+    fn from(kind: page::ToolKindView) -> Self {
+        match kind {
+            page::ToolKindView::FileWrite => Self::FileWrite,
+            page::ToolKindView::FileEdit => Self::FileEdit,
+            page::ToolKindView::FileRead => Self::FileRead,
+            page::ToolKindView::Shell => Self::Shell,
+            page::ToolKindView::Search => Self::Search,
+            page::ToolKindView::Fetch => Self::Fetch,
+            page::ToolKindView::Subagent => Self::Subagent,
+            page::ToolKindView::Other => Self::Other,
+        }
+    }
+}
+
+impl From<page::ToolState> for ToolState {
+    fn from(state: page::ToolState) -> Self {
+        match state {
+            page::ToolState::Plain => Self::Plain,
+            page::ToolState::NeedsApproval => Self::NeedsApproval,
+            page::ToolState::Running => Self::Running,
+            page::ToolState::Done => Self::Done,
+            page::ToolState::Failed => Self::Failed,
+            page::ToolState::Denied => Self::Denied,
+            page::ToolState::Cancelled => Self::Cancelled,
+            page::ToolState::NoResult => Self::NoResult,
+        }
+    }
+}
+
+impl From<page::SectionView> for SectionView {
+    fn from(section: page::SectionView) -> Self {
+        Self {
+            format: section.format.into(),
+            numbered: section.numbered,
+            first_line: section.first_line,
+            input: section.input,
+            label: section.label,
+            lines: into_all(section.lines),
+            markdown: into_all(section.markdown),
+            note: section.note,
+            blob: section.blob.map(Into::into),
+            cut_short: section.cut_short,
+        }
+    }
+}
+
+impl From<page::SectionFormat> for SectionFormat {
+    fn from(format: page::SectionFormat) -> Self {
+        match format {
+            page::SectionFormat::Text => Self::Text,
+            page::SectionFormat::Diff => Self::Diff,
+        }
+    }
+}
+
+impl From<page::SectionLine> for SectionLine {
+    fn from(line: page::SectionLine) -> Self {
+        Self {
+            text: line.text,
+            style: line.style.into(),
+        }
+    }
+}
+
+impl From<page::LineStyle> for LineStyle {
+    fn from(style: page::LineStyle) -> Self {
+        match style {
+            page::LineStyle::Plain => Self::Plain,
+            page::LineStyle::Added => Self::Added,
+            page::LineStyle::Removed => Self::Removed,
+            page::LineStyle::FileHeader => Self::FileHeader,
+            page::LineStyle::Hunk => Self::Hunk,
+            page::LineStyle::Error => Self::Error,
+        }
+    }
+}
+
+impl From<page::MarkdownBlock> for MarkdownBlock {
+    fn from(block: page::MarkdownBlock) -> Self {
+        Self {
+            kind: block.kind.into(),
+            depth: block.depth,
+            quote: block.quote,
+            marker: block.marker,
+        }
+    }
+}
+
+impl From<page::MarkdownKind> for MarkdownKind {
+    fn from(kind: page::MarkdownKind) -> Self {
+        match kind {
+            page::MarkdownKind::Paragraph { spans } => Self::Paragraph {
+                spans: into_all(spans),
+            },
+            page::MarkdownKind::Heading { level, spans } => Self::Heading {
+                level,
+                spans: into_all(spans),
+            },
+            page::MarkdownKind::Code { lang, text } => Self::Code { lang, text },
+            page::MarkdownKind::Rule => Self::Rule,
+            page::MarkdownKind::Table { align, head, rows } => Self::Table {
+                align: into_all(align),
+                head: into_all(head),
+                rows: into_all(rows),
+            },
+        }
+    }
+}
+
+impl From<page::MarkdownAlign> for MarkdownAlign {
+    fn from(align: page::MarkdownAlign) -> Self {
+        match align {
+            page::MarkdownAlign::Left => Self::Left,
+            page::MarkdownAlign::Center => Self::Center,
+            page::MarkdownAlign::Right => Self::Right,
+        }
+    }
+}
+
+impl From<page::MarkdownRow> for MarkdownRow {
+    fn from(row: page::MarkdownRow) -> Self {
+        Self {
+            cells: into_all(row.cells),
+        }
+    }
+}
+
+impl From<page::MarkdownCell> for MarkdownCell {
+    fn from(cell: page::MarkdownCell) -> Self {
+        Self {
+            spans: into_all(cell.spans),
+        }
+    }
+}
+
+impl From<page::MarkdownSpan> for MarkdownSpan {
+    fn from(span: page::MarkdownSpan) -> Self {
+        Self {
+            text: span.text,
+            bold: span.bold,
+            italic: span.italic,
+            code: span.code,
+            strike: span.strike,
+            link: span.link,
+        }
+    }
+}
+
+impl From<page::BlobFacts> for BlobFacts {
+    fn from(blob: page::BlobFacts) -> Self {
+        Self {
+            blob_id: blob.blob_id.0.to_string(),
+            state: blob.state.into(),
+            label: blob.label,
+            can_download: blob.can_download,
+        }
+    }
+}
+
+impl From<page::BlobStateKind> for BlobStateKind {
+    fn from(state: page::BlobStateKind) -> Self {
+        match state {
+            page::BlobStateKind::NotDownloaded => Self::NotDownloaded,
+            page::BlobStateKind::Requested => Self::Requested,
+            page::BlobStateKind::Downloading => Self::Downloading,
+            page::BlobStateKind::Paused => Self::Paused,
+            page::BlobStateKind::Failed => Self::Failed,
+            page::BlobStateKind::Available => Self::Available,
+        }
+    }
+}
+
+impl From<page::BlobTargetView> for BlobTargetView {
+    fn from(target: page::BlobTargetView) -> Self {
+        Self {
+            blob_id: target.blob_id.0.to_string(),
+            can_crop: target.can_crop,
+            delete_question: target.delete_question,
+            pending_note: target.pending_note,
+            discard_id: target.discard_id.map(|id| id.0.to_string()),
+            title: target.title,
+        }
+    }
+}
