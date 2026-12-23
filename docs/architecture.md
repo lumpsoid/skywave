@@ -1800,10 +1800,8 @@ no longer decodes rather than failing.
   failed among the worktree's sessions. The main working tree has none, and a
   worktree no session runs in can't be removed from the page. Tapping a session
   line opens it. The card leads with the branch, with the path under
-  it. In Dart it goes over the session list, as the notifications page goes
-  over Settings: `Holders.worktreesOpen` opens it, back closes it, and it
-  closes when Rust's screen is no longer a session list. Back from a session
-  opened there goes to the list.
+  it. In Dart it goes over the session list (see Navigation, below). A session
+  opened there goes over it, and back returns to it as it was.
 - **Server addresses page** (`Route::ServerAddresses`,
   `Screen::ServerAddresses(ServerAddressesView)`): the address in use and
   the server's other addresses (see Pairing), from the replica's settings.
@@ -2339,6 +2337,18 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   and `Close` also carry its `visit`, a number per opening: Flutter keeps a
   popped page through its exit animation, so a reopened page's `Open` can come
   before the old one's `Close`, which then changes nothing.
+- **Navigation** (D72): Dart's `RouteStack` (`gui/lib/home/route_stack.dart`)
+  holds the app's pages, and `ScreenNavigator` draws them. Dart opens and
+  closes the pages that have left `ScreenView`. The others are still
+  navigated by Rust: each `ScreenUpdate` is one `CoreRoute` of the stack.
+  A screen already in the stack is returned to, with the pages Dart opened on
+  it; one Rust can't go back from, not in the stack, starts a new stack; any
+  other replaces Rust's screen on top, or goes over the page Dart opened
+  there. Back closes a page of Dart's, and is `Back` on a screen of Rust's.
+  A page under the top one stays built, and one of Rust's sends nothing
+  meanwhile. The re-pair notice covers the whole stack. The stack lives as
+  long as the engine, so a new Android Activity or a restarted hub finds the
+  app where it was; a new process starts on the session list.
 - **Boot:** Dart sends its application support directory and device name;
   the hub opens the core in `<dir>/skywave`. The GUI is its own device with
   its own data (D25). A hot restart reruns Rust's `main` and reopens the
@@ -2379,9 +2389,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
 - **Settings → Notifications** (`gui/lib/settings/notifications_page.dart`):
   four switches, Notifications, Approvals, Agent idle and Long shell runs; the
   three kinds are disabled while the first is off. No core route: the page is
-  Flutter-local, a page in `ScreenNavigator`'s pages list, opened by the
-  Settings tile through `Holders.notificationsOpen` and closed when the screen
-  leaves Settings. Back closes it without leaving Settings.
+  Flutter-local, `NotificationsRoute` in the `RouteStack`, opened over
+  Settings by its tile. Back closes it without leaving Settings.
 - **Settings → New sessions** (`gui/lib/settings/settings_page.dart`): the
   permission mode the device's new sessions start in (a dialog listing the
   agent's own first, then the modes the server offers, bypass confirmed

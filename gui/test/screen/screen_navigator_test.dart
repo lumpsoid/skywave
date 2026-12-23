@@ -9,7 +9,6 @@ import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/link/link_banner.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
-import 'package:skywave_gui/screen/screen_holder.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/session/session_page.dart';
@@ -45,15 +44,6 @@ ScreenUpdate settingsScreen({bool canGoBack = true}) => ScreenUpdate(
 );
 
 void main() {
-  test('the holder names the page of the screen it holds', () {
-    final holder = ScreenHolder();
-    expect(holder.kind, isNull);
-    holder.apply(pairingScreen());
-    expect(holder.kind, ScreenKind.pairing);
-    holder.apply(sessionScreen());
-    expect(holder.kind, ScreenKind.session);
-  });
-
   testWidgets('the navigator follows ScreenUpdate', (tester) async {
     final holders = fakeHolders();
     final sent = <GuiIntent>[];
@@ -493,7 +483,6 @@ void main() {
     sent.clear();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(holders.notificationsOpen.value, isFalse);
     expect(find.byType(NotificationsPage), findsNothing);
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(sent, isEmpty);
@@ -505,6 +494,23 @@ void main() {
     late List<GuiIntent> sent;
     late List<WorktreesIntent> asked;
 
+    Widget app() => MaterialApp(
+      home: LinkShortcuts(
+        send: sent.add,
+        child: ScreenNavigator(
+          holders: holders,
+          channels: PageChannels(
+            worktrees: WorktreesChannel(
+              shown: shown.stream,
+              send: asked.add,
+              epoch: ValueNotifier(0),
+            ),
+          ),
+          send: sent.add,
+        ),
+      ),
+    );
+
     /// The session list, with the worktrees page opened from its app bar.
     Future<void> open(WidgetTester tester) async {
       holders = fakeHolders();
@@ -512,24 +518,7 @@ void main() {
       addTearDown(shown.close);
       sent = [];
       asked = [];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: LinkShortcuts(
-            send: sent.add,
-            child: ScreenNavigator(
-              holders: holders,
-              channels: PageChannels(
-                worktrees: WorktreesChannel(
-                  shown: shown.stream,
-                  send: asked.add,
-                  epoch: ValueNotifier(0),
-                ),
-              ),
-              send: sent.add,
-            ),
-          ),
-        ),
-      );
+      await tester.pumpWidget(app());
       holders.screen.apply(listScreen());
       await tester.pumpAndSettle();
       expect(find.byType(WorktreesPage), findsNothing);
@@ -541,7 +530,6 @@ void main() {
     }
 
     void expectClosedOnTheList() {
-      expect(holders.worktreesOpen.value, isFalse);
       expect(find.byType(WorktreesPage), findsNothing);
       expect(find.byType(SessionListPage), findsOneWidget);
       expect(asked.last, isA<WorktreesIntentClose>());
@@ -579,10 +567,8 @@ void main() {
       expectClosedOnTheList();
     });
 
-    testWidgets('goes once Rust shows the session opened from it', (
-      tester,
-    ) async {
-      await open(tester);
+    /// Taps the session of a worktree, and Rust shows it.
+    Future<void> openSession(WidgetTester tester) async {
       shown.add(
         const WorktreesShownList(
           repos: [
@@ -609,18 +595,74 @@ void main() {
       expect(sent, [
         const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's1')),
       ]);
-      expect(find.byType(WorktreesPage), findsOneWidget);
-
       holders.screen.apply(sessionScreen());
       await tester.pumpAndSettle();
-      expect(find.byType(WorktreesPage), findsNothing);
       expect(find.byType(SessionPage), findsOneWidget);
-      expect(asked.last, isA<WorktreesIntentClose>());
+      expect(find.byType(WorktreesPage), findsNothing);
+      sent.clear();
+    }
 
-      // Back on the list, the list itself shows.
+    testWidgets('stays under a session opened from it, and back returns to it '
+        'as it was', (tester) async {
+      await open(tester);
+      final page = tester.state(find.byType(WorktreesPage));
+      await openSession(tester);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
       holders.screen.apply(listScreen());
       await tester.pumpAndSettle();
+      expect(find.byType(SessionPage), findsNothing);
+      expect(tester.state(find.byType(WorktreesPage)), same(page));
+      expect(find.text('fix-login'), findsOneWidget);
+      expect(asked, hasLength(1), reason: 'it was never closed');
+
+      sent.clear();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expectClosedOnTheList();
+    });
+
+    testWidgets('gives way to the session of a tapped notification', (
+      tester,
+    ) async {
+      await open(tester);
+      // The tap sends OpenSession whatever page is open; Rust answers.
+      holders.screen.apply(sessionScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionPage), findsOneWidget);
       expect(find.byType(WorktreesPage), findsNothing);
+    });
+
+    testWidgets('is still open in a new widget tree', (tester) async {
+      await open(tester);
+      // The Activity went, or the boot page took over after a failure.
+      await tester.pumpWidget(const SizedBox());
+      expect(asked.last, isA<WorktreesIntentClose>());
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(find.byType(WorktreesPage), findsOneWidget);
+      expect(asked.last, isA<WorktreesIntentOpen>());
+    });
+
+    testWidgets('comes back after the re-pair notice', (tester) async {
+      await open(tester);
+      holders.screen.apply(
+        listScreen().copyWith(
+          repair: () => const RepairNotice(
+            title: 'This device was revoked.',
+            body: '',
+            canRetry: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(RepairPage), findsOneWidget);
+      expect(find.byType(WorktreesPage), findsNothing);
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(WorktreesPage), findsOneWidget);
     });
   });
 }

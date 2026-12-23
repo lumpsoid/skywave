@@ -5,8 +5,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Settings → Notifications: the switches for this device's notifications,
 /// all of them or per kind. They are this device's own preferences, so the
-/// page has no core route. [ScreenNavigator] shows it over Settings while
-/// `Holders.notificationsOpen` is set, and [onBack] clears that.
+/// page has no core route. The `RouteStack` holds it over Settings
+/// while it is open, and [onBack] closes it.
 class NotificationsPage extends StatelessWidget {
   const NotificationsPage({
     required this.view,

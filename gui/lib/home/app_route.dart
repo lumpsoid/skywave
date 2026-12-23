@@ -1,0 +1,37 @@
+import 'package:skywave_gui/screen/screen_kind.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart';
+
+/// One entry of the `RouteStack`. A page that shows one item carries its id,
+/// never its data, and defines equality by it.
+sealed class AppRoute {
+  const AppRoute();
+}
+
+/// A screen Rust still navigates to: the pages that have not moved to a
+/// channel of their own (D72). Holds what Rust last sent for it.
+final class CoreRoute extends AppRoute {
+  const CoreRoute(this.update);
+
+  final ScreenUpdate update;
+
+  /// What tells this screen from another one of Rust's. The same place sent
+  /// again is an update of the same page.
+  Object get place => switch (update.screen) {
+    ScreenViewSessionList(:final kind) => (ScreenKind.sessionList, kind),
+    ScreenViewSession(:final session) => (
+      ScreenKind.session,
+      session.sessionId,
+    ),
+    final screen => (screen.kind, null),
+  };
+}
+
+/// Settings' notification switches, over Settings, whose data it shows.
+final class NotificationsRoute extends AppRoute {
+  const NotificationsRoute();
+}
+
+/// The worktrees page, over the session list.
+final class WorktreesRoute extends AppRoute {
+  const WorktreesRoute();
+}

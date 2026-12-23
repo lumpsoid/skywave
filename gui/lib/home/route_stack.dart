@@ -1,0 +1,71 @@
+import 'package:flutter/foundation.dart';
+import 'package:skywave_gui/home/app_route.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart';
+
+/// The app's pages, bottom first; the last one is on screen. Dart opens and
+/// closes the pages that moved to a channel of their own. Among the others
+/// Rust still navigates, and [show] follows it. Lives as long as the engine,
+/// so a new widget tree (another Android Activity, a restart after the hub
+/// failed) opens where the last one was.
+class RouteStack extends ChangeNotifier {
+  List<AppRoute> _routes = const [];
+
+  /// Empty until Rust sent its first screen; the first is a [CoreRoute].
+  List<AppRoute> get routes => _routes;
+
+  /// The screen Rust is on: the topmost of its own. Null before the first.
+  CoreRoute? get live => _routes.whereType<CoreRoute>().lastOrNull;
+
+  /// Rust sent [update].
+  ///
+  /// - A place already in the stack: Rust is back on it, or updated it. What
+  ///   Rust showed over it goes; the pages Dart opened on it stay.
+  /// - A screen Rust can't go back from, found nowhere in the stack, is a new
+  ///   start: nothing stays under it.
+  /// - Any other screen replaces Rust's screen on top, or goes over the page
+  ///   Dart opened there, so that back returns to that page.
+  void show(ScreenUpdate update) {
+    final next = CoreRoute(update);
+    final at = _routes.lastIndexWhere(
+      (route) => route is CoreRoute && route.place == next.place,
+    );
+    if (at >= 0) {
+      _routes = [
+        ..._routes.take(at),
+        next,
+        ..._routes.skip(at + 1).takeWhile((route) => route is! CoreRoute),
+      ];
+    } else if (!update.canGoBack) {
+      _routes = [next];
+    } else {
+      _routes = [
+        ..._routes.take(
+          _routes.lastOrNull is CoreRoute ? _routes.length - 1 : _routes.length,
+        ),
+        next,
+      ];
+    }
+    notifyListeners();
+  }
+
+  /// Opens [route] over [from], the page it was asked from. Nothing happens
+  /// once that page is not on top any more: a second tap, or one during its
+  /// exit animation.
+  void open(AppRoute route, {required AppRoute from}) {
+    final top = _routes.lastOrNull;
+    final asked = switch ((top, from)) {
+      (final CoreRoute top, final CoreRoute from) => top.place == from.place,
+      _ => top == from,
+    };
+    if (!asked) return;
+    _routes = [..._routes, route];
+    notifyListeners();
+  }
+
+  /// Closes [route], a page Dart opened, if it is on top.
+  void close(AppRoute route) {
+    if (route is CoreRoute || _routes.lastOrNull != route) return;
+    _routes = _routes.sublist(0, _routes.length - 1);
+    notifyListeners();
+  }
+}
