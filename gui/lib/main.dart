@@ -16,6 +16,7 @@ import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
+import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
@@ -58,6 +59,13 @@ Future<void> main() async {
         ),
         pairing: PairingChannel(
           shown: PairingShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
+        serverAddresses: ServerAddressesChannel(
+          shown: ServerAddressesShown.rustSignalStream.map(
+            (pack) => pack.message,
+          ),
           send: (intent) => intent.sendSignalToRust(),
           epoch: boot.epoch,
         ),

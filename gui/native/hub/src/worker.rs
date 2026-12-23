@@ -20,6 +20,7 @@ mod notifications;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
+mod server_addresses;
 mod sessions;
 mod settings;
 mod stay_connected;
@@ -33,6 +34,7 @@ use rinf::RustSignal;
 use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::notifications::NotificationsPage;
 use skywave_pages::pages::pairing::PairingPage;
+use skywave_pages::pages::server_addresses::ServerAddressesPage;
 use skywave_pages::pages::sessions::SessionsPage;
 use skywave_pages::pages::settings::SettingsPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
@@ -43,8 +45,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::head::HeadPreferences;
 use crate::signals::{
     LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
-    PlatformEffect, SessionsIntent, SessionsShown, SettingsIntent, SettingsShown, WorktreesIntent,
-    WorktreesShown,
+    PlatformEffect, ServerAddressesIntent, ServerAddressesShown, SessionsIntent, SessionsShown,
+    SettingsIntent, SettingsShown, WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -71,6 +73,7 @@ pub(crate) enum Request {
     Link(LinkIntent),
     Notifications(NotificationsIntent),
     Pairing(PairingIntent),
+    ServerAddresses(ServerAddressesIntent),
     Sessions(SessionsIntent),
     Settings(SettingsIntent),
     Worktrees(WorktreesIntent),
@@ -87,6 +90,7 @@ pub(crate) enum Out {
     Link(LinkShown),
     Notifications(NotificationsShown),
     Pairing(PairingShown),
+    ServerAddresses(ServerAddressesShown),
     Sessions(SessionsShown),
     Settings(SettingsShown),
     Worktrees(WorktreesShown),
@@ -107,6 +111,7 @@ impl Out {
             Out::Link(shown) => shown.send_signal_to_dart(),
             Out::Notifications(shown) => shown.send_signal_to_dart(),
             Out::Pairing(shown) => shown.send_signal_to_dart(),
+            Out::ServerAddresses(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
             Out::Settings(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
@@ -141,6 +146,7 @@ pub(crate) struct Pages {
     link: LinkPage,
     notifications: NotificationsPage,
     pairing: PairingPage,
+    server_addresses: ServerAddressesPage,
     sessions: SessionsPage,
     settings: SettingsPage,
     worktrees: WorktreesPage,
@@ -223,6 +229,9 @@ impl Worker {
                 notifications::handle(shared, &mut pages.notifications, intent)
             }
             Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
+            Request::ServerAddresses(intent) => {
+                server_addresses::handle(shared, &mut pages.server_addresses, intent)
+            }
             Request::Sessions(intent) => {
                 sessions::handle(shared, &mut pages.sessions, intent, self.clock)
             }
@@ -332,6 +341,11 @@ pub(crate) mod tests {
             let preferences =
                 Preferences::open(self.core.db(), self._dir.path(), background_service);
             Worker::new(self.core.clone(), preferences, clock)
+        }
+
+        /// From here on the pairing's record can't be written.
+        pub(crate) fn refuse_pairing_writes(&self) {
+            std::fs::create_dir(self._dir.path().join("pairing.json.new")).unwrap();
         }
     }
 

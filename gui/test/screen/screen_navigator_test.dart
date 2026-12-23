@@ -14,6 +14,7 @@ import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
+import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
@@ -46,6 +47,7 @@ void main() {
               send: (_) {},
               epoch: ValueNotifier(0),
             ),
+            serverAddresses: silentChannel(),
             settings: silentChannel(),
             worktrees: silentChannel(),
           ),
@@ -136,6 +138,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               sessions: silentChannel(),
+              serverAddresses: silentChannel(),
               settings: silentChannel(),
               worktrees: silentChannel(),
             ),
@@ -203,6 +206,7 @@ void main() {
             notifications: silentChannel(),
             pairing: silentChannel(),
             sessions: silentChannel(),
+            serverAddresses: silentChannel(),
             settings: silentChannel(),
             worktrees: silentChannel(),
           ),
@@ -375,6 +379,7 @@ void main() {
                 epoch: ValueNotifier(0),
               ),
               sessions: silentChannel(),
+              serverAddresses: silentChannel(),
               settings: silentChannel(),
               worktrees: silentChannel(),
             ),
@@ -459,6 +464,7 @@ void main() {
                 send: asked.add,
                 epoch: ValueNotifier(0),
               ),
+              serverAddresses: silentChannel(),
               settings: silentChannel(),
               worktrees: silentChannel(),
             ),
@@ -583,6 +589,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               sessions: silentChannel(),
+              serverAddresses: silentChannel(),
               settings: SettingsChannel(
                 shown: shown.stream,
                 send: asked.add,
@@ -682,6 +689,24 @@ void main() {
       expectBackOnSettings();
     });
 
+    testWidgets('stays under the server addresses opened from it, without '
+        'Rust', (tester) async {
+      await open(tester);
+      shown.add(
+        settingsShown(server: 'srv:7443', serverAddresses: '1 other address'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('server-addresses')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ServerAddressesPage), findsOneWidget);
+      expect(find.byType(SettingsPage), findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(ServerAddressesPage), findsNothing);
+      expectBackOnSettings();
+    });
+
     testWidgets('stays under usage opened from it, and back returns to it as '
         'it was', (tester) async {
       await open(tester);
@@ -730,6 +755,7 @@ void main() {
           notifications: silentChannel(),
           pairing: silentChannel(),
           sessions: silentChannel(),
+          serverAddresses: silentChannel(),
           settings: silentChannel(),
           worktrees: WorktreesChannel(
             shown: shown.stream,

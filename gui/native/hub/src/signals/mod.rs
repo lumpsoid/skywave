@@ -16,6 +16,8 @@
 //! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
 //!   `PairingShown` out).
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
+//! - [`server_addresses`]: the server addresses page's own channel
+//!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
 //!   `SessionsShown` out).
 //! - [`settings`]: the settings page's own channel (`SettingsIntent` in,
@@ -42,6 +44,7 @@ mod notifications;
 mod pairing;
 mod screen;
 mod search;
+mod server_addresses;
 mod session_list;
 mod settings;
 mod shell;
@@ -81,6 +84,7 @@ pub use screen::{
     ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
+pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session_list::{
     CandidateView, CompletionPopup, ConversationRowView, ConversationsView, CreatePrompt,
     CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView, NoteView,

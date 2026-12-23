@@ -48,6 +48,7 @@ void main() {
         onBack: () => opened.add('back'),
         onNotifications: () => opened.add('notifications'),
         onRepair: () => opened.add('pairing'),
+        onServerAddresses: () => opened.add('server addresses'),
       ),
     ),
   );
@@ -114,6 +115,7 @@ void main() {
             onBack: () {},
             onNotifications: () {},
             onRepair: () {},
+            onServerAddresses: () {},
           ),
         },
       ),
@@ -267,11 +269,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('srv:7443\n2 other addresses'), findsOneWidget);
     await tester.tap(tile);
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.serverAddresses),
-      ),
-    ]);
+    expect(opened, ['server addresses']);
   });
 
   testWidgets('the usage and storage tiles open their pages', (tester) async {

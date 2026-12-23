@@ -576,16 +576,6 @@ pub enum ActionIntent {
     ReclaimDeviceSpace,
     /// Ask the agent for its usage limits again (the usage limits page).
     RefreshUsageLimits,
-    /// Reach the paired server at `address` (`host:port`) from now on,
-    /// without re-pairing; the one it replaces joins the other addresses.
-    /// One that does not parse is answered with `PlatformEffect::Error`.
-    SetServerAddress {
-        address: String,
-    },
-    /// Drop one of the server's other addresses from the settings.
-    ForgetServerAddress {
-        address: String,
-    },
     Navigate {
         route: RouteView,
     },
@@ -616,7 +606,6 @@ pub enum DecisionView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
 pub enum RouteView {
     SessionList,
-    ServerAddresses,
     Usage,
     Storage,
     UsageLimits,

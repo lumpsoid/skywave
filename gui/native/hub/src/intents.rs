@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use skywave_present::crop::normalise;
 use skywave_replica::{
     Action, BlobUse, ContentHash, Decision, Effort, LineSpan, PermissionMode, QuestionAnswer,
-    Route, SafetyJudgment, ServerAddress, TaskId, WorkdirPane,
+    Route, SafetyJudgment, TaskId, WorkdirPane,
 };
 use uuid::Uuid;
 
@@ -246,15 +246,8 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::ReclaimServerSpace => Action::ReclaimServerSpace,
         ActionIntent::ReclaimDeviceSpace => Action::ReclaimDeviceSpace,
         ActionIntent::RefreshUsageLimits => Action::RefreshUsageLimits,
-        // Checked here too so a typo is shown, not silently dropped.
-        ActionIntent::SetServerAddress { address } => {
-            ServerAddress::parse(&address).map_err(|err| err.to_string())?;
-            Action::SetServerAddress { address }
-        }
-        ActionIntent::ForgetServerAddress { address } => Action::ForgetServerAddress { address },
         ActionIntent::Navigate { route } => Action::Navigate(match route {
             RouteView::SessionList => Route::SessionList,
-            RouteView::ServerAddresses => Route::ServerAddresses,
             RouteView::Usage => Route::Usage,
             RouteView::Storage => Route::Storage,
             RouteView::UsageLimits => Route::UsageLimits,
@@ -482,29 +475,6 @@ mod tests {
                 task_id: String::new(),
             }),
             Err("no task id".to_owned())
-        );
-        assert_eq!(
-            action(ActionIntent::SetServerAddress {
-                address: "10.0.0.7:7443".into(),
-            }),
-            Ok(Action::SetServerAddress {
-                address: "10.0.0.7:7443".into(),
-            })
-        );
-        assert!(
-            action(ActionIntent::SetServerAddress {
-                address: "host:port".into(),
-            })
-            .unwrap_err()
-            .contains("invalid server address")
-        );
-        assert_eq!(
-            action(ActionIntent::ForgetServerAddress {
-                address: "10.0.0.7:7443".into(),
-            }),
-            Ok(Action::ForgetServerAddress {
-                address: "10.0.0.7:7443".into(),
-            })
         );
         assert_eq!(
             action(ActionIntent::ViewContext {

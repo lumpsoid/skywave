@@ -40,19 +40,21 @@ class SettingsPage extends StatefulWidget {
     required this.onBack,
     required this.onNotifications,
     required this.onRepair,
+    required this.onServerAddresses,
     super.key,
   });
 
   final SettingsChannel channel;
   final AppBarLink link;
 
-  /// For the pages Rust still opens: usage, storage and server addresses.
+  /// For the pages Rust still opens: usage and storage.
   final SendIntent send;
   final VoidCallback onBack;
   final VoidCallback onNotifications;
 
   /// Opens the pairing page, which says what pairing again drops.
   final VoidCallback onRepair;
+  final VoidCallback onServerAddresses;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -298,7 +300,7 @@ class _SettingsPageState extends State<SettingsPage> {
           title: const Text('Server'),
           subtitle: Text('${screen.server}\n$addresses'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => _navigate(RouteView.serverAddresses),
+          onTap: widget.onServerAddresses,
         ),
         null => ListTile(
           leading: const Icon(Icons.dns),

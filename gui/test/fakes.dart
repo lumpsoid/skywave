@@ -59,6 +59,7 @@ PageChannels silentChannels() => PageChannels(
   link: silentChannel(),
   notifications: silentChannel(),
   pairing: silentChannel(),
+  serverAddresses: silentChannel(),
   sessions: silentChannel(),
   settings: silentChannel(),
   worktrees: silentChannel(),

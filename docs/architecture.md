@@ -1031,9 +1031,9 @@ D9. The server owns a CA; every device holds a certificate it signed.
   (`ServerAddresses`, part of the pairing), to switch back to in one step
   or forget. Pairing with another server drops them.
   An address is parsed once, where it comes in (`Action::Pair`, the GUI's
-  pairing page, `SetServerAddress`, the pairing URI), into a `ServerAddress`, and
-  carries that type from there on: the pairing, the pairing request, the
-  transport. Equality is on its canonical form (lowercase name, port
+  pairing and server addresses pages, `SetServerAddress`, the pairing URI),
+  into a `ServerAddress`, and carries that type from there on: the pairing,
+  the pairing request, the transport. Equality is on its canonical form (lowercase name, port
   filled in, IPv6 bracketed), so `MyHost` and `myhost:7443` are one
   address, and that form is what the core stores. Schema 29
   canonicalised the addresses stored before, dropping (with a logged
@@ -1835,15 +1835,19 @@ no longer decodes rather than failing.
   is closed, and Dart takes it out of the stack. Settings' Re-pair opens the
   form without asking: that loses nothing. The form of a device already paired
   says beside Pair what pairing with another server drops.
-- **Server addresses page** (`Route::ServerAddresses`,
-  `Screen::ServerAddresses(ServerAddressesView)`): the address in use and
-  the server's other addresses (see Pairing), from the replica's settings.
-  `SetServerAddress` connects to a typed or listed one and
-  `ForgetServerAddress` drops one (the GUI asks first). The GUI opens it
-  from the settings' server tile, over Dart's Settings page, which is not a
-  place of the core: so the core's Back goes to the session list, and Dart
-  shows Settings again. The TUI changes the address from its settings (`a`)
-  and never opens it.
+- **Server addresses page.** The address in use and the server's other
+  addresses (see Pairing), from `Core::settings`. In the GUI it is a page on
+  the hub's worker (D72), opened from the settings' server tile:
+  `skywave_pages::pages::server_addresses::ServerAddressesPage`,
+  `ServerAddressesIntent` and `ServerAddressesShown`
+  (`signals/server_addresses.rs`), mapped in `worker/server_addresses.rs`. It
+  connects to a typed or a listed address (`SetServerAddress`). A refused one
+  says why under the field, whose text is the user's until `field_rev` goes
+  up: the page took the address, and Dart empties the field. Forgetting one
+  (`ForgetServerAddress`) asks nothing: while the page is open it offers the
+  last one forgotten back, at its old position (`RestoreServerAddress`), then
+  the one before. The TUI has no such page; it changes the address from its
+  settings (`a`).
 - **Usage limits page** (`Route::UsageLimits`): the replica keeps the
   latest answer (`usage_limits`, one row, cleared with the replica), so
   the page reads offline with the time the agent reported it. Opening it
@@ -2440,9 +2444,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
 - **Settings** (GUI, `gui/lib/settings/settings_page.dart`): a page on the
   worker, over `SettingsIntent` and `SettingsShown`
   (`skywave_pages::pages::settings`, mapped in `worker/settings.rs`), and
-  `SettingsRoute` in the `RouteStack`, opened over the session list. Usage,
-  storage and the server's addresses are still screens of Rust's, which go
-  over it. The TUI has its own `Screen::Settings`.
+  `SettingsRoute` in the `RouteStack`, opened over the session list. The
+  server addresses page is `ServerAddressesRoute`, over it. Usage and storage
+  are still screens of Rust's, which go over it too. The TUI has its own
+  `Screen::Settings`.
 - **Settings → Notifications** (`gui/lib/settings/notifications_page.dart`):
   four switches, Notifications, Approvals, Agent idle and Long shell runs; the
   three kinds are disabled while the first is off. A page on the worker, over
@@ -2456,9 +2461,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `SetSafetyCheck` of `SettingsIntent`; the core keeps them in its `settings`
   table and the page shows them back (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
-  settings, notifications, worktrees or pairing page) wherever a page can go
-  back; it never leaves the app, and the session page's own Esc (closing the timeline's search bar, leaving
-  the composer) comes first.
+  settings, server addresses, notifications, worktrees or pairing page)
+  wherever a page can go back; it never leaves the app, and the session
+  page's own Esc (closing the timeline's search bar, leaving the composer)
+  comes first.
 - **Approve and deny** (GUI): on the session page Ctrl+Shift+A approves and
   Ctrl+Shift+D denies the approval on screen (with none, Ctrl+Shift+D
   declines the question); the buttons' tooltips name them. A held key

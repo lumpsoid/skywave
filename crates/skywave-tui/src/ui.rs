@@ -43,8 +43,8 @@ use skywave_present::text::clean;
 use skywave_replica::{
     BlobPolicy, BlobState, CandidateSource, Completion, CompletionStatus, ConversationPicker,
     ConversationsStatus, CropContent, FullView, Link, LinkRejection, ListKind, Outgoing,
-    PairingStatus, PairingView, PendingSession, RuleSuggestion, Screen, ServerAddressesView,
-    SessionId, SessionListView, SessionRow, SessionState, SettingsView, WorkdirPane,
+    PairingStatus, PairingView, PendingSession, RuleSuggestion, Screen, SessionId, SessionListView,
+    SessionRow, SessionState, SettingsView, WorkdirPane,
 };
 
 use crate::app::{
@@ -99,7 +99,6 @@ pub fn render_at(frame: &mut Frame, app: &App, wall: SystemTime) {
             Screen::Settings(settings) => {
                 render_settings(frame, body, app, settings, DateTime::from(wall));
             }
-            Screen::ServerAddresses(view) => render_server_addresses(frame, body, view),
             Screen::Usage(usage) => usage::render(frame, body, app, usage, wall),
             Screen::Storage(view) => storage::render(frame, body, app, view),
             Screen::Search(_) => frame.render_widget(
@@ -703,26 +702,6 @@ fn pending_session_line(pending: &PendingSession) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The server's addresses, read only: the TUI changes the address from
-/// the settings (`a`) and never opens this page itself.
-fn render_server_addresses(frame: &mut Frame, area: Rect, view: &ServerAddressesView) {
-    let mut lines = vec![Line::from(format!(
-        "Current: {}",
-        view.current
-            .as_ref()
-            .map_or_else(|| "not paired".to_owned(), ToString::to_string)
-    ))];
-    lines.extend(
-        view.others
-            .iter()
-            .map(|other| Line::from(format!("Other:   {other}"))),
-    );
-    frame.render_widget(
-        Paragraph::new(lines).block(Block::bordered().title(" Server addresses ")),
-        area,
-    );
-}
-
 fn render_settings(
     frame: &mut Frame,
     area: Rect,
@@ -1051,7 +1030,6 @@ fn footer_keys(app: &App) -> &'static str {
             "r range · Tab group · ↑↓ scroll · L limits · Esc back · ? help · q quit"
         }
         Screen::UsageLimits(_) => "r refresh · Esc back · ? help · q quit",
-        Screen::ServerAddresses(_) => "Esc back · ? help · q quit",
         Screen::SessionInfo(_) => "r refresh limits · ↑↓ scroll · Esc back · ? help · q quit",
         Screen::Storage(_) => {
             "↑↓ select · D delete · K crop · r refresh · Tab list · Esc back · ? help · q quit"
@@ -1412,10 +1390,6 @@ fn help_lines(app: &App) -> Vec<Line<'static>> {
             Line::from(""),
             Line::from("  The last limits read are kept on this device, so they show offline."),
             Line::from("  Opening the page asks only when none were read yet."),
-        ]),
-        Screen::ServerAddresses(_) => lines.extend([
-            section("Server addresses"),
-            key("Esc", "back to the settings"),
         ]),
         Screen::SessionInfo(_) => lines.extend([
             section("Session info"),

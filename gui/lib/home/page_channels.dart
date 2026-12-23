@@ -2,6 +2,7 @@ import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
+import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
@@ -12,6 +13,7 @@ class PageChannels {
     required this.link,
     required this.notifications,
     required this.pairing,
+    required this.serverAddresses,
     required this.sessions,
     required this.settings,
     required this.worktrees,
@@ -20,6 +22,7 @@ class PageChannels {
   final LinkChannel link;
   final NotificationsChannel notifications;
   final PairingChannel pairing;
+  final ServerAddressesChannel serverAddresses;
   final SessionsChannel sessions;
   final SettingsChannel settings;
   final WorktreesChannel worktrees;

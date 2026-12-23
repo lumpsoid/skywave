@@ -616,9 +616,6 @@ pub enum Route {
     /// session list.
     AllSessions,
     Settings,
-    /// The paired server's addresses, to switch between, add and forget;
-    /// back returns to the settings.
-    ServerAddresses,
     Pairing,
     /// Cost and tokens totalled across sessions, from the replica alone.
     Usage,

@@ -99,13 +99,6 @@ pub enum ScreenView {
     Approvals {
         items: Vec<ApprovalsItem>,
     },
-    /// The paired server's addresses: the one in use, then the others to
-    /// switch to (`SetServerAddress`, also for a new one) or forget
-    /// (`ForgetServerAddress`), in the order they were left.
-    ServerAddresses {
-        current: String,
-        others: Vec<String>,
-    },
     /// The usage limits of the account the server's agent runs as: the
     /// stored ones, asked for on opening only when none are stored.
     UsageLimits {

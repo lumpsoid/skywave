@@ -599,7 +599,6 @@ pub enum Screen {
     SessionList(SessionListView),
     Session(Box<SessionView>),
     Settings(SettingsView),
-    ServerAddresses(ServerAddressesView),
     Usage(UsageView),
     Storage(StorageView),
     UsageLimits(UsageLimitsView),
@@ -2291,16 +2290,6 @@ pub struct Answer {
     pub retryable: bool,
 }
 
-/// The paired server's addresses ([`Route::ServerAddresses`](crate::Route::ServerAddresses)).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServerAddressesView {
-    /// The address the link uses.
-    pub current: Option<ServerAddress>,
-    /// The same server's other addresses, in the order they were left
-    /// ([`ServerAddresses::others`](crate::ServerAddresses::others)).
-    pub others: Vec<ServerAddress>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsView {
     pub blob_policy: BlobPolicy,
@@ -2315,7 +2304,7 @@ pub struct SettingsView {
     /// device's disk is full ([`Pause::DiskFull`]).
     pub blobs_disk_full: bool,
     pub server_address: Option<ServerAddress>,
-    /// The same server's other addresses, to switch to
+    /// The same server's other addresses, in the order they were left
     /// ([`ServerAddresses::others`](crate::ServerAddresses::others)).
     pub other_addresses: Vec<ServerAddress>,
     pub device_id: Option<DeviceId>,

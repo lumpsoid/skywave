@@ -4,12 +4,16 @@
 use skywave_replica::SyncReport;
 
 use crate::signals::{
-    CreatePromptIntent, NotificationsIntent, SessionsIntent, SettingsIntent, WorktreesIntent,
+    CreatePromptIntent, NotificationsIntent, ServerAddressesIntent, SessionsIntent, SettingsIntent,
+    WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
-use super::{Clock, Out, Pages, Request, Shared, link, pairing, sessions, settings, worktrees};
+use super::{
+    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, sessions, settings,
+    worktrees,
+};
 use crate::head::HeadPreferences;
 
 /// The pages a request changes besides its own, one field each.
@@ -20,6 +24,7 @@ pub(crate) struct Followers {
     head: bool,
     link: bool,
     pairing: bool,
+    server_addresses: bool,
     sessions: bool,
     settings: bool,
     worktrees: bool,
@@ -48,6 +53,8 @@ pub(crate) struct Followers {
 /// - The settings page shows the trusted commands, the login and its expiry in
 ///   days, and sums up the notification switches. The changes to a trusted
 ///   command it queues, the link page counts.
+/// - The settings page shows the server's address and counts the others. A
+///   switch reconnects, which moves what the link does.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -71,6 +78,21 @@ pub(crate) fn followers(request: &Request) -> Followers {
             SettingsIntent::StopTrusting { .. } | SettingsIntent::DismissChange { .. },
         ) => Followers {
             link: true,
+            ..Followers::default()
+        },
+        Request::ServerAddresses(
+            ServerAddressesIntent::Connect { .. } | ServerAddressesIntent::Switch { .. },
+        ) => Followers {
+            link: true,
+            sessions: true,
+            settings: true,
+            worktrees: true,
+            ..Followers::default()
+        },
+        Request::ServerAddresses(
+            ServerAddressesIntent::Forget { .. } | ServerAddressesIntent::UndoForget { .. },
+        ) => Followers {
+            settings: true,
             ..Followers::default()
         },
         Request::Worktrees(WorktreesIntent::RemoveWorktree { .. }) => Followers {
@@ -120,6 +142,9 @@ pub(crate) fn followers(request: &Request) -> Followers {
         | Request::Worktrees(
             WorktreesIntent::Open { .. } | WorktreesIntent::Close { .. } | WorktreesIntent::Refresh,
         )
+        | Request::ServerAddresses(
+            ServerAddressesIntent::Open { .. } | ServerAddressesIntent::Close { .. },
+        )
         | Request::Notifications(
             NotificationsIntent::Open { .. } | NotificationsIntent::Close { .. },
         )
@@ -157,7 +182,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// link, how much is queued, the approvals waiting, and the agent's login, which
 /// a page's answer can change too: a login from this device. The settings page
 /// shows the server, the trusted commands and that login. The pairing page
-/// shows how an attempt to pair ended, and nothing else sync brings.
+/// shows how an attempt to pair ended, and nothing else sync brings; the server
+/// addresses page the addresses it left.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
@@ -170,6 +196,7 @@ fn synced(report: &SyncReport) -> Followers {
         SyncReport::Pairing(_) => Followers {
             link: true,
             pairing: true,
+            server_addresses: true,
             sessions: true,
             settings: true,
             worktrees: true,
@@ -201,6 +228,12 @@ pub(crate) fn refresh(
     }
     if followers.pairing {
         outs.extend(pairing::refresh(shared, &mut pages.pairing));
+    }
+    if followers.server_addresses {
+        outs.extend(server_addresses::refresh(
+            shared,
+            &mut pages.server_addresses,
+        ));
     }
     if followers.sessions {
         outs.extend(sessions::refresh(shared, &mut pages.sessions, clock));

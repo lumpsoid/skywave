@@ -161,6 +161,17 @@ class ScreenNavigator extends StatelessWidget {
             ),
           ),
         ];
+      case ServerAddressesRoute():
+        return [
+          MaterialPage(
+            key: ValueKey((at, ServerAddressesRoute)),
+            child: ServerAddressesPage(
+              channel: channels.serverAddresses,
+              link: link,
+              onBack: close,
+            ),
+          ),
+        ];
       case SettingsRoute():
         return [
           MaterialPage(
@@ -168,14 +179,18 @@ class ScreenNavigator extends StatelessWidget {
             child: SettingsPage(
               channel: channels.settings,
               link: link,
-              // Rust still opens usage, storage and the server's addresses:
-              // their screens go over this page.
+              // Rust still opens usage and storage: their screens go over
+              // this page.
               send: send,
               onBack: close,
               onNotifications: () =>
                   holders.routes.open(const NotificationsRoute(), from: route),
               onRepair: () =>
                   holders.routes.open(const PairingRoute(), from: route),
+              onServerAddresses: () => holders.routes.open(
+                const ServerAddressesRoute(),
+                from: route,
+              ),
             ),
           ),
         ];
@@ -244,12 +259,6 @@ class ScreenNavigator extends StatelessWidget {
         shell: holders.shell,
         appScreen: holders.appScreen,
         search: holders.search,
-        send: send,
-      ),
-      final ScreenViewServerAddresses screen => ServerAddressesPage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewUsage screen => UsagePage(

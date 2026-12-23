@@ -97,14 +97,6 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         // The TUI's. The GUI never sends the core there: its Settings is a page
         // of Dart's over the session list.
         Screen::Settings(_) => ScreenView::SessionList,
-        Screen::ServerAddresses(view) => ScreenView::ServerAddresses {
-            current: view
-                .current
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
-            others: view.others.iter().map(ToString::to_string).collect(),
-        },
         Screen::Usage(usage) => usage_view(usage, ui.usage, ui.wall_ms),
         Screen::Storage(view) => storage_view(view, ui.storage),
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),

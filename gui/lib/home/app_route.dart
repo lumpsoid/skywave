@@ -39,6 +39,11 @@ final class PairingRoute extends AppRoute {
   const PairingRoute();
 }
 
+/// The paired server's addresses, over Settings.
+final class ServerAddressesRoute extends AppRoute {
+  const ServerAddressesRoute();
+}
+
 /// Settings, over the session list.
 final class SettingsRoute extends AppRoute {
   const SettingsRoute();

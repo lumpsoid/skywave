@@ -53,13 +53,13 @@ use crate::view::{
     PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
-    ScreenRequestState, SearchScope, SearchView, Seq, ServerAddressesView, SessionId,
-    SessionInfoView, SessionListView, SessionRef, SessionRow, SessionState, SessionView,
-    SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView, Snippet,
-    SnippetId, StorageReport, StorageSession, StorageView, SubagentHeader, SubagentStatus,
-    SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView, UsageLimitsResult,
-    UsageLimitsUnavailable, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
-    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
+    ScreenRequestState, SearchScope, SearchView, Seq, SessionId, SessionInfoView, SessionListView,
+    SessionRef, SessionRow, SessionState, SessionView, SettingChange, SettingsView, ShellAlert,
+    ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StorageReport, StorageSession,
+    StorageView, SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem, ToolApproval,
+    ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageSession, UsageView,
+    ViewState, WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane,
+    WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -161,7 +161,6 @@ enum Place {
     Archived,
     All,
     Settings,
-    ServerAddresses,
     Pairing,
     Usage(Up),
     Storage(Up),
@@ -292,7 +291,6 @@ impl From<Route> for Place {
             Route::ArchivedSessions => Place::Archived,
             Route::AllSessions => Place::All,
             Route::Settings => Place::Settings,
-            Route::ServerAddresses => Place::ServerAddresses,
             Route::Pairing => Place::Pairing,
             Route::Usage => Place::Usage(Up::default()),
             Route::Storage => Place::Storage(Up::default()),
@@ -1741,9 +1739,7 @@ impl Model {
             | Place::Pairing
             | Place::Usage(Up::SessionList)
             | Place::Storage(Up::SessionList)
-            | Place::Approvals
-            // Only the GUI opens it, whose settings page is not a `Place`.
-            | Place::ServerAddresses => Route::SessionList,
+            | Place::Approvals => Route::SessionList,
             Place::Usage(Up::Settings) | Place::Storage(Up::Settings) => Route::Settings,
             Place::UsageLimits(from) => {
                 return Some(match from.filter(|id| self.summary(*id).is_some()) {
@@ -3513,14 +3509,6 @@ impl Model {
         match &self.place {
             Place::Pairing => Screen::Pairing(self.pairing_view()),
             Place::Settings => Screen::Settings(self.settings_view()),
-            Place::ServerAddresses => Screen::ServerAddresses(ServerAddressesView {
-                current: self.paired.as_ref().map(|p| p.addresses.current().clone()),
-                others: self
-                    .paired
-                    .as_ref()
-                    .map(|p| p.addresses.others().to_vec())
-                    .unwrap_or_default(),
-            }),
             Place::SessionList(page) => {
                 Screen::SessionList(self.session_list(ListKind::Active, Some(page)))
             }
@@ -10751,18 +10739,22 @@ mod tests {
         assert_eq!(addresses(&f).others(), addrs(&["vpn:7443", "home:7443"]));
         f.model.addresses_stored(forgotten);
 
-        f.dispatch(Action::Navigate(Route::ServerAddresses));
+        let restore = |address: &str| Action::RestoreServerAddress {
+            address: addr(address),
+            at: 0,
+        };
+        assert!(f.dispatch(restore("home")).is_empty(), "still kept");
+        let restored = ServerAddresses::with_others(addr("lan"), addrs(&["vpn", "home"]));
         assert_eq!(
-            f.model.view().screen,
-            Screen::ServerAddresses(ServerAddressesView {
-                current: Some(addr("lan:7443")),
-                others: addrs(&["home:7443"]),
-            })
+            f.dispatch(restore("vpn")),
+            vec![Effect::SaveServerAddresses(restored.clone())]
         );
+        assert_eq!(addresses(&f), restored);
 
-        // Unpaired, there are no addresses to forget.
+        // Unpaired, there are no addresses to forget or put back.
         let mut model = Model::new(empty_snapshot(), None);
         assert!(model.dispatch(forget("home")).is_empty());
+        assert!(model.dispatch(restore("home")).is_empty());
     }
 
     #[test]
@@ -16185,7 +16177,6 @@ mod tests {
         match &view.screen {
             Screen::Pairing(_) => "pairing",
             Screen::Settings(_) => "settings",
-            Screen::ServerAddresses(_) => "server addresses",
             Screen::Usage(_) => "usage",
             Screen::Storage(_) => "storage",
             Screen::Approvals(_) => "approvals",
@@ -16233,12 +16224,6 @@ mod tests {
             "active list",
         );
         assert_back(&mut f, nav(Route::Settings), "settings", "active list");
-        assert_back(
-            &mut f,
-            nav(Route::ServerAddresses),
-            "server addresses",
-            "active list",
-        );
         // Usage and storage opened from Settings go back to Settings, so they
         // are opened from the session list here (see the test below).
         let from_list = |route| {
