@@ -283,7 +283,7 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
     })
 }
 
-fn permission_mode(mode: PermissionModeView) -> PermissionMode {
+pub(crate) fn permission_mode(mode: PermissionModeView) -> PermissionMode {
     match mode {
         PermissionModeView::Ask => PermissionMode::Ask,
         PermissionModeView::AcceptEdits => PermissionMode::AcceptEdits,

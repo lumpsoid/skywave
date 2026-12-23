@@ -17,6 +17,12 @@ pub(crate) fn ask(shared: &Shared) -> Vec<Out> {
     }
 }
 
+/// Asks for the service to follow the preference just stored: to run or to
+/// stop. Nothing where it is not offered.
+pub(crate) fn follow(shared: &Shared) -> Option<Out> {
+    shared.preferences.stay_connected().map(service)
+}
+
 /// Switches Stay connected and asks for the service to follow, once stored.
 /// Where it is not offered nothing changes.
 pub(crate) fn set(shared: &mut Shared, on: bool) -> Vec<Out> {

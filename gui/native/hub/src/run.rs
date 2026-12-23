@@ -40,7 +40,7 @@ use crate::notify;
 use crate::panics::panic_message;
 use crate::signals::{
     Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotificationsIntent, NotifyKind, PairingIntent,
-    PlatformEffect, ScreenUpdate, ScreenView, SessionsIntent, WorktreesIntent,
+    PlatformEffect, ScreenUpdate, ScreenView, SessionsIntent, SettingsIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -104,6 +104,7 @@ struct PageIntents {
     notifications: SignalReceiver<DartSignalPack<NotificationsIntent>>,
     pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
     sessions: SignalReceiver<DartSignalPack<SessionsIntent>>,
+    settings: SignalReceiver<DartSignalPack<SettingsIntent>>,
     worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
 }
 
@@ -114,6 +115,7 @@ impl PageIntents {
             notifications: NotificationsIntent::get_dart_signal_receiver(),
             pairing: PairingIntent::get_dart_signal_receiver(),
             sessions: SessionsIntent::get_dart_signal_receiver(),
+            settings: SettingsIntent::get_dart_signal_receiver(),
             worktrees: WorktreesIntent::get_dart_signal_receiver(),
         }
     }
@@ -131,6 +133,7 @@ impl PageIntents {
             ),
             forward(&self.pairing, epoch, worker.clone(), Request::Pairing),
             forward(&self.sessions, epoch, worker.clone(), Request::Sessions),
+            forward(&self.settings, epoch, worker.clone(), Request::Settings),
             forward(&self.worktrees, epoch, worker, Request::Worktrees),
         );
         pending().await
@@ -1017,6 +1020,7 @@ mod tests {
         let (_notifications_dart, notifications) = rinf::signal_channel();
         let (_pairing_dart, pairing) = rinf::signal_channel();
         let (_sessions_dart, sessions) = rinf::signal_channel();
+        let (_settings_dart, settings) = rinf::signal_channel();
         let open = WorktreesIntent::Open { epoch: 1, visit: 2 };
         for message in [
             WorktreesIntent::Open { epoch: 0, visit: 1 },
@@ -1034,6 +1038,7 @@ mod tests {
             notifications,
             pairing,
             sessions,
+            settings,
             worktrees,
         };
         let (queue, mut requests) = unbounded_channel();

@@ -21,6 +21,7 @@ mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
 mod sessions;
+mod settings;
 mod stay_connected;
 mod thread;
 mod worktrees;
@@ -33,6 +34,7 @@ use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::notifications::NotificationsPage;
 use skywave_pages::pages::pairing::PairingPage;
 use skywave_pages::pages::sessions::SessionsPage;
+use skywave_pages::pages::settings::SettingsPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
 use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
@@ -41,7 +43,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::head::HeadPreferences;
 use crate::signals::{
     LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
-    PlatformEffect, SessionsIntent, SessionsShown, WorktreesIntent, WorktreesShown,
+    PlatformEffect, SessionsIntent, SessionsShown, SettingsIntent, SettingsShown, WorktreesIntent,
+    WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -72,6 +75,7 @@ pub(crate) enum Request {
     Notifications(NotificationsIntent),
     Pairing(PairingIntent),
     Sessions(SessionsIntent),
+    Settings(SettingsIntent),
     Worktrees(WorktreesIntent),
     #[cfg(test)]
     Probe(probe::ProbeIntent),
@@ -87,6 +91,7 @@ pub(crate) enum Out {
     Notifications(NotificationsShown),
     Pairing(PairingShown),
     Sessions(SessionsShown),
+    Settings(SettingsShown),
     Worktrees(WorktreesShown),
     /// Of no page: the background service.
     Effect(PlatformEffect),
@@ -106,6 +111,7 @@ impl Out {
             Out::Notifications(shown) => shown.send_signal_to_dart(),
             Out::Pairing(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
+            Out::Settings(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
             Out::Effect(effect) => effect.send_signal_to_dart(),
             // The loop is gone during shutdown.
@@ -139,6 +145,7 @@ pub(crate) struct Pages {
     notifications: NotificationsPage,
     pairing: PairingPage,
     sessions: SessionsPage,
+    settings: SettingsPage,
     worktrees: WorktreesPage,
     #[cfg(test)]
     probe: probe::ProbePage,
@@ -222,6 +229,9 @@ impl Worker {
             Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
             Request::Sessions(intent) => {
                 sessions::handle(shared, &mut pages.sessions, intent, self.clock)
+            }
+            Request::Settings(intent) => {
+                settings::handle(shared, &mut pages.settings, intent, self.clock)
             }
             Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
             #[cfg(test)]

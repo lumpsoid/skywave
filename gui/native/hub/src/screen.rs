@@ -760,7 +760,7 @@ fn effort_view(effort: Effort) -> EffortView {
     }
 }
 
-fn mode_view(mode: PermissionMode) -> PermissionModeView {
+pub(crate) fn mode_view(mode: PermissionMode) -> PermissionModeView {
     match mode {
         PermissionMode::Ask => PermissionModeView::Ask,
         PermissionMode::AcceptEdits => PermissionModeView::AcceptEdits,

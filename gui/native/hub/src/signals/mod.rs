@@ -18,6 +18,8 @@
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
 //!   `SessionsShown` out).
+//! - [`settings`]: the settings page's own channel (`SettingsIntent` in,
+//!   `SettingsShown` out).
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
@@ -41,6 +43,7 @@ mod pairing;
 mod screen;
 mod search;
 mod session_list;
+mod settings;
 mod shell;
 mod timeline;
 mod workdir;
@@ -85,6 +88,9 @@ pub use session_list::{
     CandidateView, CompletionPopup, ConversationRowView, ConversationsView, CreatePrompt,
     CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView, NoteView,
     SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
+};
+pub use settings::{
+    DefaultModeView, LoginPanelView, SettingsIntent, SettingsShown, TrustedCommandView,
 };
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
 pub use timeline::{

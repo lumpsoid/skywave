@@ -3,11 +3,13 @@
 
 use skywave_replica::SyncReport;
 
-use crate::signals::{CreatePromptIntent, NotificationsIntent, SessionsIntent, WorktreesIntent};
+use crate::signals::{
+    CreatePromptIntent, NotificationsIntent, SessionsIntent, SettingsIntent, WorktreesIntent,
+};
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
-use super::{Clock, Out, Pages, Request, Shared, link, pairing, sessions, worktrees};
+use super::{Clock, Out, Pages, Request, Shared, link, pairing, sessions, settings, worktrees};
 use crate::head::HeadPreferences;
 
 /// The pages a request changes besides its own, one field each.
@@ -19,6 +21,7 @@ pub(crate) struct Followers {
     link: bool,
     pairing: bool,
     sessions: bool,
+    settings: bool,
     worktrees: bool,
     #[cfg(test)]
     echo: bool,
@@ -42,22 +45,34 @@ pub(crate) struct Followers {
 ///   Each of the two can remove a worktree the other shows.
 /// - Stay connected and the notification switches are the head's to know. The
 ///   list's layout is the session list's alone.
+/// - The settings page shows the trusted commands, the login and its expiry in
+///   days, and sums up the notification switches. The changes to a trusted
+///   command it queues, the link page counts.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
         Request::OnScreen(_) | Request::ReplicaChanged => Followers {
             link: true,
             sessions: true,
+            settings: true,
             ..Followers::default()
         },
         Request::SetStayConnected(_) | Request::Notifications(NotificationsIntent::Turn { .. }) => {
             Followers {
                 head: true,
+                settings: true,
                 ..Followers::default()
             }
         }
         Request::Tick => Followers {
             sessions: true,
+            settings: true,
+            ..Followers::default()
+        },
+        Request::Settings(
+            SettingsIntent::StopTrusting { .. } | SettingsIntent::DismissChange { .. },
+        ) => Followers {
+            link: true,
             ..Followers::default()
         },
         Request::Worktrees(WorktreesIntent::RemoveWorktree { .. }) => Followers {
@@ -110,6 +125,18 @@ pub(crate) fn followers(request: &Request) -> Followers {
         | Request::Notifications(
             NotificationsIntent::Open { .. } | NotificationsIntent::Close { .. },
         )
+        | Request::Settings(
+            SettingsIntent::Open { .. }
+            | SettingsIntent::Close { .. }
+            | SettingsIntent::SetDefaultMode { .. }
+            | SettingsIntent::SetSafetyCheck { .. }
+            | SettingsIntent::SetBlobPolicy { .. }
+            | SettingsIntent::SetStayConnected { .. }
+            | SettingsIntent::StartLogin
+            | SettingsIntent::FinishLogin { .. }
+            | SettingsIntent::RetryLogin
+            | SettingsIntent::DismissLogin,
+        )
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
@@ -130,13 +157,15 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// the worktrees page those in each worktree and where a removal stands: the
 /// log, a command's result, a queued command and a new pairing change them. The link page shows the
 /// link, how much is queued, the approvals waiting, and the agent's login, which
-/// a page's answer can change too: a login from this device. The pairing page
+/// a page's answer can change too: a login from this device. The settings page
+/// shows the server, the trusted commands and that login. The pairing page
 /// shows how an attempt to pair ended, and nothing else sync brings.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
             link: true,
             sessions: true,
+            settings: true,
             worktrees: true,
             ..Followers::default()
         },
@@ -144,12 +173,14 @@ fn synced(report: &SyncReport) -> Followers {
             link: true,
             pairing: true,
             sessions: true,
+            settings: true,
             worktrees: true,
             ..Followers::default()
         },
         // Otherwise an answer goes to the page that asked.
         SyncReport::Answer { .. } => Followers {
             link: true,
+            settings: true,
             ..Followers::default()
         },
         SyncReport::LinkStopped { .. }
@@ -175,6 +206,9 @@ pub(crate) fn refresh(
     }
     if followers.sessions {
         outs.extend(sessions::refresh(shared, &mut pages.sessions, clock));
+    }
+    if followers.settings {
+        outs.extend(settings::refresh(shared, &mut pages.settings, clock));
     }
     if followers.worktrees {
         outs.extend(worktrees::refresh(shared, &mut pages.worktrees));

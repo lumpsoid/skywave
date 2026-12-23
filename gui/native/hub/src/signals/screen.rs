@@ -1116,7 +1116,7 @@ pub enum AgentState {
     Stopped,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
 pub enum BlobPolicyView {
     Eager,
     OnDemand,
