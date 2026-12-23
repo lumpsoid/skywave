@@ -276,7 +276,7 @@ pub fn diff(old: &[ShellRunRow], new: &[ShellRunRow]) -> Option<Vec<ShellUpdate>
         out.push(ShellUpdate::Upserted {
             key: row.key.clone(),
             run: row.clone(),
-            index: crate::link::count(index),
+            index: crate::signals::count(index),
         });
     }
     Some(out)

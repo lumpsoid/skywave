@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
@@ -10,11 +11,14 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// and Rust answers with the hits; a tap on a hit opens it at its item.
 class SearchPage extends StatefulWidget {
   const SearchPage({
+    required this.link,
     required this.screen,
     required this.send,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final ScreenViewSearch screen;
   final bool canGoBack;
@@ -59,7 +63,7 @@ class _SearchPageState extends State<SearchPage> {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
+        flexibleSpace: LinkProgress(link: widget.link),
         title: TextField(
           controller: _query,
           autofocus: true,

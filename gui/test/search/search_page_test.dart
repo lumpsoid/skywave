@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/search/search_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 const _rows = [
   SearchRowView(
     key: 'a',
@@ -47,7 +49,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SearchPage(screen: _screen, send: (_) {}),
+        home: SearchPage(link: silentLink(), screen: _screen, send: (_) {}),
       ),
     );
     expect(find.text('2 hits · Still searching'), findsOneWidget);
@@ -63,7 +65,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SearchPage(screen: _screen, send: (_) {}),
+        home: SearchPage(link: silentLink(), screen: _screen, send: (_) {}),
       ),
     );
     final title = tester.widget<Text>(_snippet('Fixed the login bug'));
@@ -80,7 +82,7 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: SearchPage(screen: _screen, send: sent.add),
+        home: SearchPage(link: silentLink(), screen: _screen, send: sent.add),
       ),
     );
     await tester.enterText(find.byType(TextField), 'logi');
@@ -91,7 +93,7 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: SearchPage(screen: _screen, send: sent.add),
+        home: SearchPage(link: silentLink(), screen: _screen, send: sent.add),
       ),
     );
     await tester.tap(find.byKey(const Key('hit-b')));
@@ -103,7 +105,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SearchPage(screen: _scoped, send: (_) {}),
+        home: SearchPage(link: silentLink(), screen: _scoped, send: (_) {}),
       ),
     );
     expect(find.text('In: Fix login'), findsOneWidget);
@@ -115,7 +117,7 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: SearchPage(screen: _scoped, send: sent.add),
+        home: SearchPage(link: silentLink(), screen: _scoped, send: sent.add),
       ),
     );
     await tester.tap(find.byTooltip('Search all sessions'));

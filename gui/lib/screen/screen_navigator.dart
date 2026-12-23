@@ -7,7 +7,8 @@ import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/link/link_banner.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
+import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/pairing/qr_scan.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
@@ -26,7 +27,7 @@ import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
-/// The booted app: the banner over a navigator with the pages of
+/// The booted app: the link page's banner over a navigator with the pages of
 /// [RouteStack]. A subagent's view is one page more, over its session's.
 /// System back closes a page Dart opened; on a screen of Rust's it is `Back`
 /// while Rust says it goes somewhere, and otherwise leaves the app.
@@ -46,66 +47,60 @@ class ScreenNavigator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        LinkBanner(holder: holders.link, send: send),
-        Expanded(
-          // The banner takes the top inset while it shows.
-          child: ListenableBuilder(
-            listenable: holders.link,
-            builder: (context, child) => MediaQuery.removePadding(
-              context: context,
-              removeTop: holders.link.bannerShown,
-              child: child!,
+    return LinkPage(
+      channel: channels.link,
+      // Rust still opens both: their screens go over whatever is on top.
+      onApprovals: () =>
+          send.act(const ActionIntentNavigate(route: RouteView.approvals)),
+      onOpenSession: (sessionId) =>
+          send.act(ActionIntentOpenSession(sessionId: sessionId)),
+      builder: (context, link) => ListenableBuilder(
+        listenable: holders.routes,
+        builder: (context, _) {
+          final routes = holders.routes.routes;
+          final live = holders.routes.live;
+          if (live == null) return const StartupPage();
+          // The notice covers every page; they come back after it.
+          final repair = live.update.repair;
+          final top = repair != null ? live : routes.last;
+          return PopScope(
+            canPop: top is CoreRoute && !top.update.canGoBack,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (top is CoreRoute) {
+                send.act(const ActionIntentBack());
+              } else {
+                holders.routes.close(top);
+              }
+            },
+            child: Navigator(
+              pages: [
+                if (repair != null)
+                  MaterialPage<void>(
+                    key: const ValueKey('repair'),
+                    child: RepairPage(notice: repair, send: send),
+                  )
+                else
+                  for (final (at, route) in routes.indexed)
+                    ..._pages(
+                      link,
+                      at,
+                      route,
+                      under: at == 0 ? null : routes[at - 1],
+                      top: at == routes.length - 1,
+                    ),
+              ],
+              onDidRemovePage: (_) {},
             ),
-            child: ListenableBuilder(
-              listenable: holders.routes,
-              builder: (context, _) {
-                final routes = holders.routes.routes;
-                final live = holders.routes.live;
-                if (live == null) return const StartupPage();
-                // The notice covers every page; they come back after it.
-                final repair = live.update.repair;
-                final top = repair != null ? live : routes.last;
-                return PopScope(
-                  canPop: top is CoreRoute && !top.update.canGoBack,
-                  onPopInvokedWithResult: (didPop, _) {
-                    if (didPop) return;
-                    if (top is CoreRoute) {
-                      send.act(const ActionIntentBack());
-                    } else {
-                      holders.routes.close(top);
-                    }
-                  },
-                  child: Navigator(
-                    pages: [
-                      if (repair != null)
-                        MaterialPage<void>(
-                          key: const ValueKey('repair'),
-                          child: RepairPage(notice: repair, send: send),
-                        )
-                      else
-                        for (final (at, route) in routes.indexed)
-                          ..._pages(
-                            at,
-                            route,
-                            under: at == 0 ? null : routes[at - 1],
-                            top: at == routes.length - 1,
-                          ),
-                    ],
-                    onDidRemovePage: (_) {},
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-      ],
+          );
+        },
+      ),
     );
   }
 
   /// The pages of [route], the entry [at] of the stack, over [under].
   List<Page<void>> _pages(
+    AppBarLink link,
     int at,
     AppRoute route, {
     required AppRoute? under,
@@ -119,14 +114,14 @@ class ScreenNavigator extends StatelessWidget {
         return [
           MaterialPage(
             key: ValueKey((at, kind, null)),
-            child: _page(route, top: top && subagent == null),
+            child: _page(link, route, top: top && subagent == null),
           ),
           // A subagent's view goes over its session's, which stays: its
           // composer keeps what was typed in it, and back pops to it.
           if (subagent != null)
             MaterialPage(
               key: ValueKey((at, kind, subagent)),
-              child: _page(route, top: top),
+              child: _page(link, route, top: top),
             ),
         ];
       case NotificationsRoute():
@@ -152,7 +147,7 @@ class ScreenNavigator extends StatelessWidget {
             key: ValueKey((at, WorktreesRoute)),
             child: WorktreesPage(
               channel: channels.worktrees,
-              send: send,
+              link: link,
               onBack: close,
               // Rust still opens sessions: its screen goes over this page.
               onOpenSession: (sessionId) =>
@@ -171,21 +166,23 @@ class ScreenNavigator extends StatelessWidget {
 
   /// The page for a screen of Rust's. One under the [top] page is kept for
   /// its state and sends nothing.
-  Widget _page(CoreRoute route, {required bool top}) =>
-      _pageFor(route, top ? send : _quiet);
+  Widget _page(AppBarLink link, CoreRoute route, {required bool top}) =>
+      _pageFor(link, route, top ? send : _quiet);
 
   static void _quiet(GuiIntent _) {}
 
-  Widget _pageFor(CoreRoute route, SendIntent send) {
+  Widget _pageFor(AppBarLink link, CoreRoute route, SendIntent send) {
     final update = route.update;
     return switch (update.screen) {
       final ScreenViewPairing screen => PairingPage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,
         scan: platformScanQr,
       ),
       final ScreenViewSessionList screen => SessionListPage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,
@@ -193,6 +190,7 @@ class ScreenNavigator extends StatelessWidget {
             holders.routes.open(const WorktreesRoute(), from: route),
       ),
       ScreenViewSession(:final session) => SessionPage(
+        link: link,
         screen: session,
         timeline: holders.timeline,
         shell: holders.shell,
@@ -201,57 +199,65 @@ class ScreenNavigator extends StatelessWidget {
         send: send,
       ),
       final ScreenViewSettings screen => SettingsPage(
+        link: link,
         screen: screen,
-        link: holders.link,
         canGoBack: update.canGoBack,
         send: send,
         onNotifications: () =>
             holders.routes.open(const NotificationsRoute(), from: route),
       ),
       final ScreenViewServerAddresses screen => ServerAddressesPage(
+        link: link,
         screen: screen,
-        link: holders.link,
         canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewUsage screen => UsagePage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewStorage screen => StoragePage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewApprovals screen => ApprovalsPage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewUsageLimits screen => LimitsPage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewSessionInfo screen => InfoPage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,
       ),
       ScreenViewWorkdir(:final workdir) => WorkdirPage(
+        link: link,
         screen: workdir,
         text: holders.workdirText,
         canGoBack: update.canGoBack,
         send: send,
       ),
       ScreenViewCrop(:final crop) => CropPage(
+        link: link,
         screen: crop,
         lines: holders.cropLines,
         canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewSearch screen => SearchPage(
+        link: link,
         screen: screen,
         canGoBack: update.canGoBack,
         send: send,

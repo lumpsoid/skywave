@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/session/agent_settings.dart';
@@ -41,6 +42,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// search, leaves the composer, or goes back.
 class SessionPage extends StatefulWidget {
   const SessionPage({
+    required this.link,
     required this.screen,
     required this.timeline,
     required this.send,
@@ -49,6 +51,8 @@ class SessionPage extends StatefulWidget {
     this.search,
     super.key,
   });
+
+  final AppBarLink link;
 
   final SessionScreen screen;
   final TimelineHolder timeline;
@@ -504,11 +508,11 @@ class _SessionPageState extends State<SessionPage> {
                   child: _Title(
                     screen: screen,
                     compact: compact,
-                    send: widget.send,
+                    link: widget.link,
                   ),
                 ),
               ),
-              ApprovalsButton(send: widget.send),
+              ApprovalsButton(link: widget.link),
               if (side)
                 IconButton(
                   tooltip: 'Session panel',
@@ -521,7 +525,7 @@ class _SessionPageState extends State<SessionPage> {
             ],
           ),
         ),
-        flexibleSpace: const LinkProgress(),
+        flexibleSpace: LinkProgress(link: widget.link),
       ),
       body: Column(
         children: [
@@ -624,6 +628,7 @@ class _SessionPageState extends State<SessionPage> {
                         highlight: _highlight,
                       ),
                       SessionViewKind.shell => ShellView(
+                        link: widget.link,
                         sessionId: screen.sessionId,
                         shell: _shellRuns,
                         send: widget.send,
@@ -827,7 +832,7 @@ class _Title extends StatelessWidget {
   const _Title({
     required this.screen,
     required this.compact,
-    required this.send,
+    required this.link,
   });
 
   final SessionScreen screen;
@@ -836,8 +841,7 @@ class _Title extends StatelessWidget {
   /// session panel shows the path whole.
   final bool compact;
 
-  /// For the link's status line.
-  final SendIntent send;
+  final AppBarLink link;
 
   /// The toolbar's height: the standard one, or taller when the text
   /// scale makes the title's two lines and a margin (8) need more.
@@ -854,7 +858,7 @@ class _Title extends StatelessWidget {
     final under =
         subagent?.trail ?? (compact ? screen.workdirName : screen.workdir);
     return LinkTitle(
-      send: send,
+      link: link,
       // Retry lives in the Now strip while offline: one home for it.
       offersRetry: false,
       subtitle: under == null

@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/effects/effects.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -43,22 +42,7 @@ void main() {
     ]);
   });
 
-  test('the banner and the search are replaced whole', () {
-    final link = LinkHolder()
-      ..apply(
-        const LinkUpdate(
-          state: LinkState.online,
-          label: 'online · 2 queued',
-          connectionLabel: 'Connected · 12 ms',
-          canRetryNow: false,
-          rejected: false,
-          canResetReplica: false,
-          queued: 2,
-          approvalsElsewhere: 0,
-        ),
-      );
-    expect(link.link?.label, 'online · 2 queued');
-
+  test('the search is replaced whole', () {
     final search = SearchHolder()
       ..apply(
         const SearchUpdate(

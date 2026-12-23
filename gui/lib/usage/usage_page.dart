@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
@@ -9,11 +10,14 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// page works offline; picking a span or grouping sends `UsageShow`.
 class UsagePage extends StatelessWidget {
   const UsagePage({
+    required this.link,
     required this.screen,
     required this.send,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final ScreenViewUsage screen;
   final bool canGoBack;
@@ -54,10 +58,10 @@ class UsagePage extends StatelessWidget {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Usage'), send: send),
+        flexibleSpace: LinkProgress(link: link),
+        title: LinkTitle(title: const Text('Usage'), link: link),
         actions: [
-          ApprovalsButton(send: send),
+          ApprovalsButton(link: link),
           IconButton(
             tooltip: 'Usage limits',
             icon: const Icon(Icons.speed),

@@ -659,7 +659,7 @@ pub fn diff(old: &[TimelineRow], new: &Rows) -> Option<Vec<TimelineUpdate>> {
         out.push(TimelineUpdate::Upserted {
             key: row.key.clone(),
             item: row.clone(),
-            index: crate::link::count(index),
+            index: crate::signals::count(index),
             replaces,
         });
     }

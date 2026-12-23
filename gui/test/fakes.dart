@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -54,7 +55,44 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
 );
 
 /// Every page's channel, silent.
-PageChannels silentChannels() => PageChannels(worktrees: silentChannel());
+PageChannels silentChannels() =>
+    PageChannels(link: silentChannel(), worktrees: silentChannel());
+
+/// The link for a page's app bar: [shown], or nothing said yet.
+AppBarLink silentLink([LinkShownLink? shown]) =>
+    AppBarLink(shown: ValueNotifier(shown), onRetry: () {}, onApprovals: () {});
+
+/// A link in [state] with nothing else to say but what is given.
+LinkShownLink link(
+  LinkState state, {
+  String? statusLabel,
+  String connectionLabel = '',
+  bool canRetry = false,
+  LinkBannerView? banner,
+  ApprovalsElsewhereView? elsewhere,
+}) => LinkShownLink(
+  state: state,
+  statusLabel: statusLabel,
+  connectionLabel: connectionLabel,
+  canRetry: canRetry,
+  banner: banner,
+  elsewhere: elsewhere,
+);
+
+/// A banner with [stopped], [loggedOut] and [login] as its lines.
+LinkBannerView linkBanner({
+  String? stopped,
+  String? loggedOut,
+  String? login,
+  bool canRetry = false,
+  bool canReset = false,
+}) => LinkBannerView(
+  stoppedLabel: stopped,
+  loggedOutLabel: loggedOut,
+  loginLabel: login,
+  canRetry: canRetry,
+  canResetReplica: canReset,
+);
 
 /// A plain agent message row keyed [key].
 TimelineRow row(String key, String text) => TimelineRow(

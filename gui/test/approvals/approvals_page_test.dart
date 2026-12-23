@@ -4,6 +4,8 @@ import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 /// A shell approval that can be answered here.
 ApprovalPanel panelOf(
   String approvalId, {
@@ -34,6 +36,7 @@ Future<void> pumpApprovals(
 ) => tester.pumpWidget(
   MaterialApp(
     home: ApprovalsPage(
+      link: silentLink(),
       screen: ScreenViewApprovals(items: items),
       canGoBack: true,
       send: send,

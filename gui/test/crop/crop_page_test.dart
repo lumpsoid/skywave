@@ -4,6 +4,8 @@ import 'package:skywave_gui/crop/crop_lines_holder.dart';
 import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 const _question =
     "Keep 50 of 120 lines? Every device keeps only these. This can't be undone.";
 
@@ -38,6 +40,7 @@ Future<void> _pump(
 ) => tester.pumpWidget(
   MaterialApp(
     home: CropPage(
+      link: silentLink(),
       screen: screen,
       lines: lines,
       canGoBack: true,

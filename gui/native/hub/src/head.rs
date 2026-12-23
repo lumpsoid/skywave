@@ -48,12 +48,12 @@ use crate::screen::{CreateUi, Ui, rename_initial, repair_notice};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, CopyWhat, CropLinesUpdate, GuiIntent, HistoryRowView,
-    HistorySearchView, LinkUpdate, NotifyKind, PairForm, PlatformEffect, RenamePrompt,
-    ScreenUpdate, SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView,
-    TimelineRow, TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
+    HistorySearchView, NotifyKind, PairForm, PlatformEffect, RenamePrompt, ScreenUpdate,
+    SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow,
+    TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
-use crate::{app_screen, chat, intents, item_row, link, screen, search, shell};
+use crate::{app_screen, chat, intents, item_row, screen, search, shell};
 
 /// How often running clocks on screen (a tool's elapsed time, how long a
 /// message has waited) are brought up to date.
@@ -105,7 +105,6 @@ impl Clock {
     reason = "a step's few outputs are sent at once and dropped"
 )]
 pub enum Out {
-    Link(LinkUpdate),
     Screen(ScreenUpdate),
     Timeline(TimelineUpdate),
     Shell(ShellUpdate),
@@ -346,7 +345,6 @@ fn when_of(view: &SessionView) -> RunWhen {
 /// What Dart was sent last, so only changes go out.
 #[derive(Debug, Default)]
 struct Sent {
-    link: Option<LinkUpdate>,
     screen: Option<ScreenUpdate>,
     /// The session the rows are of, the subagent whose view they are
     /// (`None` for the main view), and the rows.
@@ -1967,22 +1965,6 @@ impl Head {
         let Some(view) = &self.view else {
             return;
         };
-        let banner = link::update(
-            &view.link,
-            view.queued,
-            view.attention.elsewhere,
-            link::AgentLogin {
-                expires: view.login_expires,
-                offered: view.agent_login_offered,
-                logged_out: view.agent_logged_out,
-            },
-            clock.wall_ms,
-        );
-        if self.sent.link.as_ref() != Some(&banner) {
-            self.sent.link = Some(banner.clone());
-            out.push(Out::Link(banner));
-        }
-
         let open = open_session(&self.view);
         let composer = self.session.as_ref().map(|s| {
             let history = if s.shell() {

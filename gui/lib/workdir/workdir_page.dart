@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
@@ -20,12 +21,15 @@ import 'package:skywave_gui/workdir/workdir_text_holder.dart';
 /// with the system's handler for its name.
 class WorkdirPage extends StatelessWidget {
   const WorkdirPage({
+    required this.link,
     required this.screen,
     required this.text,
     required this.send,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final WorkdirScreen screen;
 
@@ -59,7 +63,7 @@ class WorkdirPage extends StatelessWidget {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
+        flexibleSpace: LinkProgress(link: link),
         title: LinkTitle(
           title: Text(
             screen.title,
@@ -74,10 +78,10 @@ class WorkdirPage extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-          send: send,
+          link: link,
         ),
         actions: [
-          ApprovalsButton(send: send),
+          ApprovalsButton(link: link),
           if (screen.pane == WorkdirPaneKind.file)
             IconButton(
               key: const ValueKey('workdir-open-file'),

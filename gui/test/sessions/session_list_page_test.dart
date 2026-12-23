@@ -7,6 +7,8 @@ import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/sessions/session_row.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 SessionRowView sessionRow(
   String id, {
   bool archived = false,
@@ -77,6 +79,7 @@ void main() {
       tester.pumpWidget(
         MaterialApp(
           home: SessionListPage(
+            link: silentLink(),
             screen: screen,
             send: sent.add,
             onWorktrees: () => worktreesOpened++,

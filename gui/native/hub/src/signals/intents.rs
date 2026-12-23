@@ -591,7 +591,6 @@ pub enum ActionIntent {
     },
     /// Read the workdir pane shown again.
     RefreshWorkdir,
-    OpenNextApproval,
     DownloadBlob {
         blob_id: String,
     },
@@ -665,9 +664,6 @@ pub enum ActionIntent {
     ReclaimDeviceSpace,
     /// Ask the agent for its usage limits again (the usage limits page).
     RefreshUsageLimits,
-    /// After the server lost history ([`LinkState::HistoryLost`](crate::signals::LinkState)),
-    /// start the replica over from its log; ignored otherwise.
-    ResetReplica,
     /// Reach the paired server at `address` (`host:port`) from now on,
     /// without re-pairing; the one it replaces joins the other addresses.
     /// One that does not parse is answered with `PlatformEffect::Error`.

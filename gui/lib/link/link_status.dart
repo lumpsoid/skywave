@@ -1,28 +1,9 @@
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/link/link_holder.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
-
-/// The link for every page's app bar: [LinkTitle], [LinkProgress] and
-/// [ApprovalsButton] find it here. Above the app's navigator, so a dialog
-/// sees it too. The holder never changes, so finding it registers no
-/// dependency: each widget listens to the holder itself, and only it
-/// rebuilds on an update.
-class LinkScope extends InheritedWidget {
-  const LinkScope({required this.holder, required super.child, super.key});
-
-  final LinkHolder holder;
-
-  /// Null outside a [LinkScope]: a page shown on its own, in a test.
-  static LinkHolder? maybeOf(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<LinkScope>()?.holder;
-
-  @override
-  bool updateShouldNotify(LinkScope oldWidget) => holder != oldWidget.holder;
-}
 
 /// An app bar's title, with the link's status line under it while the
 /// link is on its way back (Rust's `statusLabel`: `Connecting…`,
@@ -33,7 +14,7 @@ class LinkScope extends InheritedWidget {
 class LinkTitle extends StatelessWidget {
   const LinkTitle({
     required this.title,
-    required this.send,
+    required this.link,
     this.subtitle,
     this.offersRetry = true,
     super.key,
@@ -41,7 +22,7 @@ class LinkTitle extends StatelessWidget {
 
   final Widget title;
   final Widget? subtitle;
-  final SendIntent send;
+  final AppBarLink link;
 
   /// A tap on the status line offers Retry now. Off on a page with a
   /// Retry of its own (the session page's Now strip), so Retry has one
@@ -69,18 +50,16 @@ class LinkTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final holder = LinkScope.maybeOf(context);
-    if (holder == null) return _column(subtitle);
     return ListenableBuilder(
-      listenable: holder,
+      listenable: link.shown,
       builder: (context, _) {
-        final link = holder.link;
-        return _column(switch (link?.statusLabel) {
+        final shown = link.shown.value;
+        return _column(switch (shown?.statusLabel) {
           final status? => _Status(
-            link: link!,
+            state: shown!.state,
             status: status,
-            onTap: offersRetry && link.canRetryNow
-                ? () => _showLink(context, holder, send)
+            onTap: offersRetry && shown.canRetry
+                ? () => _showLink(context, link)
                 : null,
           ),
           null => subtitle,
@@ -96,11 +75,7 @@ class LinkTitle extends StatelessWidget {
   );
 
   /// The link in full and Retry now, for a status line cut short.
-  static void _showLink(
-    BuildContext context,
-    LinkHolder holder,
-    SendIntent send,
-  ) {
+  static void _showLink(BuildContext context, AppBarLink link) {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -108,15 +83,15 @@ class LinkTitle extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
           child: ListenableBuilder(
-            listenable: holder,
+            listenable: link.shown,
             builder: (context, _) {
-              final link = holder.link;
+              final shown = link.shown.value;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    link?.statusLabel ?? link?.connectionLabel ?? '',
+                    shown?.statusLabel ?? shown?.connectionLabel ?? '',
                     key: const Key('link-status-full'),
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
@@ -126,9 +101,9 @@ class LinkTitle extends StatelessWidget {
                     child: FilledButton.icon(
                       icon: const Icon(Icons.refresh),
                       label: const Text('Retry now'),
-                      onPressed: (link?.canRetryNow ?? false)
+                      onPressed: (shown?.canRetry ?? false)
                           ? () {
-                              send.act(const ActionIntentRetryNow());
+                              link.onRetry();
                               Navigator.pop(context);
                             }
                           : null,
@@ -147,16 +122,16 @@ class LinkTitle extends StatelessWidget {
 /// The status line: the state's icon and Rust's label, amber while
 /// offline, muted while connecting or syncing.
 class _Status extends StatelessWidget {
-  const _Status({required this.link, required this.status, this.onTap});
+  const _Status({required this.state, required this.status, this.onTap});
 
-  final LinkUpdate link;
+  final LinkState state;
   final String status;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = SkyColors.of(context);
-    final offline = link.state == LinkState.reconnecting;
+    final offline = state == LinkState.reconnecting;
     final color = offline ? colors.warning : colors.muted;
     final style = Theme.of(context).textTheme.labelMedium
         ?.copyWith(color: color);
@@ -193,16 +168,16 @@ class _Status extends StatelessWidget {
 /// A 2 dp line along the bottom of an app bar while the link connects or
 /// syncs, for its `flexibleSpace`: it takes no room.
 class LinkProgress extends StatelessWidget {
-  const LinkProgress({super.key});
+  const LinkProgress({required this.link, super.key});
+
+  final AppBarLink link;
 
   @override
   Widget build(BuildContext context) {
-    final holder = LinkScope.maybeOf(context);
-    if (holder == null) return const SizedBox.shrink();
     return ListenableBuilder(
-      listenable: holder,
+      listenable: link.shown,
       builder: (context, _) {
-        final busy = switch (holder.link?.state) {
+        final busy = switch (link.shown.value?.state) {
           LinkState.connecting || LinkState.catchingUp => true,
           _ => false,
         };
@@ -224,28 +199,24 @@ class LinkProgress extends StatelessWidget {
 /// badged bell whose tap opens the approvals page, which answers them all;
 /// Ctrl+G opens the next one instead. Nothing while none waits.
 class ApprovalsButton extends StatelessWidget {
-  const ApprovalsButton({required this.send, super.key});
+  const ApprovalsButton({required this.link, super.key});
 
-  final SendIntent send;
+  final AppBarLink link;
 
   @override
   Widget build(BuildContext context) {
-    final holder = LinkScope.maybeOf(context);
-    if (holder == null) return const SizedBox.shrink();
     return ListenableBuilder(
-      listenable: holder,
+      listenable: link.shown,
       builder: (context, _) {
-        final link = holder.link;
-        final label = link?.elsewhereLabel;
-        if (link == null || label == null) return const SizedBox.shrink();
+        final elsewhere = link.shown.value?.elsewhere;
+        if (elsewhere == null) return const SizedBox.shrink();
         final colors = SkyColors.of(context);
         return IconButton(
           key: const Key('approvals-elsewhere'),
-          tooltip: '$label · see them all (Ctrl+G opens the next)',
-          onPressed: () =>
-              send.act(const ActionIntentNavigate(route: RouteView.approvals)),
+          tooltip: '${elsewhere.label} · see them all (Ctrl+G opens the next)',
+          onPressed: link.onApprovals,
           icon: Badge.count(
-            count: link.approvalsElsewhere,
+            count: elsewhere.count,
             backgroundColor: colors.warning,
             textColor: Theme.of(context).colorScheme.surface,
             child: Icon(Icons.notification_important, color: colors.warning),

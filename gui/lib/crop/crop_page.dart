@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
 import 'package:skywave_gui/crop/crop_lines_holder.dart';
 import 'package:skywave_gui/intents.dart';
@@ -19,12 +20,15 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// tapped last.
 class CropPage extends StatefulWidget {
   const CropPage({
+    required this.link,
     required this.screen,
     required this.lines,
     required this.send,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final CropScreen screen;
   final CropLinesHolder lines;
@@ -109,7 +113,7 @@ class _CropPageState extends State<CropPage> {
           onBack: () => widget.send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
+        flexibleSpace: LinkProgress(link: widget.link),
         title: LinkTitle(
           title: const Text('Crop'),
           subtitle: Text(
@@ -118,10 +122,10 @@ class _CropPageState extends State<CropPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          send: widget.send,
+          link: widget.link,
         ),
         actions: [
-          ApprovalsButton(send: widget.send),
+          ApprovalsButton(link: widget.link),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(

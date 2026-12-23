@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
 import 'package:skywave_gui/holders.dart';
@@ -108,6 +109,8 @@ void main() {
   testWidgets('the screen leaves the top inset to the banner while it shows', (
     tester,
   ) async {
+    final links = StreamController<LinkShown>.broadcast(sync: true);
+    addTearDown(links.close);
     final holders = fakeHolders();
     await tester.pumpWidget(
       MaterialApp(
@@ -115,34 +118,30 @@ void main() {
           data: const MediaQueryData(padding: EdgeInsets.only(top: 24)),
           child: ScreenNavigator(
             holders: holders,
-            channels: silentChannels(),
+            channels: PageChannels(
+              link: LinkChannel(
+                shown: links.stream,
+                send: (_) {},
+                epoch: ValueNotifier(0),
+              ),
+              worktrees: silentChannel(),
+            ),
             send: (_) {},
           ),
         ),
       ),
     );
     holders.screen.apply(listScreen());
-    LinkUpdate online({String? loggedOut}) => LinkUpdate(
-      state: LinkState.online,
-      label: '',
-      connectionLabel: '',
-      canRetryNow: false,
-      rejected: false,
-      canResetReplica: false,
-      queued: 0,
-      approvalsElsewhere: 0,
-      loggedOutLabel: loggedOut,
-    );
     double screenTop() =>
         MediaQuery.paddingOf(tester.element(find.byType(SessionListPage))).top;
 
-    holders.link.apply(online());
+    links.add(link(LinkState.online));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('link-banner')), findsNothing);
     expect(screenTop(), 24, reason: 'no banner: the screen takes the inset');
 
-    holders.link.apply(
-      online(loggedOut: 'agent not logged in · log in from settings'),
+    links.add(
+      link(LinkState.online, banner: linkBanner(loggedOut: 'not logged in')),
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('link-banner')), findsOneWidget);
@@ -385,13 +384,10 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: LinkShortcuts(
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
           send: sent.add,
-          child: ScreenNavigator(
-            holders: holders,
-            channels: silentChannels(),
-            send: sent.add,
-          ),
         ),
       ),
     );
@@ -409,13 +405,10 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: LinkShortcuts(
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
           send: sent.add,
-          child: ScreenNavigator(
-            holders: holders,
-            channels: silentChannels(),
-            send: sent.add,
-          ),
         ),
       ),
     );
@@ -438,13 +431,10 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: LinkShortcuts(
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
           send: sent.add,
-          child: ScreenNavigator(
-            holders: holders,
-            channels: silentChannels(),
-            send: sent.add,
-          ),
         ),
       ),
     );
@@ -464,13 +454,10 @@ void main() {
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: LinkShortcuts(
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(),
           send: sent.add,
-          child: ScreenNavigator(
-            holders: holders,
-            channels: silentChannels(),
-            send: sent.add,
-          ),
         ),
       ),
     );
@@ -495,19 +482,17 @@ void main() {
     late List<WorktreesIntent> asked;
 
     Widget app() => MaterialApp(
-      home: LinkShortcuts(
-        send: sent.add,
-        child: ScreenNavigator(
-          holders: holders,
-          channels: PageChannels(
-            worktrees: WorktreesChannel(
-              shown: shown.stream,
-              send: asked.add,
-              epoch: ValueNotifier(0),
-            ),
+      home: ScreenNavigator(
+        holders: holders,
+        channels: PageChannels(
+          link: silentChannel(),
+          worktrees: WorktreesChannel(
+            shown: shown.stream,
+            send: asked.add,
+            epoch: ValueNotifier(0),
           ),
-          send: sent.add,
         ),
+        send: sent.add,
       ),
     );
 

@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 ScreenViewSessionList withPrompt(CreatePrompt? create) => ScreenViewSessionList(
   kind: ListKindView.active,
   title: 'Sessions',
@@ -22,6 +24,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: SessionListPage(
+          link: silentLink(),
           screen: withPrompt(create),
           send: sent.add,
           onWorktrees: () {},

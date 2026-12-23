@@ -8,7 +8,8 @@
 //! - [`boot`]: `Boot` in, `Booted`/`BootFailed` out, `HubFailed` on a
 //!   panic.
 //! - [`intents`]: every GUI intent after boot, as one ordered `GuiIntent`.
-//! - [`link`]: the link's status line, banner and approvals elsewhere (`LinkUpdate`).
+//! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
+//!   out): the banner, the status line and the approvals elsewhere.
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
@@ -49,7 +50,7 @@ pub use intents::{
     ActionIntent, BlobPolicyChoice, CopyWhat, DecisionView, GuiIntent, PastedCode,
     QuestionAnswerView, RouteView,
 };
-pub use link::{LinkState, LinkUpdate};
+pub use link::{ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState};
 pub use screen::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
     CandidateView, CompletionPopup, ComposerFile, ComposerImage, ComposerModeView,
@@ -82,3 +83,8 @@ pub use worktrees::{
     WorktreeRepoView, WorktreeSessionView, WorktreeTagView, WorktreeView, WorktreesIntent,
     WorktreesShown,
 };
+
+/// A count as the contract carries it.
+pub fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}

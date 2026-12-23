@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
@@ -16,12 +17,15 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// the QR code `skywaved pair` printed goes to Rust as `PairScanned`.
 class PairingPage extends StatefulWidget {
   const PairingPage({
+    required this.link,
     required this.screen,
     required this.send,
     this.canGoBack = false,
     this.scan,
     super.key,
   });
+
+  final AppBarLink link;
 
   final ScreenViewPairing screen;
   final bool canGoBack;
@@ -97,12 +101,12 @@ class _PairingPageState extends State<PairingPage> {
           onBack: () => widget.send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
+        flexibleSpace: LinkProgress(link: widget.link),
         title: LinkTitle(
           title: const Text('Pair this device'),
-          send: widget.send,
+          link: widget.link,
         ),
-        actions: [ApprovalsButton(send: widget.send)],
+        actions: [ApprovalsButton(link: widget.link)],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 ScreenViewPairing pairing({
   PairForm form = const PairForm(
     address: '',
@@ -34,7 +36,7 @@ void main() {
   Future<void> pump(WidgetTester tester, ScreenViewPairing screen) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: PairingPage(screen: screen, send: sent.add),
+        home: PairingPage(link: silentLink(), screen: screen, send: sent.add),
       ),
     );
   }
@@ -120,6 +122,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: PairingPage(
+          link: silentLink(),
           screen: pairing(device: 'dev-1'),
           canGoBack: true,
           send: sent.add,
@@ -136,6 +139,7 @@ void main() {
     Future<void> pumpScanning() => tester.pumpWidget(
       MaterialApp(
         home: PairingPage(
+          link: silentLink(),
           screen: pairing(),
           send: sent.add,
           scan: () async => scanned,

@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/link/link_holder.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+
+import '../fakes.dart';
 
 /// The page's one list, which the sections below the fold scroll.
 Finder pageScrollable() => find
@@ -25,6 +27,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: SettingsPage(
+          link: silentLink(),
           screen: const ScreenViewSettings(
             blobPolicy: BlobPolicyView.onDemand,
             blobPolicyLabel: "A tool's blob downloads when you expand it.",
@@ -46,7 +49,6 @@ void main() {
             defaultSafetyCheck: false,
             version: '0.1.0 (abc1234)',
           ),
-          link: LinkHolder(),
           canGoBack: true,
           send: sent.add,
           onNotifications: _ignore,
@@ -126,6 +128,7 @@ void main() {
     VoidCallback onNotifications = _ignore,
   }) => MaterialApp(
     home: SettingsPage(
+      link: silentLink(),
       screen: ScreenViewSettings(
         blobPolicy: BlobPolicyView.onDemand,
         blobPolicyLabel: "A tool's blob downloads when you expand it.",
@@ -143,7 +146,6 @@ void main() {
         defaultSafetyCheck: defaultSafetyCheck,
         version: '0.1.0 (abc1234)',
       ),
-      link: LinkHolder(),
       send: sent.add,
       onNotifications: onNotifications,
     ),
@@ -478,39 +480,32 @@ void main() {
   testWidgets('the connection tile follows the link and its latency', (
     tester,
   ) async {
-    final holder = LinkHolder();
-    addTearDown(holder.dispose);
-    LinkUpdate link(LinkState state, String connection) => LinkUpdate(
-      state: state,
-      label: '',
-      connectionLabel: connection,
-      canRetryNow: false,
-      rejected: false,
-      canResetReplica: false,
-      queued: 0,
-      approvalsElsewhere: 0,
-    );
+    final shown = ValueNotifier<LinkShownLink?>(null);
+    addTearDown(shown.dispose);
+    void show(LinkState state, String connection) =>
+        shown.value = link(state, connectionLabel: connection);
+    final bar = AppBarLink(shown: shown, onRetry: () {}, onApprovals: () {});
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: ConnectionTile(holder: holder)),
+        home: Scaffold(body: ConnectionTile(link: bar)),
       ),
     );
-    String shown() =>
+    String label() =>
         tester.widget<Text>(find.byKey(const Key('connection-label'))).data!;
-    expect(shown(), 'Not known yet');
+    expect(label(), 'Not known yet');
 
-    holder.apply(link(LinkState.online, 'Connected · 12 ms'));
+    show(LinkState.online, 'Connected · 12 ms');
     await tester.pump();
-    expect(shown(), 'Connected · 12 ms');
+    expect(label(), 'Connected · 12 ms');
     expect(find.byIcon(Icons.link), findsOneWidget);
 
-    holder.apply(link(LinkState.online, 'Connected · 30 ms'));
+    show(LinkState.online, 'Connected · 30 ms');
     await tester.pump();
-    expect(shown(), 'Connected · 30 ms');
+    expect(label(), 'Connected · 30 ms');
 
-    holder.apply(link(LinkState.reconnecting, 'Offline · server unreachable'));
+    show(LinkState.reconnecting, 'Offline · server unreachable');
     await tester.pump();
-    expect(shown(), 'Offline · server unreachable');
+    expect(label(), 'Offline · server unreachable');
     expect(find.byIcon(Icons.link_off), findsOneWidget);
   });
 

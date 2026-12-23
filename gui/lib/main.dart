@@ -12,6 +12,7 @@ import 'package:skywave_gui/effects/notifications.dart';
 import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
+import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
@@ -39,6 +40,11 @@ Future<void> main() async {
       boot: boot,
       holders: holders,
       channels: PageChannels(
+        link: LinkChannel(
+          shown: LinkShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
         worktrees: WorktreesChannel(
           shown: WorktreesShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),

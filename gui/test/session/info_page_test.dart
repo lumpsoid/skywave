@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 ScreenViewSessionInfo infoScreen({
   String sessionId = 's1',
   List<SubagentRowView> subagents = const [],
@@ -57,6 +59,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: InfoPage(
+          link: silentLink(),
           screen: infoScreen(
             subagents: const [
               SubagentRowView(
@@ -106,6 +109,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: InfoPage(
+          link: silentLink(),
           screen: ScreenViewSessionInfo(
             sessionId: 's1',
             sections: [
@@ -143,6 +147,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: InfoPage(
+          link: silentLink(),
           screen: infoScreen(
             subagentsEmptyLabel: 'No subagents ran in this session.',
           ),
@@ -177,6 +182,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: InfoPage(
+          link: silentLink(),
           screen: infoScreen(sessionId: id),
           canGoBack: true,
           send: (_) {},
@@ -214,6 +220,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: InfoPage(
+          link: silentLink(),
           screen: infoScreen(
             conversations: const [
               ConversationIdView(label: 'start', conversation: id),

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
 import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -20,7 +20,7 @@ class ServerAddressesPage extends StatefulWidget {
   });
 
   final ScreenViewServerAddresses screen;
-  final LinkHolder link;
+  final AppBarLink link;
   final bool canGoBack;
   final SendIntent send;
 
@@ -71,9 +71,12 @@ class _ServerAddressesPageState extends State<ServerAddressesPage> {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Server addresses'), send: send),
-        actions: [ApprovalsButton(send: send)],
+        flexibleSpace: LinkProgress(link: widget.link),
+        title: LinkTitle(
+          title: const Text('Server addresses'),
+          link: widget.link,
+        ),
+        actions: [ApprovalsButton(link: widget.link)],
       ),
       body: ReadableWidth(
         child: Column(
@@ -117,9 +120,10 @@ class _ServerAddressesPageState extends State<ServerAddressesPage> {
                     leading: const Icon(Icons.check_circle),
                     title: SelectableText(widget.screen.current),
                     subtitle: ListenableBuilder(
-                      listenable: widget.link,
+                      listenable: widget.link.shown,
                       builder: (context, _) => Text(
-                        widget.link.link?.connectionLabel ?? 'Not known yet',
+                        widget.link.shown.value?.connectionLabel ??
+                            'Not known yet',
                       ),
                     ),
                   ),

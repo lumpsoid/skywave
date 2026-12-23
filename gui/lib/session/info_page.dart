@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
@@ -16,11 +17,14 @@ import 'package:skywave_gui/usage/limits_page.dart';
 /// limits are asked for, and refresh asks again.
 class InfoPage extends StatelessWidget {
   const InfoPage({
+    required this.link,
     required this.screen,
     required this.send,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final ScreenViewSessionInfo screen;
   final bool canGoBack;
@@ -40,10 +44,10 @@ class InfoPage extends StatelessWidget {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Session info'), send: send),
+        flexibleSpace: LinkProgress(link: link),
+        title: LinkTitle(title: const Text('Session info'), link: link),
         actions: [
-          ApprovalsButton(send: send),
+          ApprovalsButton(link: link),
           IconButton(
             tooltip: 'Refresh usage limits',
             icon: const Icon(Icons.refresh),

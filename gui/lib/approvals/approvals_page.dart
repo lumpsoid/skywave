@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
@@ -11,11 +12,14 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// Rust sends the list; an answered approval leaves it on the next update.
 class ApprovalsPage extends StatelessWidget {
   const ApprovalsPage({
+    required this.link,
     required this.screen,
     required this.send,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final ScreenViewApprovals screen;
   final bool canGoBack;
@@ -32,8 +36,8 @@ class ApprovalsPage extends StatelessWidget {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Approvals'), send: send),
+        flexibleSpace: LinkProgress(link: link),
+        title: LinkTitle(title: const Text('Approvals'), link: link),
       ),
       body: ReadableWidth(
         child: items.isEmpty

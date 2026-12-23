@@ -1865,8 +1865,8 @@ no longer decodes rather than failing.
   (`login::expiry_warning`: `agent login expires in 2 days · log in again
   on the server`). Both count from the head's clock, a part of a day
   counting as a day, as the agent's own terminal counts. The TUI adds the
-  warning to the link banner; the GUI's `LinkUpdate` carries it as
-  `login_label`, shown in the banner even while online with nothing
+  warning to the link banner; the GUI's link page (`LinkShown`) carries it as
+  its banner's `login_label`, shown in the banner even while online with nothing
   else to say, with a close button that hides it until Rust words it
   differently (the next day's count). The GUI says where to log in again
   (`login::expiry_warning_for`: `from settings` where the server offers a
@@ -2047,7 +2047,7 @@ enum CropContent {
 | Situation | Presentation |
 |-----------|--------------|
 | `Unpaired` | No banner; the pairing screen. |
-| `Connecting`, `CatchingUp` | Render local replica immediately. TUI: banner. GUI: the app bar's status line (`LinkUpdate::status_label`: `Connecting…`, `Syncing · 4/9 · N queued`) in place of the page's subtitle, and a 2 dp progress line along the app bar's bottom edge; neither moves the page. |
+| `Connecting`, `CatchingUp` | Render local replica immediately. TUI: banner. GUI: the app bar's status line (`LinkShown`'s `status_label`: `Connecting…`, `Syncing · 4/9 · N queued`) in place of the page's subtitle, and a 2 dp progress line along the app bar's bottom edge; neither moves the page. |
 | `Reconnecting` with queued items | TUI: banner: offline · why · N queued · retry in Xs. GUI: nothing ticks, since offline can last hours (the hub schedules no wake-up for the link). The status line says `Offline · why`, no countdown and no queue; its tap opens a sheet with the line in full and Retry now, except on the session page, where the Now strip becomes the queue (`NowStrip::offline`: the offline icon, this view's own queued or unanswered messages as `N queued`, and a Retry icon button sending `RetryNow`). An ask wins over it on the strip. Input stays enabled. |
 | `Online` | Nothing, whatever is queued: a queued send says so on its own row, and so does a context clear or switch, or a mode, model or effort switch, until the log shows it done. Settings shows the round trip. |
 | `AwaitingApproval` while offline | Show request; the answer is queued like any command. |
@@ -2058,7 +2058,7 @@ enum CropContent {
 | An agent went from working to idle (`attention.idle_alerts` grows; `attention.idle` lists the sessions) | Notification `agent idle · <title>`, once per session, on the `idle` switch and the `activity` channel (D64). Only work this device saw, online or busy at start; stopped, errored and deleted sessions never ring. Taken down (`Dismiss`) once the session works again or is gone. In memory only. The TUI has none yet (D64). |
 | Approvals pending in other sessions (`attention.elsewhere`) | TUI: banner: N approvals elsewhere. GUI: a bell badged with N among every page's app bar actions. A tap opens the Approvals page, which answers them all; Ctrl+G opens the next one instead. |
 | `Rejected(Revoked \| ServerChanged \| NameMismatch \| BadIdentity)` (`needs_repair`) | Full-screen state saying which, with re-pair action (and retry where `can_retry`); local data stays readable. |
-| `Rejected(HistoryLost)` | Banner: server lost history (had N, server at M) · sync stopped; local data stays readable. GUI: "Reset local data" after a confirmation; TUI: restart with `--reset-replica`. In the GUI the banner shows only a rejected link and the agent login warnings (`LinkUpdate::label` is empty otherwise). |
+| `Rejected(HistoryLost)` | Banner: server lost history (had N, server at M) · sync stopped; local data stays readable. GUI: "Reset local data" after a confirmation; TUI: restart with `--reset-replica`. In the GUI the banner shows only a rejected link and the agent login warnings (`LinkShown` has no `banner` otherwise). |
 | Blob `NotDownloaded` | Placeholder with size and a download action. |
 | Blob `Downloading` with `paused` | Its progress, then `format::pause_note`: "paused, offline" or "paused, device disk full". |
 | `FullView::Deleted { by }` | The preview, and under it "Deleted by <device>" (`sections::deleted_note`); no download action. |
@@ -2082,7 +2082,11 @@ skywave-present              sections, wording, policies (shared with the TUI)
 skywave-replica              all logic, replica; skywave-sync runs beside it
 ```
 
-- **Signals** are per feature: `LinkUpdate`, `ScreenUpdate`, `AppScreenUpdate`, `SearchUpdate`
+- **The link page** (`skywave-pages`' `pages/link`, `LinkIntent`/`LinkShown`) is the banner and what
+  every app bar says of the link; Dart's `LinkPage` is on screen as long as the booted app and hands
+  each page an `AppBarLink`. The worker sends it again when sync, or an action of the head
+  (`Request::ReplicaChanged`), changed what it shows.
+- **Signals** of the pages still on the head are per feature: `ScreenUpdate`, `AppScreenUpdate`, `SearchUpdate`
   replace whole; the timeline and the shell runs (`ShellUpdate`, keyed by run
   id) are a `Snapshot` then keyed `Upserted`/`Removed` diffs; `PlatformEffect` is a command Dart carries out and forgets
   (notification, clipboard, opening a file, a snackbar). The contract is

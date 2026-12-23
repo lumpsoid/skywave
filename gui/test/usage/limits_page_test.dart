@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 
+import '../fakes.dart';
+
 void main() {
   testWidgets('usage limits show each limit with its bar, and refresh', (
     tester,
@@ -11,6 +13,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LimitsPage(
+          link: silentLink(),
           screen: const ScreenViewUsageLimits(
             limits: LimitsView(
               statusLabel: 'Refreshing…',
@@ -60,6 +63,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LimitsPage(
+          link: silentLink(),
           screen: const ScreenViewUsageLimits(
             limits: LimitsView(
               rows: [],

@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
 import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/settings/agent_login_panel.dart';
@@ -35,7 +35,7 @@ class SettingsPage extends StatelessWidget {
   });
 
   final ScreenViewSettings screen;
-  final LinkHolder link;
+  final AppBarLink link;
   final bool canGoBack;
   final SendIntent send;
   final VoidCallback onNotifications;
@@ -61,9 +61,9 @@ class SettingsPage extends StatelessWidget {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Settings'), send: send),
-        actions: [ApprovalsButton(send: send)],
+        flexibleSpace: LinkProgress(link: link),
+        title: LinkTitle(title: const Text('Settings'), link: link),
+        actions: [ApprovalsButton(link: link)],
       ),
       body: ReadableWidth(
         child: ListView(
@@ -211,7 +211,7 @@ class SettingsPage extends StatelessWidget {
                 subtitle: Text(screen.server),
               ),
             },
-            ConnectionTile(holder: link),
+            ConnectionTile(link: link),
             if (screen.agentLogin case final expiry?)
               ListTile(
                 key: const Key('agent-login'),
@@ -327,21 +327,23 @@ class _Detail extends StatelessWidget {
 /// The link to the server as Rust says it, `Connected · 12 ms` while
 /// online. The latency changes on every ping, so only this tile listens.
 class ConnectionTile extends StatelessWidget {
-  const ConnectionTile({required this.holder, super.key});
+  const ConnectionTile({required this.link, super.key});
 
-  final LinkHolder holder;
+  final AppBarLink link;
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: holder,
+      listenable: link.shown,
       builder: (context, _) => ListTile(
         leading: Icon(
-          holder.link?.state == LinkState.online ? Icons.link : Icons.link_off,
+          link.shown.value?.state == LinkState.online
+              ? Icons.link
+              : Icons.link_off,
         ),
         title: const Text('Connection'),
         subtitle: Text(
-          holder.link?.connectionLabel ?? 'Not known yet',
+          link.shown.value?.connectionLabel ?? 'Not known yet',
           key: const Key('connection-label'),
         ),
       ),

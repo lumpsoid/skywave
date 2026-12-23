@@ -1,0 +1,266 @@
+//! The link page's mapping: intents to calls of its controller, and its
+//! screen to [`LinkShown`].
+
+use skywave_pages::pages::link::{
+    ApprovalsBell, LinkBanner, LinkModules, LinkPage, LinkPageError, LinkScreen,
+    LinkState as PageState,
+};
+
+use super::forward::PageIntent;
+use super::{Clock, Out, Shared};
+use crate::signals::{
+    ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, count,
+};
+
+impl PageIntent for LinkIntent {
+    fn opened_at(&self) -> Option<u32> {
+        match self {
+            LinkIntent::Open { epoch, .. } => Some(*epoch),
+            LinkIntent::Close { .. }
+            | LinkIntent::Retry
+            | LinkIntent::ResetReplica
+            | LinkIntent::DismissLogin { .. } => None,
+        }
+    }
+}
+
+/// Answers one link intent with the page's screen, or its failure. Nothing
+/// while the page is closed.
+pub(crate) fn handle(
+    shared: &Shared,
+    page: &mut LinkPage,
+    intent: LinkIntent,
+    clock: Clock,
+) -> Vec<Out> {
+    let modules = modules(shared);
+    if let LinkIntent::Close { visit } = intent {
+        page.close(visit);
+        return Vec::new();
+    }
+    let screen = clock.run(|now| match intent {
+        LinkIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, modules, now))),
+        LinkIntent::Close { .. } => Ok(None),
+        LinkIntent::Retry => page.retry(modules, now),
+        LinkIntent::ResetReplica => page.reset_replica(modules, now),
+        LinkIntent::DismissLogin { warning } => Ok(page.dismiss_login(warning, modules, now)),
+    });
+    answer(screen).into_iter().collect()
+}
+
+/// The link screen if the replica's change, or the time passed, changed it.
+/// `None` while closed.
+pub(crate) fn refresh(shared: &Shared, page: &mut LinkPage, clock: Clock) -> Option<Out> {
+    if !page.is_open() {
+        return None;
+    }
+    let modules = modules(shared);
+    answer(clock.run(|now| Ok::<_, LinkPageError>(page.synced(modules, now))))
+}
+
+fn modules(shared: &Shared) -> LinkModules<'_> {
+    LinkModules { core: &shared.core }
+}
+
+fn answer(screen: Result<Option<LinkScreen>, String>) -> Option<Out> {
+    let shown = match screen {
+        Ok(screen) => shown(screen?),
+        Err(message) => LinkShown::Failed { message },
+    };
+    Some(Out::Link(shown))
+}
+
+fn shown(screen: LinkScreen) -> LinkShown {
+    LinkShown::Link {
+        state: screen.state.into(),
+        status_label: screen.status,
+        connection_label: screen.connection,
+        can_retry: screen.can_retry,
+        banner: screen.banner.map(banner_view),
+        elsewhere: screen.elsewhere.map(elsewhere_view),
+    }
+}
+
+fn banner_view(banner: LinkBanner) -> LinkBannerView {
+    LinkBannerView {
+        stopped_label: banner.stopped,
+        logged_out_label: banner.logged_out,
+        login_label: banner.login,
+        can_retry: banner.can_retry,
+        can_reset_replica: banner.can_reset,
+    }
+}
+
+fn elsewhere_view(bell: ApprovalsBell) -> ApprovalsElsewhereView {
+    ApprovalsElsewhereView {
+        count: count(bell.count),
+        label: bell.label,
+        next_session_id: bell.next.0.to_string(),
+    }
+}
+
+impl From<PageState> for LinkState {
+    fn from(state: PageState) -> LinkState {
+        match state {
+            PageState::Unpaired => LinkState::Unpaired,
+            PageState::Connecting => LinkState::Connecting,
+            PageState::Online => LinkState::Online,
+            PageState::CatchingUp => LinkState::CatchingUp,
+            PageState::Reconnecting => LinkState::Reconnecting,
+            PageState::RepairNeeded => LinkState::RepairNeeded,
+            PageState::ProtocolMismatch => LinkState::ProtocolMismatch,
+            PageState::HistoryLost => LinkState::HistoryLost,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use chrono::{TimeDelta, Utc};
+    use skywave_proto::HelloResponse;
+    use skywave_replica::{
+        Action, LinkRejection, LinkReport, PairedLink, Request as CoreRequest, Seq, SyncReport,
+    };
+
+    use super::super::Request;
+    use super::super::tests::{Synced, hello, linked};
+    use super::*;
+
+    const OPEN: LinkIntent = LinkIntent::Open { epoch: 0, visit: 1 };
+
+    /// The agent's login expires in two days.
+    const WARNING: &str = "agent login expires in 2 days · log in again on the server";
+
+    /// An online worker whose server's agent login expires soon.
+    fn expiring() -> Synced {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Hello(HelloResponse {
+            login_expires: Some(Utc::now() + TimeDelta::hours(47)),
+            ..hello()
+        }));
+        synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+        synced.requests.try_iter().for_each(drop);
+        synced
+    }
+
+    fn link(synced: &mut Synced, intent: LinkIntent) -> Vec<Out> {
+        synced.worker.answer(Request::Link(intent))
+    }
+
+    fn lost() -> Request {
+        linked(LinkReport::Shown(PairedLink::Rejected(
+            LinkRejection::HistoryLost {
+                have: Seq(9),
+                server: Seq(4),
+            },
+        )))
+    }
+
+    #[test]
+    fn opening_shows_the_link_whole_and_a_dismissed_warning_goes() {
+        let mut synced = expiring();
+        let online = |banner| LinkShown::Link {
+            state: LinkState::Online,
+            status_label: None,
+            connection_label: "Connected · 5 ms".into(),
+            can_retry: false,
+            banner,
+            elsewhere: None,
+        };
+        let warned = online(Some(LinkBannerView {
+            stopped_label: None,
+            logged_out_label: None,
+            login_label: Some(WARNING.into()),
+            can_retry: false,
+            can_reset_replica: false,
+        }));
+        assert_eq!(link(&mut synced, OPEN), [Out::Link(warned)]);
+
+        let dismiss = LinkIntent::DismissLogin {
+            warning: WARNING.into(),
+        };
+        assert_eq!(link(&mut synced, dismiss), [Out::Link(online(None))]);
+    }
+
+    #[test]
+    fn it_follows_what_sync_and_the_head_change_and_nothing_else() {
+        let mut synced = expiring();
+        link(&mut synced, OPEN);
+        let outs = synced.worker.answer(lost());
+        assert!(
+            matches!(
+                &outs[..],
+                [Out::Link(LinkShown::Link {
+                    state: LinkState::HistoryLost,
+                    ..
+                })]
+            ),
+            "{outs:?}"
+        );
+        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+
+        // As the head's dispatch thread does.
+        synced.replica.core.dispatch(Action::ResetReplica).unwrap();
+        let outs = synced.worker.answer(Request::ReplicaChanged);
+        assert!(
+            matches!(
+                &outs[..],
+                [Out::Link(LinkShown::Link {
+                    state: LinkState::Connecting,
+                    ..
+                })]
+            ),
+            "{outs:?}"
+        );
+        assert_eq!(
+            synced
+                .worker
+                .answer(Request::Sync(SyncReport::OutboxChanged)),
+            []
+        );
+    }
+
+    #[test]
+    fn a_retry_reaches_the_engine() {
+        let mut synced = expiring();
+        link(&mut synced, OPEN);
+        synced
+            .worker
+            .answer(linked(LinkReport::Shown(PairedLink::Reconnecting {
+                attempt: 1,
+                retry_at: Utc::now(),
+                offline_since: Utc::now(),
+                reason: skywave_replica::LinkFailure::Unreachable,
+            })));
+        synced.requests.try_iter().for_each(drop);
+        assert_eq!(link(&mut synced, LinkIntent::Retry).len(), 1);
+        assert!(
+            synced
+                .requests
+                .try_iter()
+                .any(|request| matches!(request, CoreRequest::RetryNow))
+        );
+    }
+
+    #[test]
+    fn a_refused_reset_goes_out_as_failed() {
+        let mut synced = expiring();
+        link(&mut synced, OPEN);
+        synced.worker.answer(lost());
+        synced.replica.core.db().refuse_writes().unwrap();
+        let outs = link(&mut synced, LinkIntent::ResetReplica);
+        assert!(
+            matches!(&outs[..], [Out::Link(LinkShown::Failed { .. })]),
+            "{outs:?}"
+        );
+    }
+
+    #[test]
+    fn a_closed_page_answers_nothing() {
+        let mut synced = expiring();
+        link(&mut synced, OPEN);
+        assert_eq!(link(&mut synced, LinkIntent::Close { visit: 1 }), []);
+        assert_eq!(synced.worker.answer(lost()), []);
+        assert_eq!(link(&mut synced, LinkIntent::Retry), []);
+    }
+}

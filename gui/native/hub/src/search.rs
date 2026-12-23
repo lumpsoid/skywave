@@ -9,7 +9,7 @@ use skywave_present::sections::ItemKey;
 use skywave_replica::SessionView;
 
 use crate::item_row::key_string;
-use crate::link::count;
+use crate::signals::count;
 use crate::signals::{LineHit, SearchHit, SearchUpdate, TimelineRow, Utf16Range};
 
 /// No search open.

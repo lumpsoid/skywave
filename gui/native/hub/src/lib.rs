@@ -5,7 +5,7 @@
 //!
 //! - [`signals`]: the Dart contract.
 //! - `head`: snapshots, intents and results in; signals and actions out.
-//! - `link`, `screen`, `timeline`, `search`, `clip`, `intents`: the
+//! - `screen`, `timeline`, `search`, `clip`, `intents`: the
 //!   mapping, one feature each.
 //! - `notify`: system notification ids, one per session.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
@@ -29,7 +29,6 @@ mod head;
 mod intents;
 mod item_row;
 mod lifecycle;
-mod link;
 mod logging;
 mod notify;
 mod panics;

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
@@ -14,6 +15,7 @@ Future<void> showShellOutput(
   required String sessionId,
   required String runKey,
   required ShellHolder shell,
+  required AppBarLink link,
   required SendIntent send,
 }) async {
   send(GuiIntentExpandShellRun(sessionId: sessionId, runId: runKey));
@@ -24,6 +26,7 @@ Future<void> showShellOutput(
         sessionId: sessionId,
         runKey: runKey,
         shell: shell,
+        link: link,
         send: send,
       ),
     ),
@@ -37,12 +40,15 @@ Future<void> showShellOutput(
 /// Download button.
 class ShellOutputView extends StatelessWidget {
   const ShellOutputView({
+    required this.link,
     required this.sessionId,
     required this.runKey,
     required this.shell,
     required this.send,
     super.key,
   });
+
+  final AppBarLink link;
 
   final String sessionId;
   final String runKey;
@@ -59,7 +65,7 @@ class ShellOutputView extends StatelessWidget {
           appBar: AppBar(
             leading: const CloseButton(),
             toolbarHeight: LinkTitle.toolbarHeight(context),
-            flexibleSpace: const LinkProgress(),
+            flexibleSpace: LinkProgress(link: link),
             title: LinkTitle(
               title: Text(
                 run?.command.split('\n').first ?? 'Shell output',
@@ -70,7 +76,7 @@ class ShellOutputView extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              send: send,
+              link: link,
             ),
             actions: [
               IconButton(

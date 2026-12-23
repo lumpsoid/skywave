@@ -196,7 +196,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             WorkdirPaneKind::File => WorkdirPane::File { path },
         }),
         ActionIntent::RefreshWorkdir => Action::RefreshWorkdir,
-        ActionIntent::OpenNextApproval => Action::OpenNextApproval,
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DownloadWorkdirFile { session_id, path } => Action::DownloadWorkdirFile {
             session_id: id("session", &session_id)?,
@@ -250,7 +249,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::SetDefaultMode { mode } => Action::SetDefaultMode(mode.map(permission_mode)),
         ActionIntent::SetDefaultSafetyCheck { on } => Action::SetDefaultSafetyCheck(on),
         ActionIntent::RetryNow => Action::RetryNow,
-        ActionIntent::ResetReplica => Action::ResetReplica,
         ActionIntent::RefreshStorage => Action::RefreshStorage,
         ActionIntent::ReclaimServerSpace => Action::ReclaimServerSpace,
         ActionIntent::ReclaimDeviceSpace => Action::ReclaimDeviceSpace,

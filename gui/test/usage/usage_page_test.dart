@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
 
+import '../fakes.dart';
+
 void main() {
   UsageRowView row(String label, String cost, {bool archived = false}) =>
       UsageRowView(
@@ -20,6 +22,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: UsagePage(
+          link: silentLink(),
           screen: ScreenViewUsage(
             span: UsageSpanView.week,
             grouping: UsageGroupingView.session,
@@ -66,6 +69,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: UsagePage(
+          link: silentLink(),
           screen: ScreenViewUsage(
             span: UsageSpanView.today,
             grouping: UsageGroupingView.day,

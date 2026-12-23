@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/storage/storage_page.dart';
 
+import '../fakes.dart';
+
 /// Whether the button keyed [key] can be pressed.
 bool enabled(WidgetTester tester, String key) =>
     tester.widget<ButtonStyleButton>(find.byKey(Key(key))).onPressed != null;
@@ -15,6 +17,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: StoragePage(
+          link: silentLink(),
           screen: const ScreenViewStorage(
             grouping: StorageGroupingView.sessions,
             statusLabel: 'Refreshing…',
@@ -81,6 +84,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: StoragePage(
+            link: silentLink(),
             screen: ScreenViewStorage(
               grouping: StorageGroupingView.blobs,
               totals: const [],
@@ -174,6 +178,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: StoragePage(
+          link: silentLink(),
           screen: const ScreenViewStorage(
             grouping: StorageGroupingView.shellRuns,
             totals: [],
@@ -199,6 +204,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: StoragePage(
+          link: silentLink(),
           screen: const ScreenViewStorage(
             grouping: StorageGroupingView.sessions,
             totals: [StorageTotalView(label: 'Free', value: '18.6 GiB')],
@@ -253,6 +259,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: StoragePage(
+          link: silentLink(),
           screen: const ScreenViewStorage(
             grouping: StorageGroupingView.sessions,
             totals: [StorageTotalView(label: 'Free', value: '18.6 GiB')],
@@ -312,6 +319,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: StoragePage(
+          link: silentLink(),
           screen: const ScreenViewStorage(
             grouping: StorageGroupingView.sessions,
             totals: [],
@@ -394,6 +402,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: StoragePage(
+          link: silentLink(),
           screen: const ScreenViewStorage(
             grouping: StorageGroupingView.sessions,
             totals: [],
@@ -456,6 +465,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: StoragePage(
+          link: silentLink(),
           screen: ScreenViewStorage(
             grouping: StorageGroupingView.sessions,
             totals: const [],

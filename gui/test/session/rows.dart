@@ -6,6 +6,8 @@ import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 /// A row of any kind, plain unless told otherwise.
 TimelineRow anyRow(
   String key,
@@ -310,6 +312,7 @@ Future<void> pumpSession(
   await tester.pumpWidget(
     MaterialApp(
       home: SessionPage(
+        link: silentLink(),
         screen: screen,
         timeline: timeline,
         shell: shell,

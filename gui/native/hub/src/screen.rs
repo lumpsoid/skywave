@@ -3,6 +3,7 @@
 //! worded here as the TUI words it without its key hints.
 
 use chrono::{DateTime, Local, Utc};
+use skywave_pages::link::{can_retry, offline_label};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, IMPORTING_HISTORY, LOOPS_NOTE, NOTHING_RUNNING,
     SAVED_IN_FOLDER, StopAction, TRAIL_SEPARATOR, activity_label, adopting_note,
@@ -38,7 +39,6 @@ use skywave_replica::{
 };
 
 use crate::global_search::{self, GlobalSearch};
-use crate::link::{self, count};
 use crate::prefs::NotificationPrefs;
 use crate::signals::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
@@ -51,7 +51,7 @@ use crate::signals::{
     ScheduleRow, ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SessionViewKind,
     SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
     StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
-    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
+    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -770,11 +770,11 @@ fn now_offline(session: &SessionView, link: &Link) -> Option<NowOffline> {
         })
         .count();
     Some(NowOffline {
-        label: link::offline_label(*reason),
+        label: offline_label(*reason),
         queued: count(queued),
         queued_label: (queued > 0).then(|| format!("{queued} queued")),
         retry_label: "Retry the link now".to_owned(),
-        can_retry: link::can_retry_now(link),
+        can_retry: can_retry(link),
     })
 }
 

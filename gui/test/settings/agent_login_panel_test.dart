@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+
+import '../fakes.dart';
 
 const url = 'https://claude.ai/oauth/authorize?code=true&state=abc';
 
@@ -42,6 +43,7 @@ Widget settings(
 }) => MaterialApp(
   restorationScopeId: restorationScopeId,
   home: SettingsPage(
+    link: silentLink(),
     screen: ScreenViewSettings(
       blobPolicy: BlobPolicyView.onDemand,
       blobPolicyLabel: "A tool's blob downloads when you expand it.",
@@ -61,7 +63,6 @@ Widget settings(
       defaultSafetyCheck: false,
       version: '0.1.0 (abc1234)',
     ),
-    link: LinkHolder(),
     send: sent.add,
     onNotifications: () {},
   ),

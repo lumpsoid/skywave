@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -17,11 +18,15 @@ const shellTailLines = 8;
 /// back its Edit and Discard.
 class ShellView extends StatelessWidget {
   const ShellView({
+    required this.link,
     required this.sessionId,
     required this.shell,
     required this.send,
     super.key,
   });
+
+  /// For the app bar of a run's whole output.
+  final AppBarLink link;
 
   final String sessionId;
   final ShellHolder shell;
@@ -63,6 +68,7 @@ class ShellView extends StatelessWidget {
               itemBuilder: (context, index) {
                 final run = runs[runs.length - 1 - index];
                 return ShellRunTile(
+                  link: link,
                   key: ValueKey(run.key),
                   sessionId: sessionId,
                   run: run,
@@ -83,12 +89,16 @@ class ShellView extends StatelessWidget {
 /// button. "Show all" opens its whole output in the app ([showShellOutput]).
 class ShellRunTile extends StatelessWidget {
   const ShellRunTile({
+    required this.link,
     required this.sessionId,
     required this.run,
     required this.shell,
     required this.send,
     super.key,
   });
+
+  /// For the app bar of the run's whole output.
+  final AppBarLink link;
 
   final String sessionId;
   final ShellRunRow run;
@@ -237,6 +247,7 @@ class ShellRunTile extends StatelessWidget {
                         sessionId: sessionId,
                         runKey: run.key,
                         shell: shell,
+                        link: link,
                         send: send,
                       ),
                       child: const Text('Show all'),

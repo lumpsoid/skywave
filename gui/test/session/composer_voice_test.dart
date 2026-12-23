@@ -8,6 +8,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
 
+import '../fakes.dart';
+
 final _originalRecorder = makeRecorder;
 
 TimelineHolder _holding() =>
@@ -89,6 +91,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: SessionPage(
+          link: silentLink(),
           screen: screenWith(composer: draft),
           timeline: _holding(),
           send: sent.add,

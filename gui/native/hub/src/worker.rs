@@ -14,6 +14,7 @@
 
 pub(crate) mod follow;
 pub(crate) mod forward;
+mod link;
 #[cfg(test)]
 pub(crate) mod probe;
 mod thread;
@@ -23,10 +24,11 @@ use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rinf::RustSignal;
+use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
 
-use crate::signals::{WorktreesIntent, WorktreesShown};
+use crate::signals::{LinkIntent, LinkShown, WorktreesIntent, WorktreesShown};
 
 pub(crate) use thread::{WorkerThread, sync_reports};
 
@@ -38,9 +40,13 @@ pub(crate) enum Request {
     OnScreen(bool),
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
+    /// The replica changed, by sync or by what the head dispatched. Goes with
+    /// the head: then only the worker writes the replica.
+    ReplicaChanged,
     /// The hub is closing: save what must be saved. The last request, but
     /// for what sync may still report.
     Stop,
+    Link(LinkIntent),
     Worktrees(WorktreesIntent),
     #[cfg(test)]
     Probe(probe::ProbeIntent),
@@ -51,6 +57,7 @@ pub(crate) enum Request {
 /// One signal to Dart. Each page that moves adds its `Shown`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
+    Link(LinkShown),
     Worktrees(WorktreesShown),
     #[cfg(test)]
     Probe(probe::ProbeShown),
@@ -62,6 +69,7 @@ impl Out {
     /// Sends the signal to Dart.
     pub(crate) fn send(self) {
         match self {
+            Out::Link(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
             // No Dart side.
             #[cfg(test)]
@@ -84,6 +92,7 @@ pub(crate) struct Shared {
 /// Every page's controller.
 #[derive(Debug, Default)]
 pub(crate) struct Pages {
+    link: LinkPage,
     worktrees: WorktreesPage,
     #[cfg(test)]
     probe: probe::ProbePage,
@@ -98,10 +107,6 @@ pub(crate) struct Worker {
     pages: Pages,
     /// Writes what sync brings. No page is lent it.
     inbox: SyncInbox,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no page that moved needs the time")
-    )]
     clock: Clock,
     /// Whether the app is on screen. Off it the system may kill the app at
     /// any time, so nothing may wait to be saved.
@@ -143,14 +148,15 @@ impl Worker {
                 self.inbox.take(report);
                 Vec::new()
             }
-            Request::Stop => Vec::new(),
+            Request::ReplicaChanged | Request::Stop => Vec::new(),
+            Request::Link(intent) => link::handle(shared, &mut pages.link, intent, self.clock),
             Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
             #[cfg(test)]
             Request::Probe(intent) => probe::handle(shared, &mut pages.probe, intent, self.clock),
             #[cfg(test)]
             Request::Echo(intent) => probe::handle_echo(shared, &mut pages.echo, intent),
         };
-        outs.extend(follow::refresh(followers, shared, pages));
+        outs.extend(follow::refresh(followers, shared, pages, self.clock));
         outs
     }
 }
@@ -182,10 +188,6 @@ impl Clock {
 
     /// Runs `op` at the time the clock reads. A clock that can't be read, or
     /// `op` failing, gives the message the page shows.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no page that moved needs the time")
-    )]
     pub(crate) fn run<T, E: fmt::Display>(
         self,
         op: impl FnOnce(i64) -> Result<T, E>,

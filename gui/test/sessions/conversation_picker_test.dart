@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 const _picker = Key('conversation-picker');
 
 ScreenViewSessionList withPicker(
@@ -50,6 +52,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: SessionListPage(
+          link: silentLink(),
           screen: screen,
           send: sent.add,
           onWorktrees: () {},

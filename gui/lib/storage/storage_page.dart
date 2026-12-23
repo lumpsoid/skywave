@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
@@ -21,11 +22,14 @@ typedef _Pick = (StorageRowView, StorageSessionView);
 /// session is Rust's.
 class StoragePage extends StatefulWidget {
   const StoragePage({
+    required this.link,
     required this.screen,
     required this.send,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final ScreenViewStorage screen;
   final bool canGoBack;
@@ -71,10 +75,10 @@ class _StoragePageState extends State<StoragePage> {
           onBack: () => send.act(const ActionIntentBack()),
         ),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Storage'), send: send),
+        flexibleSpace: LinkProgress(link: widget.link),
+        title: LinkTitle(title: const Text('Storage'), link: widget.link),
         actions: [
-          ApprovalsButton(send: send),
+          ApprovalsButton(link: widget.link),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),

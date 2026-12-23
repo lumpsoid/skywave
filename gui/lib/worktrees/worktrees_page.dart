@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/page_channel.dart';
@@ -23,17 +23,17 @@ typedef WorktreesChannel = PageChannel<WorktreesShown, WorktreesIntent>;
 /// the buttons stay enabled.
 class WorktreesPage extends StatefulWidget {
   const WorktreesPage({
+    required this.link,
     required this.channel,
-    required this.send,
     required this.onBack,
     required this.onOpenSession,
     super.key,
   });
 
+  final AppBarLink link;
+
   final WorktreesChannel channel;
 
-  /// For the link and the approvals in the app bar only.
-  final SendIntent send;
   final VoidCallback onBack;
   final void Function(String sessionId) onOpenSession;
 
@@ -100,10 +100,10 @@ class _WorktreesPageState extends State<WorktreesPage> {
       appBar: AppBar(
         leading: BackButton(onPressed: widget.onBack),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Worktrees'), send: widget.send),
+        flexibleSpace: LinkProgress(link: widget.link),
+        title: LinkTitle(title: const Text('Worktrees'), link: widget.link),
         actions: [
-          ApprovalsButton(send: widget.send),
+          ApprovalsButton(link: widget.link),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),

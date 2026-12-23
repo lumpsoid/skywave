@@ -10,6 +10,8 @@ import 'package:skywave_gui/workdir/saving.dart';
 import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/workdir/workdir_text_holder.dart';
 
+import '../fakes.dart';
+
 void main() {
   final originalSaver = saveWorkdirFile;
   final originalPicker = pickPushFile;
@@ -65,6 +67,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: WorkdirPage(
+          link: silentLink(),
           screen: s,
           text: text ?? WorkdirTextHolder(),
           canGoBack: true,

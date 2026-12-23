@@ -3,26 +3,48 @@
 
 use skywave_replica::SyncReport;
 
+use crate::signals::WorktreesIntent;
+
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
-use super::{Out, Pages, Request, Shared, worktrees};
+use super::{Clock, Out, Pages, Request, Shared, link, worktrees};
 
 /// The pages a request changes besides its own, one field each.
 #[derive(Debug, Default)]
 pub(crate) struct Followers {
+    link: bool,
     worktrees: bool,
     #[cfg(test)]
     echo: bool,
 }
 
-/// The pages `request` changes besides its own. The app coming or going and
-/// the hub closing change none. The worktrees page's removal shows on the
-/// session list, which is still in the head and gets it with the next
-/// snapshot. No `_` arm: a new request says here what it moves.
+/// The pages `request` changes besides its own. No `_` arm: a new request
+/// says here what it moves.
+///
+/// - The app coming back on screen may be days later: the link page's login
+///   warning counts them.
+/// - What the head dispatches changes the link page: a queued command, the
+///   open session, whose approvals are not elsewhere. The worktrees page shows
+///   nothing the head changes while it is open.
+/// - The link page's reset empties the replica, and its retry can move the
+///   link; the worktrees page is told by the reports that follow.
+/// - The worktrees page's removal is queued, which the link page counts. The
+///   session list shows it too, but is still in the head and gets it with the
+///   next snapshot.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
-        Request::OnScreen(_) | Request::Stop | Request::Worktrees(_) => Followers::default(),
+        Request::OnScreen(_)
+        | Request::ReplicaChanged
+        | Request::Worktrees(WorktreesIntent::RemoveWorktree { .. }) => Followers {
+            link: true,
+            ..Followers::default()
+        },
+        Request::Worktrees(
+            WorktreesIntent::Open { .. } | WorktreesIntent::Close { .. } | WorktreesIntent::Refresh,
+        )
+        | Request::Link(_)
+        | Request::Stop => Followers::default(),
         // The echo page shows the tally an add raises.
         #[cfg(test)]
         Request::Probe(ProbeIntent::Add) => Followers {
@@ -37,17 +59,23 @@ pub(crate) fn followers(request: &Request) -> Followers {
 
 /// The pages what sync brings changes. The worktrees page shows the sessions
 /// in each worktree and where a removal stands: the log, a command's result,
-/// a queued command and a new pairing change them.
+/// a queued command and a new pairing change them. The link page shows the
+/// link, how much is queued, the approvals waiting, and the agent's login, which
+/// a page's answer can change too: a login from this device.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged | SyncReport::Pairing(_) => Followers {
+            link: true,
             worktrees: true,
             #[cfg(test)]
             echo: false,
         },
-        // An answer goes to the page that asked.
+        // Otherwise an answer goes to the page that asked.
+        SyncReport::Answer { .. } => Followers {
+            link: true,
+            ..Followers::default()
+        },
         SyncReport::LinkStopped { .. }
-        | SyncReport::Answer { .. }
         | SyncReport::ReclaimDeviceSpace { .. }
         | SyncReport::Blob { .. }
         | SyncReport::BlobQueue(_) => Followers::default(),
@@ -55,8 +83,16 @@ fn synced(report: &SyncReport) -> Followers {
 }
 
 /// The screens of `followers`, as they stand. A closed page has none.
-pub(crate) fn refresh(followers: Followers, shared: &Shared, pages: &mut Pages) -> Vec<Out> {
+pub(crate) fn refresh(
+    followers: Followers,
+    shared: &Shared,
+    pages: &mut Pages,
+    clock: Clock,
+) -> Vec<Out> {
     let mut outs = Vec::new();
+    if followers.link {
+        outs.extend(link::refresh(shared, &mut pages.link, clock));
+    }
     if followers.worktrees {
         outs.extend(worktrees::refresh(shared, &mut pages.worktrees));
     }

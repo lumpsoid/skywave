@@ -535,7 +535,7 @@ fn offline_the_conversation_picker_says_why_it_is_empty() {
 }
 
 /// A server with another CA gets the re-pair notice, saying why and
-/// offering a retry; the banner says it is a re-pair. Dismissed, the list
+/// offering a retry. Dismissed, the list
 /// shows until the link is fine again; a damaged identity has no retry.
 #[test]
 fn an_identity_fault_sends_the_re_pair_notice() {
@@ -558,9 +558,6 @@ fn an_identity_fault_sends_the_re_pair_notice() {
         .unwrap();
     assert_eq!(repair.title, "The server's identity changed.");
     assert!(repair.can_retry);
-    let banner = rig.head.sent.link.as_ref().unwrap();
-    assert_eq!(banner.state, crate::signals::LinkState::RepairNeeded);
-    assert!(banner.rejected);
 
     rig.intent(GuiIntent::RepairDismiss);
     assert_eq!(rig.head.sent.screen.as_ref().unwrap().repair, None);
@@ -1896,7 +1893,6 @@ fn app_ready_resends_everything() {
     let mut rig = Rig::new();
     assert!(rig.wait(Duration::ZERO).is_empty(), "nothing changed");
     let outs = rig.intent(GuiIntent::AppReady);
-    assert!(outs.iter().any(|o| matches!(o, Out::Link(_))));
     assert!(outs.iter().any(|o| matches!(o, Out::Screen(_))));
     assert!(outs.iter().any(|o| matches!(o, Out::Search(_))));
     assert!(
@@ -5868,11 +5864,6 @@ fn offline_the_now_strip_counts_the_sessions_queued_messages_and_offers_retry() 
     assert_eq!((offline.queued, offline.queued_label), (0, None));
     assert_eq!(offline.retry_label, "Retry the link now");
     assert!(offline.can_retry);
-    assert_eq!(
-        rig.head.sent.link.as_ref().unwrap().status_label.as_deref(),
-        Some("Offline · server unreachable"),
-        "the app bar says the link, with no countdown and no queue"
-    );
 
     rig.send_message("one");
     let offline = rig.now().offline.unwrap();

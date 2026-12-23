@@ -2550,6 +2550,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: SessionPage(
+            link: silentLink(),
             screen: screen,
             timeline: holding([row('s:1', 'a')]),
             send: sent.add,
@@ -3975,6 +3976,7 @@ void main() {
               data: MediaQuery.of(context)
                   .copyWith(textScaler: const TextScaler.linear(1.5)),
               child: SessionPage(
+                link: silentLink(),
                 screen: screenWith(
                   usage: const [
                     InfoFieldView(label: 'Last turn', value: r'$0.04'),
@@ -4104,6 +4106,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: SessionPage(
+              link: silentLink(),
               screen: screenWith(state: AgentState.working),
               timeline: holding([]),
               send: (_) {},
@@ -4291,6 +4294,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: SessionPage(
+            link: silentLink(),
             screen: screenWith(state: AgentState.working),
             timeline: holding([]),
             send: (_) {},
@@ -4767,7 +4771,10 @@ void main() {
 
   group('the Now strip', () {
     final strip = find.byKey(const Key('now-strip'));
-    const step = NowStep(tool: 'Bash', text: 'cargo test -p skywave-replica link');
+    const step = NowStep(
+      tool: 'Bash',
+      text: 'cargo test -p skywave-replica link',
+    );
 
     testWidgets('sits between the timeline and the composer, in the chat '
         'and the shell views', (tester) async {

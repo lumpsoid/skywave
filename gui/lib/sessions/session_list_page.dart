@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show AgentStateIcon, monoText;
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
@@ -16,12 +17,15 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// open.
 class SessionListPage extends StatelessWidget {
   const SessionListPage({
+    required this.link,
     required this.screen,
     required this.send,
     required this.onWorktrees,
     this.canGoBack = false,
     super.key,
   });
+
+  final AppBarLink link;
 
   final ScreenViewSessionList screen;
   final bool canGoBack;
@@ -49,15 +53,15 @@ class SessionListPage extends StatelessWidget {
                 onBack: () => send.act(const ActionIntentBack()),
               ),
               toolbarHeight: LinkTitle.toolbarHeight(context),
-              flexibleSpace: const LinkProgress(),
-              title: LinkTitle(title: Text(screen.title), send: send),
+              flexibleSpace: LinkProgress(link: link),
+              title: LinkTitle(title: Text(screen.title), link: link),
               actions: [
                 IconButton(
                   tooltip: 'Search (Ctrl+F)',
                   icon: const Icon(Icons.search),
                   onPressed: openSearch,
                 ),
-                ApprovalsButton(send: send),
+                ApprovalsButton(link: link),
                 IconButton(
                   tooltip: 'Worktrees',
                   icon: const Icon(Icons.account_tree_outlined),

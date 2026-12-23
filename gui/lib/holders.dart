@@ -1,7 +1,6 @@
 import 'package:skywave_gui/crop/crop_lines_holder.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/home/route_stack.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/screen/screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/search_holder.dart';
@@ -19,7 +18,6 @@ class Holders {
     });
   }
 
-  final link = LinkHolder();
   final screen = ScreenHolder();
   final timeline = TimelineHolder();
   final shell = ShellHolder();
@@ -33,7 +31,6 @@ class Holders {
   final routes = RouteStack();
 
   void connect() {
-    link.connect();
     screen.connect();
     timeline.connect();
     shell.connect();

@@ -10,6 +10,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
 
+import '../fakes.dart';
+
 final _originalPicker = pickAttachments;
 final _originalClipboard = readClipboardImage;
 
@@ -26,7 +28,12 @@ Future<void> _pumpOnce(
 ) async {
   await tester.pumpWidget(
     MaterialApp(
-      home: SessionPage(screen: screen, timeline: timeline, send: sent.add),
+      home: SessionPage(
+        link: silentLink(),
+        screen: screen,
+        timeline: timeline,
+        send: sent.add,
+      ),
     ),
   );
   await tester.pump();

@@ -1,19 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/link/link_holder.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+
+import '../fakes.dart';
 
 void main() {
   Widget page(
     List<GuiIntent> sent, {
     String current = 'srv:7443',
     List<String> others = const [],
-    LinkHolder? link,
+    AppBarLink? bar,
   }) => MaterialApp(
     home: ServerAddressesPage(
+      link: bar ?? silentLink(),
       screen: ScreenViewServerAddresses(current: current, others: others),
-      link: link ?? LinkHolder(),
       canGoBack: true,
       send: sent.add,
     ),
@@ -48,23 +50,11 @@ void main() {
   });
 
   testWidgets('the current address shows how the link stands', (tester) async {
-    final link = LinkHolder();
-    addTearDown(link.dispose);
-    await tester.pumpWidget(page([], link: link));
+    await tester.pumpWidget(page([]));
     expect(find.text('Not known yet'), findsOneWidget);
     expect(find.textContaining('kept here'), findsOneWidget);
-    link.apply(
-      const LinkUpdate(
-        state: LinkState.online,
-        label: '',
-        connectionLabel: 'Connected · 12 ms',
-        canRetryNow: false,
-        rejected: false,
-        canResetReplica: false,
-        queued: 0,
-        approvalsElsewhere: 0,
-      ),
-    );
+    final online = link(LinkState.online, connectionLabel: 'Connected · 12 ms');
+    await tester.pumpWidget(page([], bar: silentLink(online)));
     await tester.pump();
     expect(find.text('Connected · 12 ms'), findsOneWidget);
   });

@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
+import '../fakes.dart';
+
 const _fix = WorktreeView(
   path: '/srv/app-fix',
   branch: 'fix-login',
@@ -51,12 +53,12 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: WorktreesPage(
+          link: silentLink(),
           channel: WorktreesChannel(
             shown: shown.stream,
             send: sent.add,
             epoch: epoch,
           ),
-          send: (_) {},
           onBack: () => backs++,
           onOpenSession: opened.add,
         ),
@@ -76,6 +78,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: WorktreesPage(
+          link: silentLink(),
           channel: WorktreesChannel(
             shown: shown.stream,
             send: (intent) {
@@ -85,7 +88,6 @@ void main() {
             },
             epoch: epoch,
           ),
-          send: (_) {},
           onBack: () {},
           onOpenSession: (_) {},
         ),
