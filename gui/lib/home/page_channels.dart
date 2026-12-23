@@ -8,6 +8,7 @@ import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/storage/storage_page.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
+import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// Every page's channel with Rust, one field each, built once in `main`.
@@ -24,6 +25,7 @@ class PageChannels {
     required this.storage,
     required this.usage,
     required this.usageLimits,
+    required this.workdir,
     required this.worktrees,
   });
 
@@ -37,5 +39,6 @@ class PageChannels {
   final StorageChannel storage;
   final UsageChannel usage;
   final UsageLimitsChannel usageLimits;
+  final WorkdirChannel workdir;
   final WorktreesChannel worktrees;
 }

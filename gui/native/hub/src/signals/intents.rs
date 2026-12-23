@@ -6,7 +6,6 @@ use super::crop::{BlobUseView, LineSpanView};
 use super::screen::{EffortView, PermissionModeView, SessionViewKind};
 use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
-use super::workdir::WorkdirPaneKind;
 
 /// Everything the GUI tells the hub after boot, in one type: rinf orders
 /// signals only within a type, and the order matters (an edit before the
@@ -256,18 +255,10 @@ pub enum GuiIntent {
     DownloadItem {
         key: String,
     },
-    /// Open a downloaded blob's whole file (a section's `blob`, or the
-    /// workdir diff or file shown), past the display cap.
+    /// Open a downloaded blob's whole file (a section's `blob`), past the
+    /// display cap.
     OpenFull {
         blob_id: String,
-    },
-    /// Open the workdir file at `path` of the session shown as the workdir
-    /// screen, as it is now: it is downloaded afresh, then opened with the
-    /// system's handler for its name (`PlatformEffect::OpenFileAs`). Leaving
-    /// that screen first drops the open.
-    OpenWorkdirFile {
-        session_id: String,
-        path: String,
     },
     /// Copy a row's content: `Main` its text, output or file; `Call` the
     /// command or call itself.
@@ -474,49 +465,8 @@ pub enum ActionIntent {
     OpenSearch {
         session_id: Option<String>,
     },
-    /// The session's workdir screen, at its changes; it reads them.
-    OpenWorkdir {
-        session_id: String,
-    },
-    /// A pane of the workdir screen: `path` names the diff's file, the
-    /// directory or the file (ignored for `Changes` and `Commits`);
-    /// `untracked` tells a diff's two entries for one path apart.
-    ShowWorkdir {
-        pane: WorkdirPaneKind,
-        path: String,
-        untracked: bool,
-    },
-    /// Read the workdir pane shown again.
-    RefreshWorkdir,
     DownloadBlob {
         blob_id: String,
-    },
-    /// Ask the server for a file of the session's workdir, and download its
-    /// content: the file's state is the screen's `downloads`.
-    DownloadWorkdirFile {
-        session_id: String,
-        path: String,
-    },
-    /// Push the device file `source` into the session's workdir at `path`.
-    /// `replace` is the sha256 (64 hex digits) of the file there, from the
-    /// row's `existing_sha256`, once the user chose to replace it.
-    PushWorkdirFile {
-        session_id: String,
-        source: String,
-        path: String,
-        replace: Option<String>,
-    },
-    /// Stop asking for or downloading the workdir file at `path`: its row's
-    /// `can_cancel` says when this applies.
-    CancelWorkdirDownload {
-        session_id: String,
-        path: String,
-    },
-    /// Stop the push of the device file to the workdir at `path`: its row's
-    /// `can_cancel` says when this applies.
-    CancelWorkdirPush {
-        session_id: String,
-        path: String,
     },
     /// Delete a blob (a target's `blob_id`) from the server and every
     /// device. Sent only once its `delete_question` was confirmed.

@@ -41,7 +41,8 @@ use crate::panics::panic_message;
 use crate::signals::{
     Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotificationsIntent, NotifyKind, PairingIntent,
     PlatformEffect, ScreenUpdate, ScreenView, ServerAddressesIntent, SessionInfoIntent,
-    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
+    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
+    WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -111,6 +112,7 @@ struct PageIntents {
     storage: SignalReceiver<DartSignalPack<StorageIntent>>,
     usage: SignalReceiver<DartSignalPack<UsageIntent>>,
     usage_limits: SignalReceiver<DartSignalPack<UsageLimitsIntent>>,
+    workdir: SignalReceiver<DartSignalPack<WorkdirIntent>>,
     worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
 }
 
@@ -127,6 +129,7 @@ impl PageIntents {
             storage: StorageIntent::get_dart_signal_receiver(),
             usage: UsageIntent::get_dart_signal_receiver(),
             usage_limits: UsageLimitsIntent::get_dart_signal_receiver(),
+            workdir: WorkdirIntent::get_dart_signal_receiver(),
             worktrees: WorktreesIntent::get_dart_signal_receiver(),
         }
     }
@@ -165,6 +168,7 @@ impl PageIntents {
                 worker.clone(),
                 Request::UsageLimits
             ),
+            forward(&self.workdir, epoch, worker.clone(), Request::Workdir),
             forward(&self.worktrees, epoch, worker, Request::Worktrees),
         );
         pending().await
@@ -611,7 +615,6 @@ fn perform(
             Out::AppScreen(update) => update.send_signal_to_dart(),
             Out::Search(update) => update.send_signal_to_dart(),
             Out::CropLines(update) => update.send_signal_to_dart(),
-            Out::WorkdirText(update) => update.send_signal_to_dart(),
             Out::Effect(effect) => effect.send_signal_to_dart(),
             Out::Dispatch(tag, action) => {
                 tracing::debug!(tag, ?action, "dispatch");
@@ -666,7 +669,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
         ScreenView::Session { .. } => "session",
         ScreenView::Search { .. } => "search",
         ScreenView::Approvals { .. } => "approvals",
-        ScreenView::Workdir { .. } => "workdir",
         ScreenView::Crop { .. } => "crop",
     }
 }
@@ -1039,6 +1041,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_page_intent_reaches_the_worker_from_an_open_of_the_epoch_on() {
+        let (_workdir_dart, workdir) = rinf::signal_channel();
         let (dart, worktrees) = rinf::signal_channel();
         // Silent, and they hold up no other page's.
         let (_link_dart, link) = rinf::signal_channel();
@@ -1074,6 +1077,7 @@ mod tests {
             storage,
             usage,
             usage_limits,
+            workdir,
             worktrees,
         };
         let (queue, mut requests) = unbounded_channel();

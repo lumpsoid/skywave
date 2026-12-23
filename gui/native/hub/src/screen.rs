@@ -37,8 +37,8 @@ use crate::signals::{
 };
 use skywave_present::text::{clean, clean_line};
 
+use crate::crop;
 use crate::item_row::{key_string, outgoing_view, preview_view, tool_kind};
-use crate::{crop, workdir};
 
 /// Most lines of the gated call's content the approval panel shows.
 pub const APPROVAL_LINES: usize = 10;
@@ -52,8 +52,6 @@ pub struct Ui<'a> {
     pub composer: Option<&'a ComposerView>,
     /// The wall clock in unix-epoch millis: ages count from it.
     pub wall_ms: i64,
-    /// The text of the workdir blob shown ([`workdir::WorkdirText::of`]).
-    pub workdir_text: Option<&'a Result<workdir::Text, String>>,
     /// The open session's app screen is open (`ShowView`).
     pub app_screen: bool,
     /// The search page's query and hits.
@@ -88,10 +86,10 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         | Screen::Storage(_)
         | Screen::Usage(_)
         | Screen::UsageLimits(_)
-        | Screen::SessionInfo(_) => ScreenView::SessionList,
+        | Screen::SessionInfo(_)
+        | Screen::Workdir(_) => ScreenView::SessionList,
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
         Screen::Approvals(view) => approvals_view(view),
-        Screen::Workdir(workdir) => workdir::screen(workdir, ui.workdir_text, ui.wall_ms),
         Screen::Crop(crop) => crop::screen(crop),
     };
     ScreenUpdate {
@@ -1019,7 +1017,6 @@ mod tests {
             rename: None,
             composer: None,
             wall_ms: 0,
-            workdir_text: None,
             app_screen: false,
             search: &search,
         };

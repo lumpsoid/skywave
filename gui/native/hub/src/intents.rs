@@ -1,18 +1,16 @@
 //! Plain intents as core [`Action`]s: ids parsed from the strings Dart
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
-use std::path::PathBuf;
-
 use skywave_present::crop::normalise;
 use skywave_replica::{
-    Action, BlobUse, ContentHash, Decision, Effort, LineSpan, PermissionMode, QuestionAnswer,
-    Route, SafetyJudgment, TaskId, WorkdirPane,
+    Action, BlobUse, Decision, Effort, LineSpan, PermissionMode, QuestionAnswer, Route,
+    SafetyJudgment, TaskId,
 };
 use uuid::Uuid;
 
 use crate::signals::{
     ActionIntent, BlobUseView, DecisionView, EffortView, LineSpanView, PermissionModeView,
-    QuestionAnswerView, RouteView, SafetyJudgmentView, WorkdirPaneKind,
+    QuestionAnswerView, RouteView, SafetyJudgmentView,
 };
 
 /// `intent` as a core action, or why it is not one.
@@ -171,50 +169,7 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
                 .map(|text| id("session", text))
                 .transpose()?,
         ),
-        ActionIntent::OpenWorkdir { session_id } => Action::OpenWorkdir {
-            session_id: id("session", &session_id)?,
-        },
-        ActionIntent::ShowWorkdir {
-            pane,
-            path,
-            untracked,
-        } => Action::ShowWorkdir(match pane {
-            WorkdirPaneKind::Changes => WorkdirPane::Changes,
-            WorkdirPaneKind::Commits => WorkdirPane::Commits,
-            WorkdirPaneKind::Diff => WorkdirPane::Diff { path, untracked },
-            WorkdirPaneKind::Dir => WorkdirPane::Dir { path },
-            WorkdirPaneKind::File => WorkdirPane::File { path },
-        }),
-        ActionIntent::RefreshWorkdir => Action::RefreshWorkdir,
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
-        ActionIntent::DownloadWorkdirFile { session_id, path } => Action::DownloadWorkdirFile {
-            session_id: id("session", &session_id)?,
-            path,
-        },
-        ActionIntent::PushWorkdirFile {
-            session_id,
-            source,
-            path,
-            replace,
-        } => {
-            let replace: Option<ContentHash> = replace
-                .map(|sha256| sha256.parse().map_err(|_| "bad file hash".to_owned()))
-                .transpose()?;
-            Action::PushWorkdirFile {
-                session_id: id("session", &session_id)?,
-                source: PathBuf::from(source),
-                path,
-                replace,
-            }
-        }
-        ActionIntent::CancelWorkdirDownload { session_id, path } => Action::CancelWorkdirDownload {
-            session_id: id("session", &session_id)?,
-            path,
-        },
-        ActionIntent::CancelWorkdirPush { session_id, path } => Action::CancelWorkdirPush {
-            session_id: id("session", &session_id)?,
-            path,
-        },
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
         ActionIntent::CropBlob { blob_id, keep } => Action::CropBlob {
             blob: id("blob", &blob_id)?,

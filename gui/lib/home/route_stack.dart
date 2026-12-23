@@ -10,6 +10,10 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 class RouteStack extends ChangeNotifier {
   List<AppRoute> _routes = const [];
 
+  /// The pages Dart opened on which back goes somewhere first, and what it
+  /// does there.
+  final _backInside = <AppRoute, VoidCallback>{};
+
   /// Which sessions the session list shows: its tab, kept while away from it.
   ListKindView get sessions => _sessions;
   ListKindView _sessions = ListKindView.active;
@@ -37,7 +41,7 @@ class RouteStack extends ChangeNotifier {
   ///   Rust showed over it goes; the pages Dart opened on it stay. On a
   ///   session Rust comes back to from another screen they go too: the user
   ///   asked for the session.
-  /// - A session never lies over another one, which goes with its info page.
+  /// - A session never lies over another one, which goes with its own pages.
   /// - A screen Rust can't go back from, found nowhere in the stack, is a new
   ///   start: nothing stays under it.
   /// - Any other screen goes over the session list, or over a page Dart
@@ -81,7 +85,8 @@ class RouteStack extends ChangeNotifier {
   static bool _isOfAnotherSession(AppRoute route, String session) =>
       switch (route) {
         CoreRoute(:final sessionId?) ||
-        SessionInfoRoute(:final sessionId) => sessionId != session,
+        SessionInfoRoute(:final sessionId) ||
+        WorkdirRoute(:final sessionId) => sessionId != session,
         _ => false,
       };
 
@@ -112,6 +117,7 @@ class RouteStack extends ChangeNotifier {
       _ => top == from,
     };
     if (!asked) return;
+    _backInside.remove(route);
     _routes = [..._routes.where((open) => open != route), route];
     notifyListeners();
   }
@@ -122,6 +128,31 @@ class RouteStack extends ChangeNotifier {
     if (route is CoreRoute || !_routes.contains(route)) return;
     _routes = [..._routes.where((open) => open != route)];
     notifyListeners();
+  }
+
+  /// While [active], [back] is what back does on [route], a page Dart opened,
+  /// in place of closing it. Only the [back] given last is taken out again: a
+  /// page in its exit animation leaves the one that took its place alone.
+  void setBackInside(
+    AppRoute route,
+    VoidCallback back, {
+    required bool active,
+  }) {
+    if (active) {
+      _backInside[route] = back;
+    } else if (_backInside[route] == back) {
+      _backInside.remove(route);
+    }
+  }
+
+  /// Goes back on [route], a page Dart opened: inside it, or out of it.
+  void back(AppRoute route) {
+    if (_backInside[route] case final inside?
+        when _routes.lastOrNull == route) {
+      inside();
+    } else {
+      close(route);
+    }
   }
 
   /// Closes [route], a page Dart opened, if it is on top.

@@ -31,7 +31,8 @@ import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// The booted app: the link page's banner over a navigator with the pages of
 /// [RouteStack]. A subagent's view is one page more, over its session's.
-/// System back closes a page Dart opened, and on the session list goes to its
+/// System back goes back on a page Dart opened, which closes it unless the page
+/// has somewhere to go back to inside, and on the session list goes to its
 /// active tab first; on a screen of Rust's it is `Back` while Rust says it
 /// goes somewhere, and otherwise leaves the app.
 class ScreenNavigator extends StatelessWidget {
@@ -83,7 +84,7 @@ class ScreenNavigator extends StatelessWidget {
               } else if (top is CoreRoute) {
                 send.act(const ActionIntentBack());
               } else {
-                holders.routes.close(top);
+                holders.routes.back(top);
               }
             },
             child: Navigator(
@@ -249,6 +250,20 @@ class ScreenNavigator extends StatelessWidget {
             ),
           ),
         ];
+      case WorkdirRoute(:final sessionId):
+        return [
+          MaterialPage(
+            key: ValueKey((at, route)),
+            child: WorkdirPage(
+              channel: channels.workdir,
+              link: link,
+              sessionId: sessionId,
+              onBack: () => holders.routes.back(route),
+              onBackInside: (back, {required active}) =>
+                  holders.routes.setBackInside(route, back, active: active),
+            ),
+          ),
+        ];
       case WorktreesRoute():
         return [
           MaterialPage(
@@ -319,17 +334,12 @@ class ScreenNavigator extends StatelessWidget {
           SessionInfoRoute(session.sessionId),
           from: route,
         ),
+        onWorkdir: () =>
+            holders.routes.open(WorkdirRoute(session.sessionId), from: route),
       ),
       final ScreenViewApprovals screen => ApprovalsPage(
         link: link,
         screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
-      ),
-      ScreenViewWorkdir(:final workdir) => WorkdirPage(
-        link: link,
-        screen: workdir,
-        text: holders.workdirText,
         canGoBack: update.canGoBack,
         send: send,
       ),

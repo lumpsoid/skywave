@@ -1,9 +1,74 @@
-use rinf::{RustSignal, SignalPiece};
+use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 use super::timeline::BlobFacts;
 
-/// Which pane of the workdir screen shows, or `ShowWorkdir` asks for.
+/// A workdir-page intent from Dart, answered with a [`WorkdirShown`] while the
+/// page is open. A `path` is as the server named it, relative to the workdir.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, DartSignal)]
+pub enum WorkdirIntent {
+    /// The page is on screen, on the changes of `session_id`. `epoch` is the
+    /// last `HubFailed::epoch` Dart saw (0 before any). `visit` tells this
+    /// opening from every other of this run of the app.
+    Open {
+        epoch: u32,
+        visit: u32,
+        session_id: String,
+    },
+    /// The page of `visit` is gone. One that comes after the next `Open`
+    /// changes nothing. Downloads and pushes go on.
+    Close { visit: u32 },
+    /// Shows a pane: `path` names the diff's file, the directory or the file,
+    /// and is ignored for a list; `untracked` tells an untracked file's diff.
+    Show {
+        pane: WorkdirPaneKind,
+        path: String,
+        untracked: bool,
+    },
+    /// Shows the last directory shown, the workdir itself at first.
+    ShowFiles,
+    /// Goes back inside the page. Changes nothing unless `can_go_back`.
+    Back,
+    /// Reads the pane shown again.
+    Refresh,
+    /// Downloads the file at `path` as it is now.
+    Download { path: String },
+    /// Downloads the file at `path` as it is now, and opens it once it is
+    /// here: `WorkdirScreen::opened`.
+    OpenFile { path: String },
+    /// Stops the download of `path`; it opens nothing any more.
+    CancelDownload { path: String },
+    /// Downloads a blob the page shows, or goes on with it.
+    DownloadBlob { blob_id: String },
+    /// Pushes the device file `source` into the workdir at `path`. `replace` is
+    /// the sha256 (64 hex digits) of the file there the user agreed to replace.
+    Push {
+        source: String,
+        path: String,
+        replace: Option<String>,
+    },
+    /// Stops the push to `path`.
+    CancelPush { path: String },
+}
+
+/// What a session's workdir page shows, or why an intent did nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one screen at a time, sent whole; boxing gains nothing"
+)]
+pub enum WorkdirShown {
+    Workdir {
+        workdir: WorkdirScreen,
+    },
+    /// The page keeps what it showed and shows `message` until the next
+    /// intent.
+    Failed {
+        message: String,
+    },
+}
+
+/// Which pane of the workdir page shows, or `Show` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
 pub enum WorkdirPaneKind {
     /// What changed against `HEAD`.
@@ -20,7 +85,7 @@ pub enum WorkdirPaneKind {
 
 /// A session's workdir as last read from the server: its git changes and
 /// a changed file's diff, or its files and one file's content. Every
-/// label is worded by the hub; the page lays them out.
+/// label is worded by the core; the page lays them out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct WorkdirScreen {
     pub session_id: String,
@@ -31,8 +96,10 @@ pub struct WorkdirScreen {
     /// The pane's path, relative to the workdir: a diff's or a file's, a
     /// directory's (empty for the workdir itself); empty for the changes.
     pub path: String,
-    /// The directory the Files tab opens: `ShowWorkdir(Dir, last_dir)`.
+    /// The directory a file is pushed into unless the user says otherwise.
     pub last_dir: String,
+    /// `Back` stays on the page; elsewhere back closes it.
+    pub can_go_back: bool,
     /// What the pane shows and when it was read: `main @ 1a2b3c4 · taken
     /// 14:02:11`, `./src · taken …`, `M src/a.rs  +1 −2`, `a.txt  812 B`.
     pub header: String,
@@ -60,6 +127,21 @@ pub struct WorkdirScreen {
     pub downloads: Vec<WorkdirDownloadRow>,
     /// The device files pushed into the workdir, sorted by path, on every pane.
     pub pushes: Vec<WorkdirPushRow>,
+    /// The file the user's last intent opened, for Dart to open.
+    pub opened: Option<WorkdirOpenedFile>,
+}
+
+/// A downloaded file for Dart to open with the system's handler for `name`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct WorkdirOpenedFile {
+    /// Counts up from 1 while the page is open: a screen sent again carries the
+    /// same number, and opens nothing.
+    pub number: u32,
+    /// The file on this device.
+    pub path: String,
+    pub name: String,
+    /// Says that the file is the copy downloaded before, and why.
+    pub stale_label: Option<String>,
 }
 
 /// A file of the workdir asked for download, for the save flow.
@@ -92,14 +174,10 @@ pub struct WorkdirPushRow {
     pub source: String,
     /// One line on where the push is.
     pub label: String,
-    /// Still being sent: the head offers nothing.
-    pub pushing: bool,
-    /// Written, or the same content was already there.
-    pub done: bool,
     /// A different file is at `path`: its sha256 (64 hex digits), to
     /// resend the push with as `replace` once the user agrees.
     pub existing_sha256: Option<String>,
-    /// Neither done nor waiting on the user: the head offers to try again.
+    /// It can be tried again.
     pub failed: bool,
     /// Cancel would stop it: it is pushing.
     pub can_cancel: bool,
@@ -117,7 +195,7 @@ pub enum WorkdirChangeKind {
     Conflicted,
 }
 
-/// One changed file. It opens with `ShowWorkdir(Diff, path, untracked)`.
+/// One changed file. It opens with `Show(Diff, path, untracked)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct WorkdirChangeRow {
     pub change: WorkdirChangeKind,
@@ -127,7 +205,7 @@ pub struct WorkdirChangeRow {
     pub change_label: String,
     /// The path as shown: control characters dropped.
     pub path_label: String,
-    /// The path as the server named it, for `ShowWorkdir`.
+    /// The path as the server named it, for `Show`.
     pub path: String,
     /// A rename's old path.
     pub from: Option<String>,
@@ -148,7 +226,7 @@ pub struct WorkdirCommitRow {
     pub time_label: Option<String>,
 }
 
-/// One directory entry. It opens with `ShowWorkdir(opens, path)`.
+/// One directory entry. It opens with `Show(opens, path)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct WorkdirEntryRow {
     /// The name as shown, with a `/` after a directory's.
@@ -158,31 +236,24 @@ pub struct WorkdirEntryRow {
     /// `Dir` for a directory or a link to one, else `File`: the server's
     /// answer words what is not a file.
     pub opens: WorkdirPaneKind,
-    /// Relative to the workdir, as the server named it, for `ShowWorkdir`.
+    /// Relative to the workdir, as the server named it, for `Show`.
     pub path: String,
 }
 
-/// The diff or file a pane shows: its blob, and how its text was cut. Only
-/// the pane shown carries it. The text's lines come in [`WorkdirTextUpdate`].
+/// The diff or file a pane shows: its blob and the head of its text. Only the
+/// pane shown carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct WorkdirContent {
-    /// Its download; `OpenFull` with its id opens the whole file once
-    /// `Available`.
     pub blob: BlobFacts,
+    /// The whole diff or file on this device, once downloaded: Dart opens it
+    /// as plain text.
+    pub local_path: Option<String>,
+    /// Empty until it is downloaded.
+    pub lines: Vec<WorkdirLine>,
     /// `cut short: 1.0 MiB of 3.2 MiB shown`, when the text is longer.
     pub cut: Option<String>,
     /// The downloaded file could not be read.
     pub error: Option<String>,
-}
-
-/// The head of the diff or file the workdir screen shows, sent once per
-/// blob rather than with every screen: the screen is re-sent on each
-/// transfer tick, and Dart decodes every signal on its UI isolate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
-pub struct WorkdirTextUpdate {
-    /// The blob the lines are of (`WorkdirContent.blob.blob_id`).
-    pub blob_id: String,
-    pub lines: Vec<WorkdirLine>,
 }
 
 /// One line of a diff or a file.

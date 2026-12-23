@@ -33,8 +33,8 @@
 //!   out).
 //! - [`usage_limits`]: the usage limits page's own channel
 //!   (`UsageLimitsIntent` in, `UsageLimitsShown` out).
-//! - [`workdir`]: the workdir screen's data (`ScreenView::Workdir`), and the
-//!   text of its shown diff or file (`WorkdirTextUpdate`), once per blob.
+//! - [`workdir`]: a session's workdir page's own channel (`WorkdirIntent` in,
+//!   `WorkdirShown` out).
 //! - [`crop`]: the crop page (`ScreenView::Crop`), its line windows
 //!   (`CropLinesUpdate`), and the blob a delete or crop names
 //!   (`BlobTargetView`).
@@ -122,8 +122,8 @@ pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageS
 pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};
 pub use workdir::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
-    WorkdirEntryRow, WorkdirLine, WorkdirLineKind, WorkdirPaneKind, WorkdirPushRow, WorkdirScreen,
-    WorkdirTextUpdate,
+    WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
+    WorkdirPaneKind, WorkdirPushRow, WorkdirScreen, WorkdirShown,
 };
 pub use worktrees::{
     WorktreeRepoView, WorktreeSessionView, WorktreeTagView, WorktreeView, WorktreesIntent,

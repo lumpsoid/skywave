@@ -96,6 +96,7 @@ void main() {
           timeline: _holding(),
           send: sent.add,
           onDetails: () {},
+          onWorkdir: () {},
         ),
       ),
     );

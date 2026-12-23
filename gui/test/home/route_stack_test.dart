@@ -247,6 +247,50 @@ void main() {
     });
   });
 
+  group('back on a page of Dart\'s', () {
+    const workdir = WorkdirRoute('s1');
+    late int inside;
+    void goInside() => inside++;
+
+    setUp(() {
+      inside = 0;
+      stack.show(listScreen());
+      stack.show(sessionScreen());
+      stack.open(workdir, from: stack.live!);
+    });
+
+    test('goes inside it while it can, and then closes it', () {
+      stack.setBackInside(workdir, goInside, active: true);
+      stack.back(workdir);
+      expect(inside, 1);
+      expect(stack.routes.last, workdir);
+      stack.setBackInside(workdir, goInside, active: false);
+      stack.back(workdir);
+      expect(inside, 1);
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    });
+
+    test('forgets what a page before it went back to', () {
+      stack.setBackInside(workdir, goInside, active: true);
+      stack.close(workdir);
+      stack.open(workdir, from: stack.live!);
+      void next() {}
+      stack.setBackInside(workdir, next, active: true);
+      stack.setBackInside(workdir, goInside, active: false);
+      stack.back(workdir);
+      expect(stack.routes.last, workdir, reason: 'the new one is kept');
+      stack.setBackInside(workdir, next, active: false);
+      stack.back(workdir);
+      expect(inside, 0);
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    });
+
+    test('it goes with its session when Rust shows another', () {
+      stack.show(sessionScreen(sessionId: 's2'));
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    });
+  });
+
   test('a page over the list covers no session', () {
     openWorktrees();
     expect(stack.coveredSession, isNull);

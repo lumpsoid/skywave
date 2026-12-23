@@ -1619,7 +1619,10 @@ no longer decodes rather than failing.
   in; in the GUI the session list page asks and keeps the listing (see
   Session list, below), by the same rules (`Conversations`,
   `Core::conversation_picker`).
-- **Workdir snapshots** (`Screen::Workdir`): `OpenWorkdir` shows a session's
+- **Workdir snapshots** (`Screen::Workdir`, which only the TUI opens; the
+  GUI's page asks `Core::workdir`, `read_workdir`, `reread_workdir` and
+  `want_workdir_content` for the same of any session, and these move no
+  screen): `OpenWorkdir` shows a session's
   changes; `ShowWorkdir` switches between the changes, one file's diff (a
   path and whether it is the untracked entry), a directory and a file; a
   commits pane shows the stored commit log, asked and refreshed like the
@@ -2222,13 +2225,12 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   GUI keeps the timeline unmounted while it is open. The hub sends
   `AppScreenUpdate` only when it differs from the last one sent, and again on
   `AppReady`.
-- **Workdir text** travels in its own signal, `WorkdirTextUpdate`, and only
-  for the diff or file pane shown: the hub reads the head of its downloaded
-  blob once per blob (1 MiB or 20,000 lines, lower than the TUI's 4 MiB
-  because every line crosses to Dart), with a diff's line kinds from
-  `diff_lines`. It is sent once per blob, not with each `ScreenUpdate`,
-  which is re-sent on every transfer tick; the screen carries only the
-  blob's facts and the cut note. "Open" (`OpenFull`) opens the whole file.
+- **Workdir text** is part of the workdir page's screen (`WorkdirShown`), for
+  the diff or file pane shown: the page reads the head of its downloaded blob
+  once per blob (1 MiB or 20,000 lines, lower than the TUI's 4 MiB because
+  every line crosses to Dart), with a diff's line kinds from `diff_lines`. A
+  screen sent again, as on each step of a transfer, carries the lines again.
+  "Open" opens the whole file as plain text.
 - **Crop lines** never travel whole. The crop page asks for a window
   (`CropLines`, at most 1,000 lines) as its virtualised list scrolls; the
   hub opens the content's `LineIndex` once per page and file, reads the
@@ -2339,18 +2341,21 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   snippet goes in, with a space where it would touch a word, under a new
   `rev`; it then saves the draft and dispatches `EndTranscription`, once
   (`SessionHead::transcript_taken`). In shell mode the transcript waits.
-- **Workdir download and push** (D54, D56). A file row in a directory listing
-  and the file pane's app bar carry Download
-  (`ActionIntentDownloadWorkdirFile`) and Open (`GuiIntent::OpenWorkdirFile`).
-  Open downloads the file afresh, as the copy on the device may be old, and
-  the hub keeps one wish to open (`workdir::OpenWish`, the newest tap's). It
-  notes the download's `asked` at the tap and acts only on a snapshot with a
-  higher one (or, when an ask was already in flight, once it lands). Then,
-  with the content on the device, it sends `PlatformEffect::OpenFileAs`,
-  which opens as the panel's Open does. When the ask failed but an older
-  copy is on the device, it opens that copy and says so. Cancelling that
-  download, a failure with no copy, or leaving the session's workdir
-  screen drops the wish.
+- **Workdir download and push** (D54, D56). The workdir is a page on the
+  worker, over its session (`WorkdirRoute`):
+  `skywave_pages::pages::workdir::WorkdirPage`, with `WorkdirIntent` and
+  `WorkdirShown` (`signals/workdir.rs`), mapped in `worker/workdir.rs`. A file
+  row in a directory listing and the file pane's app bar carry Download and
+  Open (`WorkdirIntent::OpenFile`). Open downloads the file afresh, as the
+  copy on the device may be old, and the page keeps one wish to open (the
+  newest tap's). It notes the download's `asked` at the tap and acts only on
+  a higher one (or, when an ask was already in flight, once it lands). Then,
+  with the content on the device, the screen names the file (`opened`) under a
+  number that grows, and Dart opens each number once, as the panel's Open does.
+  When the ask failed but an older copy is on the device, it opens that copy
+  and the page says so. Cancelling that download, a failure with no copy, or
+  closing the page drops the wish. A file that can't be opened or saved is
+  said on the page.
   The downloads panel shows each download: its progress, Cancel while it is
   under way, Download to resume a stopped one, Retry when it failed, and Open
   and Save… once the file is on the device. Save… is the system save sheet on
@@ -2363,7 +2368,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   (`gui/lib/workdir/opening.dart`). Only the one file goes; a page's
   relative CSS, scripts and images do not resolve. The directory pane's push
   action picks a device file (`pickPushFile`), proposes
-  `<shown dir>/<file name>` in a target dialog, and sends `ActionIntentPushWorkdirFile`. The pushes panel shows each
+  `<shown dir>/<file name>` in a target dialog, and sends `WorkdirIntentPush`. The pushes panel shows each
   push's one line of progress or outcome, Cancel while it pushes, Retry when it
   failed or was cancelled, and Replace…
   when the path holds another file: asked first, then pushed again with the
@@ -2398,8 +2403,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
   (`worker/follow.rs`). The link, pairing, session list, worktrees,
-  settings, notifications, server addresses, storage, usage, usage limits and
-  session info pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
+  settings, notifications, server addresses, storage, usage, usage limits,
+  session info and workdir pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2430,7 +2435,9 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   (`RouteStack.uncover`). The session list so stays open for the app's life.
   Which list it shows (active, archived, all) is a tab, `RouteStack.sessions`;
   the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as
-  the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, and is `Back` on a screen of Rust's.
+  the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, unless the page
+  has somewhere to go back to inside (`RouteStack.setBackInside`: the workdir page, from a file to
+  its directory), and is `Back` on a screen of Rust's.
   A page under the top one stays built, and one of Rust's sends nothing
   meanwhile. A session under a page of Dart's stays the core's open one, but is
   not in view: Dart names it (`CoveredSession`, `Action::CoverSession`) as long as it is, so its
@@ -2504,7 +2511,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   table and the page shows them back (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
   settings, server addresses, notifications, storage, usage, usage limits,
-  session info, worktrees or pairing page)
+  session info, workdir, worktrees or pairing page, or going up inside the
+  workdir page)
   wherever a page can go back; it never leaves the app, and the session
   page's own Esc (closing the timeline's search bar, leaving the composer)
   comes first.

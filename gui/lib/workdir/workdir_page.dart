@@ -1,72 +1,200 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
 import 'package:skywave_gui/workdir/opening.dart';
 import 'package:skywave_gui/workdir/pushing.dart';
 import 'package:skywave_gui/workdir/saving.dart';
-import 'package:skywave_gui/workdir/workdir_text_holder.dart';
 
-/// A session's workdir, read-only: its git changes and a changed file's
-/// diff (Changes), its newest commits (Commits), or its files and one
-/// file's content (Files). Rust reads each pane on request and keeps the
-/// answer, so what was read shows offline; this lays out what it worded.
-/// The diff or file shown is capped by the hub; "Open" opens the whole
-/// downloaded file. A file's open action downloads it afresh and opens it
-/// with the system's handler for its name.
-class WorkdirPage extends StatelessWidget {
+typedef WorkdirChannel = PageChannel<WorkdirShown, WorkdirIntent>;
+
+typedef _Send = void Function(WorkdirIntent intent);
+
+/// A session's workdir: its git changes and a changed file's diff (Changes),
+/// its newest commits (Commits), or its files and one file's content (Files),
+/// with the files downloaded from it and pushed into it. Rust reads each pane
+/// on request and keeps the answer, so what was read shows offline; this lays
+/// out what it worded. The diff or file shown is capped; "Open" opens the whole
+/// downloaded file. A file's open action downloads it afresh, and Rust says
+/// when it is here to open with the system's handler for its name.
+/// The `RouteStack` holds the page over its session while it is open.
+class WorkdirPage extends StatefulWidget {
   const WorkdirPage({
+    required this.channel,
     required this.link,
-    required this.screen,
-    required this.text,
-    required this.send,
-    this.canGoBack = false,
+    required this.sessionId,
+    required this.onBack,
+    required this.onBackInside,
     super.key,
   });
 
+  final WorkdirChannel channel;
   final AppBarLink link;
 
-  final WorkdirScreen screen;
+  /// The session shown, the same for the page's life.
+  final String sessionId;
 
-  /// The lines of the diff or file shown, sent apart from the screen.
-  final WorkdirTextHolder text;
-  final bool canGoBack;
-  final SendIntent send;
+  /// Goes back: inside the page or out of it (`RouteStack.back`).
+  final VoidCallback onBack;
 
-  bool get _onChanges =>
-      screen.pane == WorkdirPaneKind.changes ||
-      screen.pane == WorkdirPaneKind.diff;
+  /// Told what goes back inside the page, and whether there is anywhere to go
+  /// (`RouteStack.setBackInside`).
+  final void Function(VoidCallback back, {required bool active}) onBackInside;
 
-  bool get _onCommits => screen.pane == WorkdirPaneKind.commits;
+  @override
+  State<WorkdirPage> createState() => _WorkdirPageState();
+}
 
-  void _show(WorkdirPaneKind pane, String path, {bool untracked = false}) =>
-      send.act(
-        ActionIntentShowWorkdir(pane: pane, path: path, untracked: untracked),
-      );
+class _WorkdirPageState extends State<WorkdirPage> {
+  /// The openings of the page in this run of the app.
+  static int _visits = 0;
+
+  /// Names this opening in `Open` and `Close`: opened again during its exit
+  /// animation, the new page's `Open` comes before this one's `Close`.
+  final int _visit = ++_visits;
+
+  late final StreamSubscription<WorkdirShown> _subscription;
+
+  /// The last screen Rust sent; null before the answer to `Open`.
+  WorkdirScreen? _screen;
+
+  /// Why the last thing the user asked for failed, shown until the next.
+  String? _failure;
+
+  /// The number of the last file Rust had opened: a screen sent again opens
+  /// nothing. Rust counts from 1 after each `Open`.
+  int _lastOpened = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = widget.channel.shown.listen(_onShown);
+    widget.channel.epoch.addListener(_open);
+    _open();
+  }
+
+  @override
+  void dispose() {
+    widget.onBackInside(_goBackInside, active: false);
+    widget.channel.epoch.removeListener(_open);
+    widget.channel.send(WorkdirIntentClose(visit: _visit));
+    unawaited(_subscription.cancel());
+    super.dispose();
+  }
+
+  void _open() {
+    _lastOpened = 0;
+    widget.channel.send(
+      WorkdirIntentOpen(
+        epoch: widget.channel.epoch.value,
+        visit: _visit,
+        sessionId: widget.sessionId,
+      ),
+    );
+  }
+
+  void _onShown(WorkdirShown shown) {
+    switch (shown) {
+      case WorkdirShownFailed(:final message):
+        setState(() => _failure = message);
+      // Another session's is for the page that took this one's place.
+      case WorkdirShownWorkdir(:final workdir)
+          when workdir.sessionId == widget.sessionId:
+        setState(() => _screen = workdir);
+        widget.onBackInside(_goBackInside, active: workdir.canGoBack);
+        if (workdir.opened case final file? when file.number > _lastOpened) {
+          _lastOpened = file.number;
+          _openFile(file);
+        }
+    }
+  }
+
+  void _send(WorkdirIntent intent) {
+    if (!mounted) return;
+    setState(() => _failure = null);
+    widget.channel.send(intent);
+  }
+
+  void _goBackInside() => _send(const WorkdirIntentBack());
+
+  void _show(WorkdirPaneKind pane) =>
+      _send(WorkdirIntentShow(pane: pane, path: '', untracked: false));
+
+  /// Opens the file Rust downloaded for the user's tap.
+  void _openFile(WorkdirOpenedFile file) {
+    if (file.staleLabel case final stale?) setState(() => _failure = stale);
+    unawaited(
+      _try(
+        () => openWorkdirFile(source: file.path, name: file.name),
+        failed: 'Could not open ${file.name}',
+      ),
+    );
+  }
+
+  /// Runs what the user asked of the system; a failure shows on the page.
+  Future<void> _try(
+    Future<void> Function() act, {
+    required String failed,
+  }) async {
+    try {
+      await act();
+    } catch (error) {
+      if (mounted) setState(() => _failure = '$failed: $error');
+    }
+  }
+
+  void _openText(String source, String path) {
+    setState(() => _failure = null);
+    unawaited(_try(() => openTextFile(source), failed: 'Could not open $path'));
+  }
+
+  void _openDownload(String source, String path) {
+    setState(() => _failure = null);
+    unawaited(
+      _try(
+        () => openWorkdirFile(source: source, name: path.split('/').last),
+        failed: 'Could not open $path',
+      ),
+    );
+  }
+
+  void _saveDownload(String source, String path) {
+    setState(() => _failure = null);
+    unawaited(
+      _try(() async {
+        final name = path.split('/').last;
+        final saved = await saveWorkdirFile(source: source, name: name);
+        if (saved != null && mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('Saved $path')));
+        }
+      }, failed: 'Could not save $path'),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: colors.muted);
-    final workdir = screen.workdir;
-    final fetch = screen.fetchLabel;
+    final screen = _screen;
+    final workdir = screen?.workdir;
     return Scaffold(
       appBar: AppBar(
-        leading: backButton(
-          canGoBack: canGoBack,
-          onBack: () => send.act(const ActionIntentBack()),
-        ),
+        leading: BackButton(onPressed: widget.onBack),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: LinkProgress(link: link),
+        flexibleSpace: LinkProgress(link: widget.link),
         title: LinkTitle(
           title: Text(
-            screen.title,
+            screen?.title ?? 'Workdir',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -78,44 +206,34 @@ class WorkdirPage extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-          link: link,
+          link: widget.link,
         ),
         actions: [
-          ApprovalsButton(link: link),
-          if (screen.pane == WorkdirPaneKind.file)
+          ApprovalsButton(link: widget.link),
+          if (screen != null && screen.pane == WorkdirPaneKind.file)
             IconButton(
               key: const ValueKey('workdir-open-file'),
               tooltip: 'Open with the system',
               icon: const Icon(Icons.open_in_new),
-              onPressed: () => send(
-                GuiIntentOpenWorkdirFile(
-                  sessionId: screen.sessionId,
-                  path: screen.path,
-                ),
-              ),
+              onPressed: () => _send(WorkdirIntentOpenFile(path: screen.path)),
             ),
-          if (screen.pane == WorkdirPaneKind.file)
+          if (screen != null && screen.pane == WorkdirPaneKind.file)
             IconButton(
               tooltip: 'Download file',
               icon: const Icon(Icons.download_outlined),
-              onPressed: () => send.act(
-                ActionIntentDownloadWorkdirFile(
-                  sessionId: screen.sessionId,
-                  path: screen.path,
-                ),
-              ),
+              onPressed: () => _send(WorkdirIntentDownload(path: screen.path)),
             ),
-          if (screen.pane == WorkdirPaneKind.dir)
+          if (screen != null && screen.pane == WorkdirPaneKind.dir)
             IconButton(
               key: const ValueKey('workdir-push'),
               tooltip: 'Push a file here',
               icon: const Icon(Icons.upload_file_outlined),
-              onPressed: () => _push(context, screen, send),
+              onPressed: () => _push(context, screen, _send),
             ),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
-            onPressed: () => send.act(const ActionIntentRefreshWorkdir()),
+            onPressed: () => _send(const WorkdirIntentRefresh()),
           ),
         ],
       ),
@@ -123,101 +241,99 @@ class WorkdirPage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  ChoiceChip(
-                    key: const Key('workdir-tab-changes'),
-                    label: const Text('Changes'),
-                    selected: _onChanges,
-                    onSelected: (_) {
-                      if (screen.pane != WorkdirPaneKind.changes) {
-                        _show(WorkdirPaneKind.changes, '');
-                      }
-                    },
-                  ),
-                  ChoiceChip(
-                    key: const Key('workdir-tab-commits'),
-                    label: const Text('Commits'),
-                    selected: _onCommits,
-                    onSelected: (_) {
-                      if (screen.pane != WorkdirPaneKind.commits) {
-                        _show(WorkdirPaneKind.commits, '');
-                      }
-                    },
-                  ),
-                  ChoiceChip(
-                    key: const Key('workdir-tab-files'),
-                    label: const Text('Files'),
-                    selected: !_onChanges && !_onCommits,
-                    onSelected: (_) {
-                      if (screen.pane != WorkdirPaneKind.dir ||
-                          screen.path != screen.lastDir) {
-                        _show(WorkdirPaneKind.dir, screen.lastDir);
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Text.rich(
-                TextSpan(
-                  text: screen.header,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                  children: [
-                    if (fetch != null)
-                      TextSpan(
-                        text: ' · $fetch',
-                        style: TextStyle(
-                          fontWeight: FontWeight.normal,
-                          color: screen.fetchFailed
-                              ? theme.colorScheme.error
-                              : colors.warning,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: switch (screen.pane) {
-                WorkdirPaneKind.changes ||
-                WorkdirPaneKind.commits ||
-                WorkdirPaneKind.dir => _ListPane(screen: screen, send: send),
-                WorkdirPaneKind.diff || WorkdirPaneKind.file => _TextPane(
-                  screen: screen,
-                  text: text,
-                  send: send,
-                ),
-              },
-            ),
-            if (screen.downloads.isNotEmpty) ...[
-              const Divider(height: 1),
-              _DownloadsPanel(
-                sessionId: screen.sessionId,
-                downloads: screen.downloads,
-                send: send,
-              ),
-            ],
-            if (screen.pushes.isNotEmpty) ...[
-              const Divider(height: 1),
-              _PushesPanel(
-                sessionId: screen.sessionId,
-                pushes: screen.pushes,
-                send: send,
-              ),
-            ],
+            if (_failure case final failure?) FailureNote(message: failure),
+            if (screen != null) ..._children(context, screen),
           ],
         ),
       ),
     );
+  }
+
+  List<Widget> _children(BuildContext context, WorkdirScreen screen) {
+    final theme = Theme.of(context);
+    final colors = SkyColors.of(context);
+    final fetch = screen.fetchLabel;
+    final onChanges =
+        screen.pane == WorkdirPaneKind.changes ||
+        screen.pane == WorkdirPaneKind.diff;
+    final onCommits = screen.pane == WorkdirPaneKind.commits;
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              key: const Key('workdir-tab-changes'),
+              label: const Text('Changes'),
+              selected: onChanges,
+              onSelected: (_) => _show(WorkdirPaneKind.changes),
+            ),
+            ChoiceChip(
+              key: const Key('workdir-tab-commits'),
+              label: const Text('Commits'),
+              selected: onCommits,
+              onSelected: (_) => _show(WorkdirPaneKind.commits),
+            ),
+            ChoiceChip(
+              key: const Key('workdir-tab-files'),
+              label: const Text('Files'),
+              selected: !onChanges && !onCommits,
+              onSelected: (_) => _send(const WorkdirIntentShowFiles()),
+            ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: Text.rich(
+          TextSpan(
+            text: screen.header,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+            children: [
+              if (fetch != null)
+                TextSpan(
+                  text: ' · $fetch',
+                  style: TextStyle(
+                    fontWeight: FontWeight.normal,
+                    color: screen.fetchFailed
+                        ? theme.colorScheme.error
+                        : colors.warning,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      const Divider(height: 1),
+      Expanded(
+        child: switch (screen.pane) {
+          WorkdirPaneKind.changes ||
+          WorkdirPaneKind.commits ||
+          WorkdirPaneKind.dir => _ListPane(screen: screen, send: _send),
+          WorkdirPaneKind.diff || WorkdirPaneKind.file => _TextPane(
+            screen: screen,
+            onOpen: _openText,
+            send: _send,
+          ),
+        },
+      ),
+      if (screen.downloads.isNotEmpty) ...[
+        const Divider(height: 1),
+        _DownloadsPanel(
+          downloads: screen.downloads,
+          onOpen: _openDownload,
+          onSave: _saveDownload,
+          send: _send,
+        ),
+      ],
+      if (screen.pushes.isNotEmpty) ...[
+        const Divider(height: 1),
+        _PushesPanel(pushes: screen.pushes, send: _send),
+      ],
+    ];
   }
 }
 
@@ -227,7 +343,7 @@ class _ListPane extends StatelessWidget {
   const _ListPane({required this.screen, required this.send});
 
   final WorkdirScreen screen;
-  final SendIntent send;
+  final _Send send;
 
   @override
   Widget build(BuildContext context) {
@@ -244,8 +360,7 @@ class _ListPane extends StatelessWidget {
             dense: true,
             leading: const Icon(Icons.drive_folder_upload_outlined),
             title: const Text('../'),
-            // The core goes up a directory.
-            onTap: () => send.act(const ActionIntentBack()),
+            onTap: () => send(const WorkdirIntentBack()),
           ),
         for (final entry in screen.entries)
           ListTile(
@@ -265,29 +380,21 @@ class _ListPane extends StatelessWidget {
                     key: ValueKey('workdir-open-${entry.path}'),
                     tooltip: 'Open',
                     icon: const Icon(Icons.open_in_new),
-                    onPressed: () => send(
-                      GuiIntentOpenWorkdirFile(
-                        sessionId: screen.sessionId,
-                        path: entry.path,
-                      ),
-                    ),
+                    onPressed: () =>
+                        send(WorkdirIntentOpenFile(path: entry.path)),
                   ),
                 if (entry.opens == WorkdirPaneKind.file)
                   IconButton(
                     key: ValueKey('workdir-download-${entry.path}'),
                     tooltip: 'Download',
                     icon: const Icon(Icons.download_outlined),
-                    onPressed: () => send.act(
-                      ActionIntentDownloadWorkdirFile(
-                        sessionId: screen.sessionId,
-                        path: entry.path,
-                      ),
-                    ),
+                    onPressed: () =>
+                        send(WorkdirIntentDownload(path: entry.path)),
                   ),
               ],
             ),
-            onTap: () => send.act(
-              ActionIntentShowWorkdir(
+            onTap: () => send(
+              WorkdirIntentShow(
                 pane: entry.opens,
                 path: entry.path,
                 untracked: false,
@@ -316,14 +423,18 @@ class _ListPane extends StatelessWidget {
 /// or Download to resume one that was stopped.
 class _DownloadsPanel extends StatelessWidget {
   const _DownloadsPanel({
-    required this.sessionId,
     required this.downloads,
+    required this.onOpen,
+    required this.onSave,
     required this.send,
   });
 
-  final String sessionId;
   final List<WorkdirDownloadRow> downloads;
-  final SendIntent send;
+
+  /// Each takes the file on this device and its path in the workdir.
+  final void Function(String source, String path) onOpen;
+  final void Function(String source, String path) onSave;
+  final _Send send;
 
   @override
   Widget build(BuildContext context) {
@@ -340,23 +451,18 @@ class _DownloadsPanel extends StatelessWidget {
               dense: true,
               title: Text(row.path),
               subtitle: Text(row.label, style: muted),
-              trailing: _action(context, row),
+              trailing: _action(row),
             ),
         ],
       ),
     );
   }
 
-  Widget? _action(BuildContext context, WorkdirDownloadRow row) {
+  Widget? _action(WorkdirDownloadRow row) {
     if (row.canCancel) {
       return TextButton(
         key: ValueKey('download-cancel-${row.path}'),
-        onPressed: () => send.act(
-          ActionIntentCancelWorkdirDownload(
-            sessionId: sessionId,
-            path: row.path,
-          ),
-        ),
+        onPressed: () => send(WorkdirIntentCancelDownload(path: row.path)),
         child: const Text('Cancel'),
       );
     }
@@ -367,11 +473,11 @@ class _DownloadsPanel extends StatelessWidget {
         children: [
           TextButton(
             key: ValueKey('download-open-${row.path}'),
-            onPressed: () => _open(context, localPath, row.path),
+            onPressed: () => onOpen(localPath, row.path),
             child: const Text('Open'),
           ),
           TextButton(
-            onPressed: () => _save(context, localPath, row.path),
+            onPressed: () => onSave(localPath, row.path),
             child: const Text('Save…'),
           ),
         ],
@@ -379,68 +485,28 @@ class _DownloadsPanel extends StatelessWidget {
     }
     if (row.failed) {
       return TextButton(
-        onPressed: () => send.act(
-          ActionIntentDownloadWorkdirFile(sessionId: sessionId, path: row.path),
-        ),
+        onPressed: () => send(WorkdirIntentDownload(path: row.path)),
         child: const Text('Retry'),
       );
     }
     if (row.blob case final blob? when blob.canDownload) {
       return TextButton(
         key: ValueKey('download-resume-${row.path}'),
-        onPressed: () =>
-            send.act(ActionIntentDownloadBlob(blobId: blob.blobId)),
+        onPressed: () => send(WorkdirIntentDownloadBlob(blobId: blob.blobId)),
         child: const Text('Download'),
       );
     }
     return null;
   }
-
-  Future<void> _save(
-    BuildContext context,
-    String localPath,
-    String path,
-  ) async {
-    final name = path.split('/').last;
-    try {
-      final saved = await saveWorkdirFile(source: localPath, name: name);
-      if (saved != null && context.mounted) {
-        _say(context, 'Saved $path');
-      }
-    } catch (error) {
-      if (context.mounted) {
-        _say(context, 'Could not save $path: $error');
-      }
-    }
-  }
-
-  Future<void> _open(
-    BuildContext context,
-    String localPath,
-    String path,
-  ) async {
-    final name = path.split('/').last;
-    try {
-      await openWorkdirFile(source: localPath, name: name);
-    } catch (error) {
-      if (context.mounted) {
-        _say(context, 'Could not open $path: $error');
-      }
-    }
-  }
-
-  void _say(BuildContext context, String text) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  }
 }
 
 /// Asks for the file to push and the path it lands at, then sends the push.
 /// The path proposed is the shown directory and the file's name; nothing is
-/// sent when the picker is cancelled or the path is left empty.
+/// sent when the picker or the dialog is cancelled.
 Future<void> _push(
   BuildContext context,
   WorkdirScreen screen,
-  SendIntent send,
+  _Send send,
 ) async {
   final source = await pickPushFile();
   if (source == null || !context.mounted) {
@@ -453,16 +519,10 @@ Future<void> _push(
     context: context,
     builder: (context) => _TargetDialog(proposal: proposal),
   );
-  if (target == null || target.isEmpty) {
+  if (target == null) {
     return;
   }
-  send.act(
-    ActionIntentPushWorkdirFile(
-      sessionId: screen.sessionId,
-      source: source,
-      path: target,
-    ),
-  );
+  send(WorkdirIntentPush(source: source, path: target));
 }
 
 /// The last segment of a path, split on `/` or `\` so a Windows path works.
@@ -522,15 +582,10 @@ class _TargetDialogState extends State<_TargetDialog> {
 /// file is already at the path (asked first), or Retry when the push failed or
 /// was cancelled.
 class _PushesPanel extends StatelessWidget {
-  const _PushesPanel({
-    required this.sessionId,
-    required this.pushes,
-    required this.send,
-  });
+  const _PushesPanel({required this.pushes, required this.send});
 
-  final String sessionId;
   final List<WorkdirPushRow> pushes;
-  final SendIntent send;
+  final _Send send;
 
   @override
   Widget build(BuildContext context) {
@@ -558,9 +613,7 @@ class _PushesPanel extends StatelessWidget {
     if (row.canCancel) {
       return TextButton(
         key: ValueKey('push-cancel-${row.path}'),
-        onPressed: () => send.act(
-          ActionIntentCancelWorkdirPush(sessionId: sessionId, path: row.path),
-        ),
+        onPressed: () => send(WorkdirIntentCancelPush(path: row.path)),
         child: const Text('Cancel'),
       );
     }
@@ -572,13 +625,8 @@ class _PushesPanel extends StatelessWidget {
     }
     if (row.failed) {
       return TextButton(
-        onPressed: () => send.act(
-          ActionIntentPushWorkdirFile(
-            sessionId: sessionId,
-            source: row.source,
-            path: row.path,
-          ),
-        ),
+        onPressed: () =>
+            send(WorkdirIntentPush(source: row.source, path: row.path)),
         child: const Text('Retry'),
       );
     }
@@ -594,9 +642,8 @@ class _PushesPanel extends StatelessWidget {
       action: 'Replace',
     );
     if (yes) {
-      send.act(
-        ActionIntentPushWorkdirFile(
-          sessionId: sessionId,
+      send(
+        WorkdirIntentPush(
           source: row.source,
           path: row.path,
           replace: row.existingSha256,
@@ -612,7 +659,7 @@ class _ChangeTile extends StatelessWidget {
   const _ChangeTile({required this.row, required this.send});
 
   final WorkdirChangeRow row;
-  final SendIntent send;
+  final _Send send;
 
   @override
   Widget build(BuildContext context) {
@@ -646,8 +693,8 @@ class _ChangeTile extends StatelessWidget {
       trailing: counts == null
           ? null
           : Text(counts, style: TextStyle(color: colors.muted)),
-      onTap: () => send.act(
-        ActionIntentShowWorkdir(
+      onTap: () => send(
+        WorkdirIntentShow(
           pane: WorkdirPaneKind.diff,
           path: row.path,
           untracked: row.untracked,
@@ -688,13 +735,15 @@ class _CommitTile extends StatelessWidget {
 class _TextPane extends StatelessWidget {
   const _TextPane({
     required this.screen,
-    required this.text,
+    required this.onOpen,
     required this.send,
   });
 
   final WorkdirScreen screen;
-  final WorkdirTextHolder text;
-  final SendIntent send;
+
+  /// Opens the whole file on this device, of a path in the workdir.
+  final void Function(String source, String path) onOpen;
+  final _Send send;
 
   @override
   Widget build(BuildContext context) {
@@ -724,6 +773,8 @@ class _TextPane extends StatelessWidget {
       color: theme.colorScheme.onSurface,
     );
     final numbered = screen.pane == WorkdirPaneKind.file;
+    final lines = content.lines;
+    final width = '${lines.length}'.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -740,13 +791,13 @@ class _TextPane extends StatelessWidget {
                   icon: const Icon(Icons.download, size: 18),
                   label: const Text('Download'),
                   onPressed: () =>
-                      send.act(ActionIntentDownloadBlob(blobId: blob.blobId)),
+                      send(WorkdirIntentDownloadBlob(blobId: blob.blobId)),
                 ),
-              if (blob.state == BlobStateKind.available)
+              if (content.localPath case final source?)
                 TextButton.icon(
                   icon: const Icon(Icons.open_in_new, size: 18),
                   label: const Text('Open'),
-                  onPressed: () => send(GuiIntentOpenFull(blobId: blob.blobId)),
+                  onPressed: () => onOpen(source, screen.path),
                 ),
               if (cut != null)
                 Text(cut, style: muted?.copyWith(fontStyle: FontStyle.italic)),
@@ -763,38 +814,29 @@ class _TextPane extends StatelessWidget {
           ),
         Expanded(
           child: SelectionArea(
-            // Only the lines rebuild when they arrive; the rest of the pane
-            // stays as it is.
-            child: ListenableBuilder(
-              listenable: text,
-              builder: (context, _) {
-                final lines = text.lines(blob.blobId);
-                final width = '${lines.length}'.length;
-                return ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: lines.length,
-                  itemBuilder: (context, i) {
-                    final line = lines[i];
-                    final selectable = _SelectableLine(
-                      text: line.text,
-                      style: _style(line.kind, base, colors),
-                    );
-                    if (!numbered) {
-                      return selectable;
-                    }
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SelectionContainer.disabled(
-                          child: Text(
-                            '${'${i + 1}'.padLeft(width)}  ',
-                            style: base.copyWith(color: colors.muted),
-                          ),
-                        ),
-                        Expanded(child: selectable),
-                      ],
-                    );
-                  },
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              itemCount: lines.length,
+              itemBuilder: (context, i) {
+                final line = lines[i];
+                final selectable = _SelectableLine(
+                  text: line.text,
+                  style: _style(line.kind, base, colors),
+                );
+                if (!numbered) {
+                  return selectable;
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectionContainer.disabled(
+                      child: Text(
+                        '${'${i + 1}'.padLeft(width)}  ',
+                        style: base.copyWith(color: colors.muted),
+                      ),
+                    ),
+                    Expanded(child: selectable),
+                  ],
                 );
               },
             ),

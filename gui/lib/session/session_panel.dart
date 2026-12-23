@@ -36,6 +36,7 @@ class SessionPanel extends StatelessWidget {
     required this.stopping,
     required this.onPickContext,
     required this.onDetails,
+    required this.onWorkdir,
     this.onLeave,
     super.key,
   });
@@ -51,6 +52,9 @@ class SessionPanel extends StatelessWidget {
 
   /// Opens the session's info page.
   final VoidCallback onDetails;
+
+  /// Opens the session's workdir page.
+  final VoidCallback onWorkdir;
 
   /// Runs before an action that leaves the panel for something else: a
   /// sheet closes. A task's Stop stays, to show its progress.
@@ -109,9 +113,7 @@ class SessionPanel extends StatelessWidget {
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: leaving(
-                      () => send.act(ActionIntentOpenWorkdir(sessionId: id)),
-                    ),
+                    onPressed: leaving(onWorkdir),
                     icon: const Icon(Icons.folder_open, size: 18),
                     label: const Text('Open'),
                   ),

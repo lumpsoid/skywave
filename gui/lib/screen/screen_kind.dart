@@ -1,15 +1,7 @@
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Which page shows a screen Rust sent; one per [ScreenView] variant.
-enum ScreenKind {
-  unpaired,
-  sessionList,
-  session,
-  workdir,
-  crop,
-  approvals,
-  search,
-}
+enum ScreenKind { unpaired, sessionList, session, crop, approvals, search }
 
 extension ScreenViewKind on ScreenView {
   /// The page for this screen. rinf's classes aren't sealed, so a variant
@@ -18,7 +10,6 @@ extension ScreenViewKind on ScreenView {
     ScreenViewUnpaired() => ScreenKind.unpaired,
     ScreenViewSessionList() => ScreenKind.sessionList,
     ScreenViewSession() => ScreenKind.session,
-    ScreenViewWorkdir() => ScreenKind.workdir,
     ScreenViewCrop() => ScreenKind.crop,
     ScreenViewApprovals() => ScreenKind.approvals,
     ScreenViewSearch() => ScreenKind.search,

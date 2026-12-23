@@ -37,7 +37,6 @@ mod search;
 mod shell;
 mod signals;
 mod timeline;
-mod workdir;
 mod worker;
 
 use rinf::{dart_shutdown, write_interface};

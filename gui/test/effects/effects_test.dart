@@ -21,9 +21,6 @@ void main() {
       ..apply(const PlatformEffectDismiss(id: 6))
       ..apply(const PlatformEffectCopyToClipboard(text: 'cargo test'))
       ..apply(const PlatformEffectOpenFile(path: '/tmp/blob'))
-      ..apply(
-        const PlatformEffectOpenFileAs(path: '/tmp/blob', name: 'page.html'),
-      )
       ..apply(const PlatformEffectNotice(text: 'copied 10 B'))
       ..apply(const PlatformEffectError(text: 'disk full'))
       ..apply(const PlatformEffectBackgroundService(run: true))
@@ -34,7 +31,6 @@ void main() {
       'dismiss 6',
       'copy: cargo test',
       'open: /tmp/blob',
-      'open as page.html: /tmp/blob',
       'notice: copied 10 B',
       'error: disk full',
       'background: run',

@@ -262,63 +262,82 @@ fn opens(kind: &EntryKind, path: String) -> WorkdirPane {
         | EntryKind::Link {
             to: LinkTarget::Dir,
         } => WorkdirPane::Dir { path },
-        _ => WorkdirPane::File { path },
+        EntryKind::File
+        | EntryKind::Other
+        | EntryKind::Link {
+            to: LinkTarget::File | LinkTarget::Outside | LinkTarget::Dangling,
+        } => WorkdirPane::File { path },
     }
 }
 
 /// What the pane shows, and when it was read.
 fn header(view: &WorkdirView, now: DateTime<Utc>) -> String {
-    let (what, at) = match (&view.pane, &view.body) {
-        (WorkdirPane::Changes, WorkdirBody::Changes(ChangesResult::Changes(set))) => {
-            (head_label(set), Some(set.at))
+    let (what, at) = match &view.pane {
+        WorkdirPane::Changes => {
+            if let WorkdirBody::Changes(ChangesResult::Changes(set)) = &view.body {
+                (head_label(set), Some(set.at))
+            } else {
+                ("Changes".to_owned(), None)
+            }
         }
-        (WorkdirPane::Changes, _) => ("Changes".to_owned(), None),
-        (WorkdirPane::Commits, WorkdirBody::Log(LogResult::Log(log))) => {
-            (log_label(log), Some(log.at))
+        WorkdirPane::Commits => {
+            if let WorkdirBody::Log(LogResult::Log(log)) = &view.body {
+                (log_label(log), Some(log.at))
+            } else {
+                ("Commits".to_owned(), None)
+            }
         }
-        (WorkdirPane::Commits, _) => ("Commits".to_owned(), None),
-        (WorkdirPane::Diff { path, untracked }, body) => {
-            let file = match body {
-                WorkdirBody::Diff { file, .. } => file.as_ref(),
-                _ => None,
+        WorkdirPane::Diff { path, untracked } => {
+            let file = if let WorkdirBody::Diff { file, .. } = &view.body {
+                file.as_ref()
+            } else {
+                None
             };
-            let change = file.map_or(
-                if *untracked {
-                    FileChange::Untracked
-                } else {
-                    FileChange::Modified
-                },
-                |file| file.change,
-            );
-            let mut what = format!("{} {path}", change_mark(change));
-            if let Some(from) = file.and_then(|file| file.from.as_ref()) {
-                what.push_str(&format!(" (from {from})"));
-            }
-            if let Some(counts) = file.and_then(counts_label) {
-                what.push_str(&format!("  {counts}"));
-            }
-            (what, None)
+            (diff_header(path, *untracked, file), None)
         }
-        (WorkdirPane::Dir { path }, body) => {
-            let at = match body {
-                WorkdirBody::Dir(ListResult::Listed { at, .. }) => Some(*at),
-                _ => None,
+        WorkdirPane::Dir { path } => {
+            let at = if let WorkdirBody::Dir(ListResult::Listed { at, .. }) = &view.body {
+                Some(*at)
+            } else {
+                None
             };
             (format!("./{path}"), at)
         }
-        (WorkdirPane::File { path }, body) => match body {
-            WorkdirBody::File {
+        WorkdirPane::File { path } => {
+            if let WorkdirBody::File {
                 result: FileResult::File { at, size, .. },
                 ..
-            } => (format!("{path}  {}", bytes(*size)), Some(*at)),
-            _ => (path.clone(), None),
-        },
+            } = &view.body
+            {
+                (format!("{path}  {}", bytes(*size)), Some(*at))
+            } else {
+                (path.clone(), None)
+            }
+        }
     };
     let header = match at {
         Some(at) => format!("{what} · {}", taken_label(at, now)),
         None => what,
     };
     clean_line(&header)
+}
+
+/// `R b.rs (from a.rs)  +1 −2`; `file` is `None` until the changes are read.
+fn diff_header(path: &str, untracked: bool, file: Option<&ChangedFile>) -> String {
+    let unread = if untracked {
+        FileChange::Untracked
+    } else {
+        FileChange::Modified
+    };
+    let change = file.map_or(unread, |file| file.change);
+    let mut what = format!("{} {path}", change_mark(change));
+    if let Some(from) = file.and_then(|file| file.from.as_ref()) {
+        what.push_str(&format!(" (from {from})"));
+    }
+    if let Some(counts) = file.and_then(counts_label) {
+        what.push_str(&format!("  {counts}"));
+    }
+    what
 }
 
 fn change_row(file: &ChangedFile) -> ChangeRow {
@@ -453,5 +472,293 @@ fn join(dir: &str, name: &str) -> String {
         name.to_owned()
     } else {
         format!("{dir}/{name}")
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use chrono::{Duration, TimeZone};
+    use skywave_proto::{BlobRef, Commit, CommitLog, Seq};
+
+    use super::*;
+
+    fn taken() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 10, 31, 12, 0, 0).unwrap()
+    }
+
+    fn view(pane: WorkdirPane, fetch: WorkdirFetch, body: WorkdirBody) -> WorkdirView {
+        WorkdirView {
+            session: SessionId::new(),
+            title: "fix the build".into(),
+            workdir: Some("/srv/work".into()),
+            pane,
+            last_dir: "src".into(),
+            fetch,
+            body,
+            downloads: Vec::new(),
+            pushes: Vec::new(),
+        }
+    }
+
+    /// The screen of `view` an hour after [`taken`].
+    fn shown(view: &WorkdirView) -> WorkdirScreen {
+        screen(view, None, None, taken() + Duration::hours(1))
+    }
+
+    fn log(commits: Vec<Commit>, more: bool) -> WorkdirBody {
+        WorkdirBody::Log(LogResult::Log(CommitLog {
+            at: taken(),
+            branch: Some("main".into()),
+            commits,
+            more,
+        }))
+    }
+
+    #[test]
+    fn the_commits_pane_lists_the_newest_first_with_their_ages() {
+        let commit = |short: &str, author: &str, time, subject: &str| Commit {
+            sha: format!("{short}00000"),
+            short: short.into(),
+            author: author.into(),
+            time,
+            subject: subject.into(),
+        };
+        let commits = vec![
+            commit(
+                "a1b2c3d",
+                "Ada",
+                Some(taken() - Duration::hours(3)),
+                "Add the log",
+            ),
+            commit("e4f5a6b", "Zoë", None, "First"),
+        ];
+        let body = log(commits, true);
+        let screen = shown(&view(WorkdirPane::Commits, WorkdirFetch::Idle, body));
+        assert_eq!(screen.header, "main · taken 12:00:00");
+        assert_eq!(screen.wording, None);
+        assert_eq!(
+            screen.note.as_deref(),
+            Some("Showing the newest 2 commits.")
+        );
+        let row = |short: &str, subject: &str, author: &str, age: Option<&str>| CommitRow {
+            short: short.into(),
+            subject: subject.into(),
+            author: author.into(),
+            age: age.map(Into::into),
+        };
+        assert_eq!(
+            screen.commits,
+            [
+                row("a1b2c3d", "Add the log", "Ada", Some("4 h ago")),
+                row("e4f5a6b", "First", "Zoë", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_read_that_brought_nothing_to_list_says_why() {
+        let worded = |pane, fetch, body| {
+            let screen = shown(&view(pane, fetch, body));
+            assert_eq!(screen.content, None);
+            (screen.wording, screen.header)
+        };
+        let boom = LogResult::Failed {
+            reason: "boom".into(),
+        };
+        let not_git = "Not a git repository. Browse the files under Files.";
+        let cases = [
+            (
+                WorkdirPane::Commits,
+                log(Vec::new(), false),
+                "No commits yet.",
+                "main · taken 12:00:00",
+            ),
+            (
+                WorkdirPane::Commits,
+                WorkdirBody::Log(boom),
+                "git failed: boom",
+                "Commits",
+            ),
+            (
+                WorkdirPane::Changes,
+                WorkdirBody::Changes(ChangesResult::NotGit),
+                not_git,
+                "Changes",
+            ),
+            (
+                WorkdirPane::Changes,
+                WorkdirBody::Nothing,
+                NOT_FETCHED,
+                "Changes",
+            ),
+        ];
+        for (pane, body, wording, header) in cases {
+            assert_eq!(
+                worded(pane, WorkdirFetch::Idle, body),
+                (Some(wording.to_owned()), header.to_owned())
+            );
+        }
+
+        let diff = WorkdirPane::Diff {
+            path: "a.txt".into(),
+            untracked: true,
+        };
+        let gone = WorkdirBody::Diff {
+            file: None,
+            blob: None,
+        };
+        let (wording, header) = worded(diff, WorkdirFetch::Idle, gone);
+        assert!(wording.unwrap().contains("no longer in the changes"));
+        assert_eq!(header, "? a.txt");
+    }
+
+    #[test]
+    fn a_failed_read_is_said_beside_what_was_read_before() {
+        let failed = WorkdirFetch::Failed("offline".into());
+        let screen = shown(&view(WorkdirPane::Commits, failed, log(Vec::new(), false)));
+        assert_eq!(
+            screen.fetch,
+            Some(Fetch {
+                label: "Refresh failed: offline".into(),
+                failed: true,
+            })
+        );
+        assert!(screen.wording.is_some());
+    }
+
+    #[test]
+    fn each_download_says_where_it_stands_and_what_can_be_done() {
+        let download = |path: &str, fetch, result, blob| WorkdirDownload {
+            path: path.into(),
+            asked: 1,
+            fetch,
+            result,
+            blob,
+        };
+        let file = |content| {
+            Some(FileResult::File {
+                at: taken(),
+                path: "x".into(),
+                size: 200 * 1024 * 1024,
+                content,
+            })
+        };
+        let with_blob = |path: &str, state| {
+            let id = BlobId::new();
+            let content = FileBody::Blob(BlobRef {
+                id,
+                size: 4096,
+                sha256: ContentHash::of(b""),
+            });
+            let blob = BlobView {
+                id,
+                state,
+                change: None,
+                pending: None,
+            };
+            download(path, WorkdirFetch::Idle, file(content), Some(blob))
+        };
+        let here = PathBuf::from("/data/blob");
+        let mut view = view(
+            WorkdirPane::Changes,
+            WorkdirFetch::Idle,
+            WorkdirBody::Nothing,
+        );
+        view.downloads = vec![
+            download("a", WorkdirFetch::Loading, None, None),
+            download("b", WorkdirFetch::Failed("timed out".into()), None, None),
+            download("c", WorkdirFetch::Idle, file(FileBody::TooLarge), None),
+            with_blob(
+                "d",
+                BlobState::Downloading {
+                    got: 1024,
+                    size: 4096,
+                    paused: None,
+                },
+            ),
+            with_blob("e", BlobState::Available { path: here.clone() }),
+        ];
+        let rows: Vec<_> = shown(&view)
+            .downloads
+            .into_iter()
+            .map(|row| (row.label, row.failed, row.can_cancel, row.file))
+            .collect();
+        let row =
+            |label: &str, failed, can_cancel, file| (label.to_owned(), failed, can_cancel, file);
+        assert_eq!(
+            rows,
+            [
+                row("Asking the server…", false, true, None),
+                row("Download failed: timed out", true, false, None),
+                row("Too large to download: 200.0 MiB", true, false, None),
+                row("downloading · 1.0 KiB of 4.0 KiB (25%)", false, true, None),
+                row("downloaded", false, false, Some(here)),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_push_says_where_it_stands_and_what_can_be_done() {
+        let written = |result| PushState::Done(PushOutcome::Written(result));
+        let old = ContentHash::of(b"old");
+        let cases = [
+            (PushState::Pushing, "Sending…", PushStage::Sending),
+            (
+                PushState::Failed("timed out".into()),
+                "Push failed: timed out",
+                PushStage::Failed,
+            ),
+            (
+                written(WriteFileResult::Written {
+                    path: "x".into(),
+                    size: 2048,
+                    seq: Seq(7),
+                }),
+                "Written · 2.0 KiB",
+                PushStage::Done,
+            ),
+            (
+                written(WriteFileResult::Same {
+                    path: "x".into(),
+                    size: 1,
+                }),
+                "Already there",
+                PushStage::Done,
+            ),
+            (
+                written(WriteFileResult::Exists {
+                    sha256: old,
+                    size: 3,
+                }),
+                "A file is already there (3 B)",
+                PushStage::Exists(old),
+            ),
+            (
+                PushState::Done(PushOutcome::UploadRefused(UploadRefusal::TooLarge)),
+                "Too large to send",
+                PushStage::Failed,
+            ),
+            (
+                PushState::Done(PushOutcome::Unreadable {
+                    reason: "gone".into(),
+                }),
+                "Cannot read the file: gone",
+                PushStage::Failed,
+            ),
+            (
+                PushState::Done(PushOutcome::Cancelled),
+                "Cancelled before writing: nothing written. Retry resumes the upload.",
+                PushStage::Failed,
+            ),
+        ];
+        for (state, label, stage) in cases {
+            let row = push_row(&WorkdirPush {
+                path: "x".into(),
+                source: "/home/me/x".into(),
+                state,
+            });
+            assert_eq!((row.label.as_str(), row.stage), (label, stage));
+        }
     }
 }

@@ -84,6 +84,20 @@ final class UsageRoute extends AppRoute {
   const UsageRoute();
 }
 
+/// A session's workdir, over that session.
+final class WorkdirRoute extends AppRoute {
+  const WorkdirRoute(this.sessionId);
+
+  final String sessionId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is WorkdirRoute && other.sessionId == sessionId;
+
+  @override
+  int get hashCode => Object.hash(WorkdirRoute, sessionId);
+}
+
 /// The worktrees page, over the session list.
 final class WorktreesRoute extends AppRoute {
   const WorktreesRoute();

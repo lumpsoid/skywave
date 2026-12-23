@@ -5,7 +5,6 @@ use super::crop::CropScreen;
 use super::search::Utf16Range;
 use super::session_list::CreatePrompt;
 use super::timeline::{OutgoingView, SectionView, ToolKindView};
-use super::workdir::WorkdirScreen;
 
 /// The screen to show, with everything on it but the timeline (its own
 /// signal) and the banner. Sent whole whenever it changes; Dart replaces
@@ -48,10 +47,6 @@ pub enum ScreenView {
     /// first.
     Approvals {
         items: Vec<ApprovalsItem>,
-    },
-    /// A session's workdir, read on request and kept for offline reading.
-    Workdir {
-        workdir: WorkdirScreen,
     },
     /// Which lines of an output to keep (`OpenCrop`); back returns to the
     /// session it was opened from, or to the session list.

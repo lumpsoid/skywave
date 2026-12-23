@@ -5,14 +5,15 @@ use skywave_replica::SyncReport;
 
 use crate::signals::{
     CreatePromptIntent, NotificationsIntent, ServerAddressesIntent, SessionInfoIntent,
-    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
+    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
+    WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
     Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, session_info, sessions,
-    settings, storage, usage, usage_limits, worktrees,
+    settings, storage, usage, usage_limits, workdir, worktrees,
 };
 use crate::head::HeadPreferences;
 
@@ -31,6 +32,7 @@ pub(crate) struct Followers {
     storage: bool,
     usage: bool,
     usage_limits: bool,
+    workdir: bool,
     worktrees: bool,
     #[cfg(test)]
     echo: bool,
@@ -71,6 +73,8 @@ pub(crate) struct Followers {
 /// - A session's info page shows its name, all the log says of it, and the usage
 ///   limits with their ages. Both it and the usage limits page can be open, and
 ///   each one's read of the limits shows on the other.
+/// - A session's workdir page shows its name and how long ago each commit was
+///   made. What it reads, downloads and pushes shows on it alone.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -82,6 +86,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             usage: true,
             session_info: true,
             usage_limits: true,
+            workdir: true,
             ..Followers::default()
         },
         Request::Notifications(NotificationsIntent::Turn { .. }) => Followers {
@@ -95,6 +100,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             usage: true,
             session_info: true,
             usage_limits: true,
+            workdir: true,
             ..Followers::default()
         },
         Request::Settings(
@@ -156,6 +162,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             link: true,
             storage: true,
             usage: true,
+            workdir: true,
             ..Followers::default()
         },
         Request::UsageLimits(UsageLimitsIntent::Open { .. } | UsageLimitsIntent::Refresh) => {
@@ -240,6 +247,20 @@ pub(crate) fn followers(request: &Request) -> Followers {
         )
         | Request::UsageLimits(UsageLimitsIntent::Close { .. })
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
+        | Request::Workdir(
+            WorkdirIntent::Open { .. }
+            | WorkdirIntent::Close { .. }
+            | WorkdirIntent::Show { .. }
+            | WorkdirIntent::ShowFiles
+            | WorkdirIntent::Back
+            | WorkdirIntent::Refresh
+            | WorkdirIntent::Download { .. }
+            | WorkdirIntent::OpenFile { .. }
+            | WorkdirIntent::CancelDownload { .. }
+            | WorkdirIntent::DownloadBlob { .. }
+            | WorkdirIntent::Push { .. }
+            | WorkdirIntent::CancelPush { .. },
+        )
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
@@ -267,7 +288,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// log, and the usage limits page shows what became of the read it asked for, as a
 /// session's info page does beside what the log says of the session. The
 /// storage page follows the sessions and blobs it lists, and says when the
-/// server can't be asked.
+/// server can't be asked. A session's workdir page shows what its reads and
+/// pushes came to, and how far each download is.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
@@ -278,6 +300,7 @@ fn synced(report: &SyncReport) -> Followers {
             usage: true,
             session_info: true,
             usage_limits: true,
+            workdir: true,
             worktrees: true,
             ..Followers::default()
         },
@@ -291,6 +314,7 @@ fn synced(report: &SyncReport) -> Followers {
             usage: true,
             session_info: true,
             usage_limits: true,
+            workdir: true,
             worktrees: true,
             ..Followers::default()
         },
@@ -300,12 +324,16 @@ fn synced(report: &SyncReport) -> Followers {
             settings: true,
             session_info: true,
             usage_limits: true,
+            workdir: true,
             ..Followers::default()
         },
-        SyncReport::LinkStopped { .. }
-        | SyncReport::ReclaimDeviceSpace { .. }
-        | SyncReport::Blob { .. }
-        | SyncReport::BlobQueue(_) => Followers::default(),
+        SyncReport::Blob { .. } | SyncReport::BlobQueue(_) => Followers {
+            workdir: true,
+            ..Followers::default()
+        },
+        SyncReport::LinkStopped { .. } | SyncReport::ReclaimDeviceSpace { .. } => {
+            Followers::default()
+        }
     }
 }
 
@@ -354,6 +382,9 @@ pub(crate) fn refresh(
             &mut pages.usage_limits,
             clock,
         ));
+    }
+    if followers.workdir {
+        outs.extend(workdir::refresh(shared, &mut pages.workdir, clock));
     }
     if followers.worktrees {
         outs.extend(worktrees::refresh(shared, &mut pages.worktrees));

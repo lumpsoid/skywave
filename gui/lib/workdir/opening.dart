@@ -33,3 +33,22 @@ Future<void> _openPlatform({
     throw Exception(result.message);
   }
 }
+
+/// Opens the downloaded file at [source] on this device as plain text; throws
+/// with the reason when the system cannot open it.
+typedef OpenTextFile = Future<void> Function(String source);
+
+/// How the workdir page opens a whole diff or file. Tests replace it.
+OpenTextFile openTextFile = _openText;
+
+/// A blob has no extension, so Android and iOS are told that it is text.
+Future<void> _openText(String source) async {
+  final result = await OpenFilex.open(
+    source,
+    type: 'text/plain',
+    uti: 'public.plain-text',
+  );
+  if (result.type != ResultType.done) {
+    throw Exception(result.message);
+  }
+}

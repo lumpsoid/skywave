@@ -311,6 +311,7 @@ Future<void> pumpSession(
   SearchHolder? search,
   ShellHolder? shell,
   VoidCallback? onDetails,
+  VoidCallback? onWorkdir,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -322,6 +323,7 @@ Future<void> pumpSession(
         search: search,
         send: sent.add,
         onDetails: onDetails ?? () {},
+        onWorkdir: onWorkdir ?? () {},
       ),
     ),
   );

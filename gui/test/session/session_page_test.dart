@@ -2584,6 +2584,7 @@ void main() {
             timeline: holding([row('s:1', 'a')]),
             send: sent.add,
             onDetails: () {},
+            onWorkdir: () {},
           ),
         ),
       );
@@ -3403,6 +3404,7 @@ void main() {
   });
 
   testWidgets('header actions and the rename prompt', (tester) async {
+    var workdirs = 0;
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
@@ -3414,6 +3416,7 @@ void main() {
       ),
       timeline: holding([]),
       sent: sent,
+      onWorkdir: () => workdirs++,
     );
     expect(find.text('archived · a message brings it back'), findsOneWidget);
     await tester.tap(find.byKey(const Key('now-stop')));
@@ -3424,10 +3427,7 @@ void main() {
     await openPanel(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Open'));
     await tester.pumpAndSettle();
-    expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentOpenWorkdir(sessionId: 's1')),
-    );
+    expect(workdirs, 1);
     expect(find.byType(BottomSheet), findsNothing, reason: 'it closed');
     await openPanel(tester);
     await tester.tap(byTooltip('Rename'));
@@ -4017,6 +4017,7 @@ void main() {
                 timeline: holding([row('s:1', 'first row')]),
                 send: (_) {},
                 onDetails: () {},
+                onWorkdir: () {},
               ),
             ),
           ),
@@ -4144,6 +4145,7 @@ void main() {
               timeline: holding([]),
               send: (_) {},
               onDetails: () {},
+              onWorkdir: () {},
             ),
           ),
         );
@@ -4333,6 +4335,7 @@ void main() {
             timeline: holding([]),
             send: (_) {},
             onDetails: () {},
+            onWorkdir: () {},
           ),
         ),
       );

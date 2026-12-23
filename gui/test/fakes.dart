@@ -29,9 +29,6 @@ class FakeEffectSink implements EffectSink {
   void openFile(String path) => done.add('open: $path');
 
   @override
-  void openFileAs(String path, String name) => done.add('open as $name: $path');
-
-  @override
   void notice(String text) => done.add('notice: $text');
 
   @override
@@ -66,6 +63,7 @@ PageChannels silentChannels() => PageChannels(
   storage: silentChannel(),
   usage: silentChannel(),
   usageLimits: silentChannel(),
+  workdir: silentChannel(),
   worktrees: silentChannel(),
 );
 

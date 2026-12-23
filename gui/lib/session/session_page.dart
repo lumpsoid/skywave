@@ -47,6 +47,7 @@ class SessionPage extends StatefulWidget {
     required this.timeline,
     required this.send,
     required this.onDetails,
+    required this.onWorkdir,
     this.shell,
     this.appScreen,
     this.search,
@@ -61,6 +62,9 @@ class SessionPage extends StatefulWidget {
 
   /// Opens the session's info page.
   final VoidCallback onDetails;
+
+  /// Opens the session's workdir page.
+  final VoidCallback onWorkdir;
 
   /// The app's shell holder; without one the page keeps its own.
   final ShellHolder? shell;
@@ -264,6 +268,7 @@ class _SessionPageState extends State<SessionPage> {
       // The page's context: a sheet's is gone once it closes.
       onPickContext: () => pickContext(context, screen, widget.send),
       onDetails: widget.onDetails,
+      onWorkdir: widget.onWorkdir,
       onLeave: onLeave,
     );
   }

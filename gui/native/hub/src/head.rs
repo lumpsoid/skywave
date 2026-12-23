@@ -47,9 +47,9 @@ use crate::signals::{
     ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, CropLinesUpdate, GuiIntent,
     HistoryRowView, HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate,
     SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, TimelineRow, TimelineUpdate,
-    Utf16Range, WorkdirTextUpdate,
+    Utf16Range,
 };
-use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
+
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
 
 /// How often running clocks on screen (a tool's elapsed time, how long a
@@ -107,8 +107,6 @@ pub enum Out {
     Search(SearchUpdate),
     /// The crop page's line window.
     CropLines(CropLinesUpdate),
-    /// The text of the workdir diff or file shown, once per blob.
-    WorkdirText(WorkdirTextUpdate),
     Effect(PlatformEffect),
     /// Hand `action` to the dispatcher with `tag`.
     Dispatch(Tag, Action),
@@ -348,9 +346,6 @@ struct Sent {
     app_screen: Option<AppScreenUpdate>,
     search: Option<SearchUpdate>,
     crop_lines: Option<CropLinesUpdate>,
-    /// The blob id of the workdir text last sent, so it goes out once per
-    /// blob; `None` when no text is shown, so returning to it sends again.
-    workdir_text: Option<String>,
 }
 
 /// The preferences the head reads, as the worker last told it. Goes with the
@@ -403,11 +398,6 @@ pub struct Head {
     recreate: Option<RecreateUi>,
     rename: Option<RenamePrompt>,
     rename_tag: Option<Tag>,
-    /// The text of the workdir diff or file shown.
-    workdir_text: WorkdirText,
-    /// The workdir file waiting to open once downloaded afresh
-    /// (`GuiIntent::OpenWorkdirFile`); one at a time, the newest tap's.
-    workdir_open: Option<OpenWish>,
     /// The crop page's line window (`CropLines`).
     crop_lines: CropLines,
     /// The search page's query and hits (`GuiIntent::GlobalSearchTyped`).
@@ -540,7 +530,6 @@ impl Head {
             .and_then(|(view, session)| find(view, session.search.as_ref()?.current?));
         self.view = Some(view);
         self.follow_session();
-        self.step_workdir_open(&mut out);
         if let Some(view) = &self.view {
             self.global_search.follow(&view.screen, clock.now);
         }
@@ -773,15 +762,6 @@ impl Head {
             }
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
-                // A cancelled download opens nothing, not even an old copy.
-                if let Action::CancelWorkdirDownload { session_id, path } = &action
-                    && self
-                        .workdir_open
-                        .as_ref()
-                        .is_some_and(|w| w.session() == *session_id && w.path() == path)
-                {
-                    self.workdir_open = None;
-                }
                 if let (Action::SetCropKeep(keep), Some(Screen::Crop(view))) =
                     (&action, self.view.as_ref().map(|v| &v.screen))
                 {
@@ -1257,22 +1237,17 @@ impl Head {
             GuiIntent::OpenFull { blob_id } => {
                 let id = intents::id("blob", &blob_id)?;
                 // A shell run's output shows in the app (`ExpandShellRun`).
-                let state = match self.view.as_ref().map(|view| &view.screen) {
-                    Some(Screen::Workdir(view)) => shown_blob(view)
-                        .filter(|b| b.id == id)
-                        .map(|b| b.state.clone()),
-                    _ => open_session(&self.view).and_then(|view| {
-                        view.timeline.iter().find_map(|item| match item {
-                            TimelineItem::Logged { entry, .. } => sections(entry)
-                                .into_iter()
-                                .filter_map(|s| s.blob())
-                                .chain(message_image_blobs(entry))
-                                .find(|b| b.id == id)
-                                .map(|b| b.state.clone()),
-                            TimelineItem::Pending { .. } | TimelineItem::Change { .. } => None,
-                        })
-                    }),
-                };
+                let state = open_session(&self.view).and_then(|view| {
+                    view.timeline.iter().find_map(|item| match item {
+                        TimelineItem::Logged { entry, .. } => sections(entry)
+                            .into_iter()
+                            .filter_map(|s| s.blob())
+                            .chain(message_image_blobs(entry))
+                            .find(|b| b.id == id)
+                            .map(|b| b.state.clone()),
+                        TimelineItem::Pending { .. } | TimelineItem::Change { .. } => None,
+                    })
+                });
                 out.push(Out::Effect(match state {
                     Some(BlobState::Available { path }) => PlatformEffect::OpenFile {
                         path: path.display().to_string(),
@@ -1281,25 +1256,6 @@ impl Head {
                         text: "not downloaded yet".to_owned(),
                     },
                 }));
-            }
-            GuiIntent::OpenWorkdirFile { session_id, path } => {
-                let session = intents::id("session", &session_id)?;
-                let Some(Screen::Workdir(view)) = self.view.as_ref().map(|v| &v.screen) else {
-                    return Ok(());
-                };
-                if view.session != session {
-                    return Ok(());
-                }
-                self.workdir_open = Some(OpenWish::new(session, path.clone(), view));
-                self.dispatch_user(
-                    Action::DownloadWorkdirFile {
-                        session_id: session,
-                        path,
-                    },
-                    Purpose::Plain,
-                    clock,
-                    out,
-                );
             }
             GuiIntent::Copy { key, what } => {
                 let key = parse_key(&key)?;
@@ -1430,34 +1386,6 @@ impl Head {
             Copied::Failed(text) => return Err(text),
         }
         Ok(())
-    }
-
-    /// Opens the workdir file waiting to open once the snapshot shows it
-    /// downloaded afresh, or gives it up ([`OpenWish::step`]).
-    fn step_workdir_open(&mut self, out: &mut Vec<Out>) {
-        let Some(wish) = &self.workdir_open else {
-            return;
-        };
-        let view = match self.view.as_ref().map(|v| &v.screen) {
-            Some(Screen::Workdir(view)) => Some(view),
-            _ => None,
-        };
-        match wish.step(view) {
-            OpenStep::Wait => return,
-            OpenStep::Drop => {}
-            OpenStep::Open { path, name, stale } => {
-                if let Some(reason) = stale {
-                    out.push(Out::Effect(PlatformEffect::Notice {
-                        text: format!(
-                            "could not read {} again ({reason}): opened the copy on this device",
-                            wish.path()
-                        ),
-                    }));
-                }
-                out.push(Out::Effect(PlatformEffect::OpenFileAs { path, name }));
-            }
-        }
-        self.workdir_open = None;
     }
 
     /// Dispatches a user's `action`: the open session's draft is saved
@@ -1667,16 +1595,11 @@ impl Head {
                 ..s.composer.shown.clone()
             }
         });
-        let workdir_text = match &view.screen {
-            Screen::Workdir(workdir) => self.workdir_text.of(workdir),
-            _ => None,
-        };
         let ui = Ui {
             recreate: self.recreate.as_ref(),
             rename: self.rename.as_ref(),
             composer: composer.as_ref(),
             wall_ms: clock.wall_ms,
-            workdir_text,
             app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
             search: &self.global_search,
         };
@@ -1697,23 +1620,6 @@ impl Head {
         if let Some(lines) = lines.filter(|l| self.sent.crop_lines.as_ref() != Some(l)) {
             self.sent.crop_lines = Some(lines.clone());
             out.push(Out::CropLines(lines));
-        }
-        // Compared by blob id, never by value: cloning a megabyte of lines
-        // on every publish would cost the hub more than the send saves.
-        let text = match &view.screen {
-            Screen::Workdir(workdir) => shown_text(workdir, workdir_text),
-            _ => None,
-        };
-        match text {
-            None => self.sent.workdir_text = None,
-            Some((blob_id, _)) if self.sent.workdir_text.as_ref() == Some(&blob_id) => {}
-            Some((blob_id, text)) => {
-                self.sent.workdir_text = Some(blob_id.clone());
-                out.push(Out::WorkdirText(WorkdirTextUpdate {
-                    blob_id,
-                    lines: text.lines.clone(),
-                }));
-            }
         }
         if !rows {
             return;

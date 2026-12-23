@@ -34,6 +34,7 @@ Future<void> _pumpOnce(
         timeline: timeline,
         send: sent.add,
         onDetails: () {},
+        onWorkdir: () {},
       ),
     ),
   );
