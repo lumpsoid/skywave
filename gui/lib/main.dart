@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rinf/rinf.dart';
 import 'package:skywave_gui/app.dart';
+import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
 import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/effects/background_service.dart';
@@ -59,6 +60,11 @@ Future<void> main() async {
       boot: boot,
       holders: holders,
       channels: PageChannels(
+        approvals: ApprovalsChannel(
+          shown: ApprovalsShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
         crop: CropChannel(
           shown: CropShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),

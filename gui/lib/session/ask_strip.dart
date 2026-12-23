@@ -1,9 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/session/approval_panel.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/pick_rule.dart';
+import 'package:skywave_gui/session/section_block.dart';
+import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+
+/// Preview lines shown until the user expands the preview.
+const approvalPreviewLines = 8;
 
 /// The approval the agent waits on, as the Now strip shows it: the state
 /// icon and the call (tool, then its argument), Show in chat, what the
@@ -191,6 +196,133 @@ class _ApprovalAskViewState extends State<ApprovalAskView> {
     );
 
     return _AskLayout(head: head, body: body, foot: foot, links: links);
+  }
+}
+
+/// Answers [approval] with [decision], granting the lasting rule [rule]
+/// with an approval.
+void resolveApproval(
+  SendIntent send,
+  ApprovalPanel approval,
+  DecisionView decision, {
+  int? rule,
+}) => send.act(
+  ActionIntentResolveApproval(
+    approvalId: approval.approvalId,
+    decision: decision,
+    rule: rule,
+  ),
+);
+
+/// Approves [approval] always: with its one rule at once, or with the rule
+/// picked from several.
+Future<void> approveAlways(
+  BuildContext context,
+  SendIntent send,
+  ApprovalPanel approval,
+) async {
+  final suggestions = approval.suggestions;
+  if (!approval.alwaysPicks) {
+    resolveApproval(
+      send,
+      approval,
+      DecisionView.approve,
+      rule: suggestions.first.index,
+    );
+    return;
+  }
+  final picked = await pickRule(context, [
+    for (final option in suggestions) option.label,
+  ]);
+  if (picked != null) {
+    resolveApproval(
+      send,
+      approval,
+      DecisionView.approve,
+      rule: suggestions[picked].index,
+    );
+  }
+}
+
+/// Trusts the prefixes the person keeps, then approves: rules do not
+/// re-check an approval already pending, so trusting alone would leave
+/// this one waiting.
+Future<void> trustAndApprove(
+  BuildContext context,
+  SendIntent send,
+  ApprovalPanel approval,
+  String sessionId,
+) async {
+  final rules = await askTrustCommand(
+    context,
+    approval.ruleCandidates,
+    confirmLabel: 'Trust and approve',
+  );
+  if (!context.mounted || rules == null || rules.isEmpty) return;
+  for (final words in rules) {
+    send.act(
+      ActionIntentSetSafetyRule(sessionId: sessionId, words: words, on: true),
+    );
+  }
+  resolveApproval(send, approval, DecisionView.approve);
+}
+
+/// The approval's preview, cut to [approvalPreviewLines] until expanded.
+class ApprovalPreview extends StatelessWidget {
+  const ApprovalPreview({
+    super.key,
+    required this.preview,
+    required this.expanded,
+    required this.onToggle,
+    required this.send,
+  });
+
+  final SectionView preview;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final SendIntent send;
+
+  @override
+  Widget build(BuildContext context) {
+    final hidden = preview.lines.length - approvalPreviewLines;
+    final cut = hidden > 0 && !expanded;
+    final blob = preview.blob;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionBlock(
+          section: cut
+              ? preview.copyWith(
+                  lines: preview.lines.take(approvalPreviewLines).toList(),
+                )
+              : preview,
+          onDownload: blob == null
+              ? null
+              : () => send.act(ActionIntentDownloadBlob(blobId: blob.blobId)),
+          onOpenFull: blob == null
+              ? null
+              : () => send(GuiIntentOpenFull(blobId: blob.blobId)),
+        ),
+        if (hidden > 0)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: onToggle,
+              icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+              label: Text(
+                expanded
+                    ? 'Show less'
+                    : 'Show $hidden more line${hidden == 1 ? '' : 's'}',
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 

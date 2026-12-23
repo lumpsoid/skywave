@@ -673,7 +673,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
         ScreenView::SessionList => "session list",
         ScreenView::Session { .. } => "session",
         ScreenView::Search { .. } => "search",
-        ScreenView::Approvals { .. } => "approvals",
     }
 }
 

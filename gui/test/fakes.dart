@@ -53,6 +53,7 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
 
 /// Every page's channel, silent.
 PageChannels silentChannels() => PageChannels(
+  approvals: silentChannel(),
   crop: silentChannel(),
   link: silentChannel(),
   notifications: silentChannel(),
@@ -178,9 +179,9 @@ ScreenUpdate unpairedScreen() =>
 ScreenUpdate listScreen() =>
     const ScreenUpdate(screen: ScreenViewSessionList(), canGoBack: false);
 
-/// The approvals screen, one of Rust's, with nothing waiting.
-ScreenUpdate approvalsScreen({bool canGoBack = true}) => ScreenUpdate(
-  screen: const ScreenViewApprovals(items: []),
+/// The search screen, one of Rust's, with nothing typed.
+ScreenUpdate searchScreen({bool canGoBack = true}) => ScreenUpdate(
+  screen: const ScreenViewSearch(query: '', rows: []),
   canGoBack: canGoBack,
 );
 

@@ -9,7 +9,9 @@ const worktrees = WorktreesRoute();
 const pairing = PairingRoute();
 const info = SessionInfoRoute('s1');
 
-final approvals = approvalsScreen();
+const approvals = ApprovalsRoute();
+
+final search = searchScreen();
 
 void main() {
   late RouteStack stack;
@@ -38,16 +40,16 @@ void main() {
     stack.show(listScreen());
     stack.show(sessionScreen());
     expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
-    stack.show(approvals);
-    expect(shown(), [ScreenViewSessionList, ScreenViewApprovals]);
+    stack.show(search);
+    expect(shown(), [ScreenViewSessionList, ScreenViewSearch]);
     stack.show(listScreen());
     expect(shown(), [ScreenViewSessionList]);
   });
 
   test("Rust's screens replace each other where no list is under them", () {
     stack.show(sessionScreen());
-    stack.show(approvals);
-    expect(shown(), [ScreenViewApprovals]);
+    stack.show(search);
+    expect(shown(), [ScreenViewSearch]);
   });
 
   test('the tab starts on active and tells of each change once', () {
@@ -88,8 +90,8 @@ void main() {
     stack.show(sessionScreen());
     expect(shown(), [ScreenViewSessionList, worktrees, ScreenViewSession]);
     // What Rust shows next from there takes the session's place.
-    stack.show(approvals);
-    expect(shown(), [ScreenViewSessionList, worktrees, ScreenViewApprovals]);
+    stack.show(search);
+    expect(shown(), [ScreenViewSessionList, worktrees, ScreenViewSearch]);
     stack.show(listScreen());
     expect(shown(), [ScreenViewSessionList, worktrees]);
   });
@@ -207,13 +209,27 @@ void main() {
       expect(told, 1, reason: 'nothing was over it');
     });
 
-    test('goes when that session is opened from the approvals', () {
-      stack.show(approvals);
+    test('goes when that session is opened from the approvals, which go '
+        'too', () {
+      stack.open(approvals, from: info);
       expect(shown(), [
         ScreenViewSessionList,
         ScreenViewSession,
         info,
-        ScreenViewApprovals,
+        approvals,
+      ]);
+      expect(stack.coveredSession, 's1', reason: 'Rust is still on it');
+      stack.uncover('s1');
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    });
+
+    test('goes when Rust is back on that session from a screen over it', () {
+      stack.show(search);
+      expect(shown(), [
+        ScreenViewSessionList,
+        ScreenViewSession,
+        info,
+        ScreenViewSearch,
       ]);
       expect(stack.coveredSession, isNull, reason: 'Rust left the session');
       stack.show(sessionScreen());
@@ -227,11 +243,16 @@ void main() {
       expect(stack.coveredSession, isNull);
     });
 
-    test('goes with its session when another is opened from the approvals', () {
-      stack.show(approvals);
+    test('goes with its session when another is opened from the approvals, '
+        'and back from that returns to them', () {
+      stack.open(approvals, from: info);
+      stack.uncover('s2');
       stack.show(sessionScreen(sessionId: 's2'));
-      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+      expect(shown(), [ScreenViewSessionList, approvals, ScreenViewSession]);
       expect(stack.live!.sessionId, 's2');
+      expect(stack.coveredSession, isNull);
+      stack.show(listScreen());
+      expect(shown(), [ScreenViewSessionList, approvals]);
     });
 
     test('goes with its session when Rust is back on the list', () {

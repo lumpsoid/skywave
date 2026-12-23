@@ -52,13 +52,11 @@ class ScreenNavigator extends StatelessWidget {
   Widget build(BuildContext context) {
     return LinkPage(
       channel: channels.link,
-      // Rust still opens both: their screens go over whatever is on top.
-      onApprovals: () =>
-          send.act(const ActionIntentNavigate(route: RouteView.approvals)),
-      onOpenSession: (sessionId) {
-        holders.routes.uncover(sessionId);
-        send.act(ActionIntentOpenSession(sessionId: sessionId));
-      },
+      onApprovals: () => holders.routes.open(
+        const ApprovalsRoute(),
+        from: holders.routes.routes.last,
+      ),
+      onOpenSession: _openSession,
       builder: (context, link, repair) => ListenableBuilder(
         listenable: Listenable.merge([holders.routes, repair.notice]),
         builder: (context, _) {
@@ -105,6 +103,13 @@ class ScreenNavigator extends StatelessWidget {
     );
   }
 
+  /// Shows [sessionId], wherever it is asked for. Rust opens it, over whatever
+  /// is on top; if it is on it already, what Dart opened over it goes.
+  void _openSession(String sessionId) {
+    holders.routes.uncover(sessionId);
+    send.act(ActionIntentOpenSession(sessionId: sessionId));
+  }
+
   Widget _repairPage(
     RepairNoticeView notice,
     LinkRepair repair, {
@@ -140,6 +145,18 @@ class ScreenNavigator extends StatelessWidget {
               key: ValueKey((at, kind, subagent)),
               child: _page(link, route, top: top),
             ),
+        ];
+      case ApprovalsRoute():
+        return [
+          MaterialPage(
+            key: ValueKey((at, ApprovalsRoute)),
+            child: ApprovalsPage(
+              channel: channels.approvals,
+              link: link,
+              onBack: close,
+              onOpenSession: _openSession,
+            ),
+          ),
         ];
       case CropRoute(:final blobId, :final title):
         return [
@@ -356,12 +373,6 @@ class ScreenNavigator extends StatelessWidget {
           CropRoute(target.blobId, target.title, sessionId: session.sessionId),
           from: route,
         ),
-      ),
-      final ScreenViewApprovals screen => ApprovalsPage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
       ),
       final ScreenViewSearch screen => SearchPage(
         link: link,

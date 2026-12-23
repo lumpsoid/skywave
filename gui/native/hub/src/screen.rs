@@ -21,19 +21,19 @@ use skywave_present::sections::{
 };
 use skywave_present::session_info;
 use skywave_replica::{
-    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, Effort, Entry,
-    Link, Outgoing, PermissionMode, QuestionPrompt, Screen, SessionId, SessionState, SessionView,
-    Snippet, SubagentHeader, TimelineItem, ViewState, WaitingApproval,
+    AgentView, ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, Link, Outgoing,
+    PermissionMode, QuestionPrompt, Screen, SessionId, SessionState, SessionView, Snippet,
+    SubagentHeader, TimelineItem, ViewState,
 };
 
 use crate::global_search::{self, GlobalSearch};
 use crate::signals::{
-    AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, ComposerModeView, ComposerView,
-    ContextRow, CreatePrompt, EffortOption, EffortView, InfoFieldView, ModeOption, ModelOption,
-    NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView,
-    QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow,
-    ScreenUpdate, ScreenView, SessionScreen, SessionViewKind, SnippetView, StopHeadings,
-    StopTarget, SubagentHeaderView, TaskRow, ToolKindView, ViewTab, count,
+    AgentSettingsView, AgentState, ApprovalPanel, ComposerModeView, ComposerView, ContextRow,
+    CreatePrompt, EffortOption, EffortView, InfoFieldView, ModeOption, ModelOption, NowBackground,
+    NowOffline, NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel,
+    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
+    SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, SubagentHeaderView,
+    TaskRow, ToolKindView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -87,9 +87,9 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         | Screen::UsageLimits(_)
         | Screen::SessionInfo(_)
         | Screen::Workdir(_)
-        | Screen::Crop(_) => ScreenView::SessionList,
+        | Screen::Crop(_)
+        | Screen::Approvals(_) => ScreenView::SessionList,
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
-        Screen::Approvals(view) => approvals_view(view),
     };
     ScreenUpdate {
         screen,
@@ -250,7 +250,7 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
         approval: session
             .pending_approval
             .as_ref()
-            .map(|prompt| approval_panel(prompt, Some(session))),
+            .map(|prompt| approval_panel(prompt, session)),
         question: session
             .pending_question
             .as_ref()
@@ -736,10 +736,9 @@ pub(crate) fn mode_view(mode: PermissionMode) -> PermissionModeView {
 
 /// The panel over the composer while the agent is blocked: the call it
 /// gates as the timeline shows it, what it will do, the rules offered, and
-/// this device's answer. With no `session` on show (the approvals screen),
-/// no call is shown as gated.
-fn approval_panel(prompt: &ApprovalPrompt, session: Option<&SessionView>) -> ApprovalPanel {
-    let gated = session.and_then(gated_item);
+/// this device's answer.
+fn approval_panel(prompt: &ApprovalPrompt, session: &SessionView) -> ApprovalPanel {
+    let gated = gated_item(session);
     let gated_key = gated.map(|(_, item)| key_string(ItemKey::of(item)));
     // The legacy entry an approval with no logged call stands for.
     let standalone = Entry::Approval {
@@ -877,32 +876,6 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
         can_answer: question_unanswered(prompt),
         answer_label,
         answer: prompt.answer.as_ref().map(|a| outgoing_view(&a.outgoing)),
-    }
-}
-
-/// The approvals screen: each waiting approval with its panel, or the note
-/// that says where a question or an unknown request is answered.
-fn approvals_view(view: &ApprovalsView) -> ScreenView {
-    ScreenView::Approvals {
-        items: view.items.iter().map(approvals_item).collect(),
-    }
-}
-
-fn approvals_item(item: &WaitingApproval) -> ApprovalsItem {
-    let (panel, note) = match &item.asks {
-        Asks::Approval(prompt) => (Some(approval_panel(prompt, None)), None),
-        Asks::Question => (
-            None,
-            Some("a question · answer it in its session".to_owned()),
-        ),
-        Asks::Unknown => (None, Some("open its session to see it".to_owned())),
-    };
-    ApprovalsItem {
-        session_id: item.session_id.0.to_string(),
-        session_title: clean_line(&item.session_title),
-        approval_id: item.id.0.to_string(),
-        panel,
-        note,
     }
 }
 
@@ -1157,7 +1130,7 @@ mod tests {
             shell: None,
             answer: None,
         };
-        let panel = approval_panel(&prompt(FullView::Lost), Some(&session));
+        let panel = approval_panel(&prompt(FullView::Lost), &session);
         assert_eq!(panel.lost.as_deref(), Some(INPUT_LOST));
         assert_eq!(panel.input_label, None, "no blob to offer");
 
@@ -1168,7 +1141,7 @@ mod tests {
             change: None,
             pending: None,
         });
-        let panel = approval_panel(&prompt(kept), Some(&session));
+        let panel = approval_panel(&prompt(kept), &session);
         assert_eq!(panel.lost, None);
         assert_eq!(panel.input_label.as_deref(), Some("full input 2.0 KiB"));
     }
@@ -1194,7 +1167,7 @@ mod tests {
                 shell: None,
                 answer: None,
             };
-            approval_panel(&prompt, Some(&session)).always_link
+            approval_panel(&prompt, &session).always_link
         };
         let one = link(vec![rule("Bash(git push:*)", RuleScope::Project)]);
         let one = one.unwrap();
@@ -1267,7 +1240,7 @@ mod tests {
             };
             // The gated call is found through the session's pending prompt.
             session.pending_approval = Some(prompt.clone());
-            let panel = approval_panel(&prompt, Some(&session));
+            let panel = approval_panel(&prompt, &session);
             assert_eq!(panel.title, "src/lib.rs", "the gated call shows");
             assert!(panel.gated_key.is_some(), "the gated call shows");
             panel.lost
@@ -1334,7 +1307,7 @@ mod tests {
                 answer: None,
             };
             session.pending_approval = Some(prompt.clone());
-            approval_panel(&prompt, Some(&session))
+            approval_panel(&prompt, &session)
         };
         let asked = FullView::Blob(skywave_replica::BlobView {
             id: skywave_replica::BlobId::new(),

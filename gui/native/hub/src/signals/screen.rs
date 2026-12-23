@@ -42,25 +42,6 @@ pub enum ScreenView {
         /// Session hits first, then items newest first.
         rows: Vec<SearchRowView>,
     },
-    /// Every approval this device can answer, from every session, oldest
-    /// first.
-    Approvals {
-        items: Vec<ApprovalsItem>,
-    },
-}
-
-/// One approval or question on the approvals screen.
-#[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
-pub struct ApprovalsItem {
-    pub session_id: String,
-    pub session_title: String,
-    pub approval_id: String,
-    /// The approval to answer here; `None` for a question or a request the
-    /// replica lacks, which open in their session.
-    pub panel: Option<ApprovalPanel>,
-    /// What to say instead of a panel, e.g. "a question · answer it in its
-    /// session".
-    pub note: Option<String>,
 }
 
 /// One hit of the search page.

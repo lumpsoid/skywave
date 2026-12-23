@@ -34,6 +34,12 @@ final class CoreRoute extends AppRoute {
   bool get isList => update.screen is ScreenViewSessionList;
 }
 
+/// Every waiting approval, over the page its bell was tapped on. It is of no
+/// session, so it stays under one opened from it.
+final class ApprovalsRoute extends AppRoute {
+  const ApprovalsRoute();
+}
+
 /// Which lines of an output to keep, over the session or the storage page it
 /// was opened from.
 final class CropRoute extends AppRoute {

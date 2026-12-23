@@ -79,7 +79,7 @@ pub use crop::{
     CropWindow, LineSpanView,
 };
 pub use effects::{NotifyKind, PlatformEffect};
-pub use intents::{ActionIntent, CopyWhat, DecisionView, GuiIntent, QuestionAnswerView, RouteView};
+pub use intents::{ActionIntent, CopyWhat, DecisionView, GuiIntent, QuestionAnswerView};
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
@@ -89,11 +89,11 @@ pub use pairing::{
     PairingProblemsView, PairingShown,
 };
 pub use screen::{
-    AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, ComposerFile, ComposerImage,
-    ComposerModeView, ComposerTranscription, ComposerView, ContextRow, EffortOption, EffortView,
-    HistoryRowView, HistorySearchView, InfoFieldView, ModeOption, ModelOption, NowBackground,
-    NowOffline, NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel,
-    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
+    AgentSettingsView, AgentState, ApprovalPanel, ComposerFile, ComposerImage, ComposerModeView,
+    ComposerTranscription, ComposerView, ContextRow, EffortOption, EffortView, HistoryRowView,
+    HistorySearchView, InfoFieldView, ModeOption, ModelOption, NowBackground, NowOffline, NowStep,
+    NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView,
+    RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
     SearchRowView, SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings,
     StopTarget, SubagentHeaderView, TaskRow, ViewTab,
 };

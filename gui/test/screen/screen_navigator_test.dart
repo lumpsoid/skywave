@@ -12,6 +12,7 @@ import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
+import 'package:skywave_gui/search/search_page.dart';
 import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
@@ -43,6 +44,7 @@ void main() {
         home: ScreenNavigator(
           holders: holders,
           channels: PageChannels(
+            approvals: silentChannel(),
             crop: silentChannel(),
             link: silentChannel(),
             notifications: silentChannel(),
@@ -103,25 +105,6 @@ void main() {
     expect(sent, [const GuiIntentFollowingChanged(following: true)]);
   });
 
-  testWidgets('the approvals screen shows its page, not the startup page', (
-    tester,
-  ) async {
-    final holders = fakeHolders();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ScreenNavigator(
-          holders: holders,
-          channels: silentChannels(),
-          send: (_) {},
-        ),
-      ),
-    );
-    holders.screen.apply(approvalsScreen(canGoBack: false));
-    await tester.pumpAndSettle();
-    expect(find.byType(ApprovalsPage), findsOneWidget);
-    expect(find.byType(StartupPage), findsNothing);
-  });
-
   testWidgets('the screen leaves the top inset to the banner while it shows', (
     tester,
   ) async {
@@ -135,6 +118,7 @@ void main() {
           child: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              approvals: silentChannel(),
               crop: silentChannel(),
               link: LinkChannel(
                 shown: links.stream,
@@ -209,6 +193,7 @@ void main() {
         home: ScreenNavigator(
           holders: holders,
           channels: PageChannels(
+            approvals: silentChannel(),
             crop: silentChannel(),
             link: LinkChannel(
               shown: links.stream,
@@ -308,7 +293,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(approvalsScreen());
+    holders.screen.apply(searchScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -329,7 +314,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(approvalsScreen());
+    holders.screen.apply(searchScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -355,13 +340,156 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(approvalsScreen(canGoBack: false));
+    holders.screen.apply(searchScreen(canGoBack: false));
     await tester.pumpAndSettle();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(sent, isEmpty);
-    expect(find.byType(ApprovalsPage), findsOneWidget);
+    expect(find.byType(SearchPage), findsOneWidget);
+  });
+
+  group('the approvals page', () {
+    late Holders holders;
+    late List<GuiIntent> sent;
+    late StreamController<ApprovalsShown> shown;
+    late List<ApprovalsIntent> asked;
+
+    /// The approvals page over [screens], the last on top, opened from the
+    /// bell there, with an approval of `s1` and one of `s2` on it.
+    Future<void> open(WidgetTester tester, List<ScreenUpdate> screens) async {
+      holders = fakeHolders();
+      final links = StreamController<LinkShown>.broadcast(sync: true);
+      addTearDown(links.close);
+      shown = StreamController.broadcast(sync: true);
+      addTearDown(shown.close);
+      sent = [];
+      asked = [];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ScreenNavigator(
+            holders: holders,
+            channels: PageChannels(
+              approvals: ApprovalsChannel(
+                shown: shown.stream,
+                send: asked.add,
+                epoch: ValueNotifier(0),
+              ),
+              crop: silentChannel(),
+              link: LinkChannel(
+                shown: links.stream,
+                send: (_) {},
+                epoch: ValueNotifier(0),
+              ),
+              notifications: silentChannel(),
+              pairing: silentChannel(),
+              workdir: silentChannel(),
+              sessionInfo: silentChannel(),
+              sessions: silentChannel(),
+              serverAddresses: silentChannel(),
+              settings: silentChannel(),
+              storage: silentChannel(),
+              usage: silentChannel(),
+              usageLimits: silentChannel(),
+              worktrees: silentChannel(),
+            ),
+            send: sent.add,
+          ),
+        ),
+      );
+      screens.forEach(holders.screen.apply);
+      links.add(
+        link(
+          LinkState.online,
+          elsewhere: const ApprovalsElsewhereView(
+            count: 2,
+            label: '2 approvals elsewhere',
+            nextSessionId: 's2',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('approvals-elsewhere')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ApprovalsPage), findsOneWidget);
+      expect(asked.single, isA<ApprovalsIntentOpen>());
+      expect(
+        sent.whereType<GuiIntentAct>(),
+        isEmpty,
+        reason: 'Rust is not told to go there',
+      );
+      shown.add(
+        const ApprovalsShownList(
+          items: [
+            WaitingApprovalView(
+              sessionId: 's1',
+              sessionTitle: 'work',
+              approvalId: 'a1',
+              ask: ApprovalAskInSession(note: 'a question'),
+            ),
+            WaitingApprovalView(
+              sessionId: 's2',
+              sessionTitle: 'docs',
+              approvalId: 'a2',
+              ask: ApprovalAskInSession(note: 'another question'),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      sent.clear();
+    }
+
+    testWidgets('opens from the bell over a session, which stays, and closes '
+        'on Escape without Rust', (tester) async {
+      await open(tester, [listScreen(), sessionScreen()]);
+      expect(find.byType(SessionPage, skipOffstage: false), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(ApprovalsPage), findsNothing);
+      expect(find.byType(SessionPage), findsOneWidget);
+      expect(asked.last, isA<ApprovalsIntentClose>());
+      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+    });
+
+    testWidgets('gives way to the session under it, opened from it', (
+      tester,
+    ) async {
+      await open(tester, [listScreen(), sessionScreen()]);
+      await tester.tap(find.byKey(const Key('approvals-open-a1')));
+      // Rust is on it already and sends nothing new.
+      await tester.pumpAndSettle();
+      expect(find.byType(ApprovalsPage), findsNothing);
+      expect(find.byType(SessionPage), findsOneWidget);
+      expect(sent.whereType<GuiIntentAct>(), [
+        const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's1')),
+      ]);
+    });
+
+    testWidgets('stays under another session opened from it, and back returns '
+        'to it as it was', (tester) async {
+      await open(tester, [listScreen()]);
+      final page = tester.state(find.byType(ApprovalsPage));
+      await tester.tap(find.byKey(const Key('approvals-open-a2')));
+      expect(sent, [
+        const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's2')),
+      ]);
+      holders.screen.apply(sessionScreen(sessionId: 's2'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionPage), findsOneWidget);
+      expect(find.byType(ApprovalsPage), findsNothing);
+
+      sent.clear();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionPage), findsNothing);
+      expect(tester.state(find.byType(ApprovalsPage)), same(page));
+      expect(find.text('docs'), findsOneWidget);
+      expect(asked, hasLength(1), reason: 'it was never closed');
+    });
   });
 
   group('the pairing page', () {
@@ -384,6 +512,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              approvals: silentChannel(),
               crop: silentChannel(),
               link: LinkChannel(
                 shown: links.stream,
@@ -479,6 +608,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              approvals: silentChannel(),
               crop: silentChannel(),
               link: silentChannel(),
               notifications: silentChannel(),
@@ -619,6 +749,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              approvals: silentChannel(),
               crop: silentChannel(),
               link: silentChannel(),
               notifications: silentChannel(),
@@ -892,6 +1023,7 @@ void main() {
       home: ScreenNavigator(
         holders: holders,
         channels: PageChannels(
+          approvals: silentChannel(),
           crop: silentChannel(),
           link: LinkChannel(
             shown: links.stream,
@@ -1084,6 +1216,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              approvals: silentChannel(),
               crop: silentChannel(),
               link: LinkChannel(
                 shown: links.stream,

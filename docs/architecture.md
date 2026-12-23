@@ -1903,9 +1903,17 @@ no longer decodes rather than failing.
   those events is cached `Unknown`, so it is not read again. Facts are cached
   raw: the input's blob state and this device's answer are read at view time.
   An answered approval leaves the list at once (`can_answer`). The TUI's
-  screen only counts them. `Core::approvals` gives a head with a page of its
-  own the same list and moves no screen: it reads the sessions it lacks facts
-  for on each call.
+  screen only counts them. In the GUI it is a page on the worker (D72), over
+  the page its bell was tapped on (`ApprovalsRoute`):
+  `skywave_pages::pages::approvals::ApprovalsPage`, `ApprovalsIntent` and
+  `ApprovalsShown` (`signals/approvals.rs`), mapped in `worker/approvals.rs`.
+  It reads the same list through `Core::approvals`, which moves no screen of
+  the core and reads the sessions it lacks facts for on each call. An answer
+  names its approval, so one that another device answered first changes
+  nothing; Trust… is one intent, which sets the rules and then approves. A
+  failed answer shows on the page until the user's next one. Open on an item
+  goes to its session, and back from there returns to the page, unless that
+  session lay under it.
 - **Search page** (`Action::OpenSearch(scope)`, `Screen::Search(SearchView)`,
   D66): not a `Route`. The scope is every session (`None`) or one session
   (`SearchScope`); an id the replica does not hold opens nothing, and a scope
@@ -2131,7 +2139,7 @@ enum CropContent {
 | New approval while `Online` (`attention.alerts` grows) | Bell or desktop notification naming the session, once; never at start, after a catch-up that resolved it, or for one answered here. The GUI keeps one notification per session (ids from the hub, `PlatformEffect::Notify { id }`) and takes it down (`Dismiss`) once that session has no approval pending, however it went (`AlertUpdate::cleared`); a terminal bell has nothing to take down. |
 | Long shell run of this device's finished, at least 10 s (`attention.shell_alerts` grows; `last_shell`), not while its session is in view in shell mode | Notification naming the command, how it ended and the session, once per run, on the `shell` switch and the `activity` channel (D64). Read from the `ShellFinished` alone, so a catch-up's finish alerts too; heads count from 0. A terminal bell or OSC, as for approvals. |
 | An agent went from working to idle (`attention.idle_alerts` grows; `attention.idle` lists the sessions) | Notification `agent idle · <title>`, once per session, on the `idle` switch and the `activity` channel (D64). Only work this device saw, online or busy at start; stopped, errored and deleted sessions never ring. Taken down (`Dismiss`) once the session works again or is gone. In memory only. The TUI has none yet (D64). |
-| Approvals pending in other sessions (`attention.elsewhere`) | TUI: banner: N approvals elsewhere. GUI: a bell badged with N among every page's app bar actions. A tap opens the Approvals page, which answers them all; Ctrl+G opens the next one instead. |
+| Approvals pending in other sessions (`attention.elsewhere`) | TUI: banner: N approvals elsewhere. GUI: a bell badged with N among every page's app bar actions. A tap opens the Approvals page (`ApprovalsRoute`) over the page on screen; it answers them all; Ctrl+G opens the next one instead. |
 | `Rejected(Revoked \| ServerChanged \| NameMismatch \| BadIdentity)` (`needs_repair`) | Full-screen state saying which, with re-pair action (and retry where `can_retry`); local data stays readable. |
 | `Rejected(HistoryLost)` | Banner: server lost history (had N, server at M) · sync stopped; local data stays readable. GUI: "Reset local data" after a confirmation; TUI: restart with `--reset-replica`. In the GUI the banner shows only a rejected link and the agent login warnings (`LinkShown` has no `banner` otherwise). |
 | Blob `NotDownloaded` | Placeholder with size and a download action. |
@@ -2215,7 +2223,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   reveals the call expanded and highlights its row until that ask is
   gone. Meanwhile the composer reads "Message for after this turn": a
   message waits for the turn's end, and does not answer the ask. The
-  approvals page keeps the panel form (`approval_panel.dart`).
+  approvals page has a panel of its own (`gui/lib/approvals/approval_panel.dart`).
 - **Agent settings**: how the agent treats the next message, in a pill
   under the composer's field (`AgentSettingsView::pill_label`, `ask ·
   Sonnet · high`; `pill_short`, model and effort, on a phone), with a
@@ -2414,7 +2422,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   then re-sends the screens of the pages the request changes
   (`worker/follow.rs`). The link, pairing, session list, worktrees,
   settings, notifications, server addresses, storage, usage, usage limits,
-  session info, workdir and crop pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
+  session info, workdir, crop and approvals pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2521,7 +2529,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   table and the page shows them back (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
   settings, server addresses, notifications, storage, usage, usage limits,
-  session info, workdir, crop, worktrees or pairing page, or going up inside the
+  session info, workdir, crop, approvals, worktrees or pairing page, or going up inside the
   workdir page)
   wherever a page can go back; it never leaves the app, and the session
   page's own Esc (closing the timeline's search bar, leaving the composer)
@@ -2529,7 +2537,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
 - **Approve and deny** (GUI): on the session page Ctrl+Shift+A approves and
   Ctrl+Shift+D denies the approval on screen (with none, Ctrl+Shift+D
   declines the question); the buttons' tooltips name them. A held key
-  answers once; the Approvals page binds no key, as it shows several.
+  answers once. The approvals page binds no key, as it shows several: each
+  panel has its own buttons.
 - **Platforms:** Linux and Android verified; macOS, iOS and Windows
   scaffolded only; no web (D26).
 - **Shell history picker** (D53). The hub owns its state. In shell mode

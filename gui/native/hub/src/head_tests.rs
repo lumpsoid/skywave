@@ -15,7 +15,7 @@ use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
     ActionIntent, AgentState, ComposerFile, ComposerTranscription, CreatePrompt,
-    CreatePromptIntent, RouteView, RowKind, ScreenView, ShellPromptView, ToolState,
+    CreatePromptIntent, RowKind, ScreenView, ShellPromptView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -1355,157 +1355,6 @@ fn each_session_has_its_own_notification_taken_down_when_answered_elsewhere() {
         }],
     );
     assert_eq!(notifications(&outs), (vec![], vec![*id_b]));
-}
-
-#[test]
-fn the_approvals_screen_lists_every_session_s_waiting_approvals_oldest_first() {
-    use crate::signals::DecisionView;
-    use skywave_proto::{ApprovalId, CallId, ToolKind};
-    let mut rig = Rig::new();
-    rig.online_on_the_list();
-    let (a, b) = (rig.session, SessionId::new());
-    rig.log_in(
-        b,
-        vec![EventKind::SessionCreated {
-            workdir: "/srv/other".into(),
-            context_name: "start".into(),
-            from: None,
-            worktree: None,
-        }],
-    );
-    let mut ids = [ApprovalId::new(), ApprovalId::new()];
-    ids.sort();
-    let [older, newer] = ids;
-    let (agent, step) = (CallId::new(), CallId::new());
-    rig.log(vec![
-        a_call(None, agent, "Agent", ToolKind::Subagent, "Explore sync"),
-        a_call(Some(agent), step, "Bash", ToolKind::Shell, "git status"),
-        EventKind::ApprovalRequested {
-            id: newer,
-            call: Some(step),
-            tool: "Bash".into(),
-            summary: "git status".into(),
-            input: None,
-            suggestions: Vec::new(),
-            shell: Some("git status".into()),
-        },
-    ]);
-    rig.log_in(
-        b,
-        vec![EventKind::ApprovalRequested {
-            id: older,
-            call: None,
-            tool: "Write".into(),
-            summary: "src/lib.rs".into(),
-            input: None,
-            suggestions: Vec::new(),
-            shell: None,
-        }],
-    );
-
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::Approvals,
-        },
-    });
-    rig.results();
-    rig.view();
-    let ScreenView::Approvals { items } = sent_screen(&rig) else {
-        panic!("not the approvals screen");
-    };
-    let [first, second] = items.as_slice() else {
-        panic!("two approvals: {items:?}");
-    };
-    assert_eq!(first.session_id, b.0.to_string());
-    assert_eq!(first.approval_id, older.0.to_string());
-    assert_eq!(second.session_id, a.0.to_string());
-    assert_eq!(second.approval_id, newer.0.to_string());
-    assert!(first.note.is_none() && second.note.is_none());
-
-    let plain = first.panel.as_ref().expect("a panel for b's approval");
-    assert!(plain.can_answer);
-    assert_eq!(plain.rule_candidates, Vec::<Vec<String>>::new());
-    let subagent = second.panel.as_ref().expect("a panel for a's approval");
-    assert!(subagent.can_answer);
-    assert_eq!(
-        subagent.rule_candidates,
-        vec![vec!["git".to_owned(), "status".to_owned()]]
-    );
-    assert!(
-        subagent
-            .from
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("from subagent")
-    );
-
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::ResolveApproval {
-            approval_id: newer.0.to_string(),
-            decision: DecisionView::Approve,
-            rule: None,
-        },
-    });
-    rig.results();
-    rig.view();
-    let ScreenView::Approvals { items } = sent_screen(&rig) else {
-        panic!("not the approvals screen after the answer");
-    };
-    let [only] = items.as_slice() else {
-        panic!("one approval left: {items:?}");
-    };
-    assert_eq!(only.approval_id, older.0.to_string());
-}
-
-#[test]
-fn always_allow_from_the_approvals_screen_answers_its_rule() {
-    use crate::signals::DecisionView;
-    use skywave_proto::{ApprovalId, RuleScope, RuleSuggestion};
-    let mut rig = Rig::new();
-    rig.online_on_the_list();
-    let approval = ApprovalId::new();
-    rig.log(vec![EventKind::ApprovalRequested {
-        id: approval,
-        call: None,
-        tool: "Bash".into(),
-        summary: "ls".into(),
-        input: None,
-        suggestions: vec![RuleSuggestion {
-            label: "bash(ls)".into(),
-            scope: RuleScope::Project,
-        }],
-        shell: Some("ls".into()),
-    }]);
-
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::Approvals,
-        },
-    });
-    rig.results();
-    rig.view();
-    let ScreenView::Approvals { items } = sent_screen(&rig) else {
-        panic!("not the approvals screen");
-    };
-    let [item] = items.as_slice() else {
-        panic!("one approval: {items:?}");
-    };
-    let panel = item.panel.as_ref().expect("a panel for the approval");
-    assert_eq!(panel.suggestions.len(), 1);
-
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::ResolveApproval {
-            approval_id: approval.0.to_string(),
-            decision: DecisionView::Approve,
-            rule: Some(0),
-        },
-    });
-    rig.results();
-    rig.view();
-    let ScreenView::Approvals { items } = sent_screen(&rig) else {
-        panic!("not the approvals screen after the answer");
-    };
-    assert!(items.is_empty(), "always allow left it: {items:?}");
 }
 
 impl Rig {
@@ -2977,18 +2826,17 @@ fn an_edit_of_an_older_fill_leaves_the_recreate_prompt() {
 #[test]
 fn a_recreate_prompt_goes_with_its_page() {
     let (mut rig, created, _) = recreating();
-    for action in [
-        ActionIntent::Navigate {
-            route: RouteView::SessionList,
-        },
-        ActionIntent::OpenSession {
+    rig.core
+        .dispatch(Action::Navigate(skywave_replica::Route::SessionList))
+        .unwrap();
+    rig.view();
+    rig.intent(GuiIntent::Act {
+        action: ActionIntent::OpenSession {
             session_id: created.0.to_string(),
         },
-    ] {
-        rig.intent(GuiIntent::Act { action });
-        rig.results();
-        rig.view();
-    }
+    });
+    rig.results();
+    rig.view();
     assert_eq!(shown_recreate(&rig), None);
 }
 

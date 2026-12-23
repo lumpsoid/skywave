@@ -458,9 +458,6 @@ pub enum ActionIntent {
         blob_id: String,
     },
     RetryNow,
-    Navigate {
-        route: RouteView,
-    },
     Back,
     // New variants go last: Dart encodes a variant by its index.
     /// Send again a message refused because a file it writes is already in
@@ -488,12 +485,6 @@ pub struct QuestionAnswerView {
 pub enum DecisionView {
     Approve,
     Deny,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
-pub enum RouteView {
-    SessionList,
-    Approvals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]

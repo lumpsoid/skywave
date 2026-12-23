@@ -2,12 +2,12 @@
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
 use skywave_replica::{
-    Action, Decision, Effort, PermissionMode, QuestionAnswer, Route, SafetyJudgment, TaskId,
+    Action, Decision, Effort, PermissionMode, QuestionAnswer, SafetyJudgment, TaskId,
 };
 use uuid::Uuid;
 
 use crate::signals::{
-    ActionIntent, DecisionView, EffortView, PermissionModeView, QuestionAnswerView, RouteView,
+    ActionIntent, DecisionView, EffortView, PermissionModeView, QuestionAnswerView,
     SafetyJudgmentView,
 };
 
@@ -165,10 +165,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
         ActionIntent::RetryNow => Action::RetryNow,
-        ActionIntent::Navigate { route } => Action::Navigate(match route {
-            RouteView::SessionList => Route::SessionList,
-            RouteView::Approvals => Route::Approvals,
-        }),
         ActionIntent::Back => Action::Back,
         ActionIntent::ResendReplacing { command_id } => {
             Action::ResendReplacing(id("command", &command_id)?)
