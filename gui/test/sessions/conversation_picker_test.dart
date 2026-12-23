@@ -17,11 +17,7 @@ ScreenViewSessionList withPicker(
     worktree: '',
   ),
 }) => ScreenViewSessionList(
-  kind: ListKindView.active,
-  title: 'Sessions',
-  rows: const [],
   plain: false,
-  creating: const [],
   create: create,
   conversations: conversations,
 );
@@ -53,6 +49,9 @@ void main() {
       MaterialApp(
         home: SessionListPage(
           link: silentLink(),
+          channel: silentChannel(),
+          list: ListKindView.active,
+          onList: (_) {},
           screen: screen,
           send: sent.add,
           onWorktrees: () {},

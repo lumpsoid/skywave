@@ -50,13 +50,24 @@ const _revoked = RepairNoticeView(
 
 void main() {
   testWidgets('the navigator follows ScreenUpdate', (tester) async {
+    final sessions = StreamController<SessionsShown>.broadcast(sync: true);
+    addTearDown(sessions.close);
     final holders = fakeHolders();
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
         home: ScreenNavigator(
           holders: holders,
-          channels: silentChannels(),
+          channels: PageChannels(
+            link: silentChannel(),
+            pairing: silentChannel(),
+            sessions: SessionsChannel(
+              shown: sessions.stream,
+              send: (_) {},
+              epoch: ValueNotifier(0),
+            ),
+            worktrees: silentChannel(),
+          ),
           send: sent.add,
         ),
       ),
@@ -73,6 +84,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PairingPage), findsNothing);
     expect(find.byType(SessionListPage), findsOneWidget);
+    sessions.add(
+      const SessionsShownList(
+        list: ListKindView.active,
+        rows: [],
+        groups: [],
+        creating: [],
+        emptyLabel: 'No sessions yet. Start one.',
+        canCreate: true,
+        marksArchived: false,
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(find.text('No sessions yet. Start one.'), findsOneWidget);
 
     holders.screen.apply(sessionScreen());
@@ -129,6 +152,7 @@ void main() {
                 epoch: ValueNotifier(0),
               ),
               pairing: silentChannel(),
+              sessions: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: (_) {},
@@ -193,6 +217,7 @@ void main() {
               epoch: ValueNotifier(0),
             ),
             pairing: silentChannel(),
+            sessions: silentChannel(),
             worktrees: silentChannel(),
           ),
           send: sent.add,
@@ -517,6 +542,7 @@ void main() {
                 send: asked.add,
                 epoch: ValueNotifier(0),
               ),
+              sessions: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: sent.add,
@@ -593,6 +619,126 @@ void main() {
     });
   });
 
+  group('the session list', () {
+    late Holders holders;
+    late StreamController<SessionsShown> shown;
+    late List<GuiIntent> sent;
+    late List<SessionsIntent> asked;
+
+    /// The session list on its active tab, with the session `s1` on it.
+    Future<void> open(WidgetTester tester) async {
+      holders = fakeHolders();
+      shown = StreamController.broadcast(sync: true);
+      addTearDown(shown.close);
+      sent = [];
+      asked = [];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ScreenNavigator(
+            holders: holders,
+            channels: PageChannels(
+              link: silentChannel(),
+              pairing: silentChannel(),
+              sessions: SessionsChannel(
+                shown: shown.stream,
+                send: asked.add,
+                epoch: ValueNotifier(0),
+              ),
+              worktrees: silentChannel(),
+            ),
+            send: sent.add,
+          ),
+        ),
+      );
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(asked.single, isA<SessionsIntentOpen>());
+      asked.clear();
+      shown.add(
+        const SessionsShownList(
+          list: ListKindView.active,
+          rows: [
+            SessionRowView(
+              sessionId: 's1',
+              title: 'fix the login',
+              renameInitial: '',
+              state: AgentState.idle,
+              unread: 0,
+              hasDraft: false,
+              lastActivityLabel: '5 min ago',
+              archived: false,
+              deletable: false,
+              deletableEverywhere: false,
+              removable: false,
+              worktreeRemoved: false,
+            ),
+          ],
+          groups: [
+            SessionGroupView(key: '', name: 'no directory', rows: [0]),
+          ],
+          creating: [],
+          canCreate: true,
+          marksArchived: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('stays under a session, and back returns to it as it was', (
+      tester,
+    ) async {
+      await open(tester);
+      final page = tester.state(find.byType(SessionListPage));
+      await tester.tap(find.text('fix the login'));
+      expect(sent, [
+        const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's1')),
+      ]);
+      holders.screen.apply(sessionScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionPage), findsOneWidget);
+      expect(find.byType(SessionListPage), findsNothing);
+      expect(
+        tester.state(find.byType(SessionListPage, skipOffstage: false)),
+        same(page),
+      );
+
+      sent.clear();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionPage), findsNothing);
+      expect(tester.state(find.byType(SessionListPage)), same(page));
+      expect(find.text('fix the login'), findsOneWidget);
+      expect(asked, isEmpty, reason: 'neither closed nor opened again');
+    });
+
+    testWidgets('goes back to its active tab first, without Rust', (
+      tester,
+    ) async {
+      await open(tester);
+      Set<ListKindView> tab() => tester
+          .widget<SegmentedButton<ListKindView>>(
+            find.byType(SegmentedButton<ListKindView>),
+          )
+          .selected;
+
+      await tester.tap(find.text('Archived'));
+      await tester.pumpAndSettle();
+      expect(tab(), {ListKindView.archived});
+      expect(asked, [const SessionsIntentShow(list: ListKindView.archived)]);
+
+      asked.clear();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionListPage), findsOneWidget);
+      expect(tab(), {ListKindView.active});
+      expect(asked, [const SessionsIntentShow(list: ListKindView.active)]);
+      expect(sent, isEmpty, reason: 'no Back');
+    });
+  });
+
   group('the worktrees page', () {
     late Holders holders;
     late StreamController<LinkShown> links;
@@ -610,6 +756,7 @@ void main() {
             epoch: ValueNotifier(0),
           ),
           pairing: silentChannel(),
+          sessions: silentChannel(),
           worktrees: WorktreesChannel(
             shown: shown.stream,
             send: asked.add,

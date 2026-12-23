@@ -24,22 +24,12 @@ pub struct ScreenUpdate {
 pub enum ScreenView {
     /// Never paired: Dart shows the pairing page, which has its own channel.
     Unpaired,
+    /// The session list, which has its own channel: what is still Rust's to
+    /// say over it.
     SessionList {
-        kind: ListKindView,
-        /// `Sessions`; the scope control says which list shows.
-        title: String,
-        /// What an empty list says; `None` when it has rows.
-        empty_label: Option<String>,
-        rows: Vec<SessionRowView>,
-        /// Show `rows` as one plain list in recency order: no project headers.
-        /// Otherwise rows come grouped by project, a header wherever `group`
-        /// changes.
+        /// Show the rows as one plain list in recency order, not grouped by
+        /// project (`SetPlainList`).
         plain: bool,
-        /// Sessions this device asked for that are not in the replica yet,
-        /// or that the server refused; oldest first.
-        creating: Vec<CreatingView>,
-        /// The refused creation `Discard` takes off the list, if any.
-        dismissable: Option<String>,
         /// The new-session prompt, while open (`CreateOpen`); it closes
         /// once the core took the session.
         create: Option<CreatePrompt>,
@@ -47,8 +37,6 @@ pub enum ScreenView {
         /// (`ConversationsOpen`); it closes on `ConversationsClose`, once
         /// one is picked, or on leaving the list.
         conversations: Option<ConversationsView>,
-        /// The rename prompt, while open (`RenameOpen`).
-        rename: Option<RenamePrompt>,
     },
     Session {
         session: SessionScreen,
@@ -456,85 +444,6 @@ pub struct UsageRowView {
     pub turns_label: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
-pub enum ListKindView {
-    Active,
-    Archived,
-    /// Active and archived together.
-    All,
-}
-
-/// One session on a list.
-#[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
-pub struct SessionRowView {
-    pub session_id: String,
-    pub title: String,
-    pub workdir: Option<String>,
-    /// The workdir's last component, `skywave`, for a narrow list.
-    pub workdir_name: Option<String>,
-    /// The repo (else the directory) this row is grouped under. Rows of one
-    /// group are adjacent; a head shows a header where it changes.
-    pub group: String,
-    /// The group's last path component, `skywave`; "no directory" for the
-    /// empty group.
-    pub group_name: String,
-    /// The branch of the git worktree the session runs in.
-    pub branch: Option<String>,
-    pub state: AgentState,
-    /// `idle`, `working`, `approval`, `error`, `stopped`.
-    pub badge_label: String,
-    /// Agent output this device has not seen.
-    pub unread: u32,
-    pub approvals: u32,
-    /// `1 approval pending`; `None` for none.
-    pub approvals_label: Option<String>,
-    /// The agent's error, when it errored.
-    pub error: Option<String>,
-    /// This device keeps an unsent message for it.
-    pub has_draft: bool,
-    /// What it has cost: `$1.27`.
-    pub cost_label: Option<String>,
-    /// `5 min ago` for the last day, then local `2026-10-31 16:02`.
-    pub last_activity_label: String,
-    pub last_activity_ms: i64,
-    /// This device's rename on its way, until settled.
-    pub rename: Option<OutgoingView>,
-    /// `queued`, `rename failed: <why>`; `None` once settled.
-    pub rename_label: Option<String>,
-    /// `importing history…` while an adopted conversation's history is
-    /// still arriving; `None` otherwise.
-    pub importing_label: Option<String>,
-    /// `DeleteSessionLocally` would remove it (archived, nothing waiting).
-    pub deletable: bool,
-    /// `DeleteSessionEverywhere` would delete it: `deletable`, and no worktree
-    /// of it on disk.
-    pub deletable_everywhere: bool,
-    /// Why it cannot be deleted yet, for an archived row that is not
-    /// deletable.
-    pub delete_blocked_label: Option<String>,
-    /// `RemoveWorktree` is offered: the row runs in a git worktree that is
-    /// not removed yet, archived or not.
-    pub removable: bool,
-    /// The session's worktree was removed; its work is refused.
-    pub worktree_removed: bool,
-    pub archived: bool,
-}
-
-/// A session this device asked for, not in the replica yet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct CreatingView {
-    /// The session it creates: a tap opens its page.
-    pub session_id: String,
-    pub command_id: String,
-    pub workdir: String,
-    pub outgoing: OutgoingView,
-    /// `waits for the server`, `created, syncing…`, why it was refused;
-    /// `Importing conversation history…`, `will import when online` for
-    /// one that continues an outside conversation.
-    pub note: Option<String>,
-    pub discardable: bool,
-}
-
 /// The conversations the server's agent keeps, to continue one in a new
 /// session: newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
@@ -613,7 +522,7 @@ pub struct CandidateView {
     pub recent: bool,
 }
 
-/// The rename prompt, over a list row or the open session.
+/// The rename prompt, over the open session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct RenamePrompt {
     pub session_id: String,

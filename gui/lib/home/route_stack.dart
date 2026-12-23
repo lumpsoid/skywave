@@ -10,6 +10,15 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 class RouteStack extends ChangeNotifier {
   List<AppRoute> _routes = const [];
 
+  /// Which sessions the session list shows: its tab, kept while away from it.
+  ListKindView get sessions => _sessions;
+  ListKindView _sessions = ListKindView.active;
+  set sessions(ListKindView list) {
+    if (list == _sessions) return;
+    _sessions = list;
+    notifyListeners();
+  }
+
   /// Empty until Rust sent its first screen; the first is a [CoreRoute].
   List<AppRoute> get routes => _routes;
 
@@ -22,8 +31,9 @@ class RouteStack extends ChangeNotifier {
   ///   Rust showed over it goes; the pages Dart opened on it stay.
   /// - A screen Rust can't go back from, found nowhere in the stack, is a new
   ///   start: nothing stays under it.
-  /// - Any other screen replaces Rust's screen on top, or goes over the page
-  ///   Dart opened there, so that back returns to that page.
+  /// - Any other screen goes over the session list, or over a page Dart
+  ///   opened, so that back returns there. Any other screen of Rust's on top
+  ///   it replaces.
   void show(ScreenUpdate update) {
     final next = CoreRoute(update);
     final at = _routes.lastIndexWhere(
@@ -38,10 +48,12 @@ class RouteStack extends ChangeNotifier {
     } else if (!update.canGoBack) {
       _routes = [next];
     } else {
+      final replaced = switch (_routes.lastOrNull) {
+        final CoreRoute top => !top.isList,
+        _ => false,
+      };
       _routes = [
-        ..._routes.take(
-          _routes.lastOrNull is CoreRoute ? _routes.length - 1 : _routes.length,
-        ),
+        ..._routes.take(replaced ? _routes.length - 1 : _routes.length),
         next,
       ];
     }

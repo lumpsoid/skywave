@@ -49,4 +49,5 @@ tracing-subscriber.workspace = true
 skywave-replica = { workspace = true, features = ["fakes"] }
 image.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+# `test-util`: a paused clock, for what comes each minute.
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

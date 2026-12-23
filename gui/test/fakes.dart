@@ -58,6 +58,7 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
 PageChannels silentChannels() => PageChannels(
   link: silentChannel(),
   pairing: silentChannel(),
+  sessions: silentChannel(),
   worktrees: silentChannel(),
 );
 
@@ -169,14 +170,7 @@ ScreenUpdate unpairedScreen() =>
     const ScreenUpdate(screen: ScreenViewUnpaired(), canGoBack: false);
 
 ScreenUpdate listScreen() => const ScreenUpdate(
-  screen: ScreenViewSessionList(
-    kind: ListKindView.active,
-    title: 'Sessions',
-    emptyLabel: 'No sessions yet. Start one.',
-    rows: [],
-    plain: false,
-    creating: [],
-  ),
+  screen: ScreenViewSessionList(plain: false),
   canGoBack: false,
 );
 

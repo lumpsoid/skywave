@@ -17,13 +17,15 @@ final class CoreRoute extends AppRoute {
   /// What tells this screen from another one of Rust's. The same place sent
   /// again is an update of the same page.
   Object get place => switch (update.screen) {
-    ScreenViewSessionList(:final kind) => (ScreenKind.sessionList, kind),
     ScreenViewSession(:final session) => (
       ScreenKind.session,
       session.sessionId,
     ),
     final screen => (screen.kind, null),
   };
+
+  /// The session list, which stays under what Rust opens over it.
+  bool get isList => update.screen is ScreenViewSessionList;
 }
 
 /// Settings' notification switches, over Settings, whose data it shows.

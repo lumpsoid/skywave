@@ -30,8 +30,9 @@ import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// The booted app: the link page's banner over a navigator with the pages of
 /// [RouteStack]. A subagent's view is one page more, over its session's.
-/// System back closes a page Dart opened; on a screen of Rust's it is `Back`
-/// while Rust says it goes somewhere, and otherwise leaves the app.
+/// System back closes a page Dart opened, and on the session list goes to its
+/// active tab first; on a screen of Rust's it is `Back` while Rust says it
+/// goes somewhere, and otherwise leaves the app.
 class ScreenNavigator extends StatelessWidget {
   const ScreenNavigator({
     required this.holders,
@@ -66,11 +67,17 @@ class ScreenNavigator extends StatelessWidget {
               ? null
               : repair.notice.value;
           final top = notice != null ? live : routes.last;
+          final otherTab =
+              top is CoreRoute &&
+              top.isList &&
+              holders.routes.sessions != ListKindView.active;
           return PopScope(
-            canPop: top is CoreRoute && !top.update.canGoBack,
+            canPop: top is CoreRoute && !top.update.canGoBack && !otherTab,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop) return;
-              if (top is CoreRoute) {
+              if (otherTab) {
+                holders.routes.sessions = ListKindView.active;
+              } else if (top is CoreRoute) {
                 send.act(const ActionIntentBack());
               } else {
                 holders.routes.close(top);
@@ -194,11 +201,16 @@ class ScreenNavigator extends StatelessWidget {
   /// The page for a screen of Rust's. One under the [top] page is kept for
   /// its state and sends nothing.
   Widget _page(AppBarLink link, CoreRoute route, {required bool top}) =>
-      _pageFor(link, route, top ? send : _quiet);
+      _pageFor(link, route, top ? send : _quiet, top: top);
 
   static void _quiet(GuiIntent _) {}
 
-  Widget _pageFor(AppBarLink link, CoreRoute route, SendIntent send) {
+  Widget _pageFor(
+    AppBarLink link,
+    CoreRoute route,
+    SendIntent send, {
+    required bool top,
+  }) {
     final update = route.update;
     return switch (update.screen) {
       ScreenViewUnpaired() => PairingPage(
@@ -211,8 +223,11 @@ class ScreenNavigator extends StatelessWidget {
       ),
       final ScreenViewSessionList screen => SessionListPage(
         link: link,
+        channel: channels.sessions,
+        list: holders.routes.sessions,
+        onList: (list) => holders.routes.sessions = list,
         screen: screen,
-        canGoBack: update.canGoBack,
+        onTop: top,
         send: send,
         onWorktrees: () =>
             holders.routes.open(const WorktreesRoute(), from: route),

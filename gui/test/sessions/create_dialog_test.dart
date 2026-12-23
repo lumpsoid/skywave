@@ -6,14 +6,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
 
-ScreenViewSessionList withPrompt(CreatePrompt? create) => ScreenViewSessionList(
-  kind: ListKindView.active,
-  title: 'Sessions',
-  rows: const [],
-  plain: false,
-  creating: const [],
-  create: create,
-);
+ScreenViewSessionList withPrompt(CreatePrompt? create) =>
+    ScreenViewSessionList(plain: false, create: create);
 
 const _field = Key('create-workdir');
 
@@ -25,6 +19,9 @@ void main() {
       MaterialApp(
         home: SessionListPage(
           link: silentLink(),
+          channel: silentChannel(),
+          list: ListKindView.active,
+          onList: (_) {},
           screen: withPrompt(create),
           send: sent.add,
           onWorktrees: () {},

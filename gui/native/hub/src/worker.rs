@@ -18,6 +18,7 @@ mod link;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
+mod sessions;
 mod thread;
 mod worktrees;
 
@@ -27,11 +28,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rinf::RustSignal;
 use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::pairing::PairingPage;
+use skywave_pages::pages::sessions::SessionsPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
 
 use crate::signals::{
-    LinkIntent, LinkShown, PairingIntent, PairingShown, WorktreesIntent, WorktreesShown,
+    LinkIntent, LinkShown, PairingIntent, PairingShown, SessionsIntent, SessionsShown,
+    WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -47,11 +50,15 @@ pub(crate) enum Request {
     /// The replica changed, by sync or by what the head dispatched. Goes with
     /// the head: then only the worker writes the replica.
     ReplicaChanged,
+    /// A minute passed: what says how long ago something was may be out of
+    /// date.
+    Tick,
     /// The hub is closing: save what must be saved. The last request, but
     /// for what sync may still report.
     Stop,
     Link(LinkIntent),
     Pairing(PairingIntent),
+    Sessions(SessionsIntent),
     Worktrees(WorktreesIntent),
     #[cfg(test)]
     Probe(probe::ProbeIntent),
@@ -64,6 +71,7 @@ pub(crate) enum Request {
 pub(crate) enum Out {
     Link(LinkShown),
     Pairing(PairingShown),
+    Sessions(SessionsShown),
     Worktrees(WorktreesShown),
     #[cfg(test)]
     Probe(probe::ProbeShown),
@@ -77,6 +85,7 @@ impl Out {
         match self {
             Out::Link(shown) => shown.send_signal_to_dart(),
             Out::Pairing(shown) => shown.send_signal_to_dart(),
+            Out::Sessions(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
             // No Dart side.
             #[cfg(test)]
@@ -101,6 +110,7 @@ pub(crate) struct Shared {
 pub(crate) struct Pages {
     link: LinkPage,
     pairing: PairingPage,
+    sessions: SessionsPage,
     worktrees: WorktreesPage,
     #[cfg(test)]
     probe: probe::ProbePage,
@@ -156,9 +166,12 @@ impl Worker {
                 self.inbox.take(report);
                 Vec::new()
             }
-            Request::ReplicaChanged | Request::Stop => Vec::new(),
+            Request::ReplicaChanged | Request::Tick | Request::Stop => Vec::new(),
             Request::Link(intent) => link::handle(shared, &mut pages.link, intent, self.clock),
             Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
+            Request::Sessions(intent) => {
+                sessions::handle(shared, &mut pages.sessions, intent, self.clock)
+            }
             Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
             #[cfg(test)]
             Request::Probe(intent) => probe::handle(shared, &mut pages.probe, intent, self.clock),

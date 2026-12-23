@@ -22,13 +22,14 @@ use std::future::{Future, pending, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::task::Poll;
+use std::time::Duration;
 
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
 use skywave_replica::SessionId;
 use skywave_replica::search::SessionsFound;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use tokio::time::{Instant as TokioInstant, sleep_until};
+use tokio::time::{Instant as TokioInstant, sleep, sleep_until};
 
 use crate::attach::{Prepared, prepare_attachment};
 use crate::boot::{self, Running};
@@ -40,10 +41,13 @@ use crate::panics::panic_message;
 use crate::prefs;
 use crate::signals::{
     Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotifyKind, PairingIntent, PlatformEffect,
-    ScreenUpdate, ScreenView, WorktreesIntent,
+    ScreenUpdate, ScreenView, SessionsIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
+
+/// How often "N min ago" on a page is brought up to date.
+const AGES_TICK: Duration = Duration::from_secs(60);
 
 /// Waits for `Boot` and opens the core, answering `Booted`, or
 /// `BootFailed` and waiting for the next `Boot`; then runs the loop. After
@@ -99,6 +103,7 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
 struct PageIntents {
     link: SignalReceiver<DartSignalPack<LinkIntent>>,
     pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
+    sessions: SignalReceiver<DartSignalPack<SessionsIntent>>,
     worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
 }
 
@@ -107,6 +112,7 @@ impl PageIntents {
         PageIntents {
             link: LinkIntent::get_dart_signal_receiver(),
             pairing: PairingIntent::get_dart_signal_receiver(),
+            sessions: SessionsIntent::get_dart_signal_receiver(),
             worktrees: WorktreesIntent::get_dart_signal_receiver(),
         }
     }
@@ -117,9 +123,20 @@ impl PageIntents {
         tokio::join!(
             forward(&self.link, epoch, worker.clone(), Request::Link),
             forward(&self.pairing, epoch, worker.clone(), Request::Pairing),
+            forward(&self.sessions, epoch, worker.clone(), Request::Sessions),
             forward(&self.worktrees, epoch, worker, Request::Worktrees),
         );
         pending().await
+    }
+}
+
+/// Tells `worker` once a minute that time passed, for the ages on screen.
+/// Never ends: that the worker is gone is the loop's to say.
+async fn tick(worker: UnboundedSender<Request>) -> Infallible {
+    loop {
+        sleep(AGES_TICK).await;
+        // The loop hears of a worker that is gone by itself.
+        let _ = worker.send(Request::Tick);
     }
 }
 
@@ -353,12 +370,15 @@ async fn serve(
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Served {
-    // Its clone of the worker's queue goes with it, which `close` waits for.
+    // Their clones of the worker's queue go with them, which `close` waits
+    // for.
     let forwarding = pages.forward(gate.epoch, hub.worker.queue());
+    let ticking = tick(hub.worker.queue());
     let ran = catching(async {
         tokio::select! {
             ran = run(&mut hub, boot, intents, gate, recovery, stop) => ran,
             never = forwarding => match never {},
+            never = ticking => match never {},
         }
     })
     .await;
@@ -439,7 +459,8 @@ async fn run(
                 while let Ok(newer) = hub.views.try_recv() {
                     view = newer;
                 }
-                // The link page shows what the head's own actions change.
+                // The link page and the list show what the head's own
+                // actions change.
                 hub.worker.send(Request::ReplicaChanged);
                 head.on_view(view, Clock::read())
             }
@@ -615,7 +636,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
 mod tests {
     use std::cell::Cell;
     use std::path::Path;
-    use std::time::Duration;
 
     use skywave_replica::Action;
 
@@ -1029,6 +1049,7 @@ mod tests {
         // Silent, and they hold up no other page's.
         let (_link_dart, link) = rinf::signal_channel();
         let (_pairing_dart, pairing) = rinf::signal_channel();
+        let (_sessions_dart, sessions) = rinf::signal_channel();
         let open = WorktreesIntent::Open { epoch: 1, visit: 2 };
         for message in [
             WorktreesIntent::Open { epoch: 0, visit: 1 },
@@ -1044,6 +1065,7 @@ mod tests {
         let pages = PageIntents {
             link,
             pairing,
+            sessions,
             worktrees,
         };
         let (queue, mut requests) = unbounded_channel();
@@ -1061,6 +1083,21 @@ mod tests {
             );
         }
         assert!(requests.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn the_worker_hears_of_every_minute() {
+        let (queue, mut requests) = unbounded_channel();
+        let start = TokioInstant::now();
+        for minute in 1..=2 {
+            tokio::select! {
+                never = tick(queue.clone()) => match never {},
+                request = requests.recv() => {
+                    assert!(matches!(request, Some(Request::Tick)), "{request:?}");
+                }
+            }
+            assert_eq!(start.elapsed(), AGES_TICK * minute);
+        }
     }
 
     #[test]

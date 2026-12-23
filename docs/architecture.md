@@ -1802,6 +1802,12 @@ no longer decodes rather than failing.
   line opens it. The card leads with the branch, with the path under
   it. In Dart it goes over the session list (see Navigation, below). A session
   opened there goes over it, and back returns to it as it was.
+- **Session list.** In the GUI it is a page of the worker (`SessionsIntent`,
+  `SessionsShown`): its controller, `skywave-pages`' `pages/sessions/`, reads
+  each list with `Core::sessions`, whichever screen the core is on, and sends
+  it again only when it changed. Rows come in recency order, with the projects as
+  positions into them. The new-session prompt, the conversation picker and the
+  `plain` layout are still the hub's (`ScreenView::SessionList`), and Dart lays the prompts over the page.
 - **Pairing page.** The attempt is the replica's (`Core::pairing`): it goes on
   when the page closes. In the TUI the page is a core route (`Screen::Pairing`,
   `Action::Pair`). In the GUI (D72) it is a page on the hub's worker:
@@ -2339,7 +2345,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   as they leave `Head`: one plain thread, `skywave-hub-worker`, that owns
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
-  (`worker/follow.rs`). The link, pairing and worktrees pages have moved. The
+  (`worker/follow.rs`). The link, pairing, session list and worktrees
+  pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2362,8 +2369,11 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   navigated by Rust: each `ScreenUpdate` is one `CoreRoute` of the stack.
   A screen already in the stack is returned to, with the pages Dart opened on
   it; one Rust can't go back from, not in the stack, starts a new stack; any
-  other replaces Rust's screen on top, or goes over the page Dart opened
-  there. Back closes a page of Dart's, and is `Back` on a screen of Rust's.
+  other goes over the session list or the page Dart opened there, or replaces
+  another screen of Rust's on top. The session list so stays open for the app's life.
+  Which list it shows (active, archived, all) is a tab, `RouteStack.sessions`;
+  the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as
+  the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, and is `Back` on a screen of Rust's.
   A page under the top one stays built, and one of Rust's sends nothing
   meanwhile. The re-pair notice covers the whole stack, unless the pairing page
   is on top; back from that brings the notice again. A device never paired is

@@ -5,37 +5,35 @@
 use chrono::{DateTime, Local, Utc};
 use skywave_pages::link::{can_retry, offline_label};
 use skywave_present::format::{
-    AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, IMPORTING_HISTORY, LOOPS_NOTE, NOTHING_RUNNING,
-    SAVED_IN_FOLDER, StopAction, TRAIL_SEPARATOR, activity_label, adopting_note,
-    agent_effort_label, agent_effort_level, agent_mode_label, agent_model_label, answer_words,
-    approval_origin, background_rows, blob_size, bytes, context_moved_label, context_row,
-    conversation_detail, conversation_link, conversation_title, conversations_empty,
-    conversations_status, delivery_label, dir_name, dollars, effort_label, effort_refusal,
-    fail_reason, mode_detail, mode_label, mode_needs_confirmation, mode_refusal, model_refusal,
-    move_refusal, offered_modes, on_off, outgoing_label, repeat_word, safety_check_label,
-    scope_label, stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint,
-    work_summary,
+    AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
+    StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_effort_level, agent_mode_label,
+    agent_model_label, answer_words, approval_origin, background_rows, blob_size, bytes,
+    context_moved_label, context_row, conversation_detail, conversation_link, conversation_title,
+    conversations_empty, conversations_status, delivery_label, dir_name, effort_label,
+    effort_refusal, fail_reason, mode_detail, mode_label, mode_needs_confirmation, mode_refusal,
+    model_refusal, move_refusal, offered_modes, on_off, outgoing_label, repeat_word,
+    safety_check_label, scope_label, stop_heading, stop_warning, subagent_status, task_kind_word,
+    trail, viewing_hint, work_summary,
 };
 use skywave_present::limits;
 use skywave_present::login;
 use skywave_present::now::{current_step, resting_usage};
-use skywave_present::policy::{WorkdirPicker, dismissable, question_unanswered, unanswered};
+use skywave_present::policy::{WorkdirPicker, question_unanswered, unanswered};
 use skywave_present::question::reply_text;
 use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
 };
 use skywave_present::session_info;
-use skywave_present::session_list::by_repo;
 use skywave_present::storage::{self, Grouping as StorageGrouping};
 use skywave_present::usage::{Grouping, NO_TURNS, Report, Span, Totals};
 use skywave_replica::{
     AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, Candidate,
     CandidateSource, Completion, CompletionStatus, ComposerMode, ConversationPicker,
-    ConversationsStatus, Effort, Entry, Link, ListKind, LoginFlowView, LoginOutcome, LoginView,
-    Outgoing, PendingSession, PermissionMode, QuestionPrompt, RuleSuggestion, SafetyRuleView,
-    Screen, SessionId, SessionInfoView, SessionListView, SessionRow, SessionState, SessionView,
-    SettingsView, Snippet, StorageStatus, StorageView, SubagentHeader, TimelineItem,
-    UsageLimitsView, UsageView, ViewState, WaitingApproval,
+    ConversationsStatus, Effort, Entry, Link, LoginFlowView, LoginOutcome, LoginView, Outgoing,
+    PermissionMode, QuestionPrompt, RuleSuggestion, SafetyRuleView, Screen, SessionId,
+    SessionInfoView, SessionListView, SessionRow, SessionState, SessionView, SettingsView, Snippet,
+    StorageStatus, StorageView, SubagentHeader, TimelineItem, UsageLimitsView, UsageView,
+    ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
@@ -43,15 +41,14 @@ use crate::prefs::NotificationPrefs;
 use crate::signals::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
     CandidateView, CompletionPopup, ComposerModeView, ComposerView, ContextRow, ConversationIdView,
-    ConversationRowView, ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView,
-    InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView, LoginFlowState,
-    ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop,
-    NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt,
-    RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView,
-    SessionRowView, SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget,
-    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
-    SubagentHeaderView, SubagentRowView, TaskRow, ToolKindView, UsageGroupingView, UsageRowView,
-    UsageSpanView, ViewTab, count,
+    ConversationRowView, ConversationsView, CreatePrompt, EffortOption, EffortView, InfoFieldView,
+    InfoSectionView, LimitRowView, LimitsView, LoginFlowState, ModeOption, ModelOption,
+    NotificationsView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView,
+    QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView,
+    SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SessionScreen, SessionViewKind,
+    SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
+    StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
+    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -147,47 +144,8 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
 }
 
 fn list_view(list: &SessionListView, link: &Link, ui: Ui) -> ScreenView {
-    // The scope control says which list shows.
-    let kind = match list.kind {
-        ListKind::Active => ListKindView::Active,
-        ListKind::Archived => ListKindView::Archived,
-        ListKind::All => ListKindView::All,
-    };
-    let title = "Sessions".to_owned();
-    let empty_label = list.sessions.is_empty().then(|| {
-        match list.kind {
-            ListKind::Archived => "No archived sessions.",
-            ListKind::All => "No sessions yet.",
-            ListKind::Active if !list.creating.is_empty() => "No sessions yet.",
-            ListKind::Active if list.other_count > 0 => "No active sessions.",
-            ListKind::Active => "No sessions yet. Start one.",
-        }
-        .to_owned()
-    });
-    let now = DateTime::<Utc>::from_timestamp_millis(ui.wall_ms).unwrap_or_default();
     ScreenView::SessionList {
-        kind,
-        title,
-        empty_label,
-        rows: if ui.plain_list {
-            list.sessions
-                .iter()
-                .map(|row| row_view(row, "", now))
-                .collect()
-        } else {
-            by_repo(&list.sessions)
-                .iter()
-                .flat_map(|group| {
-                    group
-                        .rows
-                        .iter()
-                        .map(move |row| row_view(row, group.key, now))
-                })
-                .collect()
-        },
         plain: ui.plain_list,
-        creating: list.creating.iter().map(creating_view).collect(),
-        dismissable: dismissable(list).map(|p| p.command_id.0.to_string()),
         create: ui
             .create
             .map(|create| create_prompt(create, list.completion.as_ref(), link)),
@@ -195,7 +153,6 @@ fn list_view(list: &SessionListView, link: &Link, ui: Ui) -> ScreenView {
             .conversations
             .as_ref()
             .map(|picker| conversations_view(picker, &list.sessions, ui.wall_ms)),
-        rename: ui.rename.cloned(),
     }
 }
 
@@ -230,51 +187,6 @@ fn conversations_view(
     }
 }
 
-/// `group` is the key [`by_repo`] put the row under.
-fn row_view(row: &SessionRow, group: &str, now: DateTime<Utc>) -> SessionRowView {
-    let title = clean_line(&row.title);
-    SessionRowView {
-        session_id: row.id.0.to_string(),
-        workdir: row.workdir.as_deref().map(clean_line),
-        workdir_name: row.workdir.as_deref().map(|w| clean_line(dir_name(w))),
-        group: group.to_owned(),
-        group_name: if group.is_empty() {
-            "no directory".to_owned()
-        } else {
-            clean_line(dir_name(group))
-        },
-        branch: row.worktree.as_ref().map(|w| clean_line(&w.branch)),
-        state: agent_state(&row.state),
-        badge_label: badge(&row.state).to_owned(),
-        unread: u32::try_from(row.unread).unwrap_or(u32::MAX),
-        approvals: count(row.pending_approvals),
-        approvals_label: match row.pending_approvals {
-            0 => None,
-            1 => Some("1 approval pending".to_owned()),
-            n => Some(format!("{n} approvals pending")),
-        },
-        error: match &row.state {
-            SessionState::Errored(info) => Some(clean_line(&info.message)),
-            _ => None,
-        },
-        has_draft: row.has_draft,
-        cost_label: row.cost_usd.map(dollars),
-        last_activity_label: activity_label(row.last_activity, now, &Local),
-        last_activity_ms: row.last_activity.timestamp_millis(),
-        rename: row.rename.as_ref().map(outgoing_view),
-        rename_label: rename_label(row.rename.as_ref()),
-        importing_label: row.importing.then(|| IMPORTING_HISTORY.to_owned()),
-        deletable: row.deletable,
-        deletable_everywhere: row.deletable_everywhere,
-        delete_blocked_label: (row.archived && !row.deletable)
-            .then(|| format!("cannot delete {title} yet: answer or cancel first")),
-        removable: row.worktree.is_some() && !row.worktree_removed,
-        worktree_removed: row.worktree_removed,
-        archived: row.archived,
-        title,
-    }
-}
-
 /// What the rename prompt starts with: the name, or empty for a default
 /// title.
 pub fn rename_initial(named: bool, title: &str) -> String {
@@ -292,23 +204,6 @@ fn rename_label(rename: Option<&Outgoing>) -> Option<String> {
         Outgoing::Accepted(_) => None,
         Outgoing::Failed(reason) => Some(format!("rename failed: {}", fail_reason(*reason))),
         pending => Some(outgoing_label(pending)),
-    }
-}
-
-fn creating_view(pending: &PendingSession) -> CreatingView {
-    CreatingView {
-        session_id: pending.session_id.0.to_string(),
-        command_id: pending.command_id.0.to_string(),
-        workdir: clean_line(&pending.workdir),
-        outgoing: outgoing_view(&pending.outgoing),
-        note: match (adopting_note(pending), pending.outgoing) {
-            (Some(note), _) => Some(note.to_owned()),
-            (None, Outgoing::Queued) => Some("waits for the server".to_owned()),
-            (None, Outgoing::Sending) => None,
-            (None, Outgoing::Accepted(_)) => Some("created, syncing…".to_owned()),
-            (None, Outgoing::Failed(reason)) => Some(fail_reason(reason).to_owned()),
-        },
-        discardable: pending.discardable,
     }
 }
 

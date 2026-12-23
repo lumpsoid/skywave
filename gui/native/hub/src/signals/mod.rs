@@ -14,6 +14,8 @@
 //! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
 //!   `PairingShown` out).
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
+//! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
+//!   `SessionsShown` out).
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
@@ -35,6 +37,7 @@ mod link;
 mod pairing;
 mod screen;
 mod search;
+mod session_list;
 mod shell;
 mod timeline;
 mod workdir;
@@ -65,17 +68,21 @@ pub use screen::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
     CandidateView, CompletionPopup, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, ContextRow, ConversationIdView, ConversationRowView,
-    ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView, HistoryRowView,
-    HistorySearchView, InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView,
-    LoginFlowState, ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep,
-    NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView,
-    RenamePrompt, RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate,
-    ScreenView, SearchRowView, SessionRowView, SessionScreen, SessionViewKind, ShellPromptView,
-    SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
-    StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
-    UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
+    ConversationsView, CreatePrompt, EffortOption, EffortView, HistoryRowView, HistorySearchView,
+    InfoFieldView, InfoSectionView, LimitRowView, LimitsView, LoginFlowState, ModeOption,
+    ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
+    PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption,
+    SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView,
+    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
+    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
+    SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
+    ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
+pub use session_list::{
+    CreatingView, DeleteFromView, ListKindView, NoteView, SessionGroupView, SessionRowView,
+    SessionsIntent, SessionsShown,
+};
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
 pub use timeline::{
     BlobFacts, BlobStateKind, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,

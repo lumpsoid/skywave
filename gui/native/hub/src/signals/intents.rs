@@ -342,7 +342,7 @@ pub enum GuiIntent {
     },
     /// Close the conversation picker; the new-session prompt stays.
     ConversationsClose,
-    /// Open the rename prompt for a session.
+    /// Open the rename prompt for the open session.
     RenameOpen {
         session_id: String,
     },
@@ -672,11 +672,6 @@ pub enum ActionIntent {
     RetryAgentLogin,
     /// Forget this device's login, the code included.
     DismissAgentLogin,
-    /// Remove the session's git worktree and delete its branch
-    /// (`removable`); archived or not.
-    RemoveWorktree {
-        session_id: String,
-    },
     /// Send again a message refused because a file it writes is already in
     /// the workdir, replacing that file; the GUI asks the user first.
     ResendReplacing {
@@ -721,8 +716,6 @@ pub enum BlobPolicyChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
 pub enum RouteView {
     SessionList,
-    ArchivedSessions,
-    AllSessions,
     Settings,
     ServerAddresses,
     Usage,

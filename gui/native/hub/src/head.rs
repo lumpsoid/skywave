@@ -58,9 +58,6 @@ use crate::{app_screen, chat, intents, item_row, screen, search, shell};
 /// message has waited) are brought up to date.
 pub const TICK: Duration = Duration::from_secs(1);
 
-/// How often the session list's "N min ago" labels are brought up to date.
-const LIST_TICK: Duration = Duration::from_secs(60);
-
 /// The most rows the shell history picker sends, newest first.
 const HISTORY_SEARCH_ROWS: usize = 100;
 
@@ -598,11 +595,8 @@ impl Head {
             self.create = None;
         }
         if let Some(rename) = &self.rename {
-            let fits = match &view.screen {
-                Screen::SessionList(_) => true,
-                Screen::Session(session) => session.id.0.to_string() == rename.session_id,
-                _ => false,
-            };
+            let fits = matches!(&view.screen, Screen::Session(session)
+                if session.id.0.to_string() == rename.session_id);
             if !fits {
                 self.rename = None;
             }
@@ -818,10 +812,10 @@ impl Head {
     }
 
     /// When something is due without input: a draft save, a read mark, a
-    /// running clock on screen, the list's ages. `None`: nothing is. Never
+    /// running clock on screen. `None`: nothing is. Never
     /// the link while offline: nothing about it counts down.
     pub fn next_wake(&self, clock: Clock) -> Option<Instant> {
-        let view = self.view.as_ref()?;
+        self.view.as_ref()?;
         let open = open_session(&self.view);
         let session = self.session.as_ref();
         [
@@ -831,7 +825,6 @@ impl Head {
                 .and_then(|(s, v)| s.marker.next_wake(clock.now, v.last_seq, s.following(v))),
             open.filter(|v| item_row::live(v) || shell::live(v))
                 .map(|_| clock.now + TICK),
-            matches!(view.screen, Screen::SessionList(_)).then(|| clock.now + LIST_TICK),
             self.global_search.next_wake(),
         ]
         .into_iter()
@@ -1608,11 +1601,6 @@ impl Head {
             GuiIntent::RenameOpen { session_id } => {
                 let id: SessionId = intents::id("session", &session_id)?;
                 let initial = match self.view.as_ref().map(|v| &v.screen) {
-                    Some(Screen::SessionList(list)) => list
-                        .sessions
-                        .iter()
-                        .find(|row| row.id == id)
-                        .map(|row| rename_initial(row.named, &row.title)),
                     Some(Screen::Session(view)) if view.id == id => {
                         Some(rename_initial(view.named, &view.title))
                     }

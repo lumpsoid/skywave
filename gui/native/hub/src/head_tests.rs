@@ -15,8 +15,8 @@ use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
     ActionIntent, AgentState, ComposerFile, ComposerTranscription, ConversationIdView,
-    CreatePrompt, ListKindView, LoginFlowState, NotificationsView, PastedCode, RouteView, RowKind,
-    ScreenView, ShellPromptView, ToolState,
+    CreatePrompt, LoginFlowState, NotificationsView, PastedCode, RouteView, RowKind, ScreenView,
+    ShellPromptView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -431,16 +431,6 @@ fn the_conversation_picker_lists_and_continues_one() {
     rig.results();
     rig.view();
     assert_eq!(rig.conversations(), None, "taking one closes the picker");
-    // The pending creation says it imports.
-    let ScreenView::SessionList { creating, .. } = rig.list() else {
-        unreachable!()
-    };
-    assert_eq!(creating.len(), 1);
-    assert_eq!(
-        creating[0].note.as_deref(),
-        Some("will import when online"),
-        "{creating:?}"
-    );
 }
 
 #[test]
@@ -541,160 +531,6 @@ fn the_conversation_picker_opens_only_over_the_active_list() {
     let outs = rig.intent(GuiIntent::ConversationsOpen);
     assert!(outs.is_empty());
     assert!(!rig.actions.contains(&Action::ListConversations));
-}
-
-#[test]
-fn an_adopted_session_row_says_its_history_is_importing() {
-    use skywave_proto::ImportOutcome;
-    let mut rig = Rig::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-    let new = SessionId::new();
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![event_at(new, at, adopted_created("3f2a"))],
-        })
-        .unwrap();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    let importing = |rig: &Rig| match rig.list() {
-        ScreenView::SessionList { rows, .. } => rows
-            .iter()
-            .map(|r| (r.session_id.clone(), r.importing_label.clone()))
-            .collect::<Vec<_>>(),
-        _ => unreachable!(),
-    };
-    let label = |rig: &Rig, id: SessionId| {
-        importing(rig)
-            .into_iter()
-            .find(|(s, _)| *s == id.0.to_string())
-            .unwrap()
-            .1
-    };
-    assert_eq!(label(&rig, new).as_deref(), Some("importing history…"));
-    assert_eq!(label(&rig, rig.session), None);
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![event_at(
-                new,
-                at,
-                EventKind::ImportFinished {
-                    outcome: ImportOutcome::Unavailable,
-                },
-            )],
-        })
-        .unwrap();
-    rig.view();
-    assert_eq!(label(&rig, new), None);
-}
-
-#[test]
-fn the_list_groups_worktree_sessions_by_repo() {
-    let mut rig = Rig::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-    let (in_worktree, plain) = (SessionId::new(), SessionId::new());
-    let created =
-        |workdir: &str, worktree: Option<skywave_proto::Worktree>| EventKind::SessionCreated {
-            workdir: workdir.into(),
-            context_name: "start".into(),
-            from: None,
-            worktree,
-        };
-    let feature = skywave_proto::Worktree {
-        repo: "/srv/app".into(),
-        branch: "feat-x".into(),
-    };
-    for (session, kind) in [
-        (
-            in_worktree,
-            created("/srv/app.worktrees/feat-x", Some(feature)),
-        ),
-        (plain, created("/srv/app", None)),
-    ] {
-        rig.seam
-            .apply_events(&EventBatch {
-                from: Seq(rig.seam.cursor().unwrap().0 + 1),
-                events: vec![event_at(session, at, kind)],
-            })
-            .unwrap();
-    }
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    let rows = match rig.list() {
-        ScreenView::SessionList { rows, .. } => rows,
-        _ => unreachable!(),
-    };
-    let position = |id: SessionId| {
-        rows.iter()
-            .position(|r| r.session_id == id.0.to_string())
-            .unwrap()
-    };
-    let grouping = |id: SessionId| {
-        let row = &rows[position(id)];
-        (
-            row.group.as_str(),
-            row.group_name.as_str(),
-            row.branch.as_deref(),
-        )
-    };
-    assert_eq!(grouping(in_worktree), ("/srv/app", "app", Some("feat-x")));
-    assert_eq!(grouping(plain), ("/srv/app", "app", None));
-    assert_eq!(grouping(rig.session), ("/srv/work", "work", None));
-    assert_eq!(position(in_worktree).abs_diff(position(plain)), 1);
-}
-
-#[test]
-fn a_session_row_says_whether_it_may_be_deleted_everywhere() {
-    let mut rig = Rig::new();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    // The row of the session on `list`, which is the active or archived one.
-    let row = |rig: &Rig| match rig.list() {
-        ScreenView::SessionList { rows, .. } => rows
-            .into_iter()
-            .find(|r| r.session_id == rig.session.0.to_string())
-            .unwrap(),
-        _ => unreachable!(),
-    };
-    let live = row(&rig);
-    assert!(!live.archived && !live.deletable && !live.deletable_everywhere);
-
-    // Archived in the log, with nothing waiting and no worktree: deletable
-    // everywhere. (An archive sent from here would stay unsettled with no
-    // server to answer it, and an unsettled command blocks deletion.)
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 2, 0).unwrap();
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![event_at(
-                rig.session,
-                at,
-                EventKind::SessionArchived {
-                    archived: true,
-                    by: rig.me,
-                },
-            )],
-        })
-        .unwrap();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::ArchivedSessions,
-        },
-    });
-    rig.results();
-    rig.view();
-    let archived = row(&rig);
-    assert!(archived.archived && archived.deletable && archived.deletable_everywhere);
 }
 
 impl Rig {
@@ -1994,103 +1830,6 @@ fn each_session_has_its_own_notification_taken_down_when_answered_elsewhere() {
 }
 
 #[test]
-fn the_list_says_which_kind_it_shows() {
-    let mut rig = Rig::new();
-    let list = |rig: &Rig| match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::SessionList {
-            kind, title, rows, ..
-        } => (*kind, title.clone(), rows.len()),
-        other => panic!("not the list: {other:?}"),
-    };
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(list(&rig), (ListKindView::Active, "Sessions".into(), 1));
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::ArchivedSessions,
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(list(&rig), (ListKindView::Archived, "Sessions".into(), 0));
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::AllSessions,
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(list(&rig), (ListKindView::All, "Sessions".into(), 1));
-}
-
-#[test]
-fn the_session_list_wakes_each_minute_for_its_ages() {
-    let mut rig = Rig::new();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    assert!(matches!(rig.list(), ScreenView::SessionList { .. }));
-    let within_a_minute = rig.clock.now + Duration::from_secs(60);
-    assert!(
-        rig.head
-            .next_wake(rig.clock)
-            .is_some_and(|at| at <= within_a_minute)
-    );
-}
-
-#[test]
-fn the_all_list_marks_its_archived_rows() {
-    let mut rig = Rig::new();
-    let list = |rig: &Rig| match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::SessionList { kind, rows, .. } => (
-            *kind,
-            rows.iter().map(|r| r.archived).collect::<Vec<bool>>(),
-        ),
-        other => panic!("not the list: {other:?}"),
-    };
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 3, 0).unwrap();
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![event_at(
-                rig.session,
-                at,
-                EventKind::SessionArchived {
-                    archived: true,
-                    by: rig.me,
-                },
-            )],
-        })
-        .unwrap();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::AllSessions,
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(list(&rig), (ListKindView::All, vec![true]));
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::SessionList,
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(list(&rig), (ListKindView::Active, vec![]));
-}
-
-#[test]
 fn switching_the_plain_list_saves_it_with_the_other_prefs() {
     let mut rig = Rig::android(ON);
     let outs = rig.intent(GuiIntent::SetPlainList { on: true });
@@ -2115,55 +1854,16 @@ fn switching_the_plain_list_saves_it_with_the_other_prefs() {
 }
 
 #[test]
-fn the_plain_list_keeps_recency_order_without_groups() {
+fn the_list_says_whether_it_is_plain() {
     let mut rig = Rig::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-    let (a, b, c) = (SessionId::new(), SessionId::new(), SessionId::new());
-    let created = |workdir: &str| EventKind::SessionCreated {
-        workdir: workdir.into(),
-        context_name: "start".into(),
-        from: None,
-        worktree: None,
-    };
-    // The list sorts by when a session was made, newest first: A, B, C, then
-    // the rig's own session in /srv/work.
-    for (session, workdir) in [(c, "/srv/app"), (b, "/srv/other"), (a, "/srv/app")] {
-        rig.seam
-            .apply_events(&EventBatch {
-                from: Seq(rig.seam.cursor().unwrap().0 + 1),
-                events: vec![event_at(session, at, created(workdir))],
-            })
-            .unwrap();
-    }
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    // Whether the list is plain, and its session ids and group keys in order.
-    let shown = |rig: &Rig| match rig.list() {
-        ScreenView::SessionList { plain, rows, .. } => (
-            plain,
-            rows.iter()
-                .map(|r| r.session_id.clone())
-                .collect::<Vec<_>>(),
-            rows.iter().map(|r| r.group.clone()).collect::<Vec<_>>(),
-        ),
+    rig.online_on_the_list();
+    let plain = |rig: &Rig| match rig.list() {
+        ScreenView::SessionList { plain, .. } => plain,
         _ => unreachable!(),
     };
-    let id = |s: SessionId| s.0.to_string();
-    // Grouped, the default: C moves up to sit with A, its repo.
-    let (plain, ids, _) = shown(&rig);
-    assert!(!plain);
-    assert_eq!(ids, [id(a), id(c), id(b), id(rig.session)]);
-
+    assert!(!plain(&rig));
     rig.intent(GuiIntent::SetPlainList { on: true });
-    rig.results();
-    rig.view();
-    let (plain, ids, groups) = shown(&rig);
-    assert!(plain);
-    assert_eq!(ids, [id(a), id(b), id(c), id(rig.session)]);
-    assert!(groups.iter().all(String::is_empty), "{groups:?}");
+    assert!(plain(&rig));
 }
 
 #[test]
@@ -3212,129 +2912,6 @@ fn a_written_file_is_a_notice() {
             (RowKind::Archived, "docs/a.txt written by you".to_owned()),
         ]
     );
-}
-
-/// A session created in `/srv/app`, or in its git worktree `branch`.
-fn created_session(branch: Option<&str>) -> EventKind {
-    EventKind::SessionCreated {
-        workdir: match branch {
-            Some(branch) => format!("/srv/app.worktrees/{branch}"),
-            None => "/srv/app".into(),
-        },
-        context_name: "start".into(),
-        from: None,
-        worktree: branch.map(|branch| skywave_proto::Worktree {
-            repo: "/srv/app".into(),
-            branch: branch.into(),
-        }),
-    }
-}
-
-#[test]
-fn a_worktree_row_is_removable_archived_or_not() {
-    let mut rig = Rig::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-    let me = rig.me;
-    let (archived_worktree, archived_plain, active_worktree) =
-        (SessionId::new(), SessionId::new(), SessionId::new());
-    let archive = EventKind::SessionArchived {
-        archived: true,
-        by: me,
-    };
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![
-                event_at(archived_worktree, at, created_session(Some("feat-x"))),
-                event_at(archived_worktree, at, archive.clone()),
-                event_at(archived_plain, at, created_session(None)),
-                event_at(archived_plain, at, archive),
-                event_at(active_worktree, at, created_session(Some("feat-y"))),
-            ],
-        })
-        .unwrap();
-    let flags = |rig: &Rig, id: SessionId| {
-        let row = match rig.list() {
-            ScreenView::SessionList { rows, .. } => rows
-                .into_iter()
-                .find(|r| r.session_id == id.0.to_string())
-                .unwrap(),
-            _ => unreachable!(),
-        };
-        (row.removable, row.worktree_removed)
-    };
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::ArchivedSessions,
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(flags(&rig, archived_worktree), (true, false));
-    assert_eq!(flags(&rig, archived_plain), (false, false));
-
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![event_at(
-                archived_worktree,
-                at,
-                EventKind::WorktreeRemoved { by: me },
-            )],
-        })
-        .unwrap();
-    rig.view();
-    assert_eq!(flags(&rig, archived_worktree), (false, true));
-
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::SessionList,
-        },
-    });
-    rig.results();
-    rig.view();
-    // An active worktree row is removable too: archiving never removes.
-    assert_eq!(flags(&rig, active_worktree), (true, false));
-}
-
-#[test]
-fn the_remove_worktree_intent_queues_the_command() {
-    let mut rig = Rig::new();
-    let at = Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap();
-    let session = SessionId::new();
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![
-                event_at(session, at, created_session(Some("feat-x"))),
-                event_at(
-                    session,
-                    at,
-                    EventKind::SessionArchived {
-                        archived: true,
-                        by: rig.me,
-                    },
-                ),
-            ],
-        })
-        .unwrap();
-    rig.view();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::RemoveWorktree {
-            session_id: session.0.to_string(),
-        },
-    });
-    let entry = rig
-        .seam
-        .pending_outbox()
-        .unwrap()
-        .into_iter()
-        .find(|e| matches!(e.command.kind, CommandKind::RemoveWorktree { .. }))
-        .unwrap();
-    assert!(matches!(
-        entry.command.kind,
-        CommandKind::RemoveWorktree { session_id } if session_id == session
-    ));
 }
 
 /// The screen the head last sent.

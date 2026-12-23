@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,7 +10,7 @@ import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-import '../sessions/session_list_page_test.dart' show list, sessionRow;
+import '../sessions/session_list_page_test.dart' show list, screen, sessionRow;
 
 import '../fakes.dart';
 
@@ -91,19 +93,18 @@ void main() {
   testWidgets('dark mode takes the dark working and banner colours', (
     tester,
   ) async {
+    final shown = StreamController<SessionsShown>.broadcast(sync: true);
+    addTearDown(shown.close);
+    final epoch = ValueNotifier(0);
+    addTearDown(epoch.dispose);
     final working = SessionRowView(
       sessionId: 'w',
       title: 'busy',
-      group: '',
-      groupName: 'no directory',
-      branch: null,
+      renameInitial: '',
       state: AgentState.working,
-      badgeLabel: 'working',
       unread: 0,
-      approvals: 0,
       hasDraft: false,
       lastActivityLabel: sessionRow('a').lastActivityLabel,
-      lastActivityMs: 0,
       deletable: false,
       deletableEverywhere: false,
       removable: false,
@@ -129,12 +130,20 @@ void main() {
           theme: skywaveTheme(brightness),
           home: SessionListPage(
             link: silentLink(),
-            screen: list(rows: [working]),
+            channel: SessionsChannel(
+              shown: shown.stream,
+              send: (_) {},
+              epoch: epoch,
+            ),
+            list: ListKindView.active,
+            onList: (_) {},
+            screen: screen(),
             send: (_) {},
             onWorktrees: () {},
           ),
         ),
       );
+      shown.add(list(rows: [working]));
       // The theme cross-fades when it changes.
       await tester.pumpAndSettle();
       expect(find.text('working'), findsNothing, reason: '$brightness');

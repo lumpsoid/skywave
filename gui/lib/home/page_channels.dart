@@ -1,5 +1,6 @@
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
+import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// Every page's channel with Rust, one field each, built once in `main`.
@@ -8,10 +9,12 @@ class PageChannels {
   const PageChannels({
     required this.link,
     required this.pairing,
+    required this.sessions,
     required this.worktrees,
   });
 
   final LinkChannel link;
   final PairingChannel pairing;
+  final SessionsChannel sessions;
   final WorktreesChannel worktrees;
 }

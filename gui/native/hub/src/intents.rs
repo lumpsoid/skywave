@@ -261,8 +261,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::ForgetServerAddress { address } => Action::ForgetServerAddress { address },
         ActionIntent::Navigate { route } => Action::Navigate(match route {
             RouteView::SessionList => Route::SessionList,
-            RouteView::ArchivedSessions => Route::ArchivedSessions,
-            RouteView::AllSessions => Route::AllSessions,
             RouteView::Settings => Route::Settings,
             RouteView::ServerAddresses => Route::ServerAddresses,
             RouteView::Usage => Route::Usage,
@@ -279,9 +277,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         },
         ActionIntent::RetryAgentLogin => Action::RetryAgentLogin,
         ActionIntent::DismissAgentLogin => Action::DismissAgentLogin,
-        ActionIntent::RemoveWorktree { session_id } => Action::RemoveWorktree {
-            session_id: id("session", &session_id)?,
-        },
         ActionIntent::ResendReplacing { command_id } => {
             Action::ResendReplacing(id("command", &command_id)?)
         }

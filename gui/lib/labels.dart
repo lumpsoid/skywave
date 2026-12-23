@@ -2,6 +2,16 @@
 
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+/// What a session's agent does, in a word.
+String agentStateLabel(AgentState state) => switch (state) {
+  AgentState.idle => 'idle',
+  AgentState.creating => 'creating',
+  AgentState.working => 'working',
+  AgentState.awaitingApproval => 'approval',
+  AgentState.errored => 'error',
+  AgentState.stopped => 'stopped',
+};
+
 /// A worktree's tag, as its chip says it.
 String worktreeTagLabel(WorktreeTagView tag) => switch (tag) {
   WorktreeTagView.main => 'main',

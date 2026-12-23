@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,29 +19,23 @@ SessionRowView sessionRow(
   String? blocked,
   String? title,
   bool hasWorkdir = true,
-  String? group,
   String? branch,
   bool removable = false,
   bool worktreeRemoved = false,
 }) => SessionRowView(
   sessionId: id,
   title: title ?? 'title $id',
+  renameInitial: 'name $id',
+  rename: const NoteView(label: 'queued', failed: false),
   workdir: hasWorkdir ? '/srv/proj-$id' : null,
   workdirName: hasWorkdir ? 'proj-$id' : null,
-  group: group ?? (hasWorkdir ? '/srv/proj-$id' : ''),
-  groupName:
-      group?.split('/').last ?? (hasWorkdir ? 'proj-$id' : 'no directory'),
   branch: branch,
   state: AgentState.awaitingApproval,
-  badgeLabel: 'approval',
   unread: 3,
-  approvals: 1,
   approvalsLabel: '1 approval pending',
   hasDraft: true,
   costLabel: r'$1.27',
   lastActivityLabel: '5 min ago',
-  lastActivityMs: 0,
-  renameLabel: 'queued',
   deletable: deletable,
   deletableEverywhere: deletableEverywhere,
   deleteBlockedLabel: blocked,
@@ -48,23 +44,51 @@ SessionRowView sessionRow(
   archived: archived,
 );
 
-ScreenViewSessionList list({
+/// The list [kind], its rows grouped by workdir unless [groups] says how.
+SessionsShownList list({
   ListKindView kind = ListKindView.active,
-  bool plain = false,
   List<SessionRowView> rows = const [],
+  List<SessionGroupView>? groups,
   List<CreatingView> creating = const [],
-  String? dismissable,
-  CreatePrompt? create,
-  RenamePrompt? rename,
-}) => ScreenViewSessionList(
-  kind: kind,
-  title: 'Sessions',
+}) => SessionsShownList(
+  list: kind,
   rows: rows,
-  plain: plain,
+  groups: groups ?? _byWorkdir(rows),
   creating: creating,
-  dismissable: dismissable,
+  canCreate: kind == ListKindView.active,
+  marksArchived: kind == ListKindView.all,
+);
+
+List<SessionGroupView> _byWorkdir(List<SessionRowView> rows) {
+  final groups = <String, List<int>>{};
+  for (final (at, row) in rows.indexed) {
+    (groups[row.workdir ?? ''] ??= []).add(at);
+  }
+  return [
+    for (final MapEntry(:key, :value) in groups.entries)
+      SessionGroupView(
+        key: key,
+        name: key.isEmpty ? 'no directory' : key.split('/').last,
+        rows: value,
+      ),
+  ];
+}
+
+ScreenViewSessionList screen({
+  bool plain = false,
+  CreatePrompt? create,
+  ConversationsView? conversations,
+}) => ScreenViewSessionList(
+  plain: plain,
   create: create,
-  rename: rename,
+  conversations: conversations,
+);
+
+const _emptyPrompt = CreatePrompt(
+  input: '',
+  inputRev: 0,
+  conversation: '',
+  worktree: '',
 );
 
 /// Text inside a session row, not a group header with the same words.
@@ -72,24 +96,192 @@ Finder rowText(String text) =>
     find.descendant(of: find.byType(SessionRow), matching: find.text(text));
 
 void main() {
+  late StreamController<SessionsShown> shown;
+  late ValueNotifier<int> epoch;
+
+  /// What went to Rust's screens, and what went on the page's own channel.
   late List<GuiIntent> sent;
+  late List<SessionsIntent> asked;
+  late List<ListKindView> picked;
   late int worktreesOpened;
 
-  Future<void> pump(WidgetTester tester, ScreenViewSessionList screen) =>
-      tester.pumpWidget(
-        MaterialApp(
-          home: SessionListPage(
-            link: silentLink(),
-            screen: screen,
-            send: sent.add,
-            onWorktrees: () => worktreesOpened++,
-          ),
-        ),
-      );
-
   setUp(() {
+    shown = StreamController.broadcast(sync: true);
+    epoch = ValueNotifier(3);
     sent = [];
+    asked = [];
+    picked = [];
     worktreesOpened = 0;
+  });
+  tearDown(() {
+    unawaited(shown.close());
+    epoch.dispose();
+  });
+
+  /// Shows the page on [tab], before Rust answers.
+  Future<void> place(
+    WidgetTester tester, {
+    ListKindView tab = ListKindView.active,
+    ScreenViewSessionList? on,
+    bool onTop = true,
+  }) => tester.pumpWidget(
+    MaterialApp(
+      home: SessionListPage(
+        link: silentLink(),
+        channel: SessionsChannel(
+          shown: shown.stream,
+          send: asked.add,
+          epoch: epoch,
+        ),
+        list: tab,
+        onList: picked.add,
+        screen: on ?? screen(),
+        onTop: onTop,
+        send: sent.add,
+        onWorktrees: () => worktreesOpened++,
+      ),
+    ),
+  );
+
+  Future<void> show(WidgetTester tester, SessionsShown next) async {
+    shown.add(next);
+    // The new-session button scales in and out.
+    await tester.pumpAndSettle();
+  }
+
+  /// Shows the page on the tab of [next], with [next] on it, and drops the
+  /// `Open` or `Show` it sends for that.
+  Future<void> pump(
+    WidgetTester tester,
+    SessionsShownList next, {
+    ScreenViewSessionList? on,
+  }) async {
+    final before = asked.length;
+    await place(tester, tab: next.list, on: on);
+    asked.length = before;
+    await show(tester, next);
+  }
+
+  /// Opens the rename dialog from the menu of the row [id].
+  Future<void> openRename(WidgetTester tester, String id) async {
+    await tester.tap(find.byKey(Key('row-menu-$id')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+  }
+
+  final renameField = find.byKey(const Key('rename-field'));
+
+  testWidgets('it opens on its tab with the epoch, and again when that '
+      'changes', (tester) async {
+    await place(tester, tab: ListKindView.all);
+    final open = asked.single as SessionsIntentOpen;
+    expect(open.epoch, 3);
+    expect(open.list, ListKindView.all);
+
+    epoch.value = 4;
+    expect(asked, [
+      open,
+      SessionsIntentOpen(epoch: 4, visit: open.visit, list: ListKindView.all),
+    ]);
+  });
+
+  testWidgets('it closes the visit it opened, and each visit is another', (
+    tester,
+  ) async {
+    await place(tester);
+    final first = asked.single as SessionsIntentOpen;
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(asked, [first, SessionsIntentClose(visit: first.visit)]);
+    epoch.value = 4;
+    expect(asked, hasLength(2), reason: 'a closed page opens nothing');
+
+    asked.clear();
+    await place(tester);
+    final second = asked.single as SessionsIntentOpen;
+    expect(second.visit, isNot(first.visit));
+  });
+
+  testWidgets('another tab asks for its list, the same tab for nothing', (
+    tester,
+  ) async {
+    await place(tester);
+    asked.clear();
+    await place(tester);
+    expect(asked, isEmpty);
+    await place(tester, tab: ListKindView.archived);
+    expect(asked, [const SessionsIntentShow(list: ListKindView.archived)]);
+  });
+
+  testWidgets('a failure shows above the list until the next intent', (
+    tester,
+  ) async {
+    await pump(tester, list(rows: [sessionRow('a')]));
+    await show(tester, const SessionsShownFailed(message: 'It broke.'));
+    final failure = find.text('It broke.');
+    expect(failure, findsOneWidget);
+    expect(find.byKey(const ValueKey('a')), findsOneWidget);
+    expect(
+      tester.getBottomLeft(failure).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(CustomScrollView)).dy),
+    );
+
+    // A list Rust sends by itself.
+    await show(tester, list(rows: [sessionRow('a'), sessionRow('b')]));
+    expect(find.byKey(const ValueKey('b')), findsOneWidget);
+    expect(failure, findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('row-menu-a')));
+    await tester.pumpAndSettle();
+    expect(failure, findsOneWidget, reason: 'an open menu asks nothing yet');
+    await tester.tap(find.text('Archive'));
+    await tester.pumpAndSettle();
+    expect(failure, findsNothing);
+  });
+
+  testWidgets('a failure goes when the tab changes', (tester) async {
+    await pump(tester, list());
+    await show(tester, const SessionsShownFailed(message: 'It broke.'));
+    expect(find.text('It broke.'), findsOneWidget);
+    await place(tester, tab: ListKindView.archived);
+    expect(find.text('It broke.'), findsNothing);
+  });
+
+  testWidgets('back is offered on the other tabs and goes to active', (
+    tester,
+  ) async {
+    await pump(tester, list());
+    expect(find.byType(BackButton), findsNothing);
+    for (final tab in [ListKindView.archived, ListKindView.all]) {
+      picked.clear();
+      await pump(tester, list(kind: tab));
+      await tester.tap(find.byType(BackButton));
+      expect(picked, [ListKindView.active], reason: '$tab');
+    }
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('a covered page shows no prompt and leaves Ctrl+F alone', (
+    tester,
+  ) async {
+    final prompts = screen(
+      create: _emptyPrompt,
+      conversations: const ConversationsView(rows: [], unavailable: false),
+    );
+    final create = find.byKey(const Key('create-workdir'));
+    final picker = find.byKey(const Key('conversation-picker'));
+    await place(tester, on: prompts, onTop: false);
+    expect(create, findsNothing);
+    expect(picker, findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(sent, isEmpty);
+
+    // The same prompts once nothing covers it.
+    await place(tester, on: prompts);
+    expect(create, findsOneWidget);
+    expect(picker, findsOneWidget);
   });
 
   testWidgets('a row shows its labels and a tap opens it', (tester) async {
@@ -124,10 +316,11 @@ void main() {
     await pump(
       tester,
       list(
-        rows: [
-          sessionRow('a', group: '/srv/app'),
-          sessionRow('b', group: '/srv/app'),
-          sessionRow('c', group: '/srv/other'),
+        rows: [sessionRow('a'), sessionRow('c'), sessionRow('b')],
+        // Positions in the rows, which mix the repos.
+        groups: const [
+          SessionGroupView(key: '/srv/app', name: 'app', rows: [0, 2]),
+          SessionGroupView(key: '/srv/other', name: 'other', rows: [1]),
         ],
       ),
     );
@@ -151,7 +344,7 @@ void main() {
   testWidgets('the layout toggle switches to a plain list and back', (
     tester,
   ) async {
-    final rows = [sessionRow('a', group: '/srv/app')];
+    final rows = [sessionRow('a')];
     await pump(tester, list(rows: rows));
     expect(find.byTooltip('Group by project'), findsOneWidget);
     expect(
@@ -163,7 +356,7 @@ void main() {
     await tester.tap(find.byKey(const Key('list-grouped')));
     expect(sent, [const GuiIntentSetPlainList(on: true)]);
 
-    await pump(tester, list(plain: true, rows: rows));
+    await pump(tester, list(rows: rows), on: screen(plain: true));
     expect(
       tester
           .widget<IconButton>(find.byKey(const Key('list-grouped')))
@@ -175,12 +368,12 @@ void main() {
   });
 
   testWidgets('a plain list has no group headers', (tester) async {
-    // No workdir: the group is '' and its header reads 'no directory'.
+    // No workdir: they are grouped under 'no directory'.
     final rows = [
       sessionRow('a', hasWorkdir: false),
       sessionRow('b', hasWorkdir: false),
     ];
-    await pump(tester, list(plain: true, rows: rows));
+    await pump(tester, list(rows: rows), on: screen(plain: true));
     expect(find.byKey(const ValueKey('group:')), findsNothing);
     expect(find.text('no directory'), findsNothing);
     double top(Finder finder) => tester.getTopLeft(finder).dy;
@@ -234,13 +427,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Unarchive'));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentSetSessionArchived(sessionId: 'a', archived: true),
-      ),
-      const GuiIntentAct(
-        action: ActionIntentSetSessionArchived(sessionId: 'a', archived: false),
-      ),
+    expect(asked, [
+      const SessionsIntentSetArchived(sessionId: 'a', archived: true),
+      const SessionsIntentSetArchived(sessionId: 'a', archived: false),
     ]);
   });
 
@@ -261,9 +450,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('New session here'));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentCreateSessionLike(sessionId: 'a')),
-    ]);
+    expect(asked, [const SessionsIntentCreateLike(sessionId: 'a')]);
   });
 
   testWidgets('delete asks first, then deletes from this device', (
@@ -283,7 +470,7 @@ void main() {
     expect(find.textContaining('It stays on the server'), findsOneWidget);
     await tester.tap(find.text('Keep'));
     await tester.pumpAndSettle();
-    expect(sent, isEmpty);
+    expect(asked, isEmpty);
 
     await tester.tap(find.byKey(const Key('row-menu-a')));
     await tester.pumpAndSettle();
@@ -291,9 +478,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentDeleteSessionLocally(sessionId: 'a'),
+    expect(asked, [
+      const SessionsIntentDelete(
+        sessionId: 'a',
+        from: DeleteFromView.thisDevice,
       ),
     ]);
   });
@@ -321,9 +509,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentDeleteSessionEverywhere(sessionId: 'a'),
+    expect(asked, [
+      const SessionsIntentDelete(
+        sessionId: 'a',
+        from: DeleteFromView.everywhere,
       ),
     ]);
   });
@@ -347,9 +536,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentDeleteSessionLocally(sessionId: 'a'),
+    expect(asked, [
+      const SessionsIntentDelete(
+        sessionId: 'a',
+        from: DeleteFromView.thisDevice,
       ),
     ]);
   });
@@ -372,7 +562,7 @@ void main() {
     expect(find.textContaining('not merged'), findsOneWidget);
     await tester.tap(find.text('Keep'));
     await tester.pumpAndSettle();
-    expect(sent, isEmpty);
+    expect(asked, isEmpty);
 
     await tester.tap(find.byKey(const Key('row-menu-a')));
     await tester.pumpAndSettle();
@@ -380,9 +570,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentRemoveWorktree(sessionId: 'a')),
-    ]);
+    expect(asked, [const SessionsIntentRemoveWorktree(sessionId: 'a')]);
   });
 
   testWidgets('remove worktree is offered only when removable', (tester) async {
@@ -465,66 +653,57 @@ void main() {
     expect(find.text(why), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
-    expect(sent, isEmpty);
+    expect(asked, isEmpty);
   });
 
-  testWidgets('the scope shows three plain choices and All navigates', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      list(kind: ListKindView.all, rows: [sessionRow('a', archived: true)]),
-    );
-    for (final text in ['Active', 'Archived', 'All']) {
-      expect(find.text(text), findsOneWidget, reason: text);
-    }
-    final scope = find.byType(SegmentedButton<ListKindView>);
-    expect(
-      find.descendant(of: scope, matching: find.textContaining('(')),
-      findsNothing,
-    );
-    expect(tester.widget<SegmentedButton<ListKindView>>(scope).selected, {
-      ListKindView.all,
-    });
-    expect(find.text('New session'), findsNothing);
+  testWidgets(
+    'the scope shows three plain choices and asks for the picked one',
+    (tester) async {
+      await pump(
+        tester,
+        list(kind: ListKindView.all, rows: [sessionRow('a', archived: true)]),
+      );
+      for (final text in ['Active', 'Archived', 'All']) {
+        expect(find.text(text), findsOneWidget, reason: text);
+      }
+      final scope = find.byType(SegmentedButton<ListKindView>);
+      expect(
+        find.descendant(of: scope, matching: find.textContaining('(')),
+        findsNothing,
+      );
+      expect(tester.widget<SegmentedButton<ListKindView>>(scope).selected, {
+        ListKindView.all,
+      });
+      expect(find.text('New session'), findsNothing);
 
-    await tester.tap(find.text('Active'));
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.sessionList),
-      ),
-    ]);
+      await tester.tap(find.text('Active'));
+      expect(picked, [ListKindView.active]);
 
-    await pump(tester, list(rows: [sessionRow('a')]));
-    await tester.tap(find.text('All'));
-    expect(
-      sent.last,
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.allSessions),
-      ),
-    );
-  });
+      await pump(tester, list(rows: [sessionRow('a')]));
+      await tester.tap(find.text('All'));
+      expect(picked, [ListKindView.active, ListKindView.all]);
+      // Its parent keeps the tab: the page asks Rust once that changed.
+      expect(sent, isEmpty);
+      expect(asked, isEmpty);
+    },
+  );
 
-  testWidgets('the scope, new session, rename and settings send intents', (
+  testWidgets('the scope, new session, rename and settings each go their way', (
     tester,
   ) async {
     await pump(tester, list(rows: [sessionRow('a')]));
     await tester.tap(find.text('Archived'));
     await tester.tap(find.text('New session'));
     await tester.tap(find.byTooltip('Settings'));
-    await tester.tap(find.byKey(const Key('row-menu-a')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Rename'));
-    await tester.pumpAndSettle();
+    await openRename(tester, 'a');
+    expect(renameField, findsOneWidget);
+    expect(picked, [ListKindView.archived]);
+    expect(asked, isEmpty);
     expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.archivedSessions),
-      ),
       const GuiIntentCreateOpen(),
       const GuiIntentAct(
         action: ActionIntentNavigate(route: RouteView.settings),
       ),
-      const GuiIntentRenameOpen(sessionId: 'a'),
     ]);
   });
 
@@ -539,26 +718,17 @@ void main() {
             sessionId: 's1',
             commandId: 'c1',
             workdir: '/srv/one',
-            outgoing: OutgoingView(
-              state: OutgoingState.queued,
-              label: 'queued',
-            ),
-            note: 'waits for the server',
-            discardable: true,
+            note: NoteView(label: 'waits for the server', failed: false),
+            dismissable: false,
           ),
           CreatingView(
             sessionId: 's2',
             commandId: 'c2',
             workdir: '/srv/two',
-            outgoing: OutgoingView(
-              state: OutgoingState.failed,
-              label: 'failed: refused',
-            ),
-            note: 'refused',
-            discardable: false,
+            note: NoteView(label: 'refused', failed: true),
+            dismissable: true,
           ),
         ],
-        dismissable: 'c2',
       ),
     );
     expect(find.text('Creating'), findsOneWidget);
@@ -569,9 +739,7 @@ void main() {
     expect(find.byType(AgentStateIcon), findsOneWidget);
     expect(find.text('Dismiss'), findsOneWidget);
     await tester.tap(find.text('Dismiss'));
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentDiscard(commandId: 'c2')),
-    ]);
+    expect(asked, [const SessionsIntentDismiss(commandId: 'c2')]);
   });
 
   testWidgets('tapping a creating row opens its page', (tester) async {
@@ -583,12 +751,8 @@ void main() {
             sessionId: 's7',
             commandId: 'c7',
             workdir: '/srv/seven',
-            outgoing: OutgoingView(
-              state: OutgoingState.queued,
-              label: 'queued',
-            ),
-            note: 'waits for the server',
-            discardable: true,
+            note: NoteView(label: 'waits for the server', failed: false),
+            dismissable: false,
           ),
         ],
       ),
@@ -599,27 +763,66 @@ void main() {
     ]);
   });
 
-  testWidgets('the rename prompt submits and cancels', (tester) async {
-    await pump(
-      tester,
-      list(
-        rows: [sessionRow('a')],
-        rename: const RenamePrompt(sessionId: 'a', initial: 'old'),
-      ),
-    );
-    await tester.pump();
-    final field = find.byKey(const Key('rename-field'));
-    expect(tester.widget<TextField>(field).controller!.text, 'old');
-    await tester.enterText(field, 'new name');
+  testWidgets('the rename dialog starts from the name and submits', (
+    tester,
+  ) async {
+    await pump(tester, list(rows: [sessionRow('a'), sessionRow('b')]));
+    await openRename(tester, 'b');
+    expect(tester.widget<TextField>(renameField).controller!.text, 'name b');
+    await tester.enterText(renameField, 'new name');
+    expect(asked, isEmpty);
     await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    expect(sent, [
-      const GuiIntentRenameSubmit(name: 'new name'),
-      const GuiIntentRenameCancel(),
+    await tester.pump();
+    expect(asked, [
+      const SessionsIntentRename(sessionId: 'b', name: 'new name'),
     ]);
+    expect(renameField, findsNothing);
+    expect(sent, isEmpty);
+  });
 
+  testWidgets('cancelling the rename sends nothing', (tester) async {
     await pump(tester, list(rows: [sessionRow('a')]));
-    expect(field, findsNothing, reason: 'it closes when Rust clears it');
+    await openRename(tester, 'a');
+    await tester.enterText(renameField, 'new name');
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(renameField, findsNothing);
+
+    await openRename(tester, 'a');
+    expect(
+      tester.widget<TextField>(renameField).controller!.text,
+      'name a',
+      reason: 'it starts over',
+    );
+    // Typing puts the focus in the field, where Escape is heard.
+    await tester.enterText(renameField, 'new name');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(renameField, findsNothing);
+    expect(asked, isEmpty);
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('the rename dialog goes when the tab changes', (tester) async {
+    await pump(tester, list(rows: [sessionRow('a')]));
+    await openRename(tester, 'a');
+    expect(renameField, findsOneWidget);
+    await place(tester, tab: ListKindView.archived);
+    expect(renameField, findsNothing);
+    expect(asked, [const SessionsIntentShow(list: ListKindView.archived)]);
+  });
+
+  testWidgets('the rename dialog goes when the page is covered', (
+    tester,
+  ) async {
+    await pump(tester, list(rows: [sessionRow('a')]));
+    await openRename(tester, 'a');
+    expect(renameField, findsOneWidget);
+    await place(tester, onTop: false);
+    expect(renameField, findsNothing);
+    await place(tester);
+    expect(renameField, findsNothing, reason: 'it does not come back');
+    expect(asked, isEmpty);
   });
 
   testWidgets('a phone-width list lays out without overflow', (tester) async {
@@ -628,8 +831,8 @@ void main() {
     addTearDown(tester.view.reset);
     await pump(
       tester,
-      list(
-        rows: [sessionRow('a'), sessionRow('b-with-a-much-longer-id-here')],
+      list(rows: [sessionRow('a'), sessionRow('b-with-a-much-longer-id-here')]),
+      on: screen(
         create: const CreatePrompt(
           input: '/srv/',
           inputRev: 1,
@@ -656,16 +859,11 @@ void main() {
     final importing = SessionRowView(
       sessionId: 'b',
       title: 'adopted',
-      group: '',
-      groupName: 'no directory',
-      branch: null,
+      renameInitial: '',
       state: AgentState.idle,
-      badgeLabel: 'idle',
       unread: 0,
-      approvals: 0,
       hasDraft: false,
       lastActivityLabel: plain.lastActivityLabel,
-      lastActivityMs: 0,
       importingLabel: 'importing history…',
       deletable: false,
       deletableEverywhere: false,
@@ -769,17 +967,12 @@ void main() {
           SessionRowView(
             sessionId: 'e',
             title: 'broken',
-            group: '',
-            groupName: 'no directory',
-            branch: null,
+            renameInitial: '',
             state: AgentState.errored,
-            badgeLabel: 'error',
             unread: 0,
-            approvals: 0,
             error: 'crashed',
             hasDraft: false,
             lastActivityLabel: row.lastActivityLabel,
-            lastActivityMs: 0,
             deletable: false,
             deletableEverywhere: false,
             removable: false,
@@ -811,15 +1004,12 @@ void main() {
   });
 
   group('on a phone', () {
-    Future<void> phone(
-      WidgetTester tester,
-      ScreenViewSessionList screen,
-    ) async {
+    Future<void> phone(WidgetTester tester, SessionsShownList next) async {
       tester.view
         ..physicalSize = const Size(360, 780)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      await pump(tester, screen);
+      await pump(tester, next);
     }
 
     Future<void> openSheet(WidgetTester tester) async {
@@ -912,6 +1102,9 @@ void main() {
       expect(find.text('Delete…'), findsNothing);
       await tapInSheet(tester, 'Rename');
       expect(find.byType(BottomSheet), findsNothing);
+      expect(renameField, findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
 
       await openSheet(tester);
       await tapInSheet(tester, 'Archive');
@@ -926,20 +1119,9 @@ void main() {
       );
       await openSheet(tester);
       await tapInSheet(tester, 'Unarchive');
-      expect(sent, [
-        const GuiIntentRenameOpen(sessionId: 'a'),
-        const GuiIntentAct(
-          action: ActionIntentSetSessionArchived(
-            sessionId: 'a',
-            archived: true,
-          ),
-        ),
-        const GuiIntentAct(
-          action: ActionIntentSetSessionArchived(
-            sessionId: 'a',
-            archived: false,
-          ),
-        ),
+      expect(asked, [
+        const SessionsIntentSetArchived(sessionId: 'a', archived: true),
+        const SessionsIntentSetArchived(sessionId: 'a', archived: false),
       ]);
     });
 
@@ -969,9 +1151,10 @@ void main() {
       expect(find.textContaining('It stays on the server'), findsOneWidget);
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
-      expect(sent, [
-        const GuiIntentAct(
-          action: ActionIntentDeleteSessionLocally(sessionId: 'a'),
+      expect(asked, [
+        const SessionsIntentDelete(
+          sessionId: 'a',
+          from: DeleteFromView.thisDevice,
         ),
       ]);
     });
@@ -1004,9 +1187,7 @@ void main() {
       expect(find.textContaining('not merged'), findsOneWidget);
       await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
-      expect(sent, [
-        const GuiIntentAct(action: ActionIntentRemoveWorktree(sessionId: 'a')),
-      ]);
+      expect(asked, [const SessionsIntentRemoveWorktree(sessionId: 'a')]);
     });
 
     testWidgets('a blocked delete from the sheet says why', (tester) async {
@@ -1023,7 +1204,7 @@ void main() {
       expect(find.text(why), findsOneWidget);
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
-      expect(sent, isEmpty);
+      expect(asked, isEmpty);
     });
   });
 }

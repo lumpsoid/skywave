@@ -715,8 +715,10 @@ class _SessionPageState extends State<SessionPage> {
           Positioned.fill(
             child: RenameDialog(
               key: ValueKey(renamePrompt.sessionId),
-              prompt: renamePrompt,
-              send: widget.send,
+              initial: renamePrompt.initial,
+              onSubmit: (name) =>
+                  widget.send(GuiIntentRenameSubmit(name: name)),
+              onCancel: () => widget.send(const GuiIntentRenameCancel()),
             ),
           ),
         if (screen.create case final create?)

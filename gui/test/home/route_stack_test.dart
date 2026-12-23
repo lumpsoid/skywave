@@ -8,16 +8,6 @@ import '../fakes.dart';
 const worktrees = WorktreesRoute();
 const pairing = PairingRoute();
 
-ScreenUpdate archivedScreen() {
-  final list = listScreen();
-  return list.copyWith(
-    screen: (list.screen as ScreenViewSessionList).copyWith(
-      kind: ListKindView.archived,
-    ),
-    canGoBack: true,
-  );
-}
-
 const approvals = ScreenUpdate(
   screen: ScreenViewApprovals(items: []),
   canGoBack: true,
@@ -46,12 +36,45 @@ void main() {
     expect(stack.live, isNull);
   });
 
-  test("Rust's screens replace each other", () {
+  test("Rust's screens replace each other, over the list, which stays", () {
     stack.show(listScreen());
     stack.show(sessionScreen());
-    expect(shown(), [ScreenViewSession]);
+    expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    stack.show(approvals);
+    expect(shown(), [ScreenViewSessionList, ScreenViewApprovals]);
     stack.show(listScreen());
     expect(shown(), [ScreenViewSessionList]);
+  });
+
+  test("Rust's screens replace each other where no list is under them", () {
+    stack.show(sessionScreen());
+    stack.show(approvals);
+    expect(shown(), [ScreenViewApprovals]);
+  });
+
+  test('the tab starts on active and tells of each change once', () {
+    var told = 0;
+    stack.addListener(() => told++);
+    expect(stack.sessions, ListKindView.active);
+    stack.sessions = ListKindView.active;
+    expect(told, 0, reason: 'the same tab is no change');
+    stack.sessions = ListKindView.archived;
+    expect(told, 1);
+    stack.sessions = ListKindView.archived;
+    expect(told, 1);
+    stack.sessions = ListKindView.all;
+    expect(told, 2);
+    expect(stack.sessions, ListKindView.all);
+  });
+
+  test('the tab is kept while a session is over the list', () {
+    stack.show(listScreen());
+    stack.sessions = ListKindView.archived;
+    stack.show(sessionScreen());
+    expect(stack.sessions, ListKindView.archived);
+    stack.show(listScreen());
+    expect(shown(), [ScreenViewSessionList]);
+    expect(stack.sessions, ListKindView.archived);
   });
 
   test('a screen sent again updates its entry, under an open page too', () {
@@ -73,18 +96,6 @@ void main() {
     expect(shown(), [ScreenViewSessionList, worktrees]);
   });
 
-  test('another list is another screen', () {
-    stack.show(archivedScreen());
-    stack.open(worktrees, from: stack.live!);
-    stack.show(sessionScreen());
-    stack.show(archivedScreen());
-    expect(shown(), [ScreenViewSessionList, worktrees]);
-
-    // The active list is where back ends: nothing stays under it.
-    stack.show(listScreen());
-    expect(shown(), [ScreenViewSessionList]);
-  });
-
   test('a page opens only from the page on top', () {
     openWorktrees();
     final list = stack.live!;
@@ -96,7 +107,7 @@ void main() {
     stack.close(worktrees);
     stack.show(sessionScreen());
     stack.open(worktrees, from: list);
-    expect(shown(), [ScreenViewSession]);
+    expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
   });
 
   test('the list updated between frames still opens its page', () {
