@@ -125,6 +125,9 @@ pub(crate) enum Effect {
     /// ([`Store::reset_for_lost_history`](crate::Store::reset_for_lost_history)),
     /// then the model ([`Model::history_reset`]), and remove the blob files.
     ResetReplica,
+    /// Have the engine download by this policy, from the blobs as stored by
+    /// now.
+    ApplyBlobPolicy(BlobPolicy),
     /// Have the engine connect with the pairing as stored by now.
     Connect,
     /// Hand to the engine once every persistence effect succeeded.
@@ -1594,7 +1597,7 @@ impl Model {
                 self.settings.blob_policy = policy;
                 vec![
                     Effect::SaveBlobPolicy(policy),
-                    Effect::Request(Request::BlobPolicyChanged(policy)),
+                    Effect::ApplyBlobPolicy(policy),
                 ]
             }
             Action::SetDefaultMode(mode) => {
@@ -10744,7 +10747,7 @@ mod tests {
             f.dispatch(Action::SetBlobPolicy(BlobPolicy::Eager)),
             vec![
                 Effect::SaveBlobPolicy(BlobPolicy::Eager),
-                Effect::Request(Request::BlobPolicyChanged(BlobPolicy::Eager)),
+                Effect::ApplyBlobPolicy(BlobPolicy::Eager),
             ]
         );
         assert_eq!(settings(&f).blob_policy, BlobPolicy::Eager);

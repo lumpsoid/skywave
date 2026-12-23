@@ -1,6 +1,13 @@
 //! The blob downloader (architecture.md "Client core", D6): fetches blob content into the
 //! core's data directory, apart from event sync.
 //!
+//! What to do is decided by the pure rules of [`crate::engine::downloads`]:
+//! which blob is next ([`Queue`]) and what a failed try means ([`Tries`]).
+//! The code here carries them out on the files and the network. It never
+//! touches the replica: it asks the replica's owner
+//! ([`SyncInbox`](crate::SyncInbox)) for what it must know or write
+//! ([`BlobAsk`]), and waits for the answer.
+//!
 //! **What gets downloaded.** [`BlobQueue`] holds the blobs waiting for a
 //! download. A blob the user asks for (`Action::DownloadBlob`) goes to the
 //! front. With [`BlobPolicy::Eager`], every blob a pulled batch registers
@@ -40,7 +47,7 @@
 //! alone, so it is never fetched twice at once and the eager worker never
 //! takes it back to back off again. The hand-over takes the idle worker
 //! (one blob per idle spell), which takes that blob before any other.
-//! A retryable failure (D7) is retried after [`Backoff::delay`], the
+//! A retryable failure (D7) is retried after [`Backoff::delay`](crate::Backoff::delay), the
 //! attempt count resetting whenever a try received some bytes; a rejection
 //! is retried the same way until the link, which sees it too, stops the
 //! downloader. Every request names the run the link expects
@@ -78,7 +85,7 @@
 //! the front of the queue, and every download pauses:
 //! no worker takes a blob, and one backing off lets its blob go the same
 //! way. Nothing measures free space. The pause ends on a definitive signal
-//! only: a download asked for ([`BlobQueue::want`], the user acting once
+//! only: a download asked for ([`Queue::want`], the user acting once
 //! space may be free; if it is not, the next write pauses again), or a
 //! restart (the pause is in memory; the store resumes what was
 //! `Downloading`). The views show it (`Pause::DiskFull` on a download in
@@ -104,7 +111,7 @@
 //!
 //! **Startup sweep.** A purge commits the rows first and removes the files
 //! after, so a crash in between leaves files no row owns. On startup,
-//! before the downloader runs, [`BlobQueue::restore`] removes them
+//! before the downloader runs, [`Downloads::restore`] removes them
 //! ([`sweep_blob_files`]), from the rows it reads anyway: a row owns its
 //! complete file when `Available`, its `.part` when `Downloading` or
 //! `Stopped`. A `.part` beside a `NotDownloaded` or `Failed` row goes too:
@@ -114,7 +121,7 @@
 //! names content by its hash, so a refresh can drop a blob and the next
 //! one name it again while a worker still writes the old download. A row
 //! with that id existing again is no proof the download is current, so
-//! each try reads the blob's record together with a lease (a number for
+//! each try reads the blob's record together with a [`BlobLease`] (a number for
 //! that registration, kept beside the replica under the same lock and
 //! dropped when the blob is purged, never reused), and every
 //! report carries it: once the blob was purged, the report fails as for
@@ -142,7 +149,7 @@
 //! crop never waits on a link that is down. The worker crops `from`'s file into `blobs/<into>.part` on a
 //! blocking thread, checks size and hash, renames it and marks `into`
 //! `Available` under its lease, as a download completes. Made or not, the
-//! old blob is then purged ([`Seam::local_crop_ended`]). A missing file, a
+//! old blob is then purged ([`BlobAsk::CropEnded`]). A missing file, a
 //! mismatch or an I/O error deletes the `.part`, and the same claim falls
 //! through to a fetch of `into` if it is wanted (asked for, or `Eager`)
 //! and has no fate of its own (the server no longer has a crop's middle
@@ -157,7 +164,7 @@
 //! the last report), and when a try ends early;
 //! `Available { path }` carries the absolute path of the complete file.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fs::File;
 use std::io::{Read, SeekFrom};
@@ -167,14 +174,20 @@ use std::time::Duration;
 
 use skywave_proto::ContentHash;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{Notify, OnceCell};
+use tokio::sync::{Notify, OnceCell, oneshot};
 
-use crate::client::{BlobLease, CoreError, blocking, lock};
+use crate::client::{blocking, lock};
+use crate::engine::downloads::{
+    AfterFailure, BackingOff, BlobFacts, BlobQueueChange, FetchError, First, LetGo, Queue, Queued,
+    Slot, Tries, body_start, check_fits, resume_from,
+};
 use crate::identity::Identity;
-use crate::model::{BlobPolicy, BlobRecord, BlobStatus, PendingCrop, ServerAddress};
+use crate::model::{
+    BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, PendingCrop, ServerAddress,
+};
 use crate::seam::{LinkServer, Seam};
-use crate::store::io_disk_full;
 use crate::sync::EngineConfig;
+use crate::sync_messages::{BlobAnswer, BlobAsk, OpenedBlob, SyncReport, SyncReports};
 use crate::transport::{ExpectedRun, Transport, TransportError};
 use crate::view::BlobId;
 
@@ -199,417 +212,83 @@ pub fn read_head(path: &Path, max: u64) -> std::io::Result<(String, u64)> {
     Ok((String::from_utf8_lossy(&head).into_owned(), size))
 }
 
-/// Where a queued blob's bytes come from first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Source {
-    /// The server.
-    Network,
-    /// A server crop of `from`, whose bytes this device holds: made here
-    /// (module docs, "Local crops"), then fetched only if that fails and
-    /// the blob is wanted.
-    LocalCrop { from: BlobId },
-}
-
-/// A blob waiting for a download.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Queued {
-    id: BlobId,
-    /// Asked for by the user (or resumed): kept when the policy goes back
-    /// to `OnDemand`.
-    wanted: bool,
-    /// Let go by an eager worker to the [`Slot::Wanted`] worker: only that
-    /// one takes it.
-    reserved: bool,
-    source: Source,
-}
-
-impl Queued {
-    fn eager(id: BlobId) -> Queued {
-        Queued {
-            id,
-            wanted: false,
-            reserved: false,
-            source: Source::Network,
-        }
-    }
-
-    fn wanted(id: BlobId) -> Queued {
-        Queued {
-            wanted: true,
-            ..Queued::eager(id)
-        }
-    }
-
-    fn local_crop(crop: PendingCrop) -> Queued {
-        Queued {
-            source: Source::LocalCrop { from: crop.from },
-            ..Queued::eager(crop.into)
-        }
-    }
-
-    /// A local crop waits under any policy: it needs no network.
-    fn kept_on_demand(&self) -> bool {
-        self.wanted || matches!(self.source, Source::LocalCrop { .. })
-    }
-}
-
-/// The blobs waiting, in the order workers take them, each at most once,
-/// with their ids beside for a constant-time membership check. Every
-/// change goes through these methods, so the two never disagree.
-#[derive(Debug, Default)]
-struct Waiting {
-    order: VecDeque<Queued>,
-    ids: HashSet<BlobId>,
-}
-
-impl Waiting {
-    fn contains(&self, id: BlobId) -> bool {
-        self.ids.contains(&id)
-    }
-
-    fn iter(&self) -> impl DoubleEndedIterator<Item = &Queued> + ExactSizeIterator {
-        self.order.iter()
-    }
-
-    fn admit(&mut self, id: BlobId) {
-        let fresh = self.ids.insert(id);
-        debug_assert!(fresh, "{id:?} waits twice");
-    }
-
-    fn push_front(&mut self, item: Queued) {
-        self.admit(item.id);
-        self.order.push_front(item);
-    }
-
-    fn push_back(&mut self, item: Queued) {
-        self.admit(item.id);
-        self.order.push_back(item);
-    }
-
-    fn insert(&mut self, at: usize, item: Queued) {
-        self.admit(item.id);
-        self.order.insert(at, item);
-    }
-
-    fn remove_at(&mut self, at: usize) -> Option<Queued> {
-        let item = self.order.remove(at)?;
-        self.ids.remove(&item.id);
-        Some(item)
-    }
-
-    /// Takes `id` out; a scan only when it is there.
-    fn remove(&mut self, id: BlobId) -> Option<Queued> {
-        if !self.ids.remove(&id) {
-            return None;
-        }
-        let at = self.order.iter().position(|q| q.id == id);
-        at.and_then(|at| self.order.remove(at))
-    }
-
-    /// Keeps the entries `keep` says, in order.
-    fn retain(&mut self, mut keep: impl FnMut(&Queued) -> bool) {
-        let ids = &mut self.ids;
-        self.order.retain(|q| {
-            let kept = keep(q);
-            if !kept {
-                ids.remove(&q.id);
-            }
-            kept
-        });
-        debug_assert_eq!(self.order.len(), self.ids.len());
-    }
-
-    /// The order and the ids name the same blobs, each once.
-    #[cfg(test)]
-    fn consistent(&self) -> bool {
-        self.order.len() == self.ids.len() && self.order.iter().all(|q| self.ids.contains(&q.id))
-    }
-}
-
-#[derive(Debug, Default)]
-struct Queue {
-    policy: BlobPolicy,
-    waiting: Waiting,
-    /// Blobs whose download may have started since the store was read: a
-    /// worker took them, or the store left them `Downloading`. Only these
-    /// can be `Downloading` with nobody holding them, so only these are
-    /// stopped when `OnDemand` drops them ([`BlobQueue::set_policy`]),
-    /// rather than one replica read per blob dropped.
-    started: HashSet<BlobId>,
-    /// Blobs a worker holds.
-    active: HashSet<BlobId>,
-    /// Blobs asked for while a worker held them: queued again, as asked
-    /// for, once it lets go.
-    again: HashSet<BlobId>,
-    /// Blobs the user stopped while a worker held them: it lets them go,
-    /// `Stopped` with what they got, whatever the policy.
-    cancelled: HashSet<BlobId>,
-    /// The [`Slot::Wanted`] worker waits for a blob.
-    wanted_idle: bool,
-    /// A write failed on a full device disk: no worker takes a blob until
-    /// one is asked for (module docs, "Disk full").
-    disk_full: bool,
-}
-
-impl Queue {
-    fn holds(&self, id: BlobId) -> bool {
-        self.active.contains(&id) || self.waiting.contains(id)
-    }
-
-    /// Whether a worker holding `item` lets it go now: the user stopped it
-    /// ([`BlobQueue::cancel`]), or the policy is `OnDemand`, and nobody
-    /// asked for it (nor is it a local crop).
-    fn drops(&self, item: &Queued) -> bool {
-        self.cancelled.contains(&item.id)
-            || (self.policy == BlobPolicy::OnDemand
-                && !item.kept_on_demand()
-                && !self.again.contains(&item.id))
-    }
-
-    fn push_back(&mut self, id: BlobId) {
-        if !self.holds(id) {
-            self.waiting.push_back(Queued::eager(id));
-        }
-    }
-
-    /// Whether a worker may take `item` now: a local crop waits while the
-    /// blob it reads is still queued or held (the `into` of an earlier
-    /// crop, a crop of a crop), so the two run in log order.
-    fn ready(&self, item: &Queued) -> bool {
-        match item.source {
-            Source::Network => true,
-            Source::LocalCrop { from } => !self.holds(from),
-        }
-    }
-
-    /// Queues local crops at the front, in the order given, ahead of
-    /// anything queued for the same blob. One a worker holds already is
-    /// left to it: it was queued after the batch that made the crop pending
-    /// was stored, so the worker, asking the replica on its claim, makes
-    /// it locally ([`worker`]).
-    fn push_crops(&mut self, crops: &[PendingCrop]) {
-        let fresh: Vec<_> = crops
-            .iter()
-            .filter(|crop| !self.active.contains(&crop.into))
-            .copied()
-            .collect();
-        for crop in fresh.iter().rev() {
-            let wanted = self.waiting.remove(crop.into).is_some_and(|q| q.wanted);
-            self.waiting.push_front(Queued {
-                wanted,
-                ..Queued::local_crop(*crop)
-            });
-        }
-    }
-
-    /// A local crop a worker may take now is waiting.
-    fn crop_ready(&self) -> bool {
-        self.waiting
-            .iter()
-            .any(|q| matches!(q.source, Source::LocalCrop { .. }) && self.ready(q))
-    }
-}
-
-/// The blobs waiting for the downloader; see the module docs.
-#[derive(Default)]
+/// The blobs waiting for the downloader ([`Queue`], which decides), shared by
+/// the engine and the workers; see the module docs.
 pub(crate) struct BlobQueue {
     queue: Mutex<Queue>,
+    /// Notified after every change of the queue.
     wake: Notify,
-    /// Where the queue says it paused on a full disk, or resumed, under
-    /// its lock, so the views follow it in order; none in tests that only
-    /// drive the queue.
-    view: Option<Seam>,
-    /// How many times [`BlobQueue::stop`] was called.
-    #[cfg(test)]
-    stops: std::sync::atomic::AtomicUsize,
+    /// Where its changes go, sent under the queue's lock: the replica's owner
+    /// hears of them in order, and before anything a worker that takes the
+    /// blob later asks.
+    reports: SyncReports,
 }
 
 impl BlobQueue {
-    /// The queue as the replica leaves it: pending local crops first, in
-    /// log order, then blobs left `Downloading` (as asked for under
-    /// `OnDemand`, and workdir ones always; under `Eager` an event blob's
-    /// as the background's), then, with `Eager`, every event blob not
-    /// downloaded yet. It reports a disk-full pause to `seam`'s views.
-    /// First it sweeps the blob files no row owns ([`sweep_blob_files`]):
-    /// it runs once per engine, before the downloader starts.
-    pub(crate) fn restore(seam: &Seam) -> BlobQueue {
-        let this = BlobQueue {
-            view: Some(seam.clone()),
-            ..BlobQueue::default()
-        };
-        let read = seam
-            .settings()
-            .and_then(|s| Ok((s, seam.blobs()?, seam.pending_crops()?)));
-        let (settings, blobs, crops) = match read {
-            Ok(found) => found,
-            Err(error) => {
-                tracing::warn!(%error, "cannot read blobs; none queued");
-                return this;
-            }
-        };
-        // Before any worker writes a blob file: the rows just read say
-        // which files are owned.
-        sweep_blob_files(&seam.data_dir(), &blobs);
+    fn new(queue: Queue, reports: SyncReports) -> BlobQueue {
+        BlobQueue {
+            queue: Mutex::new(queue),
+            wake: Notify::new(),
+            reports,
+        }
+    }
+
+    /// Changes the queue, tells the replica's owner what follows, and has
+    /// every worker look again.
+    fn change<C>(&self, change: impl FnOnce(&mut Queue) -> C)
+    where
+        C: IntoIterator<Item = BlobQueueChange>,
+    {
         {
-            let mut queue = lock(&this.queue);
-            // The store does not say who started a download. Under
-            // `OnDemand` only a request could have (bar a kill between a
-            // switch and its stop); under `Eager` an event blob's may be
-            // the background's, so it resumes as one and a later switch to
-            // `OnDemand` stops it, `Stopped` with its bytes: a user who
-            // asked before the restart asks again. A workdir blob is never
-            // fetched in the background: asked for.
-            let on_demand = settings.blob_policy == BlobPolicy::OnDemand;
-            for blob in &blobs {
-                if matches!(blob.status, BlobStatus::Downloading { .. }) {
-                    queue.started.insert(blob.id);
-                    queue.waiting.push_back(if on_demand || blob.workdir {
-                        Queued::wanted(blob.id)
-                    } else {
-                        Queued::eager(blob.id)
-                    });
-                }
+            let mut queue = lock(&self.queue);
+            for change in change(&mut queue) {
+                self.reports.send(SyncReport::BlobQueue(change));
             }
-            queue.push_crops(&crops);
         }
-        this.set_policy(settings.blob_policy, &blobs);
-        this
+        self.wake.notify_waiters();
     }
 
-    /// The user asked for this blob: it goes first. One a worker holds is
-    /// marked asked for, and an eager worker backing off from it lets it go.
-    /// A disk-full pause ends: the user may have freed space.
+    /// See [`Queue::want`].
     pub(crate) fn want(&self, id: BlobId) {
-        let mut queue = lock(&self.queue);
-        self.set_disk_full(&mut queue, false);
-        queue.cancelled.remove(&id);
-        if queue.active.contains(&id) {
-            queue.again.insert(id);
-        } else {
-            let found = queue.waiting.remove(id);
-            let reserved = found.is_some_and(|q| q.reserved);
-            let source = found.map_or(Source::Network, |q| q.source);
-            queue.waiting.push_front(Queued {
-                reserved,
-                source,
-                ..Queued::wanted(id)
-            });
-        }
-        drop(queue);
-        self.wake.notify_waiters();
+        self.change(|queue| queue.want(id));
     }
 
-    /// The policy changed; `blobs` is every blob the replica knows. With
-    /// `OnDemand`, the waiting blobs nobody asked for go, a download one
-    /// had started becoming `Stopped`; workers holding one let it go
-    /// ([`BlobQueue::dropped`], [`BlobQueue::back_off`]).
+    /// See [`Queue::cancel`].
+    pub(crate) fn cancel(&self, id: BlobId) {
+        self.change(|queue| queue.cancel(id));
+    }
+
+    /// See [`Queue::set_policy`].
     pub(crate) fn set_policy(&self, policy: BlobPolicy, blobs: &[BlobRecord]) {
-        let mut queue = lock(&self.queue);
-        queue.policy = policy;
-        match policy {
-            BlobPolicy::OnDemand => {
-                let mut dropped = Vec::new();
-                queue.waiting.retain(|q| {
-                    let kept = q.kept_on_demand();
-                    if !kept {
-                        dropped.push(q.id);
-                    }
-                    kept
-                });
-                // Every dropped one that may have started, whatever
-                // `blobs` says: that snapshot was read before this lock,
-                // and a worker may have recorded progress and let the blob
-                // go since (or the read failed and `blobs` is empty).
-                // `stop` reads the row itself, so it is called only for
-                // the few started ones ([`Queue::started`]), not for each
-                // of a big eager queue. Under the queue's lock, so a
-                // request made meanwhile resumes from the stopped row,
-                // never races its stop.
-                for id in dropped {
-                    if queue.started.remove(&id) {
-                        self.stop(id);
-                    }
-                }
-            }
-            BlobPolicy::Eager => {
-                // Newest first: ids are time-ordered. Workdir blobs only
-                // download when asked for, as does a blob that failed.
-                for blob in blobs.iter().rev() {
-                    let eager = matches!(
-                        blob.status,
-                        BlobStatus::NotDownloaded
-                            | BlobStatus::Stopped { .. }
-                            | BlobStatus::Downloading { .. }
-                    );
-                    if !blob.workdir && eager {
-                        if matches!(blob.status, BlobStatus::Downloading { .. }) {
-                            queue.started.insert(blob.id);
-                        }
-                        queue.push_back(blob.id);
-                    }
-                }
-            }
-        }
-        drop(queue);
-        self.wake.notify_waiters();
+        self.change(|queue| queue.set_policy(policy, blobs));
     }
 
-    /// A pulled batch registered these blobs; with `Eager` they are queued.
-    /// Only for event blobs: the blobs a stored workdir answer registers
-    /// never come here, as they download only when asked for.
+    /// See [`Queue::registered`].
     pub(crate) fn registered(&self, ids: &[BlobId]) {
-        let mut queue = lock(&self.queue);
-        if queue.policy != BlobPolicy::Eager || ids.is_empty() {
-            return;
-        }
-        for id in ids {
-            queue.push_back(*id);
-        }
-        drop(queue);
-        self.wake.notify_waiters();
+        self.change(|queue| {
+            queue.registered(ids);
+            None
+        });
     }
 
-    /// A pulled batch left these crops pending: they go to the front, under
-    /// any policy, as they need no network.
+    /// See [`Queue::local_crops`].
     pub(crate) fn local_crops(&self, crops: &[PendingCrop]) {
-        if crops.is_empty() {
-            return;
-        }
-        lock(&self.queue).push_crops(crops);
-        self.wake.notify_waiters();
+        self.change(|queue| {
+            queue.local_crops(crops);
+            None
+        });
     }
 
-    /// Pauses (or resumes) every download for a full device disk, under
-    /// the queue's lock, which `queue` is; a change reaches the views in the
-    /// same critical section, so they never disagree with the queue for
-    /// long.
-    fn set_disk_full(&self, queue: &mut Queue, full: bool) {
-        if std::mem::replace(&mut queue.disk_full, full) == full {
-            return;
-        }
-        if let Some(view) = &self.view {
-            view.blobs_disk_full(full);
-        }
+    /// See [`Queue::purged`].
+    pub(crate) fn purged(&self, ids: &[BlobId]) {
+        self.change(|queue| {
+            queue.purged(ids);
+            None
+        });
     }
 
-    /// Marks `id`, dropped under `OnDemand` with nobody holding it,
-    /// `Stopped` if its download had started ([`Seam::blob_stopped`]).
-    /// Called under the queue's lock (queue, then state, as
-    /// [`BlobQueue::set_disk_full`]), so a request for it waits until the
-    /// row says what it kept.
-    fn stop(&self, id: BlobId) {
-        #[cfg(test)]
-        self.stops
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let Some(view) = &self.view else { return };
-        match view.blob_stopped(id) {
-            Ok(()) | Err(CoreError::Superseded) => {}
-            Err(error) => tracing::warn!(?id, %error, "cannot mark the blob's download stopped"),
-        }
-    }
-
-    /// Resolves once a worker holding `item` must let it go under
-    /// `OnDemand` ([`Queue::drops`]); never for a blob asked for.
+    /// Resolves once a worker holding `item` must let it go
+    /// ([`Queue::drops`]).
     async fn dropped(&self, item: &Queued) {
         loop {
             let notified = self.wake.notified();
@@ -622,102 +301,27 @@ impl BlobQueue {
         }
     }
 
-    /// The user stopped `id`'s download, asked for or not: a waiting one
-    /// leaves the queue, and one a worker holds is let go at its next
-    /// chunk; either is `Stopped` with what it got, its `.part` kept.
-    /// Asking for it again ([`BlobQueue::want`]) resumes it.
-    pub(crate) fn cancel(&self, id: BlobId) {
-        let mut queue = lock(&self.queue);
-        queue.again.remove(&id);
-        if queue.active.contains(&id) {
-            queue.cancelled.insert(id);
-        } else {
-            queue.waiting.remove(id);
-            if queue.started.remove(&id) {
-                self.stop(id);
-            }
-        }
-        drop(queue);
-        self.wake.notify_waiters();
-    }
-
-    /// A worker's write failed on a full device disk: it lets go of the
-    /// blob, which waits at the front, and every download pauses until one
-    /// is asked for. What the blob got stays, `.part` and recorded progress.
-    fn disk_full(&self, mut claim: Claim<'_>) {
-        let mut queue = lock(&self.queue);
-        claim.let_go(&mut queue, LetGo::Unfinished);
-        self.set_disk_full(&mut queue, true);
-        drop(queue);
-        self.wake.notify_waiters();
-    }
-
-    /// Whether a worker may take `item` now ([`Queue::ready`]).
-    fn ready(&self, item: &Queued) -> bool {
-        lock(&self.queue).ready(item)
-    }
-
-    /// Whether a blob a worker holds is fetched once its local crop failed:
-    /// asked for, or the policy is `Eager`.
-    fn fetch_wanted(&self, item: &Queued) -> bool {
-        let queue = lock(&self.queue);
-        item.wanted || queue.again.contains(&item.id) || queue.policy == BlobPolicy::Eager
-    }
-
-    /// These blobs left the replica (a session deleted from this device, or
-    /// a refreshed workdir answer no longer naming them): they wait no
-    /// longer. One a worker holds is let go by the worker itself, when its
-    /// next report finds the blob unknown.
-    pub(crate) fn purged(&self, ids: &[BlobId]) {
-        let ids: HashSet<BlobId> = ids.iter().copied().collect();
-        let mut queue = lock(&self.queue);
-        queue.waiting.retain(|q| !ids.contains(&q.id));
-        queue.again.retain(|id| !ids.contains(id));
-        queue.cancelled.retain(|id| !ids.contains(id));
-        // One a worker holds may record progress (on a row registered
-        // again) until it lets go: it stays started.
-        let Queue {
-            started, active, ..
-        } = &mut *queue;
-        started.retain(|id| !ids.contains(id) || active.contains(id));
-    }
-
     /// Waits for the next blob `slot` takes and holds it.
     async fn next(&self, slot: Slot) -> Claim<'_> {
         // However this ends (a blob taken, or the downloader stopped), the
         // Wanted worker is no longer idle.
-        let _idle = matches!(slot, Slot::Wanted).then_some(WantedIdle(self));
+        let _idle = (slot == Slot::Wanted).then(|| WantedIdle(self));
         loop {
             let notified = self.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
             let became_idle = {
                 let mut queue = lock(&self.queue);
-                let ready = |q: &Queued| queue.ready(q);
-                let at = match slot {
-                    // Paused: whatever it takes would write to the full disk.
-                    _ if queue.disk_full => None,
-                    Slot::Any => queue.waiting.iter().position(|q| !q.reserved && ready(q)),
-                    // The blob handed over first: it was asked for before
-                    // anything queued since, and nothing else may take it.
-                    Slot::Wanted => (queue.waiting.iter().position(|q| q.reserved))
-                        .or_else(|| queue.waiting.iter().position(|q| q.wanted && ready(q))),
-                };
-                if let Some(mut item) = at.and_then(|at| queue.waiting.remove_at(at)) {
-                    item.reserved = false;
-                    queue.active.insert(item.id);
-                    queue.started.insert(item.id);
+                if let Some(item) = queue.take(slot) {
                     return Claim {
                         queue: self,
                         item,
                         released: false,
                     };
                 }
-                matches!(slot, Slot::Wanted) && !std::mem::replace(&mut queue.wanted_idle, true)
+                queue.now_idle(slot)
             };
             if became_idle {
-                // An eager worker backing off from a blob asked for can
-                // let it go now.
                 self.wake.notify_waiters();
             }
             notified.await;
@@ -725,15 +329,8 @@ impl BlobQueue {
     }
 
     /// Waits out an eager worker's backoff `delay` before it tries `claim`
-    /// again, and gives the claim back; or, once the blob is asked for and
-    /// the Wanted worker idle, hands the blob over to that worker and
-    /// returns `None`. The hand-over takes the idle Wanted worker in the
-    /// same critical section, so one idle period takes one blob, and that
-    /// worker takes it before anything else. A local crop waiting takes
-    /// the worker too: the blob is let go, queued again behind the crops,
-    /// so a crop (which needs no network) never waits on a link down. A
-    /// blob nobody asked for, once the policy is `OnDemand`, is let go
-    /// for good ([`Queue::drops`]).
+    /// again, and gives the claim back; or `None` once the queue takes the
+    /// blob from it ([`Queue::backing_off`]).
     async fn back_off<'a>(&'a self, mut claim: Claim<'a>, delay: Duration) -> Option<Claim<'a>> {
         let sleep = tokio::time::sleep(delay);
         tokio::pin!(sleep);
@@ -741,35 +338,18 @@ impl BlobQueue {
             let notified = self.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            {
+            let backing_off = {
                 let mut queue = lock(&self.queue);
-                if queue.disk_full {
-                    // Paused meanwhile: the blob waits at the front, as
-                    // the one whose write found the disk full does.
-                    claim.let_go(&mut queue, LetGo::Unfinished);
-                    drop(queue);
-                    self.wake.notify_waiters();
-                    return None;
+                let backing_off = queue.backing_off(&claim.item);
+                if let BackingOff::LetGo(Some(change)) = backing_off {
+                    self.reports.send(SyncReport::BlobQueue(change));
                 }
-                if queue.drops(&claim.item) {
-                    // `OnDemand` now and nobody asked: no more tries. The
-                    // blob goes, stopped with what it got (`let_go`).
-                    claim.let_go(&mut queue, LetGo::Unfinished);
-                    drop(queue);
-                    self.wake.notify_waiters();
-                    return None;
-                }
-                let wanted = claim.item.wanted || queue.again.contains(&claim.item.id);
-                if wanted && queue.wanted_idle {
-                    queue.wanted_idle = false;
-                    claim.let_go(&mut queue, LetGo::HandedOver);
-                    drop(queue);
-                    self.wake.notify_waiters();
-                    return None;
-                }
-                if queue.crop_ready() {
-                    claim.let_go(&mut queue, LetGo::Yielded);
-                    drop(queue);
+                backing_off
+            };
+            match backing_off {
+                BackingOff::Wait => {}
+                BackingOff::LetGo(_) => {
+                    claim.released = true;
                     self.wake.notify_waiters();
                     return None;
                 }
@@ -788,23 +368,12 @@ struct WantedIdle<'a>(&'a BlobQueue);
 
 impl Drop for WantedIdle<'_> {
     fn drop(&mut self) {
-        lock(&self.0.queue).wanted_idle = false;
+        lock(&self.0.queue).not_idle();
     }
 }
 
-/// Which blobs a worker takes.
-#[derive(Debug, Clone, Copy)]
-enum Slot {
-    /// The front of the queue, asked for or not.
-    Any,
-    /// Only blobs the user asked for (or resumed).
-    Wanted,
-}
-
-/// A blob a worker holds. Asked for again meanwhile, or dropped unfinished
-/// (the downloader stopped) while asked for or under `Eager`, it goes back
-/// to the front of the queue; handed over, it goes there for the Wanted
-/// worker alone.
+/// A blob a worker holds. Dropped (the downloader stopped), it is let go
+/// unfinished.
 struct Claim<'a> {
     queue: &'a BlobQueue,
     item: Queued,
@@ -812,135 +381,155 @@ struct Claim<'a> {
     released: bool,
 }
 
-/// How a worker lets go of a blob.
-#[derive(Debug, Clone, Copy)]
-enum LetGo {
-    Finished,
-    /// The downloader stopped, the disk is full, or (under `OnDemand`,
-    /// nobody asking) the blob is dropped.
-    Unfinished,
-    /// To the Wanted worker; see [`BlobQueue::back_off`].
-    HandedOver,
-    /// To a local crop waiting, which needs no network; queued again
-    /// behind it.
-    Yielded,
-}
-
 impl Claim<'_> {
-    fn finish(self) {
-        self.release(LetGo::Finished);
-    }
-
-    /// Lets go of a local crop that must wait for the blob it reads; it
-    /// waits in the queue, as it would have unclaimed.
-    fn wait(self) {
-        self.release(LetGo::Unfinished);
-    }
-
-    /// Lets go of a blob whose try stopped as it was dropped
-    /// ([`BlobQueue::dropped`]): it goes, `Stopped`, unless asked for or
-    /// `Eager` again meanwhile, when it waits at the front.
-    fn stopped(self) {
-        self.release(LetGo::Unfinished);
-    }
-
+    /// Lets go of the blob; see [`Queue::let_go`].
     fn release(mut self, how: LetGo) {
-        let owner = self.queue;
-        let mut queue = lock(&owner.queue);
-        self.let_go(&mut queue, how);
-        drop(queue);
-        owner.wake.notify_waiters();
+        self.let_go(how);
     }
 
-    /// Lets go of the blob under the queue's lock, which `queue` is.
-    fn let_go(&mut self, queue: &mut Queue, how: LetGo) {
+    /// Lets go of the blob, whose write found the device's disk full, and
+    /// pauses every download; see [`Queue::disk_full`].
+    fn pause_all(mut self) {
         self.released = true;
-        let id = self.item.id;
-        queue.active.remove(&id);
-        let again = queue.again.remove(&id);
-        let cancelled = queue.cancelled.remove(&id);
-        match how {
-            LetGo::HandedOver => queue.waiting.push_front(Queued {
-                reserved: true,
-                ..Queued::wanted(id)
-            }),
-            // Behind the local crops, which it let go for.
-            LetGo::Yielded
-                if again || self.item.kept_on_demand() || queue.policy == BlobPolicy::Eager =>
-            {
-                let at = (queue.waiting.iter())
-                    .rposition(|q| matches!(q.source, Source::LocalCrop { .. }))
-                    .map_or(0, |at| at + 1);
-                queue.waiting.insert(
-                    at,
-                    Queued {
-                        wanted: self.item.wanted || again,
-                        ..self.item
-                    },
-                );
-            }
-            LetGo::Yielded => {
-                queue.started.remove(&id);
-                self.queue.stop(id);
-            }
-            // Stopped by the user: what it got stays, `Stopped`, whatever the policy.
-            LetGo::Unfinished if cancelled => {
-                queue.started.remove(&id);
-                self.queue.stop(id);
-            }
-            // A local crop not yet tried keeps its source.
-            _ if again => queue.waiting.push_front(Queued {
-                wanted: true,
-                reserved: false,
-                ..self.item
-            }),
-            // Not asked for, it waits only while the policy is Eager (or it
-            // is a local crop): one switched to OnDemand while a worker
-            // held it goes, as the switch dropped the waiting ones.
-            LetGo::Unfinished
-                if self.item.kept_on_demand() || queue.policy == BlobPolicy::Eager =>
-            {
-                queue.waiting.push_front(self.item);
-            }
-            // Dropped under `OnDemand`: what it got stays, `Stopped`.
-            LetGo::Unfinished => {
-                queue.started.remove(&id);
-                self.queue.stop(id);
-            }
-            // Available, failed or gone: nothing left to stop.
-            LetGo::Finished => {
-                queue.started.remove(&id);
-            }
-        }
+        self.queue.change(|queue| queue.disk_full(&self.item));
+    }
+
+    fn let_go(&mut self, how: LetGo) {
+        self.released = true;
+        self.queue.change(|queue| queue.let_go(&self.item, how));
     }
 }
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        if self.released {
-            return;
+        if !self.released {
+            self.let_go(LetGo::Unfinished);
         }
-        let owner = self.queue;
-        let mut queue = lock(&owner.queue);
-        self.let_go(&mut queue, LetGo::Unfinished);
-        drop(queue);
-        owner.wake.notify_waiters();
     }
 }
 
-/// The blobs' part of the engine: the queue, and the handle to the replica
-/// that it and the downloader still write through.
+/// The downloader's asks the replica's owner has not answered yet, by number.
+#[derive(Clone, Default)]
+struct BlobAnswers(Arc<Mutex<Unanswered>>);
+
+#[derive(Default)]
+struct Unanswered {
+    /// The number of the last ask; never reused.
+    last: u64,
+    asks: HashMap<u64, oneshot::Sender<BlobAnswer>>,
+}
+
+impl BlobAnswers {
+    /// Numbers a new ask; its answer arrives on the receiver.
+    fn expect(&self) -> (u64, oneshot::Receiver<BlobAnswer>) {
+        let (answered, answer) = oneshot::channel();
+        let mut unanswered = lock(&self.0);
+        unanswered.last += 1;
+        let number = unanswered.last;
+        unanswered.asks.insert(number, answered);
+        (number, answer)
+    }
+
+    /// Hands `answer` to whoever asked `number`; nobody waits for it once the
+    /// downloader stopped.
+    fn answered(&self, number: u64, answer: BlobAnswer) {
+        let asked = lock(&self.0).asks.remove(&number);
+        if let Some(asked) = asked {
+            let _ = asked.send(answer);
+        }
+    }
+}
+
+/// The way to one server's replica, through its owner.
+struct Replica {
+    /// Which server's ([`LinkServer::replica`]).
+    epoch: u64,
+    reports: SyncReports,
+    answers: BlobAnswers,
+}
+
+impl Replica {
+    /// Sends `ask` and waits for the answer. An owner that is gone never
+    /// answers: the core is closing, and stops the downloader.
+    async fn ask(&self, ask: BlobAsk) -> BlobAnswer {
+        let (number, answer) = self.answers.expect();
+        self.reports.send(SyncReport::Blob {
+            replica: self.epoch,
+            number,
+            ask,
+        });
+        match answer.await {
+            Ok(answer) => answer,
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    async fn facts(&self, ask: BlobAsk) -> Result<BlobFacts, BlobRefusal> {
+        match self.ask(ask).await {
+            BlobAnswer::Facts(facts) => facts,
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn open(&self, ask: BlobAsk) -> Result<Option<OpenedBlob>, BlobRefusal> {
+        match self.ask(ask).await {
+            BlobAnswer::Opened(opened) => opened,
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Records how far the download of `id` holding `lease` got.
+    async fn write(
+        &self,
+        id: BlobId,
+        lease: BlobLease,
+        status: BlobStatus,
+    ) -> Result<(), BlobRefusal> {
+        match self.ask(BlobAsk::Write { id, lease, status }).await {
+            BlobAnswer::Written(written) => written,
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
+/// An answer to another kind of ask, which no owner gives.
+fn unexpected(answer: &BlobAnswer) -> BlobRefusal {
+    BlobRefusal::Failed(format!("the replica answered something else: {answer:?}"))
+}
+
+/// The blobs' part of the engine: the queue, which outlives each downloader,
+/// and the way to the replica's owner.
 pub(crate) struct Downloads {
-    seam: Seam,
+    reports: SyncReports,
+    answers: BlobAnswers,
     queue: Arc<BlobQueue>,
 }
 
 impl Downloads {
-    /// With the queue as the replica leaves it ([`BlobQueue::restore`]).
-    pub(crate) fn restore(seam: &Seam) -> Downloads {
+    /// With the queue as `seam`'s replica leaves it ([`Queue::restored`]),
+    /// read here once; `seam` is not kept. First it sweeps the blob files no
+    /// row owns ([`sweep_blob_files`]): it runs once per engine, before the
+    /// downloader starts.
+    pub(crate) fn restore(seam: &Seam, reports: SyncReports) -> Downloads {
+        let read = seam
+            .settings()
+            .and_then(|s| Ok((s, seam.blobs()?, seam.pending_crops()?)));
+        let queue = match read {
+            Ok((settings, blobs, crops)) => {
+                // Before any worker writes a blob file: the rows just read
+                // say which files are owned.
+                sweep_blob_files(&seam.data_dir(), &blobs);
+                Queue::restored(settings.blob_policy, &blobs, &crops)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "cannot read blobs; none queued");
+                Queue::default()
+            }
+        };
         Downloads {
-            seam: seam.clone(),
-            queue: Arc::new(BlobQueue::restore(seam)),
+            queue: Arc::new(BlobQueue::new(queue, reports.clone())),
+            answers: BlobAnswers::default(),
+            reports,
         }
     }
 
@@ -948,25 +537,28 @@ impl Downloads {
         &self.queue
     }
 
-    /// The policy changed ([`BlobQueue::set_policy`]).
-    pub(crate) fn set_policy(&self, policy: BlobPolicy) {
-        let blobs = self.seam.blobs().unwrap_or_else(|error| {
-            tracing::warn!(%error, "cannot read blobs; queueing none");
-            Vec::new()
-        });
-        self.queue.set_policy(policy, &blobs);
+    /// The replica's owner answered ask `number` of a downloader.
+    pub(crate) fn answered(&self, number: u64, answer: BlobAnswer) {
+        self.answers.answered(number, answer);
     }
 
-    /// What a downloader from `server` needs. Once the device pairs with
-    /// another server, what it brings is no longer written to the replica.
+    /// What a downloader from `server` into `data_dir` needs. Once the device
+    /// pairs with another server, what it brings is no longer written to the
+    /// replica.
     pub(crate) fn ctx(
         &self,
         server: &LinkServer,
+        data_dir: PathBuf,
         config: Arc<EngineConfig>,
         run: ExpectedRun,
     ) -> BlobCtx {
         BlobCtx {
-            seam: self.seam.bound_to(server.replica),
+            replica: Replica {
+                epoch: server.replica,
+                reports: self.reports.clone(),
+                answers: self.answers.clone(),
+            },
+            data_dir,
             config,
             address: server.pairing.addresses.current().clone(),
             identity: server.pairing.clone(),
@@ -978,13 +570,14 @@ impl Downloads {
 
 /// What the downloader needs.
 pub(crate) struct BlobCtx {
-    pub(crate) seam: Seam,
-    pub(crate) config: Arc<EngineConfig>,
-    pub(crate) address: ServerAddress,
-    pub(crate) identity: Arc<dyn Identity>,
+    replica: Replica,
+    data_dir: PathBuf,
+    config: Arc<EngineConfig>,
+    address: ServerAddress,
+    identity: Arc<dyn Identity>,
     /// The link's; the downloader only reads it.
-    pub(crate) run: ExpectedRun,
-    pub(crate) queue: Arc<BlobQueue>,
+    run: ExpectedRun,
+    queue: Arc<BlobQueue>,
 }
 
 /// Downloads queued blobs until stopped: two of any kind at a time, plus
@@ -999,197 +592,104 @@ pub(crate) async fn run_downloader(ctx: BlobCtx) -> Infallible {
     never
 }
 
+/// Takes one blob after the other and does with it what [`Queue::first`]
+/// says.
 async fn worker(ctx: &BlobCtx, transport: &OnceCell<Arc<dyn Transport>>, slot: Slot) -> Infallible {
     loop {
         let mut claim = ctx.queue.next(slot).await;
-        let id = claim.item.id;
-        // However the blob was queued (a request or `Eager` may queue it
-        // before the engine queues its crop), a crop pending for it is
-        // made here first; the replica says which.
-        let pending = ctx.seam.pending_crop_into(id).unwrap_or_else(|error| {
-            tracing::warn!(?id, %error, "cannot read the blob's pending crop");
-            match claim.item.source {
-                Source::LocalCrop { from } => Some(PendingCrop { into: id, from }),
-                Source::Network => None,
-            }
-        });
-        let queued_as_crop = matches!(claim.item.source, Source::LocalCrop { .. });
-        claim.item.source = match pending {
-            Some(crop) => Source::LocalCrop { from: crop.from },
-            None => Source::Network,
-        };
-        if let Some(crop) = pending {
-            if !ctx.queue.ready(&claim.item) {
-                claim.wait();
-                continue;
-            }
-            let done = crop_locally(ctx, crop).await;
-            claim.item.source = Source::Network;
-            if done || !fetch_after_crop(ctx, &claim.item) {
-                claim.finish();
-                continue;
-            }
-        } else if queued_as_crop && !fetch_after_crop(ctx, &claim.item) {
-            // Made already, or gone: fetched only if wanted.
-            claim.finish();
-            continue;
-        }
-        let mut attempt = 0u32;
-        // A hash mismatch already seen in this hold (module docs, "Checked
-        // by hash").
-        let mut mismatched = false;
+        let facts = ctx.replica.facts(BlobAsk::Facts(claim.item.id)).await;
+        let mut first = lock(&ctx.queue.queue).first(&mut claim.item, &facts);
         loop {
-            let mut progressed = false;
-            let mut lease = None;
-            let tried = fetch(ctx, transport, &claim.item, &mut lease, &mut progressed).await;
-            let error = match tried {
-                Ok(()) => break claim.finish(),
-                Err(FetchError::Stopped) => {
-                    tracing::debug!(?id, "blob download stopped: nobody asked for it");
-                    break claim.stopped();
-                }
-                Err(error) => error,
-            };
-            if error.is_purged() {
-                // Whatever this try wrote may have outlived the deletion.
+            match first {
+                First::Crop(crop) => first = crop_locally(ctx, &mut claim.item, crop).await,
+                First::Fetch => break download(ctx, transport, slot, claim).await,
+                First::Wait => break claim.release(LetGo::Unfinished),
+                First::Finish => break claim.release(LetGo::Finished),
+            }
+        }
+    }
+}
+
+/// Tries to fetch the blob `claim` holds until it settles or is let go;
+/// [`Tries::failed`] decides what each failure means.
+async fn download(
+    ctx: &BlobCtx,
+    transport: &OnceCell<Arc<dyn Transport>>,
+    slot: Slot,
+    mut claim: Claim<'_>,
+) {
+    let id = claim.item.id;
+    let mut tries = Tries::default();
+    loop {
+        let mut progressed = false;
+        let mut lease = None;
+        let tried = fetch(ctx, transport, &claim.item, &mut lease, &mut progressed).await;
+        let Err(error) = tried else {
+            return claim.release(LetGo::Finished);
+        };
+        let config = &ctx.config;
+        match tries.failed(&error, progressed, &config.backoff, config.jitter.sample()) {
+            AfterFailure::LetGo => {
+                tracing::debug!(?id, "blob download stopped: nobody asked for it");
+                return claim.release(LetGo::Unfinished);
+            }
+            AfterFailure::RemoveFiles => {
                 tracing::debug!(?id, "blob purged during its download");
-                blocking(|| remove_blob_files(&ctx.seam.data_dir(), id));
-                break claim.finish();
+                blocking(|| remove_blob_files(&ctx.data_dir, id));
+                return claim.release(LetGo::Finished);
             }
-            if error.is_disk_full() {
-                // Not a failure of this blob: give_up would delete what it
-                // got, freeing the space the next blob then fills.
+            AfterFailure::PauseAll => {
                 tracing::warn!(?id, %error, "device disk full: blob downloads paused");
-                ctx.queue.disk_full(claim);
-                break;
+                return claim.pause_all();
             }
-            if matches!(error, FetchError::Hash { .. }) && !mismatched {
-                // `complete` deleted the file: the next try starts at zero.
+            AfterFailure::TryAgain => {
                 tracing::warn!(?id, %error, "blob content mismatch: fetching it again");
-                mismatched = true;
-                continue;
             }
-            if !error.is_retryable() {
+            AfterFailure::GiveUp => {
                 give_up(ctx, id, lease, &error).await;
-                break claim.finish();
+                return claim.release(LetGo::Finished);
             }
-            attempt = if progressed {
-                1
-            } else {
-                attempt.saturating_add(1)
-            };
-            let next_in = ctx.config.backoff_delay(attempt);
-            tracing::debug!(?id, %error, attempt, ?next_in, "blob download interrupted");
-            match slot {
-                Slot::Any => match ctx.queue.back_off(claim, next_in).await {
-                    Some(kept) => claim = kept,
-                    None => {
-                        tracing::debug!(?id, "blob let go to the wanted slot or a local crop");
-                        break;
-                    }
-                },
-                // Stopped meanwhile (the user, `BlobQueue::cancel`): no more tries.
-                Slot::Wanted => {
-                    let stopped = tokio::select! {
-                        biased;
-                        () = ctx.queue.dropped(&claim.item) => true,
-                        () = tokio::time::sleep(next_in) => false,
-                    };
-                    if stopped {
-                        tracing::debug!(?id, "blob download stopped while waiting to retry");
-                        break claim.stopped();
+            AfterFailure::Retry(delay) => {
+                tracing::debug!(?id, %error, ?delay, "blob download interrupted");
+                match slot {
+                    Slot::Any => match ctx.queue.back_off(claim, delay).await {
+                        Some(kept) => claim = kept,
+                        None => {
+                            tracing::debug!(?id, "blob let go while waiting to retry");
+                            return;
+                        }
+                    },
+                    Slot::Wanted => {
+                        let stopped = tokio::select! {
+                            biased;
+                            () = ctx.queue.dropped(&claim.item) => true,
+                            () = tokio::time::sleep(delay) => false,
+                        };
+                        if stopped {
+                            tracing::debug!(?id, "blob download stopped while waiting to retry");
+                            return claim.release(LetGo::Unfinished);
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-/// Why one try at a blob failed.
-#[derive(Debug, thiserror::Error)]
-enum FetchError {
-    #[error(transparent)]
-    Transport(#[from] TransportError),
-    #[error(transparent)]
-    Core(#[from] CoreError),
-    #[error("blob file: {0}")]
-    File(#[from] std::io::Error),
-    #[error("blob size mismatch: expected {expected} bytes, the server has {actual}")]
-    Size { expected: u64, actual: u64 },
-    #[error("asked for the blob from byte {asked}, the server sent it from {sent}")]
-    Offset { asked: u64, sent: u64 },
-    #[error("blob content hash mismatch: expected {expected}, got {actual}")]
-    Hash {
-        expected: ContentHash,
-        actual: ContentHash,
-    },
-    /// Nobody wants the blob any more ([`BlobQueue::dropped`]): no
-    /// failure, and no retry.
-    #[error("blob download stopped: nobody asked for it")]
-    Stopped,
-}
-
-impl FetchError {
-    /// The blob left the replica mid-download (its session was deleted from
-    /// this device, no workdir answer names it any more, the server deleted
-    /// or cropped it, or the device paired with another server), even if
-    /// its id is registered again
-    /// since: nothing to retry, and its files must go.
-    fn is_purged(&self) -> bool {
-        matches!(
-            self,
-            FetchError::Core(
-                CoreError::Store(crate::store::StoreError::UnknownBlob(_)) | CoreError::Superseded
-            )
-        )
-    }
-
-    /// A write, to the blob file or to the replica recording its progress,
-    /// found the device's disk (or the user's quota) full: nothing wrong
-    /// with the blob, and no try succeeds until space is freed. Checked
-    /// before [`FetchError::is_retryable`], which would retry a full
-    /// replica forever, refetching the span since the last report each
-    /// time.
-    fn is_disk_full(&self) -> bool {
-        match self {
-            FetchError::File(error) => io_disk_full(error),
-            FetchError::Core(CoreError::Store(error)) => error.disk_full(),
-            _ => false,
-        }
-    }
-
-    fn is_retryable(&self) -> bool {
-        match self {
-            // A rejection is the link's to report; wait for it to stop us.
-            FetchError::Transport(e) => e.is_retryable() || e.rejection().is_some(),
-            FetchError::Core(_) => true,
-            FetchError::File(_)
-            | FetchError::Size { .. }
-            | FetchError::Offset { .. }
-            | FetchError::Hash { .. }
-            | FetchError::Stopped => false,
         }
     }
 }
 
 /// Deletes what was fetched of a blob and leaves it `Failed`, stored with
 /// its reason, until it is asked for again: a restart does not queue it,
-/// nor does `Eager`.
+/// nor does `Eager`. `lease` is the failed try's; a try without one never
+/// had the blob's record, so there is nothing to mark.
 async fn give_up(ctx: &BlobCtx, id: BlobId, lease: Option<BlobLease>, error: &FetchError) {
     tracing::error!(?id, %error, "blob download failed");
-    let part = part_path(&blob_dir(&ctx.seam.data_dir()), id);
+    let part = part_path(&blob_dir(&ctx.data_dir), id);
     let _ = tokio::fs::remove_file(&part).await;
-    let failed = match lease {
-        Some(lease) => ctx.seam.leased_blob_failed(id, lease, error.to_string()),
-        // Failed before the record was read: whatever registration the
-        // blob has now never started.
-        None => ctx.seam.blob_failed(id, error.to_string()),
-    };
-    match failed {
-        Ok(())
-        | Err(CoreError::Store(crate::store::StoreError::UnknownBlob(_)) | CoreError::Superseded) =>
-            {}
-        Err(error) => tracing::warn!(?id, %error, "cannot reset the blob's status"),
+    let Some(lease) = lease else { return };
+    let reason = error.to_string();
+    let failed = BlobStatus::Failed { reason };
+    match ctx.replica.write(id, lease, failed).await {
+        Ok(()) | Err(BlobRefusal::Gone) => {}
+        Err(error) => tracing::warn!(?id, %error, "cannot mark the blob failed"),
     }
 }
 
@@ -1334,42 +834,32 @@ pub(crate) fn sweep_blob_files(data_dir: &Path, blobs: &[BlobRecord]) -> usize {
     removed
 }
 
-/// Whether a blob whose local crop did not make it is fetched: when wanted
-/// (asked for, or `Eager`), and the server still has it. One with a fate
-/// of its own (the middle of a crop of a crop) is gone from the server;
-/// the next crop, reading it, purges it.
-fn fetch_after_crop(ctx: &BlobCtx, item: &Queued) -> bool {
-    ctx.queue.fetch_wanted(item)
-        && !ctx.seam.blob_fated(item.id).unwrap_or_else(|error| {
-            tracing::warn!(id = ?item.id, %error, "cannot read the blob's fate");
-            false
-        })
-}
-
-/// Makes `crop.into` from the bytes of `crop.from` (module docs, "Local
-/// crops"), then lets `crop.from` go, made or not. Whether `into` needs no
-/// fetch: made, or gone from the replica.
-async fn crop_locally(ctx: &BlobCtx, crop: PendingCrop) -> bool {
-    let done = match make_crop(ctx, crop).await {
+/// Makes `crop.into`, the blob `item` holds, from the bytes of `crop.from`
+/// (module docs, "Local crops"), then lets `crop.from` go, made or not. What
+/// is left to do for `crop.into`: nothing if it was made or is gone from the
+/// replica, else what [`Queue::after_crop`] says.
+async fn crop_locally(ctx: &BlobCtx, item: &mut Queued, crop: PendingCrop) -> First {
+    let settled = match make_crop(ctx, crop).await {
         Ok(()) => true,
-        Err(error) if error.is_purged() => {
+        Err(FetchError::Replica(BlobRefusal::Gone)) => {
             // Whatever it wrote may have outlived the purge.
             tracing::debug!(?crop, "cropped blob purged during its local crop");
-            blocking(|| remove_blob_files(&ctx.seam.data_dir(), crop.into));
+            blocking(|| remove_blob_files(&ctx.data_dir, crop.into));
             true
         }
         Err(error) => {
             tracing::warn!(?crop, %error, "cannot crop the blob here");
-            let part = part_path(&blob_dir(&ctx.seam.data_dir()), crop.into);
+            let part = part_path(&blob_dir(&ctx.data_dir), crop.into);
             let _ = tokio::fs::remove_file(&part).await;
             false
         }
     };
-    match ctx.seam.local_crop_ended(crop) {
-        Ok(()) | Err(CoreError::Superseded) => {}
-        Err(error) => tracing::warn!(?crop, %error, "cannot purge the cropped blob"),
+    let facts = ctx.replica.facts(BlobAsk::CropEnded(crop)).await;
+    if settled {
+        First::Finish
+    } else {
+        lock(&ctx.queue.queue).after_crop(item, &facts)
     }
-    done
 }
 
 /// Crops `crop.from`'s file into `crop.into`'s `.part` file on a blocking
@@ -1377,10 +867,15 @@ async fn crop_locally(ctx: &BlobCtx, crop: PendingCrop) -> bool {
 /// under `into`'s lease. `into` made already (before a restart) or gone
 /// needs nothing.
 async fn make_crop(ctx: &BlobCtx, crop: PendingCrop) -> Result<(), FetchError> {
-    let Some((record, lease, source)) = ctx.seam.local_crop(crop)? else {
+    let Some(opened) = ctx.replica.open(BlobAsk::OpenCrop(crop)).await? else {
         return Ok(());
     };
-    let dir = blob_dir(&ctx.seam.data_dir());
+    let OpenedBlob {
+        record,
+        lease,
+        source,
+    } = opened;
+    let dir = blob_dir(&ctx.data_dir);
     let done = dir.join(crop.into.0.to_string());
     if let BlobStatus::Available { path } = &record.status
         && tokio::fs::try_exists(path).await.unwrap_or(false)
@@ -1411,7 +906,7 @@ async fn make_crop(ctx: &BlobCtx, crop: PendingCrop) -> Result<(), FetchError> {
 /// One try at `item`, a blob its worker holds: resume its `.part` file and
 /// finish it. `lease` is set once the record is read; every report holds
 /// it. `progressed` is set once some bytes arrived. Once nobody wants it
-/// ([`BlobQueue::dropped`]), a request waiting or a body under way ends
+/// ([`Queue::drops`]), a request waiting or a body under way ends
 /// the try with [`FetchError::Stopped`], a body after recording what it
 /// got; checking and completing a whole file is never cut short.
 async fn fetch(
@@ -1422,12 +917,13 @@ async fn fetch(
     progressed: &mut bool,
 ) -> Result<(), FetchError> {
     let id = item.id;
-    let Some((record, lease)) = ctx.seam.leased_blob(id)? else {
+    let Some(opened) = ctx.replica.open(BlobAsk::Open(id)).await? else {
         tracing::warn!(?id, "asked to download an unknown blob");
         return Ok(());
     };
+    let OpenedBlob { record, lease, .. } = opened;
     *lease_out = Some(lease);
-    let dir = blob_dir(&ctx.seam.data_dir());
+    let dir = blob_dir(&ctx.data_dir);
     let done = dir.join(id.0.to_string());
     if let BlobStatus::Available { path } = &record.status
         && tokio::fs::try_exists(path).await.unwrap_or(false)
@@ -1437,19 +933,14 @@ async fn fetch(
     tokio::fs::create_dir_all(&dir).await?;
     let part = part_path(&dir, id);
     let size = record.size;
-    // Only the recorded progress is durable: every report follows an fsync
-    // of the bytes it counts. The file may be longer (written after the
-    // last report) and, after a power loss, hold a kept length over lost
-    // data; the excess is truncated below.
-    let recorded = match &record.status {
-        BlobStatus::Downloading { got, .. } | BlobStatus::Stopped { got, .. } => *got,
-        BlobStatus::NotDownloaded | BlobStatus::Failed { .. } | BlobStatus::Available { .. } => 0,
-    };
-    let from = match tokio::fs::metadata(&part).await {
-        Ok(meta) => recorded.min(meta.len()),
+    // The file may be longer than the recorded progress; the excess is
+    // truncated below.
+    let held = match tokio::fs::metadata(&part).await {
+        Ok(meta) => meta.len(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
         Err(error) => return Err(error.into()),
     };
+    let from = resume_from(&record.status, held);
     // A whole kept file needs no request, only its check. An empty blob is
     // whole before any byte arrives, with no `.part` file yet: create it.
     if from == size {
@@ -1492,17 +983,7 @@ async fn fetch(
         }
         Err(error) => return Err(error.into()),
     };
-    if download.total != size {
-        return Err(FetchError::Size {
-            expected: size,
-            actual: download.total,
-        });
-    }
-    let mut got = match download.offset {
-        offset if offset == from => from,
-        0 => 0,
-        sent => return Err(FetchError::Offset { asked: from, sent }),
-    };
+    let mut got = body_start(size, from, download.total, download.offset)?;
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -1518,14 +999,9 @@ async fn fetch(
         file.sync_data().await?;
         #[cfg(test)]
         tests::replica_room(id, got)?;
-        ctx.seam.leased_blob_status(
-            id,
-            lease,
-            BlobStatus::Downloading {
-                got,
-                path: part.clone(),
-            },
-        )?;
+        let path = part.clone();
+        let status = BlobStatus::Downloading { got, path };
+        ctx.replica.write(id, lease, status).await?;
         Ok(())
     };
     report(&mut file, got).await?;
@@ -1563,12 +1039,7 @@ async fn fetch(
             }
         };
         let len = chunk.len() as u64;
-        if got + len > size {
-            return Err(FetchError::Size {
-                expected: size,
-                actual: got + len,
-            });
-        }
+        check_fits(size, got + len)?;
         if let Err(error) = write_chunk(&mut file, id, got, &chunk).await {
             let error = FetchError::from(error);
             if error.is_disk_full() {
@@ -1664,20 +1135,17 @@ async fn complete(
         });
     }
     tokio::fs::rename(part, done).await?;
-    ctx.seam.leased_blob_status(
-        id,
-        lease,
-        BlobStatus::Available {
-            path: done.to_owned(),
-        },
-    )?;
+    let path = done.to_owned();
+    let status = BlobStatus::Available { path };
+    ctx.replica.write(id, lease, status).await?;
     tracing::debug!(?id, size, "blob downloaded");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::VecDeque;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use bytes::Bytes;
@@ -1688,7 +1156,10 @@ mod tests {
     };
 
     use super::*;
+    use crate::SyncInbox;
+    use crate::client::CoreError;
     use crate::identity::PairedCredentials;
+    use crate::seam::Request;
     use crate::sync::Connector;
     use crate::transport::{BlobBody, BlobDownload, BoxFuture};
     use crate::view::{BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem};
@@ -1800,10 +1271,71 @@ mod tests {
         }
     }
 
+    /// The replica's owner over a detached core, for a downloader without an
+    /// engine: it takes each report at once, where the core's own task would,
+    /// and hands its answers to the downloader. It holds no [`SyncReports`]:
+    /// they hold it, so the store would stay open over a restart.
+    struct Owner {
+        seam: Seam,
+        inbox: Mutex<SyncInbox>,
+        /// Set once the downloads are restored, which takes the reports.
+        answers: OnceLock<BlobAnswers>,
+        /// The other requests the core made, for a test that plays the
+        /// engine.
+        requests: Mutex<Vec<Request>>,
+    }
+
+    impl Owner {
+        /// The downloads as the engine restores them from `seam`, served by
+        /// their owner.
+        fn restore(seam: &Seam) -> (Arc<Owner>, Downloads) {
+            let owner = Arc::new(Owner {
+                seam: seam.clone(),
+                inbox: Mutex::new(SyncInbox::new(seam.clone())),
+                answers: OnceLock::new(),
+                requests: Mutex::default(),
+            });
+            let served = owner.clone();
+            let reports = SyncReports::new(move |report| {
+                lock(&served.inbox).take(report);
+                served.serve();
+            });
+            let downloads = Downloads::restore(seam, reports);
+            let _ = owner.answers.set(downloads.answers.clone());
+            (owner, downloads)
+        }
+
+        /// Passes on the answers the core made since the last call, and keeps
+        /// its other requests.
+        fn serve(&self) {
+            loop {
+                let next = lock(&self.seam.core.shared.request_rx)
+                    .as_ref()
+                    .and_then(|requests| requests.try_recv().ok());
+                match next {
+                    Some(Request::Blob { number, answer }) => {
+                        let answers = self.answers.get().expect("asked before the restore");
+                        answers.answered(number, answer);
+                    }
+                    Some(request) => lock(&self.requests).push(request),
+                    None => return,
+                }
+            }
+        }
+
+        /// The requests kept since the last call.
+        fn take_requests(&self) -> Vec<Request> {
+            self.serve();
+            std::mem::take(&mut *lock(&self.requests))
+        }
+    }
+
     struct Fixture {
         _dir: tempfile::TempDir,
         core: Core,
         seam: Seam,
+        owner: Arc<Owner>,
+        downloads: Downloads,
         session_id: SessionId,
         blob: BlobRef,
         server: Arc<BlobServer>,
@@ -1879,12 +1411,14 @@ mod tests {
                 mid_body: Mutex::new(None),
                 held: Mutex::new(HashMap::new()),
             });
-            // As the engine builds it: the views follow its pauses.
-            let queue = Arc::new(BlobQueue::restore(&seam));
+            let (owner, downloads) = Owner::restore(&seam);
+            let queue = downloads.queue.clone();
             Fixture {
                 _dir: dir,
                 core,
                 seam,
+                owner,
+                downloads,
                 session_id,
                 blob,
                 server,
@@ -1898,21 +1432,20 @@ mod tests {
 
         fn ctx_backing_off(&self, base: Duration, cap: Duration) -> BlobCtx {
             let server = self.server.clone();
-            BlobCtx {
-                seam: self.seam.clone(),
-                config: Arc::new(EngineConfig {
-                    backoff: Backoff { base, cap },
-                    jitter: Jitter::fixed(1.0),
-                    connector: Connector::new(move |_, _, _, _| {
-                        Ok(server.clone() as Arc<dyn Transport>)
-                    }),
-                    ..EngineConfig::default()
+            let config = EngineConfig {
+                backoff: Backoff { base, cap },
+                jitter: Jitter::fixed(1.0),
+                connector: Connector::new(move |_, _, _, _| {
+                    Ok(server.clone() as Arc<dyn Transport>)
                 }),
-                address: "srv:7443".parse().unwrap(),
-                identity: self.seam.pairing().unwrap(),
-                run: ExpectedRun::default(),
-                queue: self.queue.clone(),
-            }
+                ..EngineConfig::default()
+            };
+            self.downloads.ctx(
+                &self.seam.link_server().unwrap(),
+                self.seam.data_dir(),
+                Arc::new(config),
+                ExpectedRun::default(),
+            )
         }
 
         fn status(&self) -> BlobStatus {
@@ -1923,7 +1456,7 @@ mod tests {
         async fn run_until(&self, done: impl Fn(&BlobStatus) -> bool) {
             let downloader = tokio::spawn(run_downloader(self.ctx()));
             tokio::time::timeout(Duration::from_secs(10), async {
-                while !done(&self.status()) || !lock(&self.queue.queue).active.is_empty() {
+                while !done(&self.status()) || !lock(&self.queue.queue).held().is_empty() {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             })
@@ -1942,19 +1475,24 @@ mod tests {
                 _dir: dir,
                 core,
                 seam,
+                owner,
+                downloads,
                 session_id,
                 blob,
                 server,
                 queue,
             } = self;
-            drop((core, seam, queue));
+            drop((core, seam, owner, downloads, queue));
             let core = Core::open_detached(dir.path()).unwrap();
             let seam = core.seam();
-            let queue = Arc::new(BlobQueue::restore(&seam));
+            let (owner, downloads) = Owner::restore(&seam);
+            let queue = downloads.queue.clone();
             Fixture {
                 _dir: dir,
                 core,
                 seam,
+                owner,
+                downloads,
                 session_id,
                 blob,
                 server,
@@ -2035,7 +1573,7 @@ mod tests {
             self.queue.registered(&held);
             let downloader = tokio::spawn(run_downloader(self.ctx()));
             tokio::time::timeout(Duration::from_secs(10), async {
-                while lock(&self.queue.queue).active.len() < 2
+                while lock(&self.queue.queue).held().len() < 2
                     || self.server.calls.load(Ordering::SeqCst) < 2
                 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -2052,7 +1590,7 @@ mod tests {
             })
             .await
             .unwrap_or_else(|_| panic!("blob status stuck at {:?}", self.status()));
-            let active = lock(&self.queue.queue).active.clone();
+            let active = lock(&self.queue.queue).held().clone();
             downloader.abort();
             assert_eq!(active, held.into_iter().collect(), "still held");
         }
@@ -2117,7 +1655,7 @@ mod tests {
         async fn until_crop_ended(&self, crop: PendingCrop) {
             tokio::time::timeout(Duration::from_secs(10), async {
                 while self.seam.blob(crop.from).unwrap().is_some()
-                    || !lock(&self.queue.queue).active.is_empty()
+                    || !lock(&self.queue.queue).held().is_empty()
                 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
@@ -2140,7 +1678,7 @@ mod tests {
         f.until_crop_ended(crop).await;
         f.queue.local_crops(&[crop]);
         tokio::time::timeout(Duration::from_secs(10), async {
-            while !waiting(&f.queue).is_empty() || !lock(&f.queue.queue).active.is_empty() {
+            while !waiting(&f.queue).is_empty() || !lock(&f.queue.queue).held().is_empty() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
@@ -2168,7 +1706,7 @@ mod tests {
         let minute = Duration::from_secs(60);
         let downloader = tokio::spawn(run_downloader(f.ctx_backing_off(minute, minute)));
         tokio::time::timeout(Duration::from_secs(10), async {
-            while lock(&f.queue.queue).active.len() < 2 || f.server.calls.load(Ordering::SeqCst) < 2
+            while lock(&f.queue.queue).held().len() < 2 || f.server.calls.load(Ordering::SeqCst) < 2
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -2191,8 +1729,8 @@ mod tests {
         .expect("the crop is made while the eager workers back off");
         let kept: Vec<_> = {
             let queue = lock(&f.queue.queue);
-            let waiting = queue.waiting.iter().map(|q| q.id);
-            waiting.chain(queue.active.iter().copied()).collect()
+            let waiting = queue.waiting().into_iter().map(|(id, _)| id);
+            waiting.chain(queue.held().iter().copied()).collect()
         };
         downloader.abort();
         let BlobStatus::Available { path } = f.seam.blob(crop.into).unwrap().unwrap().status else {
@@ -2280,14 +1818,14 @@ mod tests {
     }
 
     /// The fault a progress report injects: the replica refuses a report
-    /// of `got` bytes of `id` as SQLite does on a full disk.
-    pub(super) fn replica_room(id: BlobId, got: u64) -> Result<(), CoreError> {
+    /// of `got` bytes of `id` as its owner does on a full disk.
+    pub(super) fn replica_room(id: BlobId, got: u64) -> Result<(), BlobRefusal> {
         let full = (lock(&FULL_REPLICA).iter()).any(|&(blob, room)| blob == id && got > room);
-        if !full {
-            return Ok(());
+        if full {
+            Err(BlobRefusal::DiskFull)
+        } else {
+            Ok(())
         }
-        let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
-        Err(crate::StoreError::Sqlite(rusqlite::Error::SqliteFailure(full, None)).into())
     }
 
     fn fill_disk(id: BlobId, room: u64) {
@@ -2332,7 +1870,7 @@ mod tests {
         /// The queue paused on a full disk, every worker idle.
         fn paused_idle(&self) -> bool {
             let queue = lock(&self.queue.queue);
-            queue.disk_full && queue.active.is_empty()
+            queue.is_paused() && queue.held().is_empty()
         }
 
         fn settings(&self) -> crate::SettingsView {
@@ -2344,31 +1882,6 @@ mod tests {
                 other => panic!("expected settings, got {other:?}"),
             }
         }
-    }
-
-    /// The fault the disk-full rule reads: the OS's `ENOSPC` and quota
-    /// errors, nothing else.
-    #[cfg(unix)]
-    #[test]
-    fn only_a_full_disk_or_quota_is_disk_full() {
-        let file = |raw| FetchError::File(std::io::Error::from_raw_os_error(raw));
-        assert!(file(libc::ENOSPC).is_disk_full());
-        assert!(file(libc::EDQUOT).is_disk_full());
-        assert!(!file(libc::EACCES).is_disk_full());
-        assert!(!file(libc::ENOENT).is_disk_full());
-        let size = FetchError::Size {
-            expected: 1,
-            actual: 2,
-        };
-        assert!(!size.is_disk_full());
-        // The replica's own writes: SQLite's full disk, not its other faults.
-        let sqlite = |code| {
-            let error = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
-            FetchError::Core(crate::StoreError::Sqlite(error).into())
-        };
-        assert!(sqlite(rusqlite::ffi::SQLITE_FULL).is_disk_full());
-        assert!(!sqlite(rusqlite::ffi::SQLITE_BUSY).is_disk_full());
-        assert!(!FetchError::Core(CoreError::Superseded).is_disk_full());
     }
 
     /// A report the replica refuses as full (`SQLITE_FULL`) pauses like a
@@ -2468,7 +1981,7 @@ mod tests {
         assert_eq!(waiting(&f.queue), queued);
         assert!(f.takes_nothing().await, "no slot takes one while paused");
         assert_eq!(waiting(&f.queue), queued, "and none is taken");
-        assert!(lock(&f.queue.queue).active.is_empty());
+        assert!(lock(&f.queue.queue).held().is_empty());
         assert_eq!(f.server.calls.load(Ordering::SeqCst), 1, "none tried");
 
         // The user frees space and asks for it.
@@ -2510,7 +2023,7 @@ mod tests {
         assert_eq!(*f.server.froms.lock().unwrap(), [0, 2000]);
 
         let f = f.restarted();
-        assert!(!lock(&f.queue.queue).disk_full);
+        assert!(!lock(&f.queue.queue).is_paused());
         assert!(!f.settings().blobs_disk_full);
         assert_eq!(waiting(&f.queue), [(f.blob.id, true)]);
         free_disk(f.blob.id);
@@ -2530,44 +2043,6 @@ mod tests {
             ("ab\u{fffd}cdef".to_owned(), 7)
         );
         assert!(read_head(&dir.path().join("gone"), 4).is_err());
-    }
-
-    /// Local crops go to the front in log order, survive a switch to
-    /// `OnDemand` and a request (which keeps their source), and a crop of
-    /// a crop waits while the blob it reads is queued.
-    #[test]
-    fn local_crops_queue_in_order_under_any_policy() {
-        let queue = BlobQueue::default();
-        let (eager, a, b, c) = (
-            ProtoBlobId::new(),
-            ProtoBlobId::new(),
-            ProtoBlobId::new(),
-            ProtoBlobId::new(),
-        );
-        queue.set_policy(BlobPolicy::Eager, &[]);
-        queue.registered(&[eager]);
-        let (first, second) = (
-            PendingCrop { into: b, from: a },
-            PendingCrop { into: c, from: b },
-        );
-        queue.local_crops(&[first, second]);
-        queue.set_policy(BlobPolicy::OnDemand, &[]);
-        queue.want(c);
-        let q = lock(&queue.queue);
-        let waiting: Vec<Queued> = q.waiting.iter().copied().collect();
-        assert_eq!(
-            waiting,
-            [
-                Queued {
-                    wanted: true,
-                    ..Queued::local_crop(second)
-                },
-                Queued::local_crop(first),
-            ]
-        );
-        assert!(q.waiting.consistent());
-        assert!(!q.ready(&waiting[0]), "waits for the crop that makes b");
-        assert!(q.ready(&waiting[1]));
     }
 
     #[tokio::test]
@@ -2630,7 +2105,7 @@ mod tests {
         let downloader = tokio::spawn(run_downloader(f.ctx()));
         tokio::time::timeout(Duration::from_secs(10), async {
             while f.server.calls.load(Ordering::SeqCst) < 2
-                || !lock(&f.queue.queue).active.is_empty()
+                || !lock(&f.queue.queue).held().is_empty()
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -2856,7 +2331,7 @@ mod tests {
         let downloader = tokio::spawn(run_downloader(f.ctx()));
         tokio::time::timeout(Duration::from_secs(10), async {
             while f.server.calls.load(Ordering::SeqCst) == 0
-                || !lock(&f.queue.queue).active.is_empty()
+                || !lock(&f.queue.queue).held().is_empty()
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -2882,17 +2357,13 @@ mod tests {
     /// downloaded afresh once it lets go.
     #[tokio::test]
     async fn a_blob_purged_and_registered_again_while_held_downloads_afresh() {
-        use std::sync::mpsc::Receiver;
-
         use skywave_proto::{ChangesResult, FileBody, FileResult};
 
-        use crate::Request;
         use crate::view::{WorkdirBody, WorkdirPane};
         use crate::workdir::{WorkdirAnswer, WorkdirAsk};
 
         let bytes = content(5000);
         let f = Fixture::new(5000, bytes.clone(), 5000);
-        let requests = f.seam.take_requests().unwrap();
         let blob = BlobRef {
             id: ProtoBlobId::new(),
             size: 5000,
@@ -2901,30 +2372,35 @@ mod tests {
         // Plays the engine for the requests waiting: answers every workdir
         // read (the file's with `content`), returns the downloads asked for.
         let serve = {
-            let seam = f.seam.clone();
-            move |requests: &Receiver<Request>, content: FileBody| {
+            let (seam, owner) = (f.seam.clone(), f.owner.clone());
+            move |content: FileBody| {
                 let mut downloads = Vec::new();
-                while let Ok(request) = requests.try_recv() {
-                    match request {
-                        Request::Workdir { req, ask } => {
-                            let answer = match ask {
-                                WorkdirAsk::Changes { .. } => {
-                                    WorkdirAnswer::Changes(ChangesResult::NotGit)
-                                }
-                                _ => WorkdirAnswer::File(FileResult::File {
-                                    at: Utc::now(),
-                                    path: "a.txt".into(),
-                                    size: 5000,
-                                    content: content.clone(),
-                                }),
-                            };
-                            seam.workdir_answered(req, ask, Ok(answer)).unwrap();
+                loop {
+                    let requests = owner.take_requests();
+                    if requests.is_empty() {
+                        return downloads;
+                    }
+                    for request in requests {
+                        match request {
+                            Request::Workdir { req, ask } => {
+                                let answer = match ask {
+                                    WorkdirAsk::Changes { .. } => {
+                                        WorkdirAnswer::Changes(ChangesResult::NotGit)
+                                    }
+                                    _ => WorkdirAnswer::File(FileResult::File {
+                                        at: Utc::now(),
+                                        path: "a.txt".into(),
+                                        size: 5000,
+                                        content: content.clone(),
+                                    }),
+                                };
+                                seam.workdir_answered(req, ask, Ok(answer)).unwrap();
+                            }
+                            Request::DownloadBlob(id) => downloads.push(id),
+                            _ => {}
                         }
-                        Request::DownloadBlob(id) => downloads.push(id),
-                        _ => {}
                     }
                 }
-                downloads
             }
         };
         f.core
@@ -2937,7 +2413,7 @@ mod tests {
                 path: "a.txt".into(),
             }))
             .unwrap();
-        assert_eq!(serve(&requests, FileBody::Blob(blob.clone())), [blob.id]);
+        assert_eq!(serve(FileBody::Blob(blob.clone())), [blob.id]);
         f.queue.want(blob.id);
 
         let (core, queue, again) = (f.core.clone(), f.queue.clone(), blob.clone());
@@ -2947,9 +2423,9 @@ mod tests {
             let (_, held) = seam.leased_blob(again.id).unwrap().unwrap();
             // Refreshed twice mid-download: gone, then named again.
             core.dispatch(Action::RefreshWorkdir).unwrap();
-            assert!(serve(&requests, FileBody::Binary).is_empty());
+            assert!(serve(FileBody::Binary).is_empty());
             core.dispatch(Action::RefreshWorkdir).unwrap();
-            let downloads = serve(&requests, FileBody::Blob(again.clone()));
+            let downloads = serve(FileBody::Blob(again.clone()));
             // The row is back, but not for the download running: what it
             // would report is refused and the new row stays untouched.
             let done = BlobStatus::Available {
@@ -2971,7 +2447,7 @@ mod tests {
         let status = || f.seam.blob(blob.id).unwrap().map(|b| b.status);
         tokio::time::timeout(Duration::from_secs(10), async {
             while !matches!(status(), Some(BlobStatus::Available { .. }))
-                || !lock(&f.queue.queue).active.is_empty()
+                || !lock(&f.queue.queue).held().is_empty()
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -3037,7 +2513,7 @@ mod tests {
         })
         .await
         .expect("an eager worker tries the blob");
-        assert!(lock(&f.queue.queue).active.contains(&f.blob.id));
+        assert!(lock(&f.queue.queue).held().contains(&f.blob.id));
 
         f.server.held.lock().unwrap().clear();
         f.queue.want(f.blob.id);
@@ -3056,85 +2532,19 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 
+    /// An empty queue whose changes nobody hears of.
+    fn ownerless_queue() -> BlobQueue {
+        BlobQueue::new(Queue::default(), SyncReports::new(|_| {}))
+    }
+
     /// Polls `future` once: `Some` if it is ready.
     async fn ready_now<F: Future>(future: F) -> Option<F::Output> {
         tokio::time::timeout(Duration::ZERO, future).await.ok()
     }
 
-    #[tokio::test]
-    async fn asking_for_a_blob_an_eager_worker_holds_survives_on_demand() {
-        let queue = BlobQueue::default();
-        let id = ProtoBlobId::new();
-        queue.set_policy(BlobPolicy::Eager, &[]);
-        queue.registered(&[id]);
-        let other = ProtoBlobId::new();
-        queue.set_policy(BlobPolicy::Eager, &[]);
-        queue.registered(&[id, other]);
-        let claim = ready_now(queue.next(Slot::Any)).await.expect("queued");
-        let unasked = ready_now(queue.next(Slot::Any)).await.expect("queued");
-        assert_eq!((claim.item.id, unasked.item.id), (id, other));
-        queue.want(id);
-        // The downloader stops, then the policy goes back to OnDemand:
-        // the blob asked for waits, the other one goes.
-        drop(claim);
-        drop(unasked);
-        assert_eq!(waiting(&queue), [(other, false), (id, true)]);
-        queue.set_policy(BlobPolicy::OnDemand, &[]);
-        assert_eq!(waiting(&queue), [(id, true)]);
-
-        // The other order: switched while held, then stopped.
-        let claim = ready_now(queue.next(Slot::Any)).await.expect("queued");
-        queue.want(id);
-        queue.set_policy(BlobPolicy::OnDemand, &[]);
-        drop(claim);
-        assert_eq!(waiting(&queue), [(id, true)]);
-    }
-
-    /// An eager blob a worker holds while the policy goes to OnDemand,
-    /// left unfinished when the downloader stops, is not queued again.
-    #[tokio::test]
-    async fn an_unfinished_eager_blob_held_across_a_switch_to_on_demand_goes() {
-        let queue = BlobQueue::default();
-        let id = ProtoBlobId::new();
-        queue.set_policy(BlobPolicy::Eager, &[]);
-        queue.registered(&[id]);
-        let claim = ready_now(queue.next(Slot::Any)).await.expect("queued");
-        queue.set_policy(BlobPolicy::OnDemand, &[]);
-        drop(claim);
-        assert!(waiting(&queue).is_empty());
-        assert!(!lock(&queue.queue).holds(id), "let go");
-    }
-
-    /// The same, asked for while held: it is queued again, as asked for.
-    #[tokio::test]
-    async fn an_unfinished_eager_blob_asked_for_across_a_switch_to_on_demand_stays() {
-        let queue = BlobQueue::default();
-        let id = ProtoBlobId::new();
-        queue.set_policy(BlobPolicy::Eager, &[]);
-        queue.registered(&[id]);
-        let claim = ready_now(queue.next(Slot::Any)).await.expect("queued");
-        queue.set_policy(BlobPolicy::OnDemand, &[]);
-        queue.want(id);
-        drop(claim);
-        assert_eq!(waiting(&queue), [(id, true)]);
-    }
-
-    /// Under Eager, an unfinished eager blob is queued again, at the front.
-    #[tokio::test]
-    async fn an_unfinished_eager_blob_under_eager_is_queued_again() {
-        let queue = BlobQueue::default();
-        let (id, other) = (ProtoBlobId::new(), ProtoBlobId::new());
-        queue.set_policy(BlobPolicy::Eager, &[]);
-        queue.registered(&[id, other]);
-        let claim = ready_now(queue.next(Slot::Any)).await.expect("queued");
-        assert_eq!(claim.item.id, id);
-        drop(claim);
-        assert_eq!(waiting(&queue), [(id, false), (other, false)]);
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_wanted_blob_whose_eager_try_fails_goes_to_the_wanted_slot_next() {
-        let queue = BlobQueue::default();
+        let queue = ownerless_queue();
         let id = ProtoBlobId::new();
         let hour = Duration::from_secs(3600);
         queue.set_policy(BlobPolicy::Eager, &[]);
@@ -3167,7 +2577,7 @@ mod tests {
     /// asked for and backs off as before.
     #[tokio::test(start_paused = true)]
     async fn a_wanted_blob_stays_with_its_eager_worker_while_the_wanted_slot_is_busy() {
-        let queue = BlobQueue::default();
+        let queue = ownerless_queue();
         let (busy, id) = (ProtoBlobId::new(), ProtoBlobId::new());
         let hour = Duration::from_secs(3600);
         queue.want(busy);
@@ -3188,7 +2598,7 @@ mod tests {
     /// worker rather than waiting behind the first.
     #[tokio::test(start_paused = true)]
     async fn one_idle_wanted_slot_takes_one_handed_over_blob() {
-        let queue = BlobQueue::default();
+        let queue = ownerless_queue();
         let (a, b) = (ProtoBlobId::new(), ProtoBlobId::new());
         let hour = Duration::from_secs(3600);
         // Both resumed (asked for), both taken by the eager workers first.
@@ -3215,7 +2625,7 @@ mod tests {
     /// Wanted worker takes the handed-over blob first.
     #[tokio::test(start_paused = true)]
     async fn the_wanted_slot_takes_a_handed_over_blob_before_a_newer_request() {
-        let queue = BlobQueue::default();
+        let queue = ownerless_queue();
         let (a, x) = (ProtoBlobId::new(), ProtoBlobId::new());
         queue.set_policy(BlobPolicy::Eager, &[]);
         queue.registered(&[a]);
@@ -3280,138 +2690,8 @@ mod tests {
         assert!(order.windows(2).all(|w| w[0] < w[1]), "out of change order");
     }
 
-    /// What the engine then sees for a blob purged by one answer and
-    /// registered again (and asked for) by the next: the purge first, so
-    /// the request stays queued.
-    #[test]
-    fn a_purge_before_a_request_for_the_registered_again_blob_keeps_it_queued() {
-        let queue = BlobQueue::default();
-        let id = ProtoBlobId::new();
-        queue.want(id);
-        queue.purged(&[id]);
-        assert!(waiting(&queue).is_empty(), "the old request goes");
-        queue.want(id);
-        assert_eq!(waiting(&queue), [(id, true)]);
-    }
-
-    #[test]
-    fn the_queue_follows_the_policy() {
-        let queue = BlobQueue::default();
-        let record = |status| BlobRecord {
-            id: ProtoBlobId::new(),
-            size: 1,
-            sha256: ContentHash::of(b""),
-            status,
-            workdir: false,
-        };
-        let a = record(BlobStatus::NotDownloaded);
-        let b = record(BlobStatus::Available { path: "/x".into() });
-        let c = record(BlobStatus::NotDownloaded);
-        let failed = record(BlobStatus::Failed {
-            reason: "gone".into(),
-        });
-
-        // OnDemand: registered blobs wait for the user.
-        queue.registered(&[a.id]);
-        assert!(waiting(&queue).is_empty());
-        queue.want(a.id);
-        assert_eq!(waiting(&queue), [(a.id, true)]);
-
-        // Eager: everything neither available nor failed, newest first, no
-        // duplicates; a user request jumps the queue.
-        queue.set_policy(
-            BlobPolicy::Eager,
-            &[a.clone(), b.clone(), c.clone(), failed.clone()],
-        );
-        assert_eq!(waiting(&queue), [(a.id, true), (c.id, false)]);
-        let d = ProtoBlobId::new();
-        queue.registered(&[d, c.id]);
-        assert_eq!(waiting(&queue), [(a.id, true), (c.id, false), (d, false)]);
-        queue.want(d);
-        assert_eq!(waiting(&queue), [(d, true), (a.id, true), (c.id, false)]);
-
-        // Back to OnDemand: only what the user asked for stays.
-        queue.set_policy(BlobPolicy::OnDemand, &[]);
-        assert_eq!(waiting(&queue), [(d, true), (a.id, true)]);
-
-        // A purged blob waits no longer, asked for or not.
-        queue.purged(&[d, c.id]);
-        assert_eq!(waiting(&queue), [(a.id, true)]);
-    }
-
     fn waiting(queue: &BlobQueue) -> Vec<(BlobId, bool)> {
-        let queue = lock(&queue.queue);
-        assert!(queue.waiting.consistent(), "order and ids agree");
-        queue.waiting.iter().map(|q| (q.id, q.wanted)).collect()
-    }
-
-    fn stops(queue: &BlobQueue) -> usize {
-        queue.stops.load(Ordering::Relaxed)
-    }
-
-    /// A first sync's worth of blobs: registering them (twice), switching
-    /// to `Eager` over them, purging half and switching to `OnDemand` each
-    /// check membership per blob, which must not scan the queue (50k
-    /// blobs scanned per blob would be billions of comparisons, minutes in
-    /// a debug build). The switch to `OnDemand` stops only the one blob a
-    /// worker took, not every blob it drops.
-    #[tokio::test]
-    async fn a_large_queue_registers_switches_and_purges_without_scanning() {
-        const COUNT: usize = 50_000;
-        let queue = BlobQueue::default();
-        queue.set_policy(BlobPolicy::Eager, &[]);
-        let ids: Vec<BlobId> = (0..COUNT).map(|_| ProtoBlobId::new()).collect();
-        queue.registered(&ids);
-        queue.registered(&ids);
-        let records: Vec<BlobRecord> = (ids.iter())
-            .map(|&id| BlobRecord {
-                id,
-                size: 1,
-                sha256: ContentHash::of(b""),
-                status: BlobStatus::NotDownloaded,
-                workdir: false,
-            })
-            .collect();
-        queue.set_policy(BlobPolicy::Eager, &records);
-        let ids_waiting: Vec<BlobId> = waiting(&queue).into_iter().map(|(id, _)| id).collect();
-        assert_eq!(ids_waiting, ids, "registration order, no duplicates");
-
-        // A worker takes the first and lets it go unfinished: it waits at
-        // the front again, started.
-        let claim = ready_now(queue.next(Slot::Any)).await.expect("queued");
-        assert_eq!(claim.item.id, ids[0]);
-        drop(claim);
-        assert_eq!(waiting(&queue).len(), COUNT);
-
-        let (gone, kept) = ids.split_at(COUNT / 2);
-        queue.purged(&gone[1..]);
-        let left: Vec<BlobId> = waiting(&queue).into_iter().map(|(id, _)| id).collect();
-        assert_eq!(left[0], ids[0]);
-        assert_eq!(left[1..], *kept);
-
-        let before = stops(&queue);
-        queue.set_policy(BlobPolicy::OnDemand, &records);
-        assert!(waiting(&queue).is_empty());
-        assert_eq!(stops(&queue) - before, 1, "only the started blob");
-    }
-
-    #[test]
-    fn switching_to_eager_queues_no_workdir_blob() {
-        let queue = BlobQueue::default();
-        let record = |workdir| BlobRecord {
-            id: ProtoBlobId::new(),
-            size: 1,
-            sha256: ContentHash::of(b""),
-            status: BlobStatus::NotDownloaded,
-            workdir,
-        };
-        let event = record(false);
-        let workdir = record(true);
-        queue.set_policy(BlobPolicy::Eager, &[event.clone(), workdir.clone()]);
-        assert_eq!(waiting(&queue), [(event.id, false)]);
-        // Asked for, a workdir blob downloads like any other.
-        queue.want(workdir.id);
-        assert_eq!(waiting(&queue), [(workdir.id, true), (event.id, false)]);
+        lock(&queue.queue).waiting()
     }
 
     #[test]
@@ -3519,9 +2799,9 @@ mod tests {
             store.set_blob_policy(BlobPolicy::Eager).unwrap();
         }
         let core = Core::open_detached(dir.path()).unwrap();
-        let queue = BlobQueue::restore(&core.seam());
+        let downloads = Downloads::restore(&core.seam(), SyncReports::new(|_| {}));
         assert_eq!(
-            waiting(&queue),
+            waiting(downloads.queue()),
             [(diff_blob.id, true), (event_blob.id, false)]
         );
     }
@@ -3660,7 +2940,7 @@ mod tests {
         std::fs::create_dir(&subdir).unwrap();
 
         let core = Core::open_detached(dir.path()).unwrap();
-        let _queue = BlobQueue::restore(&core.seam());
+        let _downloads = Downloads::restore(&core.seam(), SyncReports::new(|_| {}));
 
         let kept = |path: &PathBuf| path.exists();
         let expect = [
@@ -3730,7 +3010,7 @@ mod tests {
         /// The blob is `Stopped` and no worker holds it.
         fn stopped_idle(&self) -> bool {
             matches!(self.status(), BlobStatus::Stopped { .. })
-                && lock(&self.queue.queue).active.is_empty()
+                && lock(&self.queue.queue).held().is_empty()
         }
 
         /// Switches the queue to `OnDemand` before the first response's
@@ -3913,7 +3193,7 @@ mod tests {
             f.server.calls.load(Ordering::SeqCst) >= 3
         })
         .await;
-        assert!(lock(&f.queue.queue).active.contains(&id), "still held");
+        assert!(lock(&f.queue.queue).held().contains(&id), "still held");
 
         f.queue
             .set_policy(BlobPolicy::OnDemand, &f.seam.blobs().unwrap());
@@ -3942,7 +3222,7 @@ mod tests {
     /// (the Wanted worker busy) and waits out its backoff.
     #[tokio::test(start_paused = true)]
     async fn backing_off_under_on_demand_drops_only_a_blob_nobody_asked_for() {
-        let queue = BlobQueue::default();
+        let queue = ownerless_queue();
         let (busy, eager, asked) = (ProtoBlobId::new(), ProtoBlobId::new(), ProtoBlobId::new());
         let hour = Duration::from_secs(3600);
         queue.want(busy);
@@ -3960,7 +3240,8 @@ mod tests {
         let start = tokio::time::Instant::now();
         assert!(queue.back_off(claim, hour).await.is_none(), "dropped");
         assert_eq!(start.elapsed(), Duration::ZERO);
-        assert!(!lock(&queue.queue).holds(eager), "for good");
+        assert!(!lock(&queue.queue).held().contains(&eager));
+        assert!(waiting(&queue).is_empty(), "for good");
 
         let start = tokio::time::Instant::now();
         assert!(queue.back_off(asked_claim, hour).await.is_some(), "kept");

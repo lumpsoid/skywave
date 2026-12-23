@@ -23,7 +23,7 @@ use crate::action::Action;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
-use crate::model::ServerAddresses;
+use crate::model::{BlobLease, BlobPolicy, ServerAddresses};
 use crate::seam::{LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
@@ -249,12 +249,6 @@ pub(crate) struct State {
     /// Bumped for every change, so delivery never goes back in time.
     pub(crate) version: u64,
 }
-
-/// Which registration of a blob a download writes for: the lease the
-/// blob's registration had when the download read its record ([`Seam`]'s
-/// leased reports).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BlobLease(u64);
 
 impl Core {
     /// Opens the core over `data_dir` — the replica and, if the device is
@@ -985,6 +979,19 @@ impl State {
                     self.model.history_reset(self.store.load()?);
                     Ok(())
                 }),
+                // Only `Eager` queues from the blobs. A failed read queues
+                // none; the policy is stored and holds all the same.
+                Effect::ApplyBlobPolicy(policy) => {
+                    let blobs = match policy {
+                        BlobPolicy::OnDemand => Vec::new(),
+                        BlobPolicy::Eager => self.store.blobs().unwrap_or_else(|error| {
+                            tracing::warn!(%error, "cannot read blobs; queueing none");
+                            Vec::new()
+                        }),
+                    };
+                    requests.push(Request::BlobPolicyChanged { policy, blobs });
+                    Ok(())
+                }
                 Effect::Connect => {
                     requests.extend(self.link_server().map(Request::Connect));
                     Ok(())
@@ -1171,6 +1178,11 @@ pub(crate) fn blocking<R>(work: impl FnOnce() -> R) -> R {
 mod tests {
     use std::time::Instant;
 
+    use skywave_proto::{
+        BlobRef, ContentHash, ContextId, Event, EventBatch, EventKind, Full, Seq, SessionId,
+        ToolResult,
+    };
+
     use super::*;
     use crate::action::Route;
     use crate::store::DB_FILE;
@@ -1314,20 +1326,10 @@ mod tests {
         }
     }
 
-    /// An action whose later effect fails still tells the engine what the
-    /// effects before it committed: the blob queue hears of the blobs a
-    /// local delete purged, in order, although the dispatch fails.
-    #[test]
-    fn a_failed_effect_keeps_the_requests_of_those_committed_before_it() {
-        use skywave_proto::{
-            BlobRef, CommandId, ContentHash, ContextId, Event, EventBatch, EventKind, Full, Seq,
-            SessionId, ToolResult,
-        };
-
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
-        let seam = core.seam();
-        let requests = seam.take_requests().unwrap();
+    /// A detached core over `dir` that knows one session, whose one tool
+    /// result is a blob of three bytes.
+    fn with_a_blob(dir: &Path) -> (Core, SessionId, BlobId) {
+        let core = Core::open_detached(dir).unwrap();
         let (id, blob) = (SessionId::new(), BlobId::new());
         let event = |kind: EventKind| Event {
             session_id: id,
@@ -1336,30 +1338,68 @@ mod tests {
             context: ContextId::first_of(id),
             kind,
         };
-        seam.apply_events(&EventBatch {
-            from: Seq(1),
-            events: vec![
-                event(EventKind::SessionCreated {
-                    workdir: "/srv/a".into(),
-                    context_name: "start".into(),
-                    from: None,
-                    worktree: None,
-                }),
-                event(EventKind::ToolResult(ToolResult {
-                    call: None,
-                    is_error: false,
-                    status: None,
-                    preview: "log".into(),
-                    lines: 1,
-                    output: Some(Full::Blob(BlobRef {
-                        id: blob,
-                        size: 3,
-                        sha256: ContentHash::of(b"abc"),
+        core.seam()
+            .apply_events(&EventBatch {
+                from: Seq(1),
+                events: vec![
+                    event(EventKind::SessionCreated {
+                        workdir: "/srv/a".into(),
+                        context_name: "start".into(),
+                        from: None,
+                        worktree: None,
+                    }),
+                    event(EventKind::ToolResult(ToolResult {
+                        call: None,
+                        is_error: false,
+                        status: None,
+                        preview: "log".into(),
+                        lines: 1,
+                        output: Some(Full::Blob(BlobRef {
+                            id: blob,
+                            size: 3,
+                            sha256: ContentHash::of(b"abc"),
+                        })),
                     })),
-                })),
-            ],
-        })
-        .unwrap();
+                ],
+            })
+            .unwrap();
+        (core, id, blob)
+    }
+
+    /// The engine reads no blobs itself: the policy brings them.
+    #[test]
+    fn a_policy_asks_with_the_stored_blobs_only_when_eager() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _, blob) = with_a_blob(dir.path());
+        let requests = core.seam().take_requests().unwrap();
+        requests.try_iter().for_each(drop);
+
+        let blobs = core.seam().blobs().unwrap();
+        assert_eq!(blobs.iter().map(|b| b.id).collect::<Vec<_>>(), [blob]);
+        for (policy, blobs) in [
+            (BlobPolicy::Eager, blobs),
+            (BlobPolicy::OnDemand, Vec::new()),
+        ] {
+            core.dispatch(Action::SetBlobPolicy(policy)).unwrap();
+            assert_eq!(
+                requests.try_iter().collect::<Vec<_>>(),
+                [Request::BlobPolicyChanged { policy, blobs }]
+            );
+            assert_eq!(core.seam().settings().unwrap().blob_policy, policy);
+        }
+    }
+
+    /// An action whose later effect fails still tells the engine what the
+    /// effects before it committed: the blob queue hears of the blobs a
+    /// local delete purged, in order, although the dispatch fails.
+    #[test]
+    fn a_failed_effect_keeps_the_requests_of_those_committed_before_it() {
+        use skywave_proto::CommandId;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (core, id, blob) = with_a_blob(dir.path());
+        let seam = core.seam();
+        let requests = seam.take_requests().unwrap();
         let file = crate::blob_dir(dir.path()).join(blob.0.to_string());
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "abc").unwrap();

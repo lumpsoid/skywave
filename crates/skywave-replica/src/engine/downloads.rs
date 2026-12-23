@@ -1,6 +1,8 @@
 //! Which blob is downloaded next ([`Queue`]), and what a try at one that
-//! failed means ([`Tries`]). [`crate::blobs`] carries both out, and its docs
-//! tell the whole story.
+//! failed means ([`Tries`]). The downloader ([`crate::blobs`]) carries both
+//! out, and its docs tell the whole story. What a rule needs to know of the
+//! replica comes in as a value ([`BlobFacts`]), and what a change of the queue
+//! means for it goes out as one ([`BlobQueueChange`]).
 
 use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
@@ -596,6 +598,18 @@ impl Queue {
         assert!(self.waiting.consistent(), "order and ids agree");
         self.waiting.iter().map(|q| (q.id, q.wanted)).collect()
     }
+
+    /// The blobs workers hold.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> &HashSet<BlobId> {
+        &self.active
+    }
+
+    /// Every download waits for space on the device's disk.
+    #[cfg(test)]
+    pub(crate) fn is_paused(&self) -> bool {
+        self.disk_full
+    }
 }
 
 /// Why one try at a blob failed.
@@ -981,6 +995,13 @@ mod tests {
         assert_eq!(queue.waiting(), [(other, false), (id, true)]);
         let stopped = BlobQueueChange::Stopped(other);
         assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), [stopped]);
+        assert_eq!(queue.waiting(), [(id, true)]);
+
+        // The other order: switched while held, then stopped.
+        let held = queue.take(Slot::Any).unwrap();
+        assert_eq!(queue.want(id), None);
+        assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), []);
+        assert_eq!(queue.let_go(&held, LetGo::Unfinished), None);
         assert_eq!(queue.waiting(), [(id, true)]);
     }
 

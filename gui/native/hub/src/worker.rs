@@ -173,14 +173,14 @@ pub(crate) mod tests {
     use std::sync::mpsc::Receiver;
 
     use skywave_proto::{
-        CommandResult, Event, EventBatch, EventKind, HelloResponse, LogId, LogRun, RunId,
-        RunsSince, ServerId, TranscribeResult,
+        BlobId, BlobRef, CommandResult, ContentHash, Event, EventBatch, EventKind, Full,
+        HelloResponse, LogId, LogRun, RunId, RunsSince, ServerId, ToolResult, TranscribeResult,
     };
     use skywave_replica::{
-        Action, ConnectionId, ContextId, Core, DeviceId, LinkOrder, LinkReport, OutboxStatus,
-        PROTOCOL_VERSION, PageAnswer, PairError, Paired, PairedCredentials, PairedLink, PushState,
-        Request as CoreRequest, Route, Screen, SendOutcome, Seq, SessionId, TranscriptionState,
-        TransportError, workdir::PushOutcome,
+        Action, BlobAnswer, BlobAsk, BlobQueueChange, BlobStatus, ConnectionId, ContextId, Core,
+        DeviceId, LinkOrder, LinkReport, OutboxStatus, PROTOCOL_VERSION, PageAnswer, PairError,
+        Paired, PairedCredentials, PairedLink, PushState, Request as CoreRequest, Route, Screen,
+        SendOutcome, Seq, SessionId, TranscriptionState, TransportError, workdir::PushOutcome,
     };
 
     use super::probe::{EchoIntent, EchoShown, ProbeIntent, ProbeShown};
@@ -330,6 +330,22 @@ pub(crate) mod tests {
             };
             let report = SyncReport::Link { connection, report };
             assert_eq!(self.worker.answer(Request::Sync(report)), []);
+        }
+
+        /// The engine's blob downloader asks: the one answer it gets.
+        fn blob(&mut self, ask: BlobAsk) -> BlobAnswer {
+            self.requests.try_iter().for_each(drop);
+            let report = SyncReport::Blob {
+                replica: 1,
+                number: 7,
+                ask,
+            };
+            assert_eq!(self.worker.answer(Request::Sync(report)), []);
+            let mut asked: Vec<_> = self.requests.try_iter().collect();
+            match (asked.pop(), &asked[..]) {
+                (Some(CoreRequest::Blob { number: 7, answer }), []) => answer,
+                other => panic!("expected one answer, got {other:?}"),
+            }
         }
 
         fn orders(&self) -> Vec<LinkOrder> {
@@ -559,6 +575,78 @@ pub(crate) mod tests {
         assert_eq!(push_state(), PushState::Pushing, "an answer to another");
         synced.worker.answer(answer(req, pushed));
         assert_eq!(push_state(), PushState::Done(PushOutcome::Cancelled));
+    }
+
+    #[test]
+    fn what_a_blob_download_brings_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        let seam = synced.replica.core.seam();
+        let session_id = SessionId::new();
+        let id = BlobId::new();
+        let event = |kind| Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session_id),
+            kind,
+        };
+        let created = event(EventKind::SessionCreated {
+            workdir: "/srv/b".into(),
+            context_name: "start".into(),
+            from: None,
+            worktree: None,
+        });
+        let output = event(EventKind::ToolResult(ToolResult {
+            call: None,
+            is_error: false,
+            status: None,
+            preview: "log".into(),
+            lines: 1,
+            output: Some(Full::Blob(BlobRef {
+                id,
+                size: 3,
+                sha256: ContentHash::of(b"abc"),
+            })),
+        }));
+        synced.report(LinkReport::Hello(hello()));
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(1),
+            events: vec![created, output],
+        }));
+
+        let opened = match synced.blob(BlobAsk::Open(id)) {
+            BlobAnswer::Opened(Ok(Some(opened))) => opened,
+            other => panic!("expected the blob, got {other:?}"),
+        };
+        assert_eq!(Some(opened.record), seam.blob(id).unwrap());
+        let lease = opened.lease;
+        let write = |status: &BlobStatus| BlobAsk::Write {
+            id,
+            lease,
+            status: status.clone(),
+        };
+        let status = || seam.blob(id).unwrap().unwrap().status;
+        let path = std::path::PathBuf::from("/blobs/it.part");
+
+        let downloading = BlobStatus::Downloading {
+            got: 2,
+            path: path.clone(),
+        };
+        let written = synced.blob(write(&downloading));
+        assert_eq!(written, BlobAnswer::Written(Ok(())));
+        assert_eq!(status(), downloading);
+
+        let stopped = SyncReport::BlobQueue(BlobQueueChange::Stopped(id));
+        assert_eq!(synced.worker.answer(Request::Sync(stopped)), []);
+        assert_eq!(status(), BlobStatus::Stopped { got: 2, path });
+        assert_eq!(synced.requests.try_iter().count(), 0, "not answered");
+
+        let available = BlobStatus::Available {
+            path: "/blobs/it".into(),
+        };
+        let written = synced.blob(write(&available));
+        assert_eq!(written, BlobAnswer::Written(Ok(())));
+        assert_eq!(status(), available);
     }
 
     #[test]

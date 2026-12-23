@@ -1066,8 +1066,7 @@ D9. The server owns a CA; every device holds a certificate it signed.
 below), on its own tokio runtime. The state machine
 (`Model`) does no I/O: the network tasks receive `Request`s and report
 results as `SyncReport`s to the replica's owner, `SyncInbox` (see **Sync
-engine**), but for blob downloads, which still go through `core.seam()`; every report is persisted, then pushed as
-a new `ViewState`.
+engine**); every report is persisted, then pushed as a new `ViewState`.
 
 The core runs its engine (and every task it spawns: link, blob
 downloader, listings, pairing) on its runtime, and subscriber callbacks on
@@ -1080,7 +1079,7 @@ fails it. The GUI hub answers `HubFailed` and reopens the core on Restart
 (or by itself, once, off screen under the Stay connected service);
 the TUI exits with "the client core failed: ...".
 
-The runtime has two workers, and the store's SQLite (and the disk work done under the state lock) blocks the thread it runs on. Engine tasks reach the state only through `Seam`, which runs each access in `block_in_place`, so the runtime moves the worker's other tasks (the link, downloads) to another thread meanwhile. Heads call `dispatch` from their own threads, never a core worker. Whole-buffer CPU work (hashing a message or workdir-push file before upload, decompressing a zstd response body) runs in `spawn_blocking`, so it never holds a worker either.
+The runtime has two workers, and the store's SQLite (and the disk work done under the state lock) blocks the thread it runs on. Engine tasks never touch the state; the replica's owner reaches it through `Seam`, which runs each access in `block_in_place`, so where the owner is a task of this runtime (`Core::open`), its other tasks (the link, downloads) move to another thread meanwhile. Heads call `dispatch` from their own threads, never a core worker. Whole-buffer CPU work (hashing a message or workdir-push file before upload, decompressing a zstd response body) runs in `spawn_blocking`, so it never holds a worker either.
 
 One core per data dir: an open core holds an exclusive OS lock (`flock`)
 on `core.lock` in it, released when its last handle goes (`Core::shutdown`
@@ -1219,8 +1218,10 @@ no longer decodes rather than failing.
   no connection, and the inbox drops one the page no longer waits for.
   A pairing's outcome is a `SyncReport::Pairing`: the inbox stores it, and
   the `Request::Connect` that follows carries the stored pairing to the
-  engine, which reads none itself. Only blob downloads still write through a
-  `Seam` of their own. A pulled event naming an unanswered command settles it as
+  engine, which reads none itself. A blob download asks for what it reads and
+  writes with a numbered `SyncReport::Blob`, answered by a `Request::Blob` of
+  that number; it names the server it downloads from, as a connection does. A
+  pulled event naming an unanswered command settles it as
   `Accepted` at its seq; a reply that stays unreadable is settled from the
   log, or failed as undeliverable once the replica has passed the log head
   read after it, so it is never resent into a duplicate. A refusal (4xx),
@@ -1409,8 +1410,9 @@ no longer decodes rather than failing.
   every download pauses (no worker takes a blob) until a download is
   asked for or the app restarts; nothing measures free space, and a disk
   still full pauses again at the first write. The queue reports the
-  pause to the views under its lock: `BlobState::Downloading { paused:
-  Some(Pause::DiskFull) }` (over `Offline`) and
+  pause (`SyncReport::BlobQueue`) under its lock, and the views show it:
+  `BlobState::Downloading { paused: Some(Pause::DiskFull) }` (over
+  `Offline`) and
   `SettingsView::blobs_disk_full`. `Link` ignores them
   (synced metadata counts as synced). Switching to `OnDemand` drops every
   download nobody asked for: waiting ones leave the queue, one in progress
@@ -1437,7 +1439,7 @@ no longer decodes rather than failing.
   stored workdir answer names) are never fetched eagerly, whatever the
   policy: only asking for one downloads it. Their ids recur (the server
   names content by hash), so a refresh can purge a blob a download holds
-  and the next one register it again: each try reads the blob with a lease
+  and the next one register it again: each try is handed the blob with a lease
   (a number for that registration, beside the replica under the same
   lock, never reused), and a report under a lease the blob no longer has
   fails as for an unknown blob. Purging a blob drops its lease, so leases
@@ -1471,7 +1473,7 @@ no longer decodes rather than failing.
   delete) commits the rows first and removes the files after, so a crash
   in between leaves files without a row. As the server does (Blob GC),
   the device sweeps them on startup, before the downloader runs
-  (`BlobQueue::restore`, from the one read of every blob row, event and
+  (`blobs::Downloads::restore`, from the one read of every blob row, event and
   workdir alike): a row owns `blobs/<id>` when `Available` and
   `blobs/<id>.part` when `Downloading` or `Stopped`; every other `<id>`
   or `<id>.part` goes, a `.part` beside a `NotDownloaded` or `Failed`
@@ -1494,9 +1496,9 @@ no longer decodes rather than failing.
   that `.part` on a blocking thread (`skywave_proto::crop`, the server's
   own function, so the bytes hash to `into.sha256`), verifies size and
   hash, renames, and marks `into` `Available` under its lease. Made or
-  not, `Seam::local_crop_ended` then purges the old blob in one update,
-  as above. A missing file, a mismatch or an I/O error deletes the `.part`
-  and the same claim falls through to a fetch of `into` if it is wanted
+  not, the worker then reports `BlobAsk::CropEnded`, and the replica's owner
+  purges the old blob in one update, as above. A missing file, a mismatch
+  or an I/O error deletes the `.part` and the same claim falls through to a fetch of `into` if it is wanted
   (asked for, or `Eager`) and has no fate of its own (the server no
   longer has a crop's middle blob); otherwise `into` stays
   `NotDownloaded`. An `into` purged meanwhile fails the lease check like

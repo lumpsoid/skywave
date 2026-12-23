@@ -17,6 +17,8 @@
 //! - `DownloadBlob` and `BlobPolicyChanged` go to the blob queue; the blob
 //!   downloader (see [`crate::blobs`]) runs beside the link, on its own
 //!   task and connections, so blobs never hold up the pull or the sender.
+//!   It asks the replica's owner for what it reads and writes there
+//!   ([`SyncReport::Blob`]), and `Blob` is the answer.
 //! - `ListDirs` lists a server directory on its own task within
 //!   [`DIRS_TIMEOUT`], on a side transport kept for listings and workdir
 //!   reads, and reports the answer to the replica's owner
@@ -100,7 +102,8 @@
 //! What to do next is decided by pure rules, which the loops here ask and
 //! carry out: [`crate::engine::link`] when a connection ends,
 //! [`crate::engine::outbox`] when a send fails, [`crate::engine::upload`] when
-//! an upload or a workdir write is answered.
+//! an upload or a workdir write is answered, [`crate::engine::downloads`]
+//! which blob is next and what a failed try at one means.
 //!
 //! [`Core::suspend`](crate::Core::suspend) stops the link and the
 //! downloader (in-flight requests are dropped; an unanswered command is
@@ -110,10 +113,10 @@
 //!
 //! Pairing with another server resets the replica
 //! ([`Seam::pairing_succeeded`](crate::Seam::pairing_succeeded)) while a link to the old one may still be
-//! running. The downloader writes through a handle bound to the server it
-//! started for, and the link's reports name that server
-//! ([`ConnectionId::replica`]): both have their writes refused from then on,
-//! until the `Connect` that follows restarts them.
+//! running. What the link and the downloader report names the server they
+//! were started for ([`ConnectionId::replica`], [`SyncReport::Blob`]): both
+//! have their writes refused from then on, until the `Connect` that follows
+//! restarts them.
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -395,7 +398,8 @@ struct Transcribing {
 }
 
 impl Engine {
-    /// The engine of `seam`'s core. Only the blobs keep a handle to it.
+    /// The engine of `seam`'s core. It reads there what it starts from, and
+    /// keeps no handle to it.
     pub(crate) fn new(
         seam: &Seam,
         reports: SyncReports,
@@ -411,6 +415,7 @@ impl Engine {
             tasks: seam.tasks(),
             data_dir: seam.data_dir(),
             server: seam.link_server(),
+            blobs: Downloads::restore(seam, reports.clone()),
             reports,
             config: Arc::new(config),
             device_name,
@@ -422,7 +427,6 @@ impl Engine {
             numbers: ConnectionNumbers::default(),
             downloader: None,
             rejected: watch::Sender::new(false),
-            blobs: Downloads::restore(seam),
             side: None,
             run: ExpectedRun::default(),
             pushes: HashMap::new(),
@@ -488,7 +492,10 @@ impl Engine {
                     let _ = link.orders.send((connection, order));
                 }
             }
-            Request::BlobPolicyChanged(policy) => self.blobs.set_policy(policy),
+            Request::BlobPolicyChanged { policy, blobs } => {
+                self.blobs.queue().set_policy(policy, &blobs);
+            }
+            Request::Blob { number, answer } => self.blobs.answered(number, answer),
             Request::ListDirs { req, dir } => self.ask(
                 "a directory listing",
                 DIRS_TIMEOUT,
@@ -772,9 +779,12 @@ impl Engine {
         let Some(server) = &self.server else {
             return;
         };
-        let blobs = self
-            .blobs
-            .ctx(server, self.config.clone(), self.run.clone());
+        let blobs = self.blobs.ctx(
+            server,
+            self.data_dir.clone(),
+            self.config.clone(),
+            self.run.clone(),
+        );
         let downloader = self.tasks.spawn("the blob downloader", async move {
             match run_downloader(blobs).await {}
         });
@@ -1892,19 +1902,16 @@ mod tests {
     struct Owner {
         seam: Seam,
         inbox: Mutex<SyncInbox>,
-        /// Where its orders go.
-        orders: Box<dyn Fn(ConnectionId, LinkOrder) + Send + Sync>,
+        /// Where its orders and answers go.
+        engine: Box<dyn Fn(Request) + Send + Sync>,
     }
 
     impl Owner {
-        fn new(
-            seam: &Seam,
-            orders: impl Fn(ConnectionId, LinkOrder) + Send + Sync + 'static,
-        ) -> Arc<Owner> {
+        fn new(seam: &Seam, engine: impl Fn(Request) + Send + Sync + 'static) -> Arc<Owner> {
             Arc::new(Owner {
                 seam: seam.clone(),
                 inbox: Mutex::new(SyncInbox::new(seam.clone())),
-                orders: Box::new(orders),
+                engine: Box::new(engine),
             })
         }
 
@@ -1916,15 +1923,18 @@ mod tests {
             })
         }
 
-        /// Passes on the orders and outbox changes the core asked for since
-        /// the last call; other requests need an engine and are dropped.
+        /// Passes on the orders, answers and outbox changes the core asked
+        /// for since the last call; other requests need an engine and are
+        /// dropped.
         fn serve(&self) {
             loop {
                 let next = crate::client::lock(&self.seam.core.shared.request_rx)
                     .as_ref()
                     .and_then(|requests| requests.try_recv().ok());
                 match next {
-                    Some(Request::Link { connection, order }) => (self.orders)(connection, order),
+                    Some(request @ (Request::Link { .. } | Request::Blob { .. })) => {
+                        (self.engine)(request);
+                    }
                     Some(Request::OutboxChanged) => {
                         let mut inbox = self.inbox.lock().unwrap();
                         inbox.take(SyncReport::OutboxChanged);
@@ -1946,8 +1956,10 @@ mod tests {
     impl TestLink {
         fn new(seam: &Seam, config: EngineConfig) -> TestLink {
             let (orders_tx, orders) = mpsc::unbounded_channel();
-            let owner = Owner::new(seam, move |connection, order| {
-                let _ = orders_tx.send((connection, order));
+            let owner = Owner::new(seam, move |request| {
+                if let Request::Link { connection, order } = request {
+                    let _ = orders_tx.send((connection, order));
+                }
             });
             let server = seam.link_server().unwrap();
             let ctx = LinkCtx {
@@ -2056,9 +2068,9 @@ mod tests {
         fn spawn(seam: &Seam, config: EngineConfig) -> TestEngine {
             let (requests, requests_rx) = mpsc::unbounded_channel();
             let (suspended, suspended_rx) = watch::channel(false);
-            let orders = requests.clone();
-            let owner = Owner::new(seam, move |connection, order| {
-                let _ = orders.send(Request::Link { connection, order });
+            let engine = requests.clone();
+            let owner = Owner::new(seam, move |request| {
+                let _ = engine.send(request);
             });
             let engine = Engine::new(seam, owner.reports(), config, requests_rx, suspended_rx);
             TestEngine {

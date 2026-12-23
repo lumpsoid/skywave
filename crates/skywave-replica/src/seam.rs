@@ -1,10 +1,11 @@
-//! The engine-side API of the core: how the transport and pairing client
-//! (T13), the sync engine (T14) and blob downloads (T15) learn what to do and
-//! report what happened. Heads never use it (D2).
+//! The engine-side API of the core: what the sync engine is asked to do, and
+//! how what it brings is written. Heads never use it (D2).
 //!
-//! Work flows out as [`Request`]s on one channel ([`Seam::take_requests`]);
-//! results flow back in through the [`Seam`] methods, each of which persists
-//! first, then updates the model and pushes a new snapshot.
+//! Work flows out as [`Request`]s on one channel ([`Seam::take_requests`]).
+//! Results come back as [`SyncReport`](crate::SyncReport)s, which the
+//! replica's owner ([`SyncInbox`](crate::SyncInbox)) writes through the
+//! [`Seam`] methods, each of which persists first, then updates the model and
+//! pushes a new snapshot. The engine and its tasks keep no [`Seam`].
 
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -21,31 +22,22 @@ use skywave_proto::{
 
 use crate::attachment::attachment_path;
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files};
-use crate::client::{BlobLease, Core, CoreError, CoreTasks, State, blocking, lock};
+use crate::client::{Core, CoreError, CoreTasks, State, blocking, lock};
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
 use crate::identity::{PairedCredentials, Pairing};
 use crate::model::{
-    AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus, OutboxEntry, PendingCrop,
-    ServerAddress, ServerFacts, Settings,
+    AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
+    OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
 use crate::store::{Applied, LogCheck, StoreError};
-use crate::sync_messages::{ConnectionId, LinkOrder};
+use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
 use crate::view::{
     ApprovalId, BlobId, CommandId, DeviceId, DeviceStorage, PairedLink, Seq, SessionId,
     UsageLimitsResult, UsageLimitsUnavailable,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
-
-/// The bytes a local crop is made from ([`Seam::local_crop`]).
-#[derive(Debug, Clone)]
-pub(crate) struct CropSource {
-    /// The complete file of the cropped blob.
-    pub(crate) path: PathBuf,
-    /// The line spans the server kept.
-    pub(crate) kept: Vec<skywave_proto::LineSpan>,
-}
 
 /// Work the core asks the engine to do. Sent only after the action that
 /// caused it is persisted.
@@ -72,7 +64,12 @@ pub enum Request {
     DownloadBlob(BlobId),
     /// Stop blob `id`'s download, keeping what it got (the user stopped it).
     StopBlob(BlobId),
-    BlobPolicyChanged(BlobPolicy),
+    /// The user chose another policy; `blobs` is every blob the replica
+    /// knows, for `Eager` to queue, and empty for `OnDemand`.
+    BlobPolicyChanged {
+        policy: BlobPolicy,
+        blobs: Vec<BlobRecord>,
+    },
     /// These blobs left the replica (with a locally deleted session, or no
     /// longer named by a refreshed workdir answer), their files already
     /// removed: stop waiting to download them.
@@ -89,63 +86,50 @@ pub enum Request {
         connection: ConnectionId,
         order: LinkOrder,
     },
+    /// What the replica's owner answers the blob downloader's ask `number`
+    /// ([`SyncReport::Blob`]).
+    ///
+    /// [`SyncReport::Blob`]: crate::SyncReport::Blob
+    Blob { number: u64, answer: BlobAnswer },
     /// The user wants the link to stop waiting out its backoff.
     RetryNow,
     /// List the server directory `dir` (empty: the roots) for workdir
     /// completion, within a short timeout. Answer with
     /// [`Seam::dirs_listed`], naming `req`.
-    ListDirs {
-        req: u64,
-        dir: String,
-    },
+    ListDirs { req: u64, dir: String },
     /// List the conversations the server's agent keeps, for the
     /// conversation picker, within
     /// [`CONVERSATIONS_TIMEOUT`](crate::CONVERSATIONS_TIMEOUT).
     /// Answer with [`Seam::conversations_listed`], naming `req`.
-    ListConversations {
-        req: u64,
-    },
+    ListConversations { req: u64 },
     /// Ask the server for its storage report, for the storage screen,
     /// within [`STORAGE_TIMEOUT`](crate::STORAGE_TIMEOUT). Answer with
     /// [`Seam::storage_reported`], naming `req`.
-    Storage {
-        req: u64,
-    },
+    Storage { req: u64 },
     /// Read this device's storage report (what its replica, blobs and
     /// attachments take on its disk), for the storage screen, off the state
     /// lock. Needs no server. Answer with [`Seam::device_storage_read`],
     /// naming `req`.
-    DeviceStorage {
-        req: u64,
-    },
+    DeviceStorage { req: u64 },
     /// Ask the server to compact its database and report its storage, for
     /// the storage screen, within [`RECLAIM_TIMEOUT`](crate::RECLAIM_TIMEOUT).
     /// Answer with [`Seam::storage_reclaimed`], naming `req`.
-    ReclaimStorage {
-        req: u64,
-    },
+    ReclaimStorage { req: u64 },
     /// Give this device's database's free pages back to the disk (`VACUUM`
     /// under the state lock, so dispatch waits for it), then read this
     /// device's storage again, off the lock. Needs no server. It goes back to
     /// the replica's owner, who runs the `VACUUM`, as
     /// [`SyncReport::ReclaimDeviceSpace`](crate::SyncReport::ReclaimDeviceSpace),
     /// naming `req`.
-    ReclaimDeviceStorage {
-        req: u64,
-    },
+    ReclaimDeviceStorage { req: u64 },
     /// Ask the server for its worktree list, for the worktrees screen,
     /// within [`WORKTREES_TIMEOUT`](crate::WORKTREES_TIMEOUT). Answer with
     /// [`Seam::worktrees_listed`], naming `req`.
-    Worktrees {
-        req: u64,
-    },
+    Worktrees { req: u64 },
     /// Read the session's workdir as `ask` says, within
     /// [`WORKDIR_TIMEOUT`](crate::workdir::WORKDIR_TIMEOUT). Answer with
     /// [`Seam::workdir_answered`], naming `req`.
-    Workdir {
-        req: u64,
-        ask: WorkdirAsk,
-    },
+    Workdir { req: u64, ask: WorkdirAsk },
     /// Push the device file `source` into the session's workdir at `path`
     /// (see [`Action::PushWorkdirFile`](crate::Action::PushWorkdirFile)).
     /// Answer with [`Seam::workdir_pushed`], naming `req`.
@@ -157,50 +141,33 @@ pub enum Request {
         replace: Option<ContentHash>,
     },
     /// Cancel push `req` unless its write is sent already.
-    CancelPush {
-        req: u64,
-    },
+    CancelPush { req: u64 },
     /// Ask the server for its agent's usage limits, for the usage limits
     /// page, within [`USAGE_LIMITS_TIMEOUT`](crate::USAGE_LIMITS_TIMEOUT).
     /// The engine answers with [`Seam::usage_limits_answered`], naming
     /// `req`.
-    UsageLimits {
-        req: u64,
-    },
+    UsageLimits { req: u64 },
     /// Ask the server to start logging its agent in (or join the login it
     /// has open), within [`LOGIN_TIMEOUT`](crate::LOGIN_TIMEOUT). The
     /// engine answers with [`Seam::login_started`], naming `req`.
-    LoginStart {
-        req: u64,
-    },
+    LoginStart { req: u64 },
     /// Send the code the login page showed for the flow `finish` names,
     /// within [`LOGIN_TIMEOUT`](crate::LOGIN_TIMEOUT). The engine answers
     /// with [`Seam::login_finished`], naming `req`. The code is a secret:
     /// [`LoginFinish`]'s `Debug` leaves it out.
-    LoginFinish {
-        req: u64,
-        finish: LoginFinish,
-    },
+    LoginFinish { req: u64, finish: LoginFinish },
     /// Count the lines of the downloaded blob at `path`, for the crop page,
     /// as a crop counts them ([`skywave_proto::crop::count`]), off the
     /// model's thread: up to 64 MiB are read. Answer with
     /// [`Seam::lines_counted`], naming `req`.
-    CountLines {
-        req: u64,
-        path: PathBuf,
-    },
+    CountLines { req: u64, path: PathBuf },
     /// Stage the recording at `recording` and ask for its words, trying
     /// again over a bad link until the server settles it
     /// ([`transcribe_recording`](crate::transcription::transcribe_recording)).
     /// Answer with [`Seam::transcribed`], naming `req`.
-    Transcribe {
-        req: u64,
-        recording: PathBuf,
-    },
+    Transcribe { req: u64, recording: PathBuf },
     /// Stop transcription `req`: its answer is no longer wanted.
-    CancelTranscription {
-        req: u64,
-    },
+    CancelTranscription { req: u64 },
     /// Remove the recording at this path: its transcription ended.
     DiscardRecording(PathBuf),
 }
@@ -993,7 +960,7 @@ impl Seam {
         .unwrap_or_else(|never| match never {});
     }
 
-    /// Download progress or completion of a blob.
+    /// Download progress, completion or failure of a blob.
     pub fn blob_status(&self, id: BlobId, status: BlobStatus) -> Result<(), CoreError> {
         self.report_blob(id, None, status)
     }
@@ -1027,32 +994,8 @@ impl Seam {
     /// [`BlobStatus::Failed`], stored, so it stays so across restarts and
     /// shows the reason until it is asked for again.
     pub fn blob_failed(&self, id: BlobId, reason: impl Into<String>) -> Result<(), CoreError> {
-        self.fail_blob(id, None, reason.into())
-    }
-
-    /// [`Seam::blob_failed`] for the download holding `lease`.
-    pub(crate) fn leased_blob_failed(
-        &self,
-        id: BlobId,
-        lease: BlobLease,
-        reason: String,
-    ) -> Result<(), CoreError> {
-        self.fail_blob(id, Some(lease), reason)
-    }
-
-    fn fail_blob(
-        &self,
-        id: BlobId,
-        lease: Option<BlobLease>,
-        reason: String,
-    ) -> Result<(), CoreError> {
-        self.update(|state, _| {
-            check_lease(state, id, lease)?;
-            let status = BlobStatus::Failed { reason };
-            state.store.set_blob_status(id, &status)?;
-            state.model.blob_status(id, status);
-            Ok(())
-        })
+        let reason = reason.into();
+        self.report_blob(id, None, BlobStatus::Failed { reason })
     }
 
     /// The blob queue dropped `id`, a download nobody asked for, as the

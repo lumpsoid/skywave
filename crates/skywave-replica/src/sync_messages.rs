@@ -10,6 +10,10 @@
 //!
 //! What a page asked for ([`PageAnswer`]) and a pairing belong to no
 //! connection and get no order back.
+//!
+//! Nor do blob downloads: the downloader numbers each [`BlobAsk`], and the
+//! owner answers every one with a [`Request::Blob`](crate::Request::Blob) of
+//! that number, in the order they were sent.
 
 use std::fmt;
 use std::sync::Arc;
@@ -20,10 +24,14 @@ use skywave_proto::{
     TranscribeResult, UsageLimitsResult, WorktreeList,
 };
 
-use crate::model::{AttachmentRefusal, OutboxFile};
+use crate::engine::downloads::{BlobFacts, BlobQueueChange};
+use crate::model::{
+    AttachmentRefusal, BlobLease, BlobRecord, BlobRefusal, BlobStatus, CropSource, OutboxFile,
+    PendingCrop,
+};
 use crate::pairing::{PairError, Paired};
 use crate::transport::TransportError;
-use crate::view::{CommandId, DeviceStorage, PairedLink, Seq};
+use crate::view::{BlobId, CommandId, DeviceStorage, PairedLink, Seq};
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
 /// One connection attempt of the link.
@@ -66,6 +74,64 @@ pub enum SyncReport {
     /// [`Request::ReclaimDeviceStorage`]: crate::Request::ReclaimDeviceStorage
     /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
     ReclaimDeviceSpace { req: u64 },
+    /// The blob downloader asks for `ask`, on behalf of a server's downloads:
+    /// `replica` is that server's epoch ([`LinkServer::replica`]), whose
+    /// replica alone is written. Answered with [`Request::Blob`] `number`.
+    ///
+    /// [`LinkServer::replica`]: crate::LinkServer::replica
+    /// [`Request::Blob`]: crate::Request::Blob
+    Blob {
+        replica: u64,
+        number: u64,
+        ask: BlobAsk,
+    },
+    /// The queue of blob downloads changed in a way the replica or its views
+    /// must hear of. Not answered.
+    BlobQueue(BlobQueueChange),
+}
+
+/// What a blob's download asks of the replica.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlobAsk {
+    /// What is there to do for this blob? Answered with
+    /// [`BlobAnswer::Facts`].
+    Facts(BlobId),
+    /// The record of this blob, to download it. Answered with
+    /// [`BlobAnswer::Opened`].
+    Open(BlobId),
+    /// The record of what this crop makes, and the bytes to make it from.
+    /// Answered with [`BlobAnswer::Opened`].
+    OpenCrop(PendingCrop),
+    /// The download holding `lease` got this far, ended or failed. Answered
+    /// with [`BlobAnswer::Written`].
+    Write {
+        id: BlobId,
+        lease: BlobLease,
+        status: BlobStatus,
+    },
+    /// This crop was made here, or can't be: the blob it was made from may
+    /// go. Answered with the [`BlobAnswer::Facts`] of what it makes.
+    CropEnded(PendingCrop),
+}
+
+/// What the replica's owner answers a [`BlobAsk`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlobAnswer {
+    Facts(Result<BlobFacts, BlobRefusal>),
+    /// `None`: the replica has no such blob.
+    Opened(Result<Option<OpenedBlob>, BlobRefusal>),
+    Written(Result<(), BlobRefusal>),
+}
+
+/// A blob about to be downloaded, or made here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenedBlob {
+    pub record: BlobRecord,
+    /// What every [`BlobAsk::Write`] of this try carries.
+    pub lease: BlobLease,
+    /// What to crop it from, asked for with [`BlobAsk::OpenCrop`]; `None` if
+    /// the cropped blob is not here.
+    pub source: Option<CropSource>,
 }
 
 /// What the engine read for a page, or why it could not. A failure to read

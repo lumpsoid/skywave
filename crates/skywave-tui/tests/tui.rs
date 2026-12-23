@@ -1016,7 +1016,10 @@ fn settings_toggle_the_blob_policy_through_the_core() {
     );
     assert_eq!(
         h.drain_requests(),
-        vec![Request::BlobPolicyChanged(BlobPolicy::Eager)]
+        vec![Request::BlobPolicyChanged {
+            policy: BlobPolicy::Eager,
+            blobs: Vec::new(),
+        }]
     );
     assert_contains(&h.screen(), "(•) Eager");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));

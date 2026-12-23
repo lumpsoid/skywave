@@ -1,5 +1,6 @@
-//! The replica's side of sync: takes what the engine reports, writes it, and
-//! orders the link what to do next (see [`sync_messages`]).
+//! The replica's side of sync: takes what the engine reports, writes it,
+//! orders the link what to do next and answers the blob downloader (see
+//! [`sync_messages`]).
 //!
 //! [`sync_messages`]: crate::sync_messages
 
@@ -9,17 +10,21 @@ use std::fmt;
 use skywave_proto::{EventBatch, HelloResponse};
 
 use crate::client::CoreError;
+use crate::engine::downloads::{BlobFacts, BlobQueueChange};
 use crate::engine::outbox::{HandOver, Step};
+use crate::model::BlobRefusal;
 use crate::pairing::{PairError, Paired};
 use crate::seam::{Request, Seam};
-use crate::store::LogCheck;
+use crate::store::{LogCheck, StoreError};
 use crate::sync_messages::{
-    ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport,
+    BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,
+    SyncReport,
 };
-use crate::view::{CommandId, DeviceId, PairedLink};
+use crate::view::{BlobId, CommandId, DeviceId, PairedLink};
 
 /// The one writer of what sync brings. Its orders go out as
-/// [`Request::Link`], on the core's request channel. It holds a handle to the
+/// [`Request::Link`] and its answers to the blob downloader as
+/// [`Request::Blob`], on the core's request channel. It holds a handle to the
 /// core, so it must go before [`Core::shutdown`](crate::Core::shutdown).
 pub struct SyncInbox {
     seam: Seam,
@@ -79,6 +84,27 @@ impl SyncInbox {
             }
             SyncReport::Pairing(outcome) => self.pairing_ended(outcome),
             SyncReport::ReclaimDeviceSpace { req } => self.reclaim_device_space(req),
+            SyncReport::Blob {
+                replica,
+                number,
+                ask,
+            } => {
+                let answer = blob_answer(&self.seam.bound_to(replica), ask);
+                self.seam.request(Request::Blob { number, answer });
+            }
+            SyncReport::BlobQueue(change) => self.blob_queue_changed(change),
+        }
+    }
+
+    /// Stores and shows what the download queue did.
+    fn blob_queue_changed(&self, change: BlobQueueChange) {
+        match change {
+            BlobQueueChange::Stopped(id) => {
+                if let Err(error) = self.seam.blob_stopped(id) {
+                    tracing::warn!(?id, %error, "cannot mark the blob's download stopped");
+                }
+            }
+            BlobQueueChange::DiskFull(full) => self.seam.blobs_disk_full(full),
         }
     }
 
@@ -317,6 +343,64 @@ impl OpenConnection {
     }
 }
 
+/// Does what a blob's download asks, through `seam`, which is bound to the
+/// replica it downloads for.
+fn blob_answer(seam: &Seam, ask: BlobAsk) -> BlobAnswer {
+    match ask {
+        BlobAsk::Facts(id) => BlobAnswer::Facts(blob_facts(seam, id)),
+        BlobAsk::Open(id) => BlobAnswer::Opened(match seam.leased_blob(id) {
+            Ok(found) => Ok(found.map(|(record, lease)| OpenedBlob {
+                record,
+                lease,
+                source: None,
+            })),
+            Err(error) => Err(refusal(id, &error)),
+        }),
+        BlobAsk::OpenCrop(crop) => BlobAnswer::Opened(match seam.local_crop(crop) {
+            Ok(found) => Ok(found.map(|(record, lease, source)| OpenedBlob {
+                record,
+                lease,
+                source,
+            })),
+            Err(error) => Err(refusal(crop.into, &error)),
+        }),
+        BlobAsk::Write { id, lease, status } => BlobAnswer::Written(
+            seam.leased_blob_status(id, lease, status)
+                .map_err(|error| refusal(id, &error)),
+        ),
+        BlobAsk::CropEnded(crop) => {
+            match seam.local_crop_ended(crop) {
+                Ok(()) | Err(CoreError::Superseded) => {}
+                Err(error) => tracing::warn!(?crop, %error, "cannot purge the cropped blob"),
+            }
+            BlobAnswer::Facts(blob_facts(seam, crop.into))
+        }
+    }
+}
+
+fn blob_facts(seam: &Seam, id: BlobId) -> Result<BlobFacts, BlobRefusal> {
+    let read = || {
+        Ok(BlobFacts {
+            crop: seam.pending_crop_into(id)?,
+            fated: seam.blob_fated(id)?,
+        })
+    };
+    read().map_err(|error| refusal(id, &error))
+}
+
+/// Why the replica refused what a download of `id` asked, as the downloader
+/// needs to know it.
+fn refusal(id: BlobId, error: &CoreError) -> BlobRefusal {
+    match error {
+        CoreError::Store(StoreError::UnknownBlob(_)) | CoreError::Superseded => BlobRefusal::Gone,
+        CoreError::Store(error) if error.disk_full() => BlobRefusal::DiskFull,
+        error => {
+            tracing::warn!(?id, %error, "the replica could not serve a blob's download");
+            BlobRefusal::Failed(error.to_string())
+        }
+    }
+}
+
 fn order(seam: &Seam, connection: ConnectionId, order: LinkOrder) {
     let request = Request::Link { connection, order };
     seam.core.shared.request(request);
@@ -327,18 +411,20 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use skywave_proto::{
-        BlobRef, CommandKind, CommandResult, ContentHash, ContextId, DeviceInfo, Event, EventKind,
-        Full, LogId, LogRun, LoginFlowId, LoginStartResult, PROTOCOL_VERSION, RunId, RunsSince,
-        ServerId, ToolResult, UsageLimitsResult,
+        BlobRef, BlobUse, ChangesResult, CommandKind, CommandResult, ContentHash, ContextId,
+        DeviceInfo, Event, EventKind, FileBody, FileResult, Full, LineSpan, LogId, LogRun,
+        LoginFlowId, LoginStartResult, PROTOCOL_VERSION, RunId, RunsSince, ServerId, ToolResult,
+        UsageLimitsResult,
     };
 
     use super::*;
     use crate::client::{Core, lock};
     use crate::identity::PairedCredentials;
     use crate::model::{AttachmentRefusal, OutboxEntry, OutboxStatus};
+    use crate::model::{BlobStatus, CropSource, PendingCrop};
     use crate::transport::TransportError;
-    use crate::view::{BlobId, Link, LinkRejection, Seq, SessionId};
-    use crate::workdir::WorkdirAsk;
+    use crate::view::{Link, LinkRejection, Screen, Seq, SessionId, WorkdirPane};
+    use crate::workdir::{WorkdirAnswer, WorkdirAsk};
     use crate::{Action, Route};
 
     /// An inbox over a paired core nobody else serves.
@@ -775,30 +861,38 @@ mod tests {
         assert_eq!(fixture.orders(), [STORED]);
     }
 
-    #[test]
-    fn a_stored_batch_tells_the_blob_queue_before_the_link() {
-        let (mut fixture, _) = Fixture::open(0);
-        fixture.orders();
-        let (session, blob) = (SessionId::new(), BlobId::new());
+    fn blob_of(content: &[u8]) -> BlobRef {
+        BlobRef {
+            id: BlobId::new(),
+            size: content.len() as u64,
+            sha256: ContentHash::of(content),
+        }
+    }
+
+    /// A new session whose one tool result is `blob`.
+    fn session_with(session: SessionId, blob: &BlobRef) -> Vec<Event> {
         let output = EventKind::ToolResult(ToolResult {
             call: None,
             is_error: false,
             status: None,
             preview: "log".into(),
             lines: 1,
-            output: Some(Full::Blob(BlobRef {
-                id: blob,
-                size: 3,
-                sha256: ContentHash::of(b"abc"),
-            })),
+            output: Some(Full::Blob(blob.clone())),
         });
-        let events = vec![created(session, None), event(session, None, output)];
-        fixture.report(1, batch(1, events));
+        vec![created(session, None), event(session, None, output)]
+    }
+
+    #[test]
+    fn a_stored_batch_tells_the_blob_queue_before_the_link() {
+        let (mut fixture, _) = Fixture::open(0);
+        fixture.orders();
+        let blob = blob_of(b"abc");
+        fixture.report(1, batch(1, session_with(SessionId::new(), &blob)));
         assert_eq!(
             fixture.requests.try_iter().collect::<Vec<_>>(),
             [
                 Request::BlobsRegistered {
-                    ids: vec![blob],
+                    ids: vec![blob.id],
                     crops: Vec::new(),
                 },
                 Request::Link {
@@ -807,6 +901,267 @@ mod tests {
                 },
             ]
         );
+    }
+
+    impl Fixture {
+        /// The epoch of the server the device is paired with.
+        fn replica(&self) -> u64 {
+            self.connection(1).replica
+        }
+
+        fn store(&self, from: u64, events: Vec<Event>) {
+            let from = Seq(from);
+            self.seam
+                .apply_events(&EventBatch { from, events })
+                .unwrap();
+        }
+
+        /// The one answer to `ask`, made for the downloads of `replica`.
+        fn asked(&mut self, replica: u64, ask: BlobAsk) -> BlobAnswer {
+            const NUMBER: u64 = 7;
+            self.requests.try_iter().for_each(drop);
+            self.inbox.take(SyncReport::Blob {
+                replica,
+                number: NUMBER,
+                ask,
+            });
+            let mut answers: Vec<_> = self
+                .requests
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::Blob { number, answer } => Some((number, answer)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(answers.len(), 1, "{answers:?}");
+            let (number, answer) = answers.remove(0);
+            assert_eq!(number, NUMBER);
+            answer
+        }
+
+        /// What the ask for a blob the replica has is answered with.
+        fn opened(&mut self, replica: u64, ask: BlobAsk) -> OpenedBlob {
+            match self.asked(replica, ask) {
+                BlobAnswer::Opened(Ok(Some(opened))) => opened,
+                other => panic!("expected the blob, got {other:?}"),
+            }
+        }
+
+        fn blob_status(&self, id: BlobId) -> BlobStatus {
+            self.seam.blob(id).unwrap().unwrap().status
+        }
+
+        /// Answers every workdir read the core asked for, a file's with
+        /// `content`.
+        fn answer_workdir(&self, content: &FileBody) {
+            while let Ok(request) = self.requests.try_recv() {
+                let Request::Workdir { req, ask } = request else {
+                    continue;
+                };
+                let answer = match ask {
+                    WorkdirAsk::Changes { .. } => WorkdirAnswer::Changes(ChangesResult::NotGit),
+                    _ => WorkdirAnswer::File(FileResult::File {
+                        at: chrono::Utc::now(),
+                        path: "a.txt".into(),
+                        size: 3,
+                        content: content.clone(),
+                    }),
+                };
+                self.seam.workdir_answered(req, ask, Ok(answer)).unwrap();
+            }
+        }
+    }
+
+    const NOTHING_KNOWN: BlobFacts = BlobFacts {
+        crop: None,
+        fated: false,
+    };
+
+    fn downloading() -> BlobStatus {
+        BlobStatus::Downloading {
+            got: 1,
+            path: "/x.part".into(),
+        }
+    }
+
+    #[test]
+    fn a_download_reads_and_writes_the_replica_by_asking() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let replica = f.replica();
+        let blob = blob_of(b"abc");
+        f.store(1, session_with(SessionId::new(), &blob));
+
+        let facts = f.asked(replica, BlobAsk::Facts(blob.id));
+        assert_eq!(facts, BlobAnswer::Facts(Ok(NOTHING_KNOWN)));
+        let unknown = f.asked(replica, BlobAsk::Open(BlobId::new()));
+        assert_eq!(unknown, BlobAnswer::Opened(Ok(None)));
+        let opened = f.opened(replica, BlobAsk::Open(blob.id));
+        assert_eq!(Some(opened.record), f.seam.blob(blob.id).unwrap());
+        assert_eq!(opened.source, None);
+
+        for status in [
+            downloading(),
+            BlobStatus::Failed {
+                reason: "gone".into(),
+            },
+            BlobStatus::Available { path: "/x".into() },
+        ] {
+            let write = BlobAsk::Write {
+                id: blob.id,
+                lease: opened.lease,
+                status: status.clone(),
+            };
+            assert_eq!(f.asked(replica, write), BlobAnswer::Written(Ok(())));
+            assert_eq!(f.blob_status(blob.id), status);
+        }
+    }
+
+    #[test]
+    fn a_local_crop_is_opened_with_its_source_and_ends_with_the_old_blob_gone() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let replica = f.replica();
+        let (session, from, into) = (SessionId::new(), blob_of(b"a\nb\n"), blob_of(b"b\n"));
+        f.store(1, session_with(session, &from));
+        let path = std::path::PathBuf::from("/x");
+        let available = BlobStatus::Available { path: path.clone() };
+        f.seam.blob_status(from.id, available).unwrap();
+        let kept = vec![LineSpan { first: 1, count: 1 }];
+        let cropped = EventKind::BlobCropped {
+            blob: from.id,
+            holds: BlobUse::ToolOutput,
+            into: into.clone(),
+            kept: kept.clone(),
+            lines: 2,
+            by: DeviceId::new(),
+        };
+        f.store(3, vec![event(session, Some(CommandId::new()), cropped)]);
+
+        let crop = PendingCrop {
+            into: into.id,
+            from: from.id,
+        };
+        let facts = BlobFacts {
+            crop: Some(crop),
+            fated: false,
+        };
+        let answer = f.asked(replica, BlobAsk::Facts(into.id));
+        assert_eq!(answer, BlobAnswer::Facts(Ok(facts)));
+        let opened = f.opened(replica, BlobAsk::OpenCrop(crop));
+        assert_eq!(opened.record.id, into.id);
+        assert_eq!(opened.source, Some(CropSource { path, kept }));
+
+        let ended = f.asked(replica, BlobAsk::CropEnded(crop));
+        assert_eq!(ended, BlobAnswer::Facts(Ok(NOTHING_KNOWN)));
+        assert_eq!(f.seam.blob(from.id).unwrap(), None);
+        let fated = BlobFacts {
+            crop: None,
+            fated: true,
+        };
+        let answer = f.asked(replica, BlobAsk::Facts(from.id));
+        assert_eq!(answer, BlobAnswer::Facts(Ok(fated)));
+    }
+
+    /// Workdir blob ids recur: a row with the id is no proof that the
+    /// download is for it.
+    #[test]
+    fn a_write_for_a_blob_purged_and_registered_again_is_refused() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let replica = f.replica();
+        let session_id = SessionId::new();
+        f.store(1, vec![created(session_id, None)]);
+        let blob = blob_of(b"abc");
+        let named = FileBody::Blob(blob.clone());
+        let core = f.seam.core.clone();
+        core.dispatch(Action::OpenWorkdir { session_id }).unwrap();
+        let path = "a.txt".into();
+        core.dispatch(Action::ShowWorkdir(WorkdirPane::File { path }))
+            .unwrap();
+        f.answer_workdir(&named);
+
+        let write = BlobAsk::Write {
+            id: blob.id,
+            lease: f.opened(replica, BlobAsk::Open(blob.id)).lease,
+            status: downloading(),
+        };
+        let gone = BlobAnswer::Written(Err(BlobRefusal::Gone));
+        core.dispatch(Action::RefreshWorkdir).unwrap();
+        f.answer_workdir(&FileBody::Binary);
+        assert_eq!(f.seam.blob(blob.id).unwrap(), None);
+        assert_eq!(f.asked(replica, write.clone()), gone);
+
+        core.dispatch(Action::RefreshWorkdir).unwrap();
+        f.answer_workdir(&named);
+        assert_eq!(f.asked(replica, write), gone);
+        assert_eq!(f.blob_status(blob.id), BlobStatus::NotDownloaded);
+    }
+
+    #[test]
+    fn a_download_from_the_old_server_cannot_write_after_pairing_elsewhere() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let old = f.replica();
+        pair(&f.seam, "ANOTHER CA");
+        let new = f.replica();
+        let blob = blob_of(b"abc");
+        f.store(1, session_with(SessionId::new(), &blob));
+
+        // Even with the lease the blob has now.
+        let write = BlobAsk::Write {
+            id: blob.id,
+            lease: f.opened(new, BlobAsk::Open(blob.id)).lease,
+            status: downloading(),
+        };
+        let gone = BlobAnswer::Written(Err(BlobRefusal::Gone));
+        assert_eq!(f.asked(old, write.clone()), gone);
+        assert_eq!(f.blob_status(blob.id), BlobStatus::NotDownloaded);
+        assert_eq!(f.asked(new, write), BlobAnswer::Written(Ok(())));
+        assert_eq!(f.blob_status(blob.id), downloading());
+    }
+
+    /// Only SQLite's full disk is one, not its other faults.
+    #[test]
+    fn a_refusal_says_what_the_download_must_know() {
+        let id = BlobId::new();
+        let sqlite = |code| {
+            let error = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+            refusal(id, &StoreError::Sqlite(error).into())
+        };
+        assert_eq!(sqlite(rusqlite::ffi::SQLITE_FULL), BlobRefusal::DiskFull);
+        let busy = sqlite(rusqlite::ffi::SQLITE_BUSY);
+        assert!(matches!(busy, BlobRefusal::Failed(_)), "{busy:?}");
+        let unknown = StoreError::UnknownBlob(id).into();
+        assert_eq!(refusal(id, &unknown), BlobRefusal::Gone);
+        assert_eq!(refusal(id, &CoreError::Superseded), BlobRefusal::Gone);
+    }
+
+    #[test]
+    fn what_the_download_queue_did_is_stored_and_shown() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let blob = blob_of(b"abc");
+        f.store(1, session_with(SessionId::new(), &blob));
+        f.seam.blob_status(blob.id, downloading()).unwrap();
+        let stopped = BlobQueueChange::Stopped(blob.id);
+        f.inbox.take(SyncReport::BlobQueue(stopped));
+        let kept = BlobStatus::Stopped {
+            got: 1,
+            path: "/x.part".into(),
+        };
+        assert_eq!(f.blob_status(blob.id), kept);
+
+        let core = f.seam.core.clone();
+        core.dispatch(Action::Navigate(Route::Settings)).unwrap();
+        for full in [true, false] {
+            let change = BlobQueueChange::DiskFull(full);
+            f.inbox.take(SyncReport::BlobQueue(change));
+            let Screen::Settings(view) = core.view().screen else {
+                panic!("expected the settings");
+            };
+            assert_eq!(view.blobs_disk_full, full);
+        }
     }
 
     #[test]

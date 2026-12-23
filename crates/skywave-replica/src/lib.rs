@@ -68,6 +68,7 @@ pub use action::{Action, Route};
 pub use blobs::{blob_dir, read_head};
 pub use client::{Core, CoreError, ShutdownError, SubscriptionId};
 pub use engine::backoff::Backoff;
+pub use engine::downloads::{BlobFacts, BlobQueueChange};
 pub use engine::link::WALL_CHECK;
 pub use engine::outbox::MAX_SERVER_ERRORS;
 pub use https::{HttpsTransport, TransportConfig};
@@ -77,10 +78,10 @@ pub use lines::LineIndex;
 pub use lock::LockError;
 pub use login::LoginCode;
 pub use model::{
-    AddressError, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus, ComposerMode,
-    ContextFill, DEFAULT_PORT, Draft, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark,
-    SafetyRule, ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage,
-    Settings, Snippet, SnippetId, TurnRecord,
+    AddressError, AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobRefusal,
+    BlobStatus, ComposerMode, ContextFill, CropSource, DEFAULT_PORT, Draft, OutboxEntry,
+    OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerAddress, ServerAddresses,
+    ServerFacts, SessionSummary, SessionUsage, Settings, Snippet, SnippetId, TurnRecord,
 };
 pub use pairing::{PairError, PairUri, Paired, normalize_code, pair, parse_pair_uri};
 pub use seam::{LinkServer, Request, Seam};
@@ -97,7 +98,10 @@ pub use sync::{
     default_device_name,
 };
 pub use sync_inbox::SyncInbox;
-pub use sync_messages::{ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport};
+pub use sync_messages::{
+    BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,
+    SyncReport,
+};
 pub use transport::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
     UploadFile,
