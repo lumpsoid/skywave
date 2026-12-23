@@ -13,12 +13,12 @@ use skywave_replica::{BlobState, BlobView, ContentHash, FileChange, WorkdirPane}
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
 use crate::intents;
-use crate::item_row::blob_facts;
 use crate::signals::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
     WorkdirPaneKind, WorkdirPushRow, WorkdirScreen as WorkdirScreenView, WorkdirShown,
 };
+use crate::views::blob_facts;
 
 impl PageIntent for WorkdirIntent {
     fn opened_at(&self) -> Option<u32> {

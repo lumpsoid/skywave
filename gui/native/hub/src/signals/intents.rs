@@ -3,18 +3,17 @@ use serde::Deserialize;
 
 use super::app_screen::AppScreenKeyView;
 use super::session_list::CreatePromptIntent;
-use super::timeline::SafetyJudgmentView;
 
 /// Everything the GUI tells the hub after boot, in one type: rinf orders
-/// signals only within a type, and the order matters (a typed query before
-/// the step through it).
+/// signals only within a type, and the order matters (the app going off
+/// screen before it comes back).
 ///
 /// Ids and keys are strings as the hub sent them; one that does not parse
 /// is answered with `PlatformEffect::Error`, never acted on.
 #[derive(Debug, Clone, PartialEq, Deserialize, DartSignal)]
 pub enum GuiIntent {
-    /// The holders are subscribed: resend the banner, the screen, a
-    /// timeline snapshot and the search.
+    /// The holders are subscribed: resend the screen, the shell runs and
+    /// the app screen.
     AppReady,
     /// A plain core action.
     Act {
@@ -101,71 +100,21 @@ pub enum GuiIntent {
         session_id: String,
         request_id: String,
     },
-    /// Keep a message's text (a `UserMessage` or `PendingMessage` row's)
-    /// as a snippet named `name`, blank for none.
-    SaveSnippet {
-        key: String,
-        name: String,
-    },
     /// Keep `command` (a shell run's, as it was sent) as a saved shell
     /// command named `name`, blank for none.
     SaveShellCommand {
         command: String,
         name: String,
     },
-    /// Show the finished steps a `Steps` row folds, each as its own row
-    /// under it; or fold them into it again.
-    UnfoldSteps {
-        key: String,
-    },
-    FoldSteps {
-        key: String,
-    },
-    /// Show in chat: give the call an ask waits on its own row, expanded
-    /// when it has more to show. The run of steps it folds into unfolds and
-    /// stays unfolded, as if the user had opened it.
-    ShowCall {
-        key: String,
-    },
     /// Whether the newest timeline row is on screen; what reaches the
     /// session while it is counts as read.
     FollowingChanged {
         following: bool,
     },
-    /// Show a row's content whole (downloading its blob if needed), or
-    /// collapse it again.
-    ExpandItem {
-        key: String,
-    },
-    CollapseItem {
-        key: String,
-    },
-    /// Download the blob behind a row's content, as `ExpandItem` would.
-    DownloadItem {
-        key: String,
-    },
-    /// Open a downloaded blob's whole file (a section's `blob`), past the
-    /// display cap.
-    OpenFull {
-        blob_id: String,
-    },
-    /// Copy a row's content: `Main` its text, output or file; `Call` the
-    /// command or call itself.
-    Copy {
-        key: String,
-        what: CopyWhat,
-    },
-    /// Jump to the next older (`Some(true)`) or newer match, round the
-    /// ends; `None` jumps to the nearest at or above `from_key` (the
-    /// newest visible row; the end when `None`).
-    SearchStep {
-        older: Option<bool>,
-        from_key: Option<String>,
-    },
-    SearchClose,
-    /// Open a hit of the search page: its session, with the matches of `query`
-    /// marked at the item `at` (`SearchHitRow::at`), or the session alone. Goes
-    /// once the session page has its own channel (D72).
+    /// Open the session of a hit of the search page. The hit itself (`at`,
+    /// `query`) reaches the session page by its `Open` (D72); the hub reads
+    /// only `session_id`, and the intent goes once a session is a route of
+    /// Dart's.
     OpenHit {
         session_id: String,
         at: Option<String>,
@@ -210,22 +159,6 @@ pub enum ActionIntent {
     EditQueued {
         command_id: String,
     },
-    /// Tell the server the safety check judged shell call `call` (a row's
-    /// `feedback.call`) wrong, with an optional note.
-    SafetyCheckFeedback {
-        session_id: String,
-        call: String,
-        judgment: SafetyJudgmentView,
-        note: Option<String>,
-    },
-    /// Trust shell commands starting with `words` (a program, then literal
-    /// leading words; a row's `rule_candidates`) in every session, or stop
-    /// (`on: false`).
-    SetSafetyRule {
-        session_id: String,
-        words: Vec<String>,
-        on: bool,
-    },
     /// Give a snippet `name` (blank for none) and `text`.
     EditSnippet {
         snippet_id: String,
@@ -248,11 +181,6 @@ pub enum ActionIntent {
     },
     Back,
     // New variants go last: Dart encodes a variant by its index.
-    /// Send again a message refused because a file it writes is already in
-    /// the workdir, replacing that file; the GUI asks the user first.
-    ResendReplacing {
-        command_id: String,
-    },
     /// The session a page of Dart's now lies over, so the user does not see
     /// it; `None` once none does.
     CoverSession {
@@ -264,13 +192,4 @@ pub enum ActionIntent {
 pub enum DecisionView {
     Approve,
     Deny,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
-pub enum CopyWhat {
-    /// A message's text; a call's output, file or diff.
-    Main,
-    /// A shell call's command without the `$ ` prompt; another call's
-    /// title and detail.
-    Call,
 }

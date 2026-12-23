@@ -24,7 +24,7 @@ use skywave_present::text::{clean_line, clean_text};
 use skywave_present::sections::deleted_note;
 
 use crate::crop::run_target_view;
-use crate::item_row::{blob_facts, outgoing_view};
+use crate::views::{blob_facts, outgoing_view};
 
 /// The downloaded outputs expanded rows showed, by blob, as `whole` holds
 /// them: a file is read once, not on every snapshot or tick. A downloaded

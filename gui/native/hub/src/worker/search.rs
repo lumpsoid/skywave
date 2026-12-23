@@ -9,11 +9,10 @@ use skywave_present::utf16::byte_ranges_to_utf16;
 use skywave_replica::engine::search::SessionsFound;
 
 use super::forward::PageIntent;
+use super::session::rows::key_string;
 use super::{Clock, Out, Shared};
 use crate::intents;
-use crate::item_row::key_string;
-use crate::search::utf16_range;
-use crate::signals::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
+use crate::signals::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown, Utf16Range};
 
 impl PageIntent for SearchIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -120,7 +119,7 @@ fn shown(screen: SearchScreen) -> SearchShown {
 fn hit_row(hit: Hit) -> SearchHitRow {
     let matched = byte_ranges_to_utf16(&hit.snippet, &hit.matched)
         .into_iter()
-        .map(utf16_range)
+        .map(Utf16Range::from)
         .collect();
     SearchHitRow {
         session_id: hit.session.0.to_string(),

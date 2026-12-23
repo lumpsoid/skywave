@@ -31,8 +31,8 @@
 //!   `SettingsShown` out).
 //! - [`storage`]: the storage page's own channel (`StorageIntent` in,
 //!   `StorageShown` out).
-//! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
-//! - [`search`]: the timeline search (`SearchUpdate`).
+//! - [`timeline`]: the pieces of the session page's timeline rows.
+//! - [`search`]: where the timeline search matches, in a row's strings.
 //! - [`search_page`]: the search page's own channel (`SearchIntent` in,
 //!   `SearchShown` out).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
@@ -86,7 +86,7 @@ pub use crop::{
     CropWindow, LineSpanView,
 };
 pub use effects::{NotifyKind, PlatformEffect};
-pub use intents::{ActionIntent, CopyWhat, DecisionView, GuiIntent};
+pub use intents::{ActionIntent, DecisionView, GuiIntent};
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
@@ -96,19 +96,19 @@ pub use pairing::{
     PairingProblemsView, PairingShown,
 };
 pub use screen::{AgentState, ScreenUpdate, ScreenView, SessionScreen};
-pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
+pub use search::{LineHit, SearchHit, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
     AgentSettingsView, AskView, AttachmentsView, BackgroundWorkView, ComposerFile, ComposerImage,
     ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow, ContextsView,
-    EffortOption, EffortView, GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow,
-    ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView,
-    PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView, RowEffectKind,
-    RowEffectView, SafetyCheckView, SessionApprovalView, SessionFrameView, SessionHit,
-    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView,
-    SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow, TimelineSearchView,
-    ViewTab,
+    CopyWhat, EffortOption, EffortView, GivenAnswerView, HistoryRowView, HistorySearchView,
+    LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
+    OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView,
+    RowEffectKind, RowEffectView, SafetyCheckView, SessionApprovalView, SessionFrameView,
+    SessionHit, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
+    ShownView, SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow,
+    TimelineSearchView, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,
@@ -133,7 +133,7 @@ pub use timeline::{
     BlobFacts, BlobStateKind, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
     MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile, RowImage, RowKind,
     SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TimelineRow,
-    TimelineUpdate, ToolFacts, ToolKindView, ToolState,
+    ToolFacts, ToolKindView, ToolState,
 };
 pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageSpanView};
 pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};

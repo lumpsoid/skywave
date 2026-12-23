@@ -57,8 +57,6 @@ pub struct Running {
     pub preferences: HeadPreferences,
     /// The same after each change.
     pub preferences_changed: UnboundedReceiver<HeadPreferences>,
-    /// The core's data dir, under which the attachments are stored.
-    pub data_dir: PathBuf,
     delivery: DeliveryThread,
     subscription: SubscriptionId,
     slot: MutexGuard<'static, ()>,
@@ -81,7 +79,6 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     };
     let app_dir = PathBuf::from(boot.dir);
     let dir = app_dir.join(DATA_DIR);
-    let data_dir = dir.clone();
     let config = EngineConfig {
         device_name: Some(boot.device_name),
         ..EngineConfig::new(HttpsConnector::default())
@@ -174,7 +171,6 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         worker_failed,
         preferences,
         preferences_changed,
-        data_dir,
         subscription,
         slot,
     })
@@ -251,7 +247,6 @@ impl Running {
             worker_failed,
             preferences: _,
             preferences_changed,
-            data_dir: _,
             subscription,
             slot,
         } = self;

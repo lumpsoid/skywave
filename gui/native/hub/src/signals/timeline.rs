@@ -1,46 +1,14 @@
-use rinf::{RustSignal, SignalPiece};
-use serde::{Deserialize, Serialize};
+use rinf::SignalPiece;
+use serde::Serialize;
 
 use super::crop::BlobTargetView;
-
-/// The open session's timeline: a snapshot, then keyed diffs against it.
-/// One type, so a snapshot and the diffs after it arrive in order.
-///
-/// Keys are strings: `s:<seq>` for an event of the log, `p:<command id>`
-/// for one of this device's messages not logged yet. A pending message's
-/// key changes once, when it is logged: `Removed` the pending key, then
-/// `Upserted` the logged one with `replaces` naming the pending key, so a
-/// selection or scroll anchor on it can follow.
-#[derive(Debug, Clone, PartialEq, Serialize, RustSignal)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "upserts are most of the traffic; boxing would cost one allocation each"
-)]
-pub enum TimelineUpdate {
-    /// Replaces the whole list: a session opened, the app asked
-    /// (`AppReady`), or the change was not a keyed diff. `session_id` is
-    /// `None`, and `items` empty, when no session is open.
-    Snapshot {
-        session_id: Option<String>,
-        items: Vec<TimelineRow>,
-    },
-    /// Drop any row keyed `key` (or `replaces`), then insert `item` at
-    /// `index`. Diffs come with ascending indices after all removals, so
-    /// applying them in order rebuilds the list.
-    Upserted {
-        key: String,
-        item: TimelineRow,
-        index: u32,
-        /// The pending message this logged one became, already removed.
-        replaces: Option<String>,
-    },
-    /// Drop the row keyed `key`.
-    Removed { key: String },
-}
 
 /// One timeline item as the GUI shows it; every label is final.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct TimelineRow {
+    /// `s:<seq>` for an event of the log, `p:<command id>` for one of this
+    /// device's messages not logged yet, `g:<seq>` for a run of steps,
+    /// `creating` for a creating session's first row.
     pub key: String,
     pub kind: RowKind,
     /// Who wrote it: `you`, `agent`, another device's name; `None` for
@@ -249,7 +217,7 @@ pub struct ToolFacts {
     /// shell call that asked a person or that the safety check approved.
     pub feedback: Option<SafetyFeedbackFacts>,
     /// The literal words of each simple command in this shell call, for a
-    /// person to trust as a safety rule (`ActionIntent::SetSafetyRule`);
+    /// person to trust as a safety rule (`SessionIntent::TrustCommand`);
     /// empty when the call named no shell command or none is literal.
     pub rule_candidates: Vec<Vec<String>>,
 }
@@ -257,14 +225,14 @@ pub struct ToolFacts {
 /// Feedback on the safety check a shell call's row can send.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct SafetyFeedbackFacts {
-    /// The call to send it on, for `ActionIntent::SafetyCheckFeedback`.
+    /// The call to send it on, for `SessionIntent::SafetyCheckFeedback`.
     pub call: String,
     /// The judgment the row sends; fixed by how the call was approved.
     pub judgment: SafetyJudgmentView,
 }
 
 /// How the safety check judged a shell call wrong.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
 pub enum SafetyJudgmentView {
     /// It asked a person, but the check should have approved it.
     ShouldApprove,

@@ -14,13 +14,13 @@ use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SnippetId, TaskId};
 
-mod rows;
+pub(super) mod rows;
 
+use self::rows::key_string;
 use super::forward::PageIntent;
 use super::session_info::info_field;
 use super::{Out, Shared};
 use crate::intents;
-use crate::item_row::{blob_facts, format_view, key_string, line_style_view, outgoing_view};
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
@@ -32,6 +32,7 @@ use crate::signals::{
     SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
     StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
+use crate::views::{blob_facts, format_view, line_style_view, outgoing_view};
 
 impl PageIntent for SessionIntent {
     fn opened_at(&self) -> Option<u32> {

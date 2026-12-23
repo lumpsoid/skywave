@@ -6,9 +6,6 @@ use skywave_pages::pages::session as page;
 use skywave_present::sections::ItemKey;
 use skywave_replica::Seq;
 
-use crate::chat::{parse_steps_key, steps_key};
-use crate::item_row::{key_string, parse_key};
-use crate::search::utf16_range;
 use crate::signals::{
     BlobFacts, BlobStateKind, BlobTargetView, LineHit, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView,
@@ -25,28 +22,51 @@ const CREATING: &str = "creating";
 fn key_view(key: page::RowKey) -> String {
     match key {
         page::RowKey::Item(item) => key_string(item),
-        page::RowKey::Steps(run) => steps_key(run),
+        page::RowKey::Steps(run) => format!("g:{}", run.0),
         page::RowKey::Creating => CREATING.to_owned(),
+    }
+}
+
+/// An item's key as the contract carries it: `s:<seq>` or `p:<command id>`.
+/// The search page's hits name their item by it too.
+pub(in crate::worker) fn key_string(key: ItemKey) -> String {
+    match key {
+        ItemKey::Logged(seq) => format!("s:{}", seq.0),
+        ItemKey::Pending(id) => format!("p:{}", id.0),
     }
 }
 
 /// The logged item a row key Dart sent names; `None` for one on its way,
 /// which has nothing to expand.
 pub(super) fn logged_item(key: &str) -> Result<Option<Seq>, String> {
-    Ok(match parse_key(key)? {
+    Ok(match item(key)? {
         ItemKey::Logged(seq) => Some(seq),
         ItemKey::Pending(_) => None,
     })
 }
 
-/// The timeline item a row key Dart sent names, logged or on its way.
+/// The timeline item a row key Dart sent names, logged or on its way, or
+/// why it names none.
 pub(super) fn item(key: &str) -> Result<ItemKey, String> {
-    parse_key(key)
+    let bad = || format!("not a timeline key: {key:?}");
+    match key.split_once(':') {
+        Some(("s", seq)) => seq
+            .parse()
+            .map(|seq| ItemKey::Logged(Seq(seq)))
+            .map_err(|_| bad()),
+        Some(("p", id)) => uuid::Uuid::parse_str(id)
+            .map(|id| ItemKey::Pending(id.into()))
+            .map_err(|_| bad()),
+        _ => Err(bad()),
+    }
 }
 
-/// The run of steps a `Steps` row's key names.
+/// The run of steps a `Steps` row's key names, or why it names none.
 pub(super) fn steps_run(key: &str) -> Result<Seq, String> {
-    parse_steps_key(key)
+    key.strip_prefix("g:")
+        .and_then(|seq| seq.parse().ok())
+        .map(Seq)
+        .ok_or_else(|| format!("not a steps key: {key:?}"))
 }
 
 impl From<page::TimelineRow> for TimelineRow {
@@ -138,7 +158,7 @@ impl From<page::LineMarks> for LineHit {
 }
 
 fn ranges(ranges: Vec<std::ops::Range<u64>>) -> Vec<Utf16Range> {
-    ranges.into_iter().map(utf16_range).collect()
+    into_all(ranges)
 }
 
 fn into_all<T, U: From<T>>(items: Vec<T>) -> Vec<U> {
@@ -434,6 +454,31 @@ impl From<page::BlobTargetView> for BlobTargetView {
             pending_note: target.pending_note,
             discard_id: target.discard_id.map(|id| id.0.to_string()),
             title: target.title,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use skywave_replica::CommandId;
+
+    use super::*;
+
+    #[test]
+    fn keys_round_trip_and_bad_ones_are_errors() {
+        let pending = ItemKey::Pending(CommandId::new());
+        for key in [ItemKey::Logged(Seq(42)), pending] {
+            assert_eq!(item(&key_string(key)), Ok(key));
+        }
+        for bad in ["", "s:", "s:x", "p:nope", "q:1", "42"] {
+            assert!(item(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            steps_run(&key_view(page::RowKey::Steps(Seq(7)))),
+            Ok(Seq(7))
+        );
+        for bad in ["g:", "g:x", "s:7"] {
+            assert!(steps_run(bad).is_err(), "{bad}");
         }
     }
 }

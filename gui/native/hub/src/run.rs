@@ -467,7 +467,6 @@ async fn run(
     stop: &mut Stop,
 ) -> Result<(), String> {
     let mut head = Head::holding(hub.preferences, recovery.holders);
-    head.set_data_dir(hub.data_dir.clone());
     recovery.stepped(*head.awake());
     // The worker starts on screen; a restarted head may start away.
     let mut on_screen = true;
@@ -579,10 +578,8 @@ fn perform(outs: Vec<Out>, hub: &Running, shown: &mut Option<&'static str>) {
                 }
                 update.send_signal_to_dart();
             }
-            Out::Timeline(update) => update.send_signal_to_dart(),
             Out::Shell(update) => update.send_signal_to_dart(),
             Out::AppScreen(update) => update.send_signal_to_dart(),
-            Out::Search(update) => update.send_signal_to_dart(),
             Out::Effect(effect) => effect.send_signal_to_dart(),
             Out::Dispatch(tag, action) => {
                 tracing::debug!(tag, ?action, "dispatch");

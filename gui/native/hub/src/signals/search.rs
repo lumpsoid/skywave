@@ -1,31 +1,7 @@
-use rinf::{RustSignal, SignalPiece};
-use serde::Serialize;
+use std::ops::Range;
 
-/// The search through the open session's timeline. Sent whole whenever it
-/// changes; Dart replaces. A match that shows only expanded is expanded
-/// by the hub: its row arrives expanded on the timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
-pub struct SearchUpdate {
-    /// A search is open: the hub opens it when a search page hit is opened
-    /// (`GuiIntent::OpenHit`), and `SearchClose` closes it.
-    pub open: bool,
-    pub query: String,
-    /// `3 of 17`, `17 matches`, `no matches`.
-    pub count_label: String,
-    /// The last step went round an end of the timeline; say so until the
-    /// next step or edit.
-    pub wrapped: bool,
-    /// What the search could not look through: `3 outputs not downloaded`.
-    pub partial_label: Option<String>,
-    /// The row of the current match.
-    pub current_key: Option<String>,
-    /// For a current match inside a downloaded blob: the line of the
-    /// blob's content it is on, from 0.
-    pub current_line: Option<u32>,
-    /// Where the query matches, per matching row, in the row's own
-    /// strings as sent on the timeline.
-    pub hits: Vec<SearchHit>,
-}
+use rinf::SignalPiece;
+use serde::Serialize;
 
 /// Where the query matches in one timeline row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
@@ -54,4 +30,15 @@ pub struct LineHit {
 pub struct Utf16Range {
     pub start: u32,
     pub end: u32,
+}
+
+impl From<Range<u64>> for Utf16Range {
+    /// `range`, in UTF-16 code units; past `u32::MAX` is `u32::MAX`.
+    fn from(range: Range<u64>) -> Self {
+        let unit = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        Self {
+            start: unit(range.start),
+            end: unit(range.end),
+        }
+    }
 }

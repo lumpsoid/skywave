@@ -11,11 +11,11 @@ use skywave_replica::{LineIndex, LineSpan};
 use super::forward::PageIntent;
 use super::{Out, Shared};
 use crate::intents;
-use crate::item_row::blob_facts;
 use crate::signals::{
     CropContent, CropIntent, CropLine, CropPresetView, CropScreen as CropScreenView, CropShown,
     CropWindow, LineSpanView,
 };
+use crate::views::blob_facts;
 
 impl PageIntent for CropIntent {
     fn opened_at(&self) -> Option<u32> {

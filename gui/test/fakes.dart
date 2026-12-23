@@ -26,9 +26,6 @@ class FakeEffectSink implements EffectSink {
   void copy(String text) => done.add('copy: $text');
 
   @override
-  void openFile(String path) => done.add('open: $path');
-
-  @override
   void notice(String text) => done.add('notice: $text');
 
   @override

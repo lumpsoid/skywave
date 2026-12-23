@@ -27,8 +27,6 @@ pub enum PlatformEffect {
     Dismiss { id: i32 },
     /// Put `text` on the clipboard.
     CopyToClipboard { text: String },
-    /// Open the file at `path` with the system's viewer.
-    OpenFile { path: String },
     /// A passing note, e.g. `copied 4.0 KiB`, `downloading 1.2 MiB · copy
     /// again when it is here`.
     Notice { text: String },

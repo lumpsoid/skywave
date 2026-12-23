@@ -1,38 +1,16 @@
 //! Plain intents as core [`Action`]s: ids parsed from the strings Dart
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
-use skywave_replica::{Action, Decision, Effort, PermissionMode, SafetyJudgment};
+use skywave_replica::{Action, Decision, Effort, PermissionMode};
 use uuid::Uuid;
 
-use crate::signals::{
-    ActionIntent, DecisionView, EffortView, PermissionModeView, SafetyJudgmentView,
-};
+use crate::signals::{ActionIntent, DecisionView, EffortView, PermissionModeView};
 
 /// `intent` as a core action, or why it is not one.
 pub fn action(intent: ActionIntent) -> Result<Action, String> {
     Ok(match intent {
         ActionIntent::Discard { command_id } => Action::Discard(id("command", &command_id)?),
         ActionIntent::EditQueued { command_id } => Action::EditQueued(id("command", &command_id)?),
-        ActionIntent::SafetyCheckFeedback {
-            session_id,
-            call,
-            judgment,
-            note,
-        } => Action::SafetyCheckFeedback {
-            session_id: id("session", &session_id)?,
-            call: id("call", &call)?,
-            judgment: safety_judgment(judgment),
-            note,
-        },
-        ActionIntent::SetSafetyRule {
-            session_id,
-            words,
-            on,
-        } => Action::SetSafetyRule {
-            session_id: id("session", &session_id)?,
-            words,
-            on,
-        },
         ActionIntent::EditSnippet {
             snippet_id,
             name,
@@ -51,9 +29,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
         ActionIntent::Back => Action::Back,
-        ActionIntent::ResendReplacing { command_id } => {
-            Action::ResendReplacing(id("command", &command_id)?)
-        }
         ActionIntent::CoverSession { session_id } => Action::CoverSession(
             session_id
                 .as_deref()
@@ -87,13 +62,6 @@ pub(crate) fn permission_mode(mode: PermissionModeView) -> PermissionMode {
     }
 }
 
-fn safety_judgment(judgment: SafetyJudgmentView) -> SafetyJudgment {
-    match judgment {
-        SafetyJudgmentView::ShouldApprove => SafetyJudgment::ShouldApprove,
-        SafetyJudgmentView::ShouldAsk => SafetyJudgment::ShouldAsk,
-    }
-}
-
 pub(crate) fn effort(effort: EffortView) -> Effort {
     match effort {
         EffortView::Low => Effort::Low,
@@ -114,63 +82,9 @@ pub fn id<T: From<Uuid>>(what: &str, text: &str) -> Result<T, String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_replica::{CallId, SessionId};
+    use skywave_replica::SessionId;
 
     use super::*;
-
-    #[test]
-    fn safety_check_feedback_maps_its_ids_and_judgment() {
-        let (session, call) = (SessionId::new(), CallId::new());
-        assert_eq!(
-            action(ActionIntent::SafetyCheckFeedback {
-                session_id: session.0.to_string(),
-                call: call.0.to_string(),
-                judgment: SafetyJudgmentView::ShouldAsk,
-                note: Some("x".into()),
-            }),
-            Ok(Action::SafetyCheckFeedback {
-                session_id: session,
-                call,
-                judgment: SafetyJudgment::ShouldAsk,
-                note: Some("x".into()),
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::SafetyCheckFeedback {
-                session_id: session.0.to_string(),
-                call: "nope".into(),
-                judgment: SafetyJudgmentView::ShouldAsk,
-                note: None,
-            }),
-            Err("not a call id: \"nope\"".to_owned())
-        );
-    }
-
-    #[test]
-    fn set_safety_rule_maps_its_session() {
-        let session = SessionId::new();
-        let words = vec!["git".to_owned(), "commit".to_owned()];
-        assert_eq!(
-            action(ActionIntent::SetSafetyRule {
-                session_id: session.0.to_string(),
-                words: words.clone(),
-                on: true,
-            }),
-            Ok(Action::SetSafetyRule {
-                session_id: session,
-                words,
-                on: true,
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::SetSafetyRule {
-                session_id: "nope".into(),
-                words: Vec::new(),
-                on: false,
-            }),
-            Err("not a session id: \"nope\"".to_owned())
-        );
-    }
 
     #[test]
     fn ids_parse_and_malformed_ones_are_errors() {
@@ -189,22 +103,5 @@ mod tests {
         );
         assert_eq!(rule(Some(2)), Ok(Some(2)));
         assert_eq!(rule(Some(300)), Err("no rule 300".to_owned()));
-    }
-
-    #[test]
-    fn resending_replacing_names_the_refused_command() {
-        let command = skywave_replica::CommandId::new();
-        assert_eq!(
-            action(ActionIntent::ResendReplacing {
-                command_id: command.0.to_string(),
-            }),
-            Ok(Action::ResendReplacing(command))
-        );
-        assert_eq!(
-            action(ActionIntent::ResendReplacing {
-                command_id: "nope".into(),
-            }),
-            Err("not a command id: \"nope\"".to_owned())
-        );
     }
 }

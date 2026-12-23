@@ -8,10 +8,10 @@ use skywave_pages::pages::approvals::{
 use super::forward::PageIntent;
 use super::{Out, Shared};
 use crate::intents;
-use crate::item_row::outgoing_view;
 use crate::signals::{
     ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
 };
+use crate::views::outgoing_view;
 
 impl PageIntent for ApprovalsIntent {
     fn opened_at(&self) -> Option<u32> {

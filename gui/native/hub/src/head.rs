@@ -5,42 +5,33 @@
 //! `run` sends what comes out, and time comes in as a [`Clock`].
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use skywave_pages::preferences::{NotificationSwitches, Preferences};
 use skywave_present::app_screen::{self as present, Input};
 use skywave_present::policy::{
-    AlertWatcher, ExpandFetch, IdleWatcher, Jump, ReadMarker, ShellAlertWatcher, TimelineSearch,
-    shell_stop,
+    AlertWatcher, IdleWatcher, ReadMarker, ShellAlertWatcher, shell_stop,
 };
-use skywave_present::sections::{ItemKey, call_content, find, main_content, sections, wanted_blob};
-use skywave_present::steps;
-use skywave_replica::searched_text;
 use skywave_replica::{
-    Action, BlobState, BlobView, CallId, CommandId, ComposerMode, Entry, Outgoing, Screen, Seq,
-    SessionId, SessionView, TimelineItem, ViewState,
+    Action, CommandId, ComposerMode, Outgoing, Screen, SessionId, SessionView, ViewState,
 };
 
-use crate::chat::parse_steps_key;
-use crate::clip::{COPY_MAX, Copied, copy, copy_output};
+use crate::clip::{COPY_MAX, Copied, copy_output};
 use crate::dispatcher::{Dispatched, Tag};
-use crate::item_row::{BlobHeads, Rows, RuleCandidates, parse_key};
 #[cfg(test)]
 use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
 use crate::screen::{RecreateUi, Ui};
 use crate::signals::{
-    AppScreenTextResult, AppScreenUpdate, CopyWhat, CreatePromptIntent, GuiIntent, NotifyKind,
-    PlatformEffect, ScreenUpdate, SearchUpdate, ShellRunRow, ShellUpdate, TimelineRow,
-    TimelineUpdate,
+    AppScreenTextResult, AppScreenUpdate, CreatePromptIntent, GuiIntent, NotifyKind,
+    PlatformEffect, ScreenUpdate, ShellRunRow, ShellUpdate,
 };
 
-use crate::{app_screen, chat, intents, item_row, screen, search, shell};
+use crate::{app_screen, intents, screen, shell};
 
-/// How often running clocks on screen (a tool's elapsed time, how long a
-/// message has waited) are brought up to date.
+/// How often running clocks on screen (a shell run's elapsed time) are
+/// brought up to date.
 pub const TICK: Duration = Duration::from_secs(1);
 
 /// The time a step happens at: monotonic for the policies, wall-clock
@@ -84,11 +75,9 @@ impl Clock {
 )]
 pub enum Out {
     Screen(ScreenUpdate),
-    Timeline(TimelineUpdate),
     Shell(ShellUpdate),
     /// The open session's app screen, whole, when it changed (D65).
     AppScreen(AppScreenUpdate),
-    Search(SearchUpdate),
     Effect(PlatformEffect),
     /// Hand `action` to the dispatcher with `tag`.
     Dispatch(Tag, Action),
@@ -96,16 +85,6 @@ pub enum Out {
     Suspend,
     /// Start them again (`Core::resume`).
     Resume,
-}
-
-/// A search hit the user opened (`GuiIntent::OpenHit`), to show in its session.
-#[derive(Debug)]
-struct Reveal {
-    session: SessionId,
-    seq: Seq,
-    query: String,
-    /// The session has been on screen since: leaving it forgets the hit.
-    shown: bool,
 }
 
 /// What a dispatched action was for, so its result reaches its owner.
@@ -126,19 +105,6 @@ struct SessionHead {
     marker: ReadMarker,
     /// The newest row is on screen (Dart says so).
     following: bool,
-    /// The `Agent` call of the subagent shown; `None` in the main view.
-    subagent: Option<CallId>,
-    /// Items whose content shows whole; only logged items expand.
-    expanded: HashSet<Seq>,
-    /// What the expanded items download.
-    fetch: ExpandFetch,
-    /// The runs of steps whose finished steps show, by their first step;
-    /// every other run's fold into one row. In memory, as `expanded` is.
-    unfolded: HashSet<Seq>,
-    search: Option<TimelineSearch>,
-    heads: BlobHeads,
-    /// The safety rule candidates of each shell call, parsed once.
-    candidates: RuleCandidates,
     /// The shell runs whose rows carry their whole output.
     shell_expanded: HashSet<CommandId>,
     outputs: shell::Outputs,
@@ -153,13 +119,6 @@ impl SessionHead {
             id: view.id,
             marker: ReadMarker::new(view.id),
             following: false,
-            subagent: view.subagent.as_ref().map(|s| s.call),
-            expanded: HashSet::new(),
-            fetch: ExpandFetch::new(),
-            unfolded: HashSet::new(),
-            search: None,
-            heads: BlobHeads::default(),
-            candidates: RuleCandidates::default(),
             shell_expanded: HashSet::new(),
             outputs: shell::Outputs::default(),
             app_screen_device: None,
@@ -178,14 +137,10 @@ impl SessionHead {
 #[derive(Debug, Default)]
 struct Sent {
     screen: Option<ScreenUpdate>,
-    /// The session the rows are of, the subagent whose view they are
-    /// (`None` for the main view), and the rows.
-    timeline: Option<(Option<SessionId>, Option<CallId>, Vec<TimelineRow>)>,
     /// The session the shell runs are of, and the runs.
     shell: Option<(Option<SessionId>, Vec<ShellRunRow>)>,
     /// The app screen last sent, whole.
     app_screen: Option<AppScreenUpdate>,
-    search: Option<SearchUpdate>,
 }
 
 /// The preferences the head reads, as the worker last told it. Goes with the
@@ -236,12 +191,7 @@ pub struct Head {
     /// The number of the newest typed text; only its answer is kept.
     app_screen_text_seq: Option<u32>,
     recreate: Option<RecreateUi>,
-    /// The search hit opened last, until its session shows it.
-    reveal: Option<Reveal>,
     session: Option<SessionHead>,
-    /// The core's data dir, where the attachments are stored; set by `run`
-    /// once the core is open.
-    data_dir: PathBuf,
     sent: Sent,
     /// Who holds the link: whether the core runs.
     awake: Awake,
@@ -264,11 +214,6 @@ impl Head {
     #[cfg(test)]
     pub(crate) fn with_target(target: Target) -> Head {
         Head::holding(HeadPreferences::default(), Awake::new(target))
-    }
-
-    /// Where the core keeps its data, under which the attachments are stored.
-    pub fn set_data_dir(&mut self, dir: PathBuf) {
-        self.data_dir = dir;
     }
 
     pub(crate) fn awake(&self) -> &Awake {
@@ -351,18 +296,8 @@ impl Head {
                 self.recreate = None;
             }
         }
-        let old_match = open_session(&self.view)
-            .zip(self.session.as_ref())
-            .and_then(|(view, session)| find(&view.timeline, session.search.as_ref()?.current?));
         self.view = Some(view);
         self.follow_session();
-        if let (Some(view), Some(session)) = (open_session(&self.view), &mut self.session)
-            && let Some(search) = &mut session.search
-        {
-            search.refresh(&view.timeline, old_match, searched_text);
-        }
-        self.reveal_hit();
-        self.fetch_expanded(clock, &mut out);
         self.after(clock, &mut out);
         out
     }
@@ -437,8 +372,7 @@ impl Head {
             session
                 .zip(open)
                 .and_then(|(s, v)| s.marker.next_wake(clock.now, v.last_seq, s.following(v))),
-            open.filter(|v| item_row::live(v) || shell::live(v))
-                .map(|_| clock.now + TICK),
+            open.filter(|v| shell::live(v)).map(|_| clock.now + TICK),
         ]
         .into_iter()
         .flatten()
@@ -457,10 +391,6 @@ impl Head {
             }
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
-                if matches!(action, Action::OpenSession(_)) {
-                    // Asked for since the hit, if one is still to show.
-                    self.reveal = None;
-                }
                 self.dispatch_user(action, Purpose::Plain, clock, out);
             }
             GuiIntent::StopShell { session_id } => {
@@ -616,166 +546,17 @@ impl Head {
                     self.dispatch_user(Action::Discard(request), Purpose::Plain, clock, out);
                 }
             }
-            GuiIntent::SaveSnippet { key, name } => {
-                let key = parse_key(&key)?;
-                let text = open_session(&self.view)
-                    .and_then(|view| prompt(&view.timeline[find(&view.timeline, key)?]))
-                    .map(str::to_owned);
-                if let Some(text) = text {
-                    self.save_snippet(name, text, ComposerMode::Agent, clock, out);
-                }
-            }
             GuiIntent::SaveShellCommand { command, name } => {
-                self.save_snippet(name, command, ComposerMode::Shell, clock, out);
-            }
-            GuiIntent::UnfoldSteps { key } => {
-                let seq = parse_steps_key(&key)?;
-                if let Some(session) = &mut self.session {
-                    session.unfolded.insert(seq);
-                }
-            }
-            GuiIntent::FoldSteps { key } => {
-                let seq = parse_steps_key(&key)?;
-                if let Some(session) = &mut self.session {
-                    session.unfolded.remove(&seq);
-                }
-            }
-            GuiIntent::ShowCall { key } => {
-                let item = parse_key(&key)?;
-                let run = open_session(&self.view).and_then(|view| {
-                    let index = find(&view.timeline, item)?;
-                    steps::runs(&view.timeline)
-                        .into_iter()
-                        .find(|run| run.folds(index))
-                });
-                let Some(session) = &mut self.session else {
-                    return Ok(());
-                };
-                if let Some(run) = run {
-                    session.unfolded.insert(run.key);
-                }
-                // Expanding again would ask for its blobs again.
-                if !logged(item).is_some_and(|seq| session.expanded.contains(&seq)) {
-                    self.intent(GuiIntent::ExpandItem { key }, clock, out)?;
-                }
+                self.save_command(name, command, clock, out);
             }
             GuiIntent::FollowingChanged { following } => {
                 if let Some(session) = &mut self.session {
                     session.following = following;
                 }
             }
-            GuiIntent::ExpandItem { key } => {
-                let Some(seq) = logged(parse_key(&key)?) else {
-                    return Ok(());
-                };
-                let Some(entry) = self.entry(seq) else {
-                    return Ok(());
-                };
-                if sections(entry).is_empty() {
-                    return Ok(());
-                }
-                let entry = entry.clone();
-                let Some(session) = &mut self.session else {
-                    return Ok(());
-                };
-                session.expanded.insert(seq);
-                // Expanding again asks again: the first blob here, the
-                // item's others through `fetch_expanded`.
-                if let Some(fetch) = session.fetch.expand(&entry) {
-                    self.dispatch_user(fetch, Purpose::Plain, clock, out);
-                }
-                self.fetch_expanded(clock, out);
-            }
-            GuiIntent::CollapseItem { key } => {
-                if let (Some(seq), Some(session)) = (logged(parse_key(&key)?), &mut self.session) {
-                    session.expanded.remove(&seq);
-                }
-            }
-            GuiIntent::DownloadItem { key } => {
-                let fetch = logged(parse_key(&key)?)
-                    .and_then(|seq| self.entry(seq))
-                    .and_then(wanted_blob)
-                    .map(|b| Action::DownloadBlob(b.id));
-                if let Some(fetch) = fetch {
-                    self.dispatch_user(fetch, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::OpenFull { blob_id } => {
-                let id = intents::id("blob", &blob_id)?;
-                // A shell run's output shows in the app (`ExpandShellRun`).
-                let state = open_session(&self.view).and_then(|view| {
-                    view.timeline.iter().find_map(|item| match item {
-                        TimelineItem::Logged { entry, .. } => sections(entry)
-                            .into_iter()
-                            .filter_map(|s| s.blob())
-                            .chain(message_image_blobs(entry))
-                            .find(|b| b.id == id)
-                            .map(|b| b.state.clone()),
-                        TimelineItem::Pending { .. } | TimelineItem::Change { .. } => None,
-                    })
-                });
-                out.push(Out::Effect(match state {
-                    Some(BlobState::Available { path }) => PlatformEffect::OpenFile {
-                        path: path.display().to_string(),
-                    },
-                    _ => PlatformEffect::Notice {
-                        text: "not downloaded yet".to_owned(),
-                    },
-                }));
-            }
-            GuiIntent::Copy { key, what } => {
-                let key = parse_key(&key)?;
-                let content = open_session(&self.view).and_then(|view| {
-                    let item = &view.timeline[find(&view.timeline, key)?];
-                    match what {
-                        CopyWhat::Main => main_content(item),
-                        CopyWhat::Call => call_content(item),
-                    }
-                });
-                if let Some(content) = content {
-                    self.copied(copy(content, COPY_MAX), clock, out)?;
-                }
-            }
-            GuiIntent::SearchStep { older, from_key } => {
-                let from = from_key.as_deref().map(parse_key).transpose()?;
-                let Some((view, session)) = open_session(&self.view).zip(self.session.as_mut())
-                else {
-                    return Ok(());
-                };
-                let Some(search) = &mut session.search else {
-                    return Ok(());
-                };
-                let from = from
-                    .and_then(|key| find(&view.timeline, key))
-                    .unwrap_or(view.timeline.len().saturating_sub(1));
-                search.wrapped = false;
-                if let Some(jump) = search.jump(&view.timeline, older, from) {
-                    show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
-                }
-            }
-            GuiIntent::SearchClose => {
-                if let Some(session) = &mut self.session {
-                    session.search = None;
-                }
-            }
-            GuiIntent::OpenHit {
-                session_id,
-                at,
-                query,
-            } => {
+            GuiIntent::OpenHit { session_id, .. } => {
                 let session = intents::id("session", &session_id)?;
-                let at = at.as_deref().map(parse_key).transpose()?;
-                self.reveal = at.and_then(logged).map(|seq| Reveal {
-                    session,
-                    seq,
-                    query,
-                    shown: false,
-                });
                 self.dispatch_user(Action::OpenSession(session), Purpose::Plain, clock, out);
-                // The core may be on that session already, and then sends no
-                // new snapshot.
-                self.reveal_hit();
-                self.fetch_expanded(clock, out);
             }
             GuiIntent::RecreateOpen => {
                 let refused = match self.view.as_ref().map(|v| &v.screen) {
@@ -875,19 +656,13 @@ impl Head {
         tag
     }
 
-    /// Keeps `text` as a snippet named `name` and says so; blank text is
-    /// the core's to refuse, and not worth a word.
-    fn save_snippet(
-        &mut self,
-        name: String,
-        text: String,
-        kind: ComposerMode,
-        clock: Clock,
-        out: &mut Vec<Out>,
-    ) {
+    /// Keeps the shell command `text` as a saved command named `name` and
+    /// says so; blank text is the core's to refuse, and not worth a word.
+    fn save_command(&mut self, name: String, text: String, clock: Clock, out: &mut Vec<Out>) {
         if text.trim().is_empty() {
             return;
         }
+        let kind = ComposerMode::Shell;
         self.dispatch_user(
             Action::SaveSnippet { name, text, kind },
             Purpose::Plain,
@@ -895,11 +670,7 @@ impl Head {
             out,
         );
         out.push(Out::Effect(PlatformEffect::Notice {
-            text: match kind {
-                ComposerMode::Agent => "saved as a snippet",
-                ComposerMode::Shell => "saved as a command",
-            }
-            .to_owned(),
+            text: "saved as a command".to_owned(),
         }));
     }
 
@@ -917,62 +688,15 @@ impl Head {
         }
     }
 
-    /// Marks the query of the search hit opened last in its session, and jumps
-    /// to its item, once the session shows its whole main timeline: until the
-    /// core has opened it, a snapshot of it may still show a subagent, or one
-    /// context only. The hit is forgotten once its session is left.
-    fn reveal_hit(&mut self) {
-        let Some(reveal) = &mut self.reveal else {
-            return;
-        };
-        let open = open_session(&self.view).zip(self.session.as_mut());
-        let Some((view, session)) = open.filter(|(view, _)| view.id == reveal.session) else {
-            // A snapshot of the screen before says nothing yet.
-            if reveal.shown {
-                self.reveal = None;
-            }
-            return;
-        };
-        reveal.shown = true;
-        if view.timeline.is_empty() || view.subagent.is_some() || view.viewing.is_some() {
-            return;
-        }
-        let mut search = TimelineSearch::new();
-        search.edit(
-            &view.timeline,
-            |text| text.clone_from(&reveal.query),
-            searched_text,
-        );
-        if let Some(index) = find(&view.timeline, ItemKey::Logged(reveal.seq))
-            && let Some(jump) = search.jump(&view.timeline, None, index)
-        {
-            show_match(view, &jump, &mut session.expanded, &mut session.unfolded);
-        }
-        session.search = Some(search);
-        self.reveal = None;
-    }
-
-    /// Downloads what the expanded items need and was not asked for yet
-    /// ([`ExpandFetch`]), including what arrived while an item was open.
-    fn fetch_expanded(&mut self, clock: Clock, out: &mut Vec<Out>) {
-        let Some((view, session)) = open_session(&self.view).zip(self.session.as_mut()) else {
-            return;
-        };
-        for fetch in session.fetch.due(&view.timeline, &session.expanded) {
-            self.dispatch_user(fetch, Purpose::Plain, clock, out);
-        }
-    }
-
     /// The end of every step: what is due unforced, then what changed for
     /// Dart.
     fn after(&mut self, clock: Clock, out: &mut Vec<Out>) {
         self.mark_read(clock, false, out);
-        self.publish(clock, true, out);
+        self.publish(clock, out);
     }
 
-    /// Sends Dart what changed since it was last sent; the timeline and the
-    /// search only if `rows` may have changed.
-    fn publish(&mut self, clock: Clock, rows: bool, out: &mut Vec<Out>) {
+    /// Sends Dart what changed since it was last sent.
+    fn publish(&mut self, clock: Clock, out: &mut Vec<Out>) {
         let Some(view) = &self.view else {
             return;
         };
@@ -985,51 +709,8 @@ impl Head {
             self.sent.screen = Some(shown.clone());
             out.push(Out::Screen(shown));
         }
-        if !rows {
-            return;
-        }
-
-        let (id, call, rows) = match (open, &mut self.session) {
-            (Some(view), Some(session)) => (
-                Some(view.id),
-                view.subagent.as_ref().map(|s| s.call),
-                chat::rows(
-                    view,
-                    &session.expanded,
-                    &session.unfolded,
-                    &mut session.heads,
-                    &mut session.candidates,
-                    &self.data_dir,
-                    clock.wall_ms,
-                ),
-            ),
-            _ => (None, None, Rows::default()),
-        };
-        // Another view's rows are another list: a snapshot, not a diff.
-        let updates = match &self.sent.timeline {
-            Some((sent_id, sent_call, old)) if (*sent_id, *sent_call) == (id, call) => {
-                item_row::diff(old, &rows)
-            }
-            _ => None,
-        };
-        match updates {
-            Some(updates) => out.extend(updates.into_iter().map(Out::Timeline)),
-            None => out.push(Out::Timeline(TimelineUpdate::Snapshot {
-                session_id: id.map(|id| id.0.to_string()),
-                items: rows.rows.clone(),
-            })),
-        }
-        let found = match (open, self.session.as_ref().and_then(|s| s.search.as_ref())) {
-            (Some(view), Some(search)) => search::update(search, view, &rows.rows),
-            _ => search::closed(),
-        };
-        self.sent.timeline = Some((id, call, rows.rows));
-        if self.sent.search.as_ref() != Some(&found) {
-            self.sent.search = Some(found.clone());
-            out.push(Out::Search(found));
-        }
-
         // The runs are the session's whichever view of it shows.
+        let id = open.map(|view| view.id);
         let runs = match (open, &mut self.session) {
             (Some(view), Some(session)) => shell::rows(
                 view,
@@ -1075,11 +756,7 @@ impl Head {
             Some(view) if self.session.as_ref().is_none_or(|s| s.id != view.id) => {
                 self.session = Some(SessionHead::new(view));
             }
-            Some(view) => {
-                if let Some(session) = &mut self.session {
-                    session.subagent = view.subagent.as_ref().map(|s| s.call);
-                }
-            }
+            Some(_) => {}
             None => self.session = None,
         }
     }
@@ -1140,17 +817,6 @@ impl Head {
         }
     }
 
-    /// The open session's logged entry at `seq`.
-    fn entry(&self, seq: Seq) -> Option<&Entry> {
-        open_session(&self.view)?
-            .timeline
-            .iter()
-            .find_map(|item| match item {
-                TimelineItem::Logged { seq: s, entry, .. } if *s == seq => Some(entry),
-                _ => None,
-            })
-    }
-
     /// What the user did in the prompt that recreates a refused session. It
     /// completes nothing, so it has no row to move to or enter. An edit of an
     /// older fill changes nothing.
@@ -1192,61 +858,11 @@ impl Head {
     }
 }
 
-/// The blobs of a logged user message's images; none for any other entry.
-fn message_image_blobs(entry: &Entry) -> Vec<&BlobView> {
-    match entry {
-        Entry::UserMessage { images, .. } => images
-            .iter()
-            .filter_map(|image| image.content.blob())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// The open session in `view`, if a session is the screen.
 fn open_session(view: &Option<ViewState>) -> Option<&SessionView> {
     match &view.as_ref()?.screen {
         Screen::Session(session) => Some(session),
         _ => None,
-    }
-}
-
-/// A message the user wrote, logged or still on its way.
-fn prompt(item: &TimelineItem) -> Option<&str> {
-    match item {
-        TimelineItem::Pending { text, .. }
-        | TimelineItem::Logged {
-            entry: Entry::UserMessage { text, .. },
-            ..
-        } => Some(text),
-        TimelineItem::Logged { .. } | TimelineItem::Change { .. } => None,
-    }
-}
-
-/// Shows the match a search jumped to: its item expanded when the match
-/// shows only expanded, and the run it folds into unfolded.
-fn show_match(
-    view: &SessionView,
-    jump: &Jump,
-    expanded: &mut HashSet<Seq>,
-    unfolded: &mut HashSet<Seq>,
-) {
-    if let Some(seq) = jump.expand {
-        expanded.insert(seq);
-    }
-    if let Some(run) = steps::runs(&view.timeline)
-        .into_iter()
-        .find(|run| run.folds(jump.index))
-    {
-        unfolded.insert(run.key);
-    }
-}
-
-/// The seq of a logged item's key; pending messages do not expand.
-fn logged(key: ItemKey) -> Option<Seq> {
-    match key {
-        ItemKey::Logged(seq) => Some(seq),
-        ItemKey::Pending(_) => None,
     }
 }
 

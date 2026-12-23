@@ -3,7 +3,7 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::intents::{CopyWhat, DecisionView};
+use super::intents::DecisionView;
 use super::screen::AgentState;
 use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
@@ -1127,4 +1127,14 @@ pub enum PermissionModeView {
     Auto,
     DontAsk,
     Bypass,
+}
+
+/// What of a row [`SessionIntent::Copy`] copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
+pub enum CopyWhat {
+    /// A message's text; a call's output, file or diff.
+    Main,
+    /// A shell call's command without the `$ ` prompt; another call's
+    /// title and detail.
+    Call,
 }
