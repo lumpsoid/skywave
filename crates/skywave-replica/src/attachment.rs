@@ -22,12 +22,12 @@
 //! [`store`] writes the prepared bytes to `<data>/attachments/<sha256 hex>`.
 //! It lives in core so the TUI's future `/attach <path>` follows the same
 //! rules. A file that is not an image is not prepared at all: [`store_file`]
-//! copies it there as it is.
+//! copies it there as it is. [`attach`] does the one or the other, by the bytes.
 
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
-use std::io::{self, Cursor};
+use std::io::{self, Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
@@ -40,7 +40,7 @@ use skywave_proto::{ContentHash, ImageType};
 use uuid::Uuid;
 
 use crate::identity::{sync_dir, write_private};
-use crate::model::AttachedImage;
+use crate::model::{AttachedFile, AttachedImage};
 
 /// The longest side, in pixels, an attached image keeps.
 pub const MAX_SIDE: u32 = 1568;
@@ -105,6 +105,94 @@ impl fmt::Display for AttachRefusal {
 }
 
 impl std::error::Error for AttachRefusal {}
+
+/// Where an attachment's bytes come from.
+#[derive(Clone, PartialEq, Eq)]
+pub enum AttachSource {
+    /// A file the picker or a drop named: an image or any other file.
+    File(PathBuf),
+    /// Bytes a paste or a keyboard insert carried: always an image.
+    Bytes(Vec<u8>),
+}
+
+/// The bytes are not printed: a picture can be megabytes.
+impl fmt::Debug for AttachSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => write!(f, "File({})", path.display()),
+            Self::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+        }
+    }
+}
+
+/// What a draft keeps of an attachment that is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attached {
+    Image(AttachedImage),
+    File(AttachedFile),
+}
+
+/// Why nothing was stored of an [`AttachSource`].
+#[derive(Debug, thiserror::Error)]
+pub enum AttachFailure {
+    #[error("the file could not be read: {0}")]
+    FileUnreadable(io::Error),
+    #[error("the file has no usable name")]
+    FileUnnamed,
+    #[error("the file could not be saved: {0}")]
+    FileNotSaved(io::Error),
+    #[error("the image could not be read: {0}")]
+    ImageUnreadable(io::Error),
+    #[error(transparent)]
+    ImageRefused(#[from] AttachRefusal),
+    #[error("the image could not be saved: {0}")]
+    ImageNotSaved(io::Error),
+}
+
+/// Most bytes read from a file to tell an image by its header.
+const HEAD_LEN: u64 = 16;
+
+/// Stores `source` under `data_dir`: an image, told by its bytes, as
+/// [`prepare`] makes it, and any other file as it is, under its name. Blocks: an
+/// image takes 50-400 ms of CPU.
+pub fn attach(data_dir: &Path, source: AttachSource) -> Result<Attached, AttachFailure> {
+    let path = match source {
+        AttachSource::File(path) => path,
+        AttachSource::Bytes(bytes) => return attach_image(data_dir, &bytes),
+    };
+    let head = file_head(&path).map_err(AttachFailure::FileUnreadable)?;
+    if ImageType::sniff(&head).is_some() {
+        let bytes = fs::read(&path).map_err(AttachFailure::ImageUnreadable)?;
+        return attach_image(data_dir, &bytes);
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(AttachFailure::FileUnnamed)?
+        .to_owned();
+    let (sha256, size) = store_file(data_dir, &path).map_err(AttachFailure::FileNotSaved)?;
+    Ok(Attached::File(AttachedFile {
+        sha256,
+        name,
+        size,
+        replace: None,
+    }))
+}
+
+fn attach_image(data_dir: &Path, bytes: &[u8]) -> Result<Attached, AttachFailure> {
+    let prepared = prepare(bytes)?;
+    store(data_dir, &prepared).map_err(AttachFailure::ImageNotSaved)?;
+    Ok(Attached::Image(prepared.attached()))
+}
+
+/// The first bytes of the file at `path`, at most [`HEAD_LEN`] of them.
+fn file_head(path: &Path) -> io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    fs::File::open(path)?
+        .take(HEAD_LEN)
+        .read_to_end(&mut head)?;
+    Ok(head)
+}
 
 /// Prepares the picked or pasted image `bytes` for upload; the module docs
 /// give the rules.
@@ -572,6 +660,60 @@ mod tests {
         // Only the stored file is there: no temporary file was left behind.
         let entries = fs::read_dir(attachment_dir(dir.path())).unwrap().count();
         assert_eq!(entries, 1);
+    }
+
+    #[test]
+    fn a_file_is_attached_as_the_image_it_is_or_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        // The bytes say what it is, not the name.
+        let picture = dir.path().join("photo.dat");
+        let bytes = png(&photo(8, 8));
+        fs::write(&picture, &bytes).unwrap();
+        let prepared = prepare(&bytes).unwrap();
+        assert_eq!(
+            attach(dir.path(), AttachSource::File(picture)).unwrap(),
+            Attached::Image(prepared.attached())
+        );
+        assert!(attachment_path(dir.path(), prepared.sha256).is_file());
+
+        let content = b"%PDF-1.4 not a picture";
+        let notes = dir.path().join("notes.pdf");
+        fs::write(&notes, content).unwrap();
+        let sha256 = ContentHash::of(content);
+        assert_eq!(
+            attach(dir.path(), AttachSource::File(notes)).unwrap(),
+            Attached::File(AttachedFile {
+                sha256,
+                name: "notes.pdf".into(),
+                size: content.len() as u64,
+                replace: None,
+            })
+        );
+        assert_eq!(
+            fs::read(attachment_path(dir.path(), sha256)).unwrap(),
+            content
+        );
+    }
+
+    #[test]
+    fn pasted_bytes_are_an_image_or_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = png(&photo(8, 8));
+        let prepared = prepare(&bytes).unwrap();
+        assert_eq!(
+            attach(dir.path(), AttachSource::Bytes(bytes)).unwrap(),
+            Attached::Image(prepared.attached())
+        );
+        let refused = attach(dir.path(), AttachSource::Bytes(b"%PDF-1.4".to_vec()));
+        assert_eq!(refused.unwrap_err().to_string(), "not an image");
+        let stored = fs::read_dir(attachment_dir(dir.path())).unwrap().count();
+        assert_eq!(stored, 1, "only the image");
+    }
+
+    #[test]
+    fn attach_source_prints_the_size_of_its_bytes_not_the_bytes() {
+        let printed = format!("{:?}", AttachSource::Bytes(vec![7; 1_000_000]));
+        assert_eq!(printed, "Bytes(1000000 bytes)");
     }
 
     #[test]

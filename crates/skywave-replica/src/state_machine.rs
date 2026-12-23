@@ -4660,6 +4660,16 @@ impl Model {
         })
     }
 
+    /// The images and files of session `id`'s next message.
+    pub(crate) fn draft_attachments(
+        &self,
+        id: SessionId,
+    ) -> Option<(Vec<AttachedImage>, Vec<AttachedFile>)> {
+        self.session_or_creating(id)?;
+        let files = self.draft_files_of(id).to_vec();
+        Some((self.draft_images_of(id).to_vec(), files))
+    }
+
     /// Session `id`'s app screen, wherever the head is; only from loaded events.
     pub(crate) fn session_app_screen(&self, id: SessionId) -> AppScreenView {
         self.app_screen_view(id, self.events(id))

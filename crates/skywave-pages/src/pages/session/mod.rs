@@ -4,6 +4,7 @@
 //! of the page is still the head's.
 
 mod ask;
+mod attachments;
 mod contexts;
 mod frame;
 mod now;
@@ -13,10 +14,11 @@ mod views;
 use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::policy::question_unanswered;
 use skywave_present::text::clean_line;
+use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{
-    Action, AgentView, ApprovalId, CallId, ComposerMode, ContextId, Core, Decision, Effort,
-    PermissionMode, QuestionPrompt, ScreenAction, SessionAskView, SessionContextsView,
-    SessionFrameView, SessionId, TaskId,
+    Action, AgentView, ApprovalId, CallId, ComposerMode, ContentHash, ContextId, Core, Decision,
+    Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, SessionAskView,
+    SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
 pub use ask::{
@@ -24,6 +26,8 @@ pub use ask::{
     QuestionPart,
 };
 use ask::{Picks, approval, ask, one_tap, tapped};
+use attachments::{Asked, Preparations, Refusal, attach, has_room};
+pub use attachments::{Attachments, DraftFile, DraftImage};
 pub use contexts::{ContextRow, Contexts};
 use contexts::{can_switch, contexts, discardable_move, label, listed, new_scope};
 pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
@@ -47,6 +51,7 @@ pub struct SessionScreen {
     /// What the agent waits on the user for; `None` for nothing, and until the
     /// core's screen has loaded the session.
     pub ask: Option<Ask>,
+    pub attachments: Attachments,
     pub agent: AgentSettings,
     pub safety_check: SafetyCheck,
 }
@@ -98,6 +103,10 @@ pub enum SessionPageError {
     LinkNotRetried,
     #[error("Your answer could not be saved on this device. Answer again.")]
     NotAnswered,
+    #[error("“{name}” is still attached: this device could not save the change. Remove it again.")]
+    FileNotDetached { name: String },
+    #[error("The image is still attached: this device could not save the change. Remove it again.")]
+    ImageNotDetached,
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -114,6 +123,7 @@ pub struct SessionPage {
     /// What the user picked for the question they picked for last. Kept over a
     /// close, so leaving the session loses none of it.
     picks: Option<Picks>,
+    preparations: Preparations,
 }
 
 #[derive(Debug, Default)]
@@ -150,7 +160,7 @@ impl SessionPage {
             &self.state,
             State::Open { session: open, app_screen: true, .. } if *open == session
         );
-        let shown = look(session, app_screen, self.picks.as_ref(), modules);
+        let shown = self.look(session, app_screen, modules);
         self.state = State::Open {
             visit,
             session,
@@ -163,7 +173,15 @@ impl SessionPage {
     /// Closes the page if `visit` is the one it was opened for; a `Close` that
     /// comes after the next `Open` changes nothing.
     pub fn close(&mut self, visit: u32) {
-        if matches!(&self.state, State::Open { visit: open, .. } if *open == visit) {
+        if let State::Open {
+            visit: open,
+            session,
+            ..
+        } = &self.state
+            && *open == visit
+        {
+            // Seen by now.
+            self.preparations.clear_refusals(*session);
             self.state = State::Closed;
         }
     }
@@ -635,6 +653,114 @@ impl SessionPage {
         })
     }
 
+    /// Has each of `sources` prepared for `session`'s next message; the answer to
+    /// each comes to [`SessionPage::attachment_prepared`]. Refusals shown go, and
+    /// a pasted image there is no room for is one. A session the page is not open
+    /// on changes nothing.
+    pub fn attach(
+        &mut self,
+        session: SessionId,
+        sources: Vec<AttachSource>,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if self.is_open_on(session)
+            && let Some(held) = modules.core.draft_attachments(session)
+        {
+            self.preparations.clear_refusals(session);
+            for source in sources {
+                let room = has_room(&source, &held, self.preparations.count(session));
+                let req = self.preparations.ask(session, &source);
+                if room {
+                    let request = Request::PrepareAttachment { req, source };
+                    modules.core.request(request);
+                } else if let Some(asked) = self.preparations.answered(req) {
+                    let refusal = Refusal::TooMany { what: asked.what };
+                    self.preparations.refuse(session, &refusal);
+                }
+            }
+        }
+        self.run(session, modules, || None)
+    }
+
+    /// Attaches what preparation `req` made to the draft it was asked for, stored
+    /// before this returns, or keeps why not for that session's screen. The page
+    /// need not be open on it. The screen if it changed; an answer to nothing
+    /// asked changes nothing.
+    pub fn attachment_prepared(
+        &mut self,
+        req: u64,
+        prepared: Result<Attached, String>,
+        modules: SessionModules<'_>,
+    ) -> Option<SessionScreen> {
+        let Asked { session, what } = self.preparations.answered(req)?;
+        let held = modules.core.draft_attachments(session).unwrap_or_default();
+        let done = match prepared {
+            Err(reason) => Err(Refusal::NotPrepared { what, reason }),
+            Ok(attached) => attach(session, &what, attached, &held).and_then(|action| {
+                let Some(action) = action else { return Ok(()) };
+                modules.core.dispatch(action).map_err(|error| {
+                    tracing::warn!(session = %session.0, %error, "attachment not saved");
+                    Refusal::NotSaved { what }
+                })
+            }),
+        };
+        if let Err(refusal) = done {
+            self.preparations.refuse(session, &refusal);
+        }
+        self.synced(modules)
+    }
+
+    /// Takes the image `sha256` off `session`'s next message, stored before this
+    /// returns. One it does not carry (a second tap) changes nothing, as for a
+    /// session the page is not open on.
+    pub fn detach_image(
+        &mut self,
+        session: SessionId,
+        sha256: ContentHash,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let action = Action::Detach {
+            session_id: session,
+            sha256,
+        };
+        self.detach(session, modules, action, SessionPageError::ImageNotDetached)
+    }
+
+    /// As [`SessionPage::detach_image`], for the file called `name`.
+    pub fn detach_file(
+        &mut self,
+        session: SessionId,
+        name: String,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let failure = SessionPageError::FileNotDetached {
+            name: clean_line(&name),
+        };
+        let action = Action::DetachFile {
+            session_id: session,
+            name,
+        };
+        self.detach(session, modules, action, failure)
+    }
+
+    /// The core drops nothing for what the draft does not carry.
+    fn detach(
+        &mut self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+        action: Action,
+        failure: SessionPageError,
+    ) -> Answer {
+        if self.is_open_on(session) {
+            self.preparations.clear_refusals(session);
+        }
+        self.run(session, modules, || Some((action, failure)))
+    }
+
+    fn is_open_on(&self, session: SessionId) -> bool {
+        matches!(&self.state, State::Open { session: open, .. } if *open == session)
+    }
+
     /// The screen after the replica changed; `None` while closed, and when it
     /// is the one already shown.
     pub fn synced(&mut self, modules: SessionModules<'_>) -> Option<SessionScreen> {
@@ -643,15 +769,15 @@ impl SessionPage {
             app_screen,
             shown,
             ..
-        } = &mut self.state
+        } = &self.state
         else {
             return None;
         };
-        let next = look(*session, *app_screen, self.picks.as_ref(), modules);
+        let next = self.look(*session, *app_screen, modules);
         if **shown == next {
             return None;
         }
-        **shown = next.clone();
+        self.show(next.clone());
         next
     }
 
@@ -757,9 +883,8 @@ impl SessionPage {
         let State::Open {
             session: open,
             app_screen,
-            shown,
             ..
-        } = &mut self.state
+        } = &self.state
         else {
             return Ok(None);
         };
@@ -773,8 +898,31 @@ impl SessionPage {
                 }
             }
         }
-        **shown = look(*open, *app_screen, self.picks.as_ref(), modules);
-        Ok((**shown).clone())
+        let next = self.look(*open, *app_screen, modules);
+        self.show(next.clone());
+        Ok(next)
+    }
+
+    /// Keeps `screen` as the last one given.
+    fn show(&mut self, screen: Option<SessionScreen>) {
+        if let State::Open { shown, .. } = &mut self.state {
+            **shown = screen;
+        }
+    }
+
+    fn look(
+        &self,
+        session: SessionId,
+        app_screen: bool,
+        modules: SessionModules<'_>,
+    ) -> Option<SessionScreen> {
+        look(
+            session,
+            app_screen,
+            self.picks.as_ref(),
+            &self.preparations,
+            modules,
+        )
     }
 }
 
@@ -787,6 +935,7 @@ fn look(
     session: SessionId,
     app_screen: bool,
     picks: Option<&Picks>,
+    preparations: &Preparations,
     modules: SessionModules<'_>,
 ) -> Option<SessionScreen> {
     let settings = modules.core.session_settings(session)?;
@@ -811,6 +960,12 @@ fn look(
             .core
             .session_ask(session)
             .map(|view| ask(&view, picks)),
+        attachments: match scope.mode {
+            ComposerMode::Agent => {
+                preparations.shown(session, modules.core.draft_attachments(session)?)
+            }
+            ComposerMode::Shell => Attachments::default(),
+        },
         agent: agent_settings(&settings.agent),
         safety_check: safety_check(&settings),
     })

@@ -23,6 +23,7 @@ use skywave_proto::{
     TranscribeResult, UsageLimitsResult, WorktreeList,
 };
 
+use crate::attachment::Attached;
 use crate::engine::downloads::{BlobFacts, BlobQueueChange};
 use crate::engine::search::SessionsFound;
 use crate::lines::LineIndex;
@@ -178,6 +179,8 @@ pub enum PageAnswer {
     LinesRead(Result<Vec<String>, String>),
     /// To [`Request::Search`](crate::Request::Search).
     Searched(Result<SessionsFound, String>),
+    /// To [`Request::PrepareAttachment`](crate::Request::PrepareAttachment).
+    AttachmentPrepared(Result<Attached, String>),
 }
 
 /// What one connection of the link brings or asks.

@@ -142,6 +142,10 @@ impl SyncInbox {
             PageAnswer::Searched(_) => {
                 tracing::debug!(req, "a search nobody asked for dropped");
             }
+            // The session page takes it before it gets here.
+            PageAnswer::AttachmentPrepared(_) => {
+                tracing::debug!(req, "an attachment nobody asked for dropped");
+            }
         }
         Ok(())
     }

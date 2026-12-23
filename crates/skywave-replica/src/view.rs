@@ -1811,6 +1811,16 @@ pub struct SessionFrameView {
     pub rules: Vec<RuleSuggestion>,
 }
 
+/// What this device's next message of a session carries besides its text, for a
+/// head's page of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftAttachments {
+    /// In order, each with the path of its file on this device.
+    pub images: Vec<(AttachedImage, PathBuf)>,
+    /// As [`SessionView::draft_files`].
+    pub files: Vec<AttachedFile>,
+}
+
 /// Which view of a session the core's screen shows, and what others the server
 /// offers, for a head's page of its own.
 #[derive(Debug, Clone, PartialEq)]

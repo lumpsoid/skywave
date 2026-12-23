@@ -14,6 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 use chrono::Utc;
 
 use crate::action::Action;
+use crate::attachment::attachment_path;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
@@ -26,13 +27,13 @@ use crate::searcher::Searcher;
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
-use crate::view::SettingsView;
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
     ListKind, PairingView, SessionAskView, SessionContextsView, SessionFrameView, SessionId,
     SessionInfoView, SessionListView, SessionNowView, SessionScopeView, SessionSettingsView,
     StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane, WorkdirView,
 };
+use crate::view::{DraftAttachments, SettingsView};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -379,6 +380,20 @@ impl Core {
     /// those the core's screen has loaded.
     pub fn session_scope(&self, id: SessionId) -> Option<SessionScopeView> {
         lock(&self.shared.state).model.session_scope(id)
+    }
+
+    /// What session `id`'s next message carries on this device besides its text,
+    /// as of now; `None` for one the replica does not hold.
+    pub fn draft_attachments(&self, id: SessionId) -> Option<DraftAttachments> {
+        let (images, files) = lock(&self.shared.state).model.draft_attachments(id)?;
+        let path = |sha256| attachment_path(&self.shared.data_dir, sha256);
+        Some(DraftAttachments {
+            images: images
+                .into_iter()
+                .map(|image| (image.clone(), path(image.sha256)))
+                .collect(),
+            files,
+        })
     }
 
     /// Session `id`'s app screen, from the events the core's screen has loaded:

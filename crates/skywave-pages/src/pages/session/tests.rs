@@ -1530,3 +1530,198 @@ fn a_subagents_view_says_whose_it_is_and_has_no_tabs() {
     f.core.dispatch(Action::Back).unwrap();
     assert_eq!(tabs_of(&f.open().shown).0, ViewKind::Shell);
 }
+
+impl Fixture {
+    fn attach(&mut self, sources: Vec<AttachSource>) -> Attachments {
+        let session = self.session;
+        self.call(|page, modules| page.attach(session, sources, modules))
+            .unwrap()
+            .unwrap()
+            .attachments
+    }
+
+    /// What the engine was asked to prepare, by number.
+    fn asked(&self, requests: &std::sync::mpsc::Receiver<Request>) -> Vec<(u64, AttachSource)> {
+        requests
+            .try_iter()
+            .filter_map(|request| match request {
+                Request::PrepareAttachment { req, source } => Some((req, source)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn prepared(&mut self, req: u64, prepared: Result<Attached, String>) {
+        self.call(|page, modules| page.attachment_prepared(req, prepared, modules));
+    }
+}
+
+fn from_disk(name: &str) -> AttachSource {
+    AttachSource::File(format!("/pictures/{name}").into())
+}
+
+fn image(tag: u8, size: u64) -> Attached {
+    Attached::Image(skywave_replica::model::AttachedImage {
+        sha256: ContentHash::of(&[tag]),
+        media_type: skywave_replica::ImageType::Png,
+        size,
+        width: 1,
+        height: 1,
+    })
+}
+
+fn file(name: &str) -> Attached {
+    Attached::File(skywave_replica::model::AttachedFile {
+        sha256: ContentHash::of(name.as_bytes()),
+        name: name.into(),
+        size: 2048,
+        replace: None,
+    })
+}
+
+#[test]
+fn what_is_picked_is_prepared_then_attached_and_can_be_removed() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.open();
+    let shown = f.attach(vec![from_disk("a.png"), from_disk("notes.pdf")]);
+    assert_eq!((shown.preparing, shown.images.len()), (2, 0));
+    let asked = f.asked(&requests);
+    assert_eq!(asked[0].1, from_disk("a.png"));
+    assert_eq!(asked[1].1, from_disk("notes.pdf"));
+
+    f.prepared(asked[0].0, Ok(image(1, 1024)));
+    f.prepared(asked[1].0, Ok(file("notes.pdf")));
+    // The same answer again is to nothing asked.
+    f.prepared(asked[0].0, Ok(image(2, 1024)));
+    let shown = f.open().attachments;
+    assert_eq!(shown.preparing, 0);
+    assert_eq!(shown.images.len(), 1);
+    let sha256 = ContentHash::of(&[1]);
+    assert_eq!(shown.images[0].sha256, sha256);
+    assert!(shown.images[0].path.ends_with(sha256.to_hex()));
+    assert_eq!(shown.files[0].name, "notes.pdf");
+    assert!(!shown.files[0].replaces);
+
+    let session = f.session;
+    for _ in 0..2 {
+        let shown = f
+            .call(|page, modules| page.detach_image(session, sha256, modules))
+            .unwrap()
+            .unwrap();
+        assert!(shown.attachments.images.is_empty());
+    }
+    let shown = f
+        .call(|page, modules| page.detach_file(session, "notes.pdf".into(), modules))
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.attachments, Attachments::default());
+}
+
+#[test]
+fn a_pasted_image_past_the_cap_is_refused_unprepared() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.open();
+    let paste = |tag| AttachSource::Bytes(vec![tag]);
+    f.attach((0..7).map(paste).collect());
+    for (tag, (req, _)) in (0..).zip(f.asked(&requests)) {
+        f.prepared(req, Ok(image(tag, 1)));
+    }
+    // Positive control: the eighth has room, and counts while it is prepared.
+    let shown = f.attach(vec![paste(7), paste(8)]);
+    assert_eq!((shown.images.len(), shown.preparing), (7, 1));
+    assert_eq!(shown.refusals.len(), 1);
+    assert!(shown.refusals[0].starts_with("The pasted image was not attached: a message takes"));
+    let eighth = f.asked(&requests);
+    assert_eq!(eighth.len(), 1);
+
+    // A file turns out to be an image only once prepared.
+    let shown = f.attach(vec![from_disk("ninth.png")]);
+    assert!(shown.refusals.is_empty(), "the next try clears them");
+    let ninth = f.asked(&requests);
+    f.prepared(eighth[0].0, Ok(image(7, 1)));
+    f.prepared(ninth[0].0, Ok(image(8, 1)));
+    let shown = f.open().attachments;
+    assert_eq!((shown.images.len(), shown.preparing), (8, 0));
+    assert!(shown.refusals[0].starts_with("“ninth.png” was not attached"));
+}
+
+#[test]
+fn a_file_of_a_name_already_attached_and_images_too_large_together_are_refused() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.open();
+    let most = skywave_proto::limits::ATTACHMENTS_MAX_TOTAL_BYTES;
+    let names = ["n.pdf", "n.pdf", "big.png", "more.png"];
+    f.attach(names.map(from_disk).into());
+    let made = [file("n.pdf"), file("n.pdf"), image(1, most), image(2, 1)];
+    for ((req, _), made) in f.asked(&requests).into_iter().zip(made) {
+        f.prepared(req, Ok(made));
+    }
+    let shown = f.open().attachments;
+    assert_eq!((shown.files.len(), shown.images.len()), (1, 1));
+    let [name, size] = shown.refusals.as_slice() else {
+        panic!("{:?}", shown.refusals);
+    };
+    assert!(name.contains("has a file of that name"), "{name}");
+    assert!(size.starts_with("“more.png”"), "{size}");
+}
+
+#[test]
+fn a_refusal_that_comes_while_the_page_is_closed_shows_at_the_next_open() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.open();
+    f.attach(vec![from_disk("gone.pdf"), from_disk("notes.pdf")]);
+    let asked = f.asked(&requests);
+    f.call(|page, _| page.close(1));
+    f.prepared(asked[0].0, Err("the file could not be read: gone".into()));
+    f.core.db().refuse_writes().unwrap();
+    f.prepared(asked[1].0, Ok(file("notes.pdf")));
+    let shown = f.open().attachments;
+    assert_eq!(
+        shown.refusals,
+        [
+            "“gone.pdf” was not attached: the file could not be read: gone.",
+            "“notes.pdf” was not attached: this device could not save it. Attach it again.",
+        ]
+    );
+    assert!(shown.files.is_empty());
+    // Seen there, so it goes with the page.
+    f.call(|page, _| page.close(1));
+    assert!(f.open().attachments.refusals.is_empty());
+}
+
+#[test]
+fn an_attachment_that_can_t_be_removed_stays() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.open();
+    f.attach(vec![from_disk("notes.pdf")]);
+    let asked = f.asked(&requests);
+    f.prepared(asked[0].0, Ok(file("notes.pdf")));
+    f.core.db().refuse_writes().unwrap();
+    let session = f.session;
+    let name = String::from("notes.pdf");
+    assert_eq!(
+        f.call(|page, modules| page.detach_file(session, name.clone(), modules)),
+        Err(SessionPageError::FileNotDetached { name })
+    );
+    assert_eq!(f.open().attachments.files.len(), 1);
+}
+
+#[test]
+fn a_command_carries_no_attachments() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.on_screen();
+    f.hello_offering(false, true);
+    f.attach(vec![from_disk("notes.pdf")]);
+    let asked = f.asked(&requests);
+    f.prepared(asked[0].0, Ok(file("notes.pdf")));
+    let shown = f.show_view(ViewKind::Shell).unwrap().unwrap();
+    assert_eq!(shown.attachments, Attachments::default());
+    let shown = f.show_view(ViewKind::Chat).unwrap().unwrap();
+    assert_eq!(shown.attachments.files.len(), 1);
+}

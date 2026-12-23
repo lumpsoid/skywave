@@ -21,7 +21,7 @@ use skywave_proto::{
     TranscribeResult,
 };
 
-use crate::attachment::attachment_path;
+use crate::attachment::{AttachSource, attachment_path};
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files, sweep_blob_files};
 use crate::client::{Core, CoreError, State, lock};
 use crate::engine::downloads::Queue;
@@ -187,6 +187,11 @@ pub enum Request {
         query: Query,
         scope: Option<SessionId>,
     },
+    /// Store what `source` names for a draft to carry
+    /// ([`attach`](crate::attachment::attach)), for the session page, off the
+    /// owner's thread: an image is decoded and shrunk. Needs no server. Reported
+    /// as a `SyncReport::Answer` to `req`, which goes to the page.
+    PrepareAttachment { req: u64, source: AttachSource },
     /// Stage the recording at `recording` and ask for its words, trying again
     /// over a bad link until the server settles it
     /// ([`engine::transcription`](crate::engine::transcription)). Reported as

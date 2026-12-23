@@ -27,8 +27,8 @@
 //! - `ListConversations`, `Storage`, `ReclaimStorage`, `Worktrees`,
 //!   `UsageLimits`, `LoginStart`, `LoginFinish` and `Workdir` ask the server
 //!   the same way, each within its own timeout.
-//! - `DeviceStorage`, `IndexLines`, `ReadLines` and `Search` read this device's
-//!   disk on a blocking thread and report the same way.
+//! - `DeviceStorage`, `IndexLines`, `ReadLines`, `Search` and `PrepareAttachment`
+//!   use this device's disk alone, on a blocking thread, and report the same way.
 //! - `ReclaimDeviceStorage` is passed on to the replica's owner, who gives the
 //!   database's free pages back a step at a time ([`SyncReport::ReclaimDeviceSpace`]).
 //! - `PushWorkdirFile` and `Transcribe` each run on a task of their own, over
@@ -131,7 +131,7 @@ use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
     Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, WriteFileRequest,
 };
-use skywave_replica::attachment::attachment_path;
+use skywave_replica::attachment::{attach, attachment_path};
 use skywave_replica::engine::backoff::Backoff;
 use skywave_replica::engine::link::{Ended, LinkError, Next, Reconnect, synced};
 use skywave_replica::engine::outbox::{AfterFailure, Resends};
@@ -587,6 +587,15 @@ impl Engine {
                     PageAnswer::Searched,
                 );
             }
+            Request::PrepareAttachment { req, source } => {
+                let data_dir = self.data_dir.clone();
+                self.read_device(
+                    "an attachment's preparation",
+                    req,
+                    move || attach(&data_dir, source),
+                    PageAnswer::AttachmentPrepared,
+                );
+            }
         }
     }
 
@@ -618,7 +627,7 @@ impl Engine {
         });
     }
 
-    /// Runs `read`, which blocks on this device's disk, off the async
+    /// Runs `read`, which blocks on this device's disk or CPU, off the async
     /// workers, and reports what came of it as the answer to `req`.
     fn read_device<T, E>(
         &self,
@@ -2751,6 +2760,27 @@ mod tests {
             reports.recv().await,
             Some(SyncReport::Answer { req: 11, answer })
         );
+
+        use skywave_replica::attachment::{AttachSource, Attached};
+        let notes = dir.path().join("notes.txt");
+        std::fs::write(&notes, "to read").unwrap();
+        let prepare = Request::PrepareAttachment {
+            req: 12,
+            source: AttachSource::File(notes),
+        };
+        requests.send(prepare).unwrap();
+        let sha256 = ContentHash::of(b"to read");
+        let answer = PageAnswer::AttachmentPrepared(Ok(Attached::File(AttachedFile {
+            sha256,
+            name: "notes.txt".into(),
+            size: 7,
+            replace: None,
+        })));
+        assert_eq!(
+            reports.recv().await,
+            Some(SyncReport::Answer { req: 12, answer })
+        );
+        assert!(attachment_path(&seam.data_dir(), sha256).is_file());
         engine.abort();
     }
 
