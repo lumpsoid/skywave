@@ -9,13 +9,39 @@
 mod support;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use skywave_replica::{
-    Action, BlobState, ChangedFile, ChangesResult, Connector, DiffBody, EngineConfig, FileChange,
-    Screen, TransportError, ViewState, WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
+    Action, BlobState, BoxFuture, ChangedFile, ChangesResult, Connector, DiffBody, EngineConfig,
+    ExpectedRun, FileChange, Identity, PairError, Paired, Screen, ServerAddress, Transport,
+    TransportError, ViewState, WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use skywaved::agent::fake::{FakeAgent, FakeScript};
 use support::{Client, Daemon, config};
+
+/// No server to reach.
+struct Offline;
+
+impl Connector for Offline {
+    fn connect(
+        &self,
+        _: &ServerAddress,
+        _: &dyn Identity,
+        _: &ExpectedRun,
+    ) -> Result<Arc<dyn Transport>, TransportError> {
+        Err(TransportError::Unreachable("no network".into()))
+    }
+
+    fn pair<'a>(
+        &'a self,
+        _: &'a ServerAddress,
+        _: &'a str,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Paired, PairError>> {
+        Box::pin(async { Err(PairError::Unreachable("no network".into())) })
+    }
+}
 
 /// Runs git for test setup in `dir`, immune to the user's config.
 fn git(dir: &Path, args: &[&str]) {
@@ -147,9 +173,7 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
     let client = Client::open_in(
         dir,
         EngineConfig {
-            connector: Connector::new(|_, _, _, _| {
-                Err(TransportError::Unreachable("no network".into()))
-            }),
+            connector: Arc::new(Offline),
             ..config()
         },
     );

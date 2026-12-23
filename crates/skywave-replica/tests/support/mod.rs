@@ -22,10 +22,12 @@ use skywave_proto::{
     SessionOrigin,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, Backoff, Core, DeviceId, DeviceRef, EngineConfig, Entry, Jitter, Link,
-    ListKind, OutboxEntry, OutboxStatus, Screen, Seam, SessionRow, SessionView, TimelineItem,
-    TransportConfig, ViewState,
+    Action, ApprovalStatus, Backoff, BoxFuture, Connector, Core, DeviceId, DeviceRef, EngineConfig,
+    Entry, ExpectedRun, Identity, Jitter, Link, ListKind, OutboxEntry, OutboxStatus, PairError,
+    Paired, Screen, Seam, ServerAddress, SessionRow, SessionView, TimelineItem, Transport,
+    TransportError, ViewState,
 };
+use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_testkit::{LinkProxy, Rng};
 use skywaved::agent::fake::{FakeAgent, FakeOutside};
 use skywaved::agent::{AdapterEvent, AgentCallId, HistoryItem, ResultDisplay};
@@ -655,14 +657,59 @@ pub fn local_events(dir: &Path) -> Vec<(Seq, Event)> {
     .collect()
 }
 
+/// Short timeouts.
+pub fn transport() -> TransportConfig {
+    TransportConfig {
+        connect_timeout: SOON,
+        request_timeout: SOON,
+        ..TransportConfig::default()
+    }
+}
+
+/// The real way to a server, with each transport it builds wrapped by `wrap`.
+pub struct Wrapping<W> {
+    https: HttpsConnector,
+    wrap: W,
+}
+
+/// An [`HttpsConnector`] over `config` whose transports go through `wrap`.
+pub fn wrapping<W>(config: TransportConfig, wrap: W) -> Arc<dyn Connector>
+where
+    W: Fn(Arc<dyn Transport>) -> Arc<dyn Transport> + Send + Sync + 'static,
+{
+    Arc::new(Wrapping {
+        https: HttpsConnector::new(config),
+        wrap,
+    })
+}
+
+impl<W> Connector for Wrapping<W>
+where
+    W: Fn(Arc<dyn Transport>) -> Arc<dyn Transport> + Send + Sync,
+{
+    fn connect(
+        &self,
+        address: &ServerAddress,
+        identity: &dyn Identity,
+        run: &ExpectedRun,
+    ) -> Result<Arc<dyn Transport>, TransportError> {
+        Ok((self.wrap)(self.https.connect(address, identity, run)?))
+    }
+
+    fn pair<'a>(
+        &'a self,
+        address: &'a ServerAddress,
+        code: &'a str,
+        fingerprint: &'a str,
+        device_name: &'a str,
+    ) -> BoxFuture<'a, Result<Paired, PairError>> {
+        self.https.pair(address, code, fingerprint, device_name)
+    }
+}
+
 /// Fast retries, short long-polls, small batches.
 pub fn config() -> EngineConfig {
     EngineConfig {
-        transport: TransportConfig {
-            connect_timeout: SOON,
-            request_timeout: SOON,
-            ..TransportConfig::default()
-        },
         wait_secs: 1,
         limit: Some(7),
         backoff: Backoff {
@@ -671,7 +718,7 @@ pub fn config() -> EngineConfig {
         },
         jitter: Jitter::random(),
         device_name: Some("sync test".into()),
-        ..EngineConfig::default()
+        ..EngineConfig::new(HttpsConnector::new(transport()))
     }
 }
 

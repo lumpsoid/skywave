@@ -538,6 +538,7 @@ proxy, and adb helpers. `run.sh` without arguments prints how to use it.
 |-------|------|
 | `skywaved` | Server daemon: agent supervisor, shell runner, event log, blob store, CA, mTLS HTTPS API, admin CLI |
 | `skywave-replica` | All client logic: local replica, outbox, sync engine, blob downloads, view state |
+| `skywave-replica-https` | The device's connection to the server: mutual TLS, pairing, compression |
 | `skywave-tui` | Terminal head built on ratatui; renders the replica's view state and nothing else |
 | `skywave-proto` | Versioned, agent-agnostic wire types |
 | `skywave-present` | Head-side presentation the TUI and the GUI share: timeline sections, wording, draft, read-mark and alert policies |

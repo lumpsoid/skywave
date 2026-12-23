@@ -958,12 +958,9 @@ async fn fetch(
 
     let transport = transport
         .get_or_try_init(|| async {
-            ctx.config.connector.connect(
-                &ctx.address,
-                ctx.identity.as_ref(),
-                &ctx.config.transport,
-                &ctx.run,
-            )
+            ctx.config
+                .connector
+                .connect(&ctx.address, ctx.identity.as_ref(), &ctx.run)
         })
         .await?;
     // Dropped first, here and below: a blob dropped meanwhile takes no
@@ -1158,9 +1155,9 @@ mod tests {
     use super::*;
     use crate::SyncInbox;
     use crate::client::CoreError;
+    use crate::fakes::FakeConnector;
     use crate::identity::PairedCredentials;
     use crate::seam::Request;
-    use crate::sync::Connector;
     use crate::transport::{BlobBody, BlobDownload, BoxFuture};
     use crate::view::{BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem};
     use crate::{Action, Core};
@@ -1435,7 +1432,7 @@ mod tests {
             let config = EngineConfig {
                 backoff: Backoff { base, cap },
                 jitter: Jitter::fixed(1.0),
-                connector: Connector::new(move |_, _, _, _| {
+                connector: FakeConnector::answering(move || {
                     Ok(server.clone() as Arc<dyn Transport>)
                 }),
                 ..EngineConfig::default()

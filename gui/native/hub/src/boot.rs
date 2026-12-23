@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use skywave_replica::{Core, CoreError, EngineConfig, ShutdownError, SubscriptionId, ViewState};
+use skywave_replica_https::HttpsConnector;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 
@@ -71,7 +72,7 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let prefs_path = prefs::path_in(Path::new(&boot.dir));
     let config = EngineConfig {
         device_name: Some(boot.device_name),
-        ..EngineConfig::default()
+        ..EngineConfig::new(HttpsConnector::default())
     };
     let reset = boot.reset_replica;
     tracing::info!(dir = %dir.display(), reset, "opening the core");
@@ -313,12 +314,12 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn shutdown_from_a_runtime_thread_closes_the_core() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), HttpsConnector::default()).unwrap();
         // Called here directly, shutdown would refuse.
         assert!(tokio::runtime::Handle::try_current().is_ok());
         close_core(core, None, None, None).unwrap();
         // Closed for good: the same dir opens again at once.
-        let again = Core::open(dir.path()).unwrap();
+        let again = Core::open(dir.path(), HttpsConnector::default()).unwrap();
         close_core(again, None, None, None).unwrap();
     }
 

@@ -24,6 +24,8 @@ panic = "deny"
 
 [dependencies]
 skywave-replica.workspace = true
+# The connection `boot` opens the core with.
+skywave-replica-https.workspace = true
 skywave-present.workspace = true
 skywave-proto.workspace = true
 skywave-safety.workspace = true

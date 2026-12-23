@@ -25,6 +25,7 @@ use skywave_replica::{
     SafetyRule, Screen, ServerAddress, ServerFacts, Settings, Snippet, SnippetId, Store,
     StoreError,
 };
+use skywave_replica_https::HttpsConnector;
 
 fn event(session_id: SessionId, minute: u32, kind: EventKind) -> Event {
     Event {
@@ -210,11 +211,11 @@ fn a_second_core_on_one_data_dir_is_refused_until_the_first_closes() {
     );
     // An engine core is refused the same way.
     assert!(matches!(
-        Core::open(&dir).err().unwrap(),
+        Core::open(&dir, HttpsConnector::default()).err().unwrap(),
         CoreError::Lock(LockError::InUse { .. })
     ));
     drop(first);
-    let again = Core::open(&dir).unwrap();
+    let again = Core::open(&dir, HttpsConnector::default()).unwrap();
     again.shutdown(Duration::from_secs(5)).unwrap();
     Core::open_detached(&dir).unwrap();
 }

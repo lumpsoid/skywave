@@ -2229,7 +2229,8 @@ replaces most of D24; each says how.
 - `skywave-replica-https`: `hyper`, `hyper-util`, `http-body-util`, `bytes`,
   `tokio`; `rustls`, `rustls-pki-types`, `tokio-rustls`, `rcgen` (mutual TLS
   with the pinned CA, D9); `libc` (socket options); `zstd` (D45).
-- `skywave-replica`: `libc` (the data dir lock); `chrono` (wall-clock times
+- `skywave-replica`: `rustls-pki-types` (checks a server name and reads the
+  certificates of a PEM; no TLS); `libc` (the data dir lock); `chrono` (wall-clock times
   from the wire); `image` (image attachments; it runs in a plain test, so it
   needs no adapter); `uuid` (command ids).
 - `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`

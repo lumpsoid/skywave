@@ -24,7 +24,7 @@ use crate::action::{Action, Route};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
 use crate::engine::projection::{blob_refs, is_notable};
-use crate::identity::{Identity, Pairing};
+use crate::identity::{Identity, Pairing, cert_fingerprint};
 use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
 use crate::model::{
@@ -38,7 +38,6 @@ use crate::snippets::Snippets;
 use crate::storage::Storage;
 use crate::store::Snapshot;
 use crate::store::WorkdirStored;
-use crate::tls;
 use crate::transcription::Transcriptions;
 use crate::transport::TransportError;
 use crate::view::{
@@ -358,7 +357,7 @@ impl Paired {
     pub(crate) fn of(pairing: &Pairing) -> Paired {
         Paired {
             device: pairing.device_id(),
-            server: tls::first_cert_der(pairing.ca_cert_pem()).map(|ca| Fingerprint::of_der(&ca)),
+            server: cert_fingerprint(pairing.ca_cert_pem()),
             addresses: pairing.addresses.clone(),
             link: PairedLink::Connecting,
         }

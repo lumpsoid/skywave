@@ -76,7 +76,7 @@ impl ServerAddress {
     }
 
     /// The name the server certificate must cover.
-    pub(crate) fn server_name(&self) -> ServerName<'static> {
+    pub fn server_name(&self) -> ServerName<'static> {
         match &self.host {
             Host::Ip(ip) => ServerName::IpAddress((*ip).into()),
             Host::Dns(name) => {
@@ -86,7 +86,7 @@ impl ServerAddress {
     }
 
     /// Host as passed to the resolver (no brackets).
-    pub(crate) fn host(&self) -> String {
+    pub fn host(&self) -> String {
         match &self.host {
             Host::Ip(ip) => ip.to_string(),
             Host::Dns(name) => name.clone(),

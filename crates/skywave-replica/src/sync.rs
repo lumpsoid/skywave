@@ -5,7 +5,7 @@
 //! [`Core::open`](crate::Core::open) starts it on the core's own tokio
 //! runtime. It answers requests as follows:
 //!
-//! - `Pair` runs [`pair`] with [`EngineConfig::device_name`] and reports the
+//! - `Pair` runs [`Connector::pair`] with [`EngineConfig::device_name`] and reports the
 //!   outcome ([`SyncReport::Pairing`]); storing it asks for `Connect`.
 //! - `Connect` (re)starts the link to the server it names, also after
 //!   `Rejected`.
@@ -143,16 +143,16 @@ use crate::engine::outbox::{AfterFailure, Resends};
 use crate::engine::upload::{
     AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
 };
-use crate::https::{HttpsTransport, TransportConfig};
 use crate::identity::Identity;
 use crate::jitter::Jitter;
 use crate::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
-use crate::pairing::pair;
 use crate::seam::{LinkServer, Request, Seam};
 use crate::sync_messages::{
     ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport, SyncReports,
 };
-use crate::transport::{ExpectedRun, StagedUpload, Transport, TransportError, UploadFile};
+use crate::transport::{
+    Connector, ExpectedRun, StagedUpload, Transport, TransportError, UploadFile,
+};
 use crate::view::{CommandId, LinkRejection, PairedLink};
 use crate::workdir::{
     PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
@@ -185,11 +185,10 @@ pub const USAGE_LIMITS_TIMEOUT: Duration = Duration::from_secs(25);
 /// outcome.
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// How the sync engine talks to the server; [`Default`] is what heads use.
+/// How the sync engine talks to the server; [`EngineConfig::new`] is what
+/// heads use.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
-    /// Timeouts for pairing and the link.
-    pub transport: TransportConfig,
     /// Seconds a pull waits for new events (`wait=`).
     pub wait_secs: u32,
     /// Events per pull (`limit=`); `None` leaves it to the server (500).
@@ -200,92 +199,29 @@ pub struct EngineConfig {
     /// Name sent when pairing, shown by `skywaved devices list`; `None`
     /// uses [`default_device_name`].
     pub device_name: Option<String>,
-    /// Builds the transport for the paired server.
-    pub connector: Connector,
+    /// Pairs, and builds the transports to the paired server.
+    pub connector: Arc<dyn Connector>,
     /// Where the link reads wall time.
     pub wall_clock: WallClock,
 }
 
-impl Default for EngineConfig {
-    fn default() -> Self {
+impl EngineConfig {
+    /// The engine as heads run it, reaching the server through `connector`.
+    pub fn new(connector: impl Connector + 'static) -> EngineConfig {
         EngineConfig {
-            transport: TransportConfig::default(),
             wait_secs: DEFAULT_WAIT_SECS,
             limit: None,
             backoff: Backoff::default(),
             jitter: Jitter::random(),
             device_name: None,
-            connector: Connector::https(),
+            connector: Arc::new(connector),
             wall_clock: WallClock::system(),
         }
     }
-}
 
-impl EngineConfig {
     /// The wait after failure number `failures` in a row, freshly jittered.
     pub(crate) fn backoff_delay(&self, failures: u32) -> Duration {
         self.backoff.delay(failures, self.jitter.sample())
-    }
-}
-
-type Connect = dyn Fn(
-        &ServerAddress,
-        &dyn Identity,
-        &TransportConfig,
-        &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError>
-    + Send
-    + Sync;
-
-/// Builds the [`Transport`] to the server at an address for
-/// an identity, naming the run an [`ExpectedRun`] holds on every request.
-/// [`Connector::https`] by default; tests and the link harness wrap or
-/// replace it. A connector that builds an [`HttpsTransport`] must hand it
-/// the [`ExpectedRun`] it was given, or the server's run goes unchecked.
-#[derive(Clone)]
-pub struct Connector(Arc<Connect>);
-
-impl Connector {
-    /// [`HttpsTransport`].
-    pub fn https() -> Connector {
-        Connector::new(|address, identity, config, run| {
-            Ok(Arc::new(HttpsTransport::new(
-                address,
-                identity,
-                config.clone(),
-                run.clone(),
-            )?) as Arc<dyn Transport>)
-        })
-    }
-
-    pub fn new(
-        connect: impl Fn(
-            &ServerAddress,
-            &dyn Identity,
-            &TransportConfig,
-            &ExpectedRun,
-        ) -> Result<Arc<dyn Transport>, TransportError>
-        + Send
-        + Sync
-        + 'static,
-    ) -> Connector {
-        Connector(Arc::new(connect))
-    }
-
-    pub(crate) fn connect(
-        &self,
-        address: &ServerAddress,
-        identity: &dyn Identity,
-        config: &TransportConfig,
-        run: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
-        (self.0)(address, identity, config, run)
-    }
-}
-
-impl fmt::Debug for Connector {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Connector")
     }
 }
 
@@ -464,8 +400,10 @@ impl Engine {
                 let config = self.config.clone();
                 let name = self.device_name.clone();
                 self.tasks.spawn("pairing", async move {
-                    let outcome =
-                        pair(&address, &code, &fingerprint, &name, &config.transport).await;
+                    let outcome = config
+                        .connector
+                        .pair(&address, &code, &fingerprint, &name)
+                        .await;
                     reports.send(SyncReport::Pairing(outcome));
                 });
             }
@@ -755,12 +693,7 @@ impl Engine {
         let transport = self
             .config
             .connector
-            .connect(
-                &address,
-                pairing.as_ref(),
-                &self.config.transport,
-                &self.run,
-            )
+            .connect(&address, pairing.as_ref(), &self.run)
             .inspect_err(|error| tracing::debug!(%error, "no side transport"))
             .ok()?;
         self.side = Some(transport.clone());
@@ -931,12 +864,11 @@ pub(crate) async fn run_link(ctx: LinkCtx, mut orders: Orders) -> LinkRejection 
                     .await
             }
             None => {
-                match ctx.config.connector.connect(
-                    &ctx.address,
-                    ctx.identity.as_ref(),
-                    &ctx.config.transport,
-                    &ctx.run,
-                ) {
+                match ctx
+                    .config
+                    .connector
+                    .connect(&ctx.address, ctx.identity.as_ref(), &ctx.run)
+                {
                     Ok(built) => {
                         transport = Some(built);
                         continue;
@@ -1765,6 +1697,7 @@ mod tests {
     use crate::engine::link::WALL_CHECK;
     use crate::engine::outbox::MAX_SERVER_ERRORS;
     use crate::engine::upload::UploadRefusal;
+    use crate::fakes::FakeConnector;
     use crate::identity::PairedCredentials;
     use crate::model::{AttachedImage, BlobStatus, OutboxEntry, OutboxStatus};
     use crate::store::Store;
@@ -2152,7 +2085,7 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             wait_secs: 5,
             wall_clock,
             ..EngineConfig::default()
@@ -2274,7 +2207,7 @@ mod tests {
                 cap: Duration::from_secs(60),
             },
             jitter: Jitter::fixed(1.0),
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             ..EngineConfig::default()
         };
         let link = TestLink::new(&seam, config);
@@ -2474,7 +2407,7 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
@@ -2531,7 +2464,7 @@ mod tests {
                 cap: Backoff::MAX,
             },
             jitter: Jitter::fixed(1.0),
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
@@ -2676,7 +2609,7 @@ mod tests {
         let connects = Arc::new(AtomicUsize::new(0));
         let counted = connects.clone();
         let config = EngineConfig {
-            connector: Connector::new(move |_, _, _, _| {
+            connector: FakeConnector::answering(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
                 Err(TransportError::Unreachable("no server here".into()))
             }),
@@ -2839,7 +2772,7 @@ mod tests {
         server.link.up.store(true, Ordering::SeqCst);
         let fake = server.clone();
         let config = EngineConfig {
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             ..EngineConfig::default()
         };
         let engine = TestEngine::spawn(&seam, config);
@@ -3014,7 +2947,7 @@ mod tests {
         let server = Arc::new(RecordingServer::new(dir.path()));
         let fake = server.clone();
         let config = EngineConfig {
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             ..EngineConfig::default()
         };
 
@@ -3315,7 +3248,7 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
@@ -5169,7 +5102,7 @@ mod tests {
                 cap: Duration::from_secs(60),
             },
             jitter: Jitter::fixed(1.0),
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
@@ -5347,7 +5280,7 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: Connector::new(move |_, _, _, _| Ok(fake.clone() as Arc<dyn Transport>)),
+            connector: FakeConnector::to(fake),
             wait_secs: 5,
             wall_clock,
             ..EngineConfig::default()

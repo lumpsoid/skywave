@@ -21,9 +21,8 @@ use serde_json::json;
 use skywave_proto::{
     Event, EventKind, Question, QuestionAnswer, QuestionOption, Seq, SessionState,
 };
-use skywave_replica::{
-    Backoff, Core, EngineConfig, Jitter, Link, Screen, Store, TransportConfig, ViewState,
-};
+use skywave_replica::{Backoff, Core, EngineConfig, Jitter, Link, Screen, Store, ViewState};
+use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywave_tui::{App, ui};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
@@ -301,11 +300,6 @@ impl Tui {
 /// Fast retries, short long-polls, small batches.
 fn config() -> EngineConfig {
     EngineConfig {
-        transport: TransportConfig {
-            connect_timeout: SOON,
-            request_timeout: SOON,
-            ..TransportConfig::default()
-        },
         wait_secs: 1,
         limit: Some(7),
         backoff: Backoff {
@@ -314,7 +308,11 @@ fn config() -> EngineConfig {
         },
         jitter: Jitter::random(),
         device_name: Some("tui test".into()),
-        ..EngineConfig::default()
+        ..EngineConfig::new(HttpsConnector::new(TransportConfig {
+            connect_timeout: SOON,
+            request_timeout: SOON,
+            ..TransportConfig::default()
+        }))
     }
 }
 

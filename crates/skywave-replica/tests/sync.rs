@@ -20,17 +20,17 @@ use skywave_proto::{
     EventKind, EventsQuery, HelloResponse, RejectReason, Seq, SessionId, SessionState,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Connector, Core, Decision,
-    EngineConfig, Entry, FailReason, HttpsTransport, Link, LinkRejection, MAX_SERVER_ERRORS,
-    OutboxStatus, Outgoing, PendingChange, Route, Screen, SessionRow, TimelineItem, Transport,
-    TransportError, ViewState,
+    Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Core, Decision, EngineConfig,
+    Entry, FailReason, Link, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing,
+    PendingChange, Route, Screen, SessionRow, TimelineItem, Transport, TransportError, ViewState,
 };
+use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
 use skywaved::devices;
 use support::{
     Client, Daemon, SOON, assert_same_log, assert_same_view, config, count, is_reconnecting,
-    user_messages,
+    transport, user_messages, wrapping,
 };
 
 /// A clean link the tests can take down and whose connections they can cut.
@@ -397,12 +397,11 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
     let client = Client::open(EngineConfig {
-        connector: Connector::new(move |address, identity, config, run| {
-            let inner = HttpsTransport::new(address, identity, config.clone(), run.clone())?;
-            Ok(Arc::new(Counting {
-                inner: Arc::new(inner),
+        connector: wrapping(transport(), move |inner| {
+            Arc::new(Counting {
+                inner,
                 calls: counter.clone(),
-            }) as Arc<dyn Transport>)
+            })
         }),
         ..config()
     });
@@ -1563,14 +1562,13 @@ fn server_error_for(
     hold: Option<(usize, Arc<tokio::sync::Semaphore>)>,
 ) -> Client {
     Client::open(EngineConfig {
-        connector: Connector::new(move |address, identity, config, run| {
-            let inner = HttpsTransport::new(address, identity, config.clone(), run.clone())?;
-            Ok(Arc::new(ServerErrorFor {
-                inner: Arc::new(inner),
+        connector: wrapping(transport(), move |inner| {
+            Arc::new(ServerErrorFor {
+                inner,
                 text,
                 sends: sends.clone(),
                 hold: hold.clone(),
-            }) as Arc<dyn Transport>)
+            })
         }),
         ..config()
     })
@@ -1989,10 +1987,14 @@ async fn a_restart_with_the_whole_log_carries_on() {
 /// on the server it reached while the next request goes wherever the proxy
 /// points.
 fn fresh_connections() -> EngineConfig {
-    let mut config = config();
-    config.transport.max_idle = 0;
-    config.wait_secs = 60;
-    config
+    EngineConfig {
+        wait_secs: 60,
+        connector: Arc::new(HttpsConnector::new(TransportConfig {
+            max_idle: 0,
+            ..transport()
+        })),
+        ..config()
+    }
 }
 
 /// Queues a session the device creates, without waiting for it, and
@@ -2222,18 +2224,19 @@ async fn blobs_and_listings_follow_the_run_the_link_expects() {
     let (noted, holding) = (answers.clone(), polls.clone());
     // Fresh connections: no request reaches the old server over a
     // connection pooled before the restart.
-    let mut engine = config();
-    engine.transport.max_idle = 0;
+    let fresh = TransportConfig {
+        max_idle: 0,
+        ..transport()
+    };
     let client = Client::open(EngineConfig {
-        connector: Connector::new(move |address, identity, config, run| {
-            let inner = HttpsTransport::new(address, identity, config.clone(), run.clone())?;
-            Ok(Arc::new(Answered {
-                inner: Arc::new(inner),
+        connector: wrapping(fresh, move |inner| {
+            Arc::new(Answered {
+                inner,
                 answers: noted.clone(),
                 polls: holding.clone(),
-            }) as Arc<dyn Transport>)
+            })
         }),
-        ..engine
+        ..config()
     });
     old.pair(&client, &proxy.address()).await;
     let session = client.create_session(&old).await;

@@ -20,6 +20,7 @@
 mod support;
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -30,8 +31,9 @@ use skywave_proto::{
 use skywave_replica::{
     Action, AppCapture, ApprovalStatus, BlobState, BlobView, Decision, DeviceRef, EngineConfig,
     Entry, FailReason, FullView, Link, OutboxStatus, Outgoing, RejectReason, Screen,
-    SessionState as ViewSessionState, TimelineItem, TransportConfig, ViewState,
+    SessionState as ViewSessionState, TimelineItem, ViewState,
 };
+use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_testkit::{LinkProfile, LinkProxy, LinkStats, Rng, seed};
 use skywaved::agent::HistoryRead;
 use skywaved::agent::fake::{FakeAgent, FakeInput, FakeOutside, FakeScript, Gate, Step};
@@ -705,11 +707,11 @@ async fn offline_compose_drains_over_a_lossy_link() {
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon, seed).await;
     let client = Client::open(EngineConfig {
-        transport: TransportConfig {
+        connector: Arc::new(HttpsConnector::new(TransportConfig {
             connect_timeout: ms(800),
             request_timeout: Duration::from_secs(5),
             ..TransportConfig::default()
-        },
+        })),
         ..config()
     });
     daemon.pair(&client, &proxy.address()).await;

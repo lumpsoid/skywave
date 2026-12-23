@@ -45,6 +45,7 @@ amend that decision; say so in the issue.
 | Wire types | `crates/skywave-proto` (bump `PROTOCOL_VERSION` and add a migration step, see below) |
 | Server, event log, agent adapters, pairing | `crates/skywaved` (Claude Code lives only in `src/agent/claude_code/`) |
 | Device logic: replica, outbox, sync | `crates/skywave-replica` |
+| The device's HTTPS connection and pairing requests | `crates/skywave-replica-https` |
 | Wording and presentation shared by the heads | `crates/skywave-present` |
 | The terminal head | `crates/skywave-tui` |
 | The Flutter head | `gui/`, with its Rust bridge in `gui/native/hub` |

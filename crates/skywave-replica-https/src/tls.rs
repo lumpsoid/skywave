@@ -16,9 +16,7 @@ use rustls::{
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use skywave_proto::Fingerprint;
-
-use crate::identity::{DeviceKey, Identity};
-use crate::transport::TransportError;
+use skywave_replica::{DeviceKey, Identity, TransportError};
 
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
@@ -177,9 +175,4 @@ impl ServerCertVerifier for PinnedCaVerifier {
             .signature_verification_algorithms
             .supported_schemes()
     }
-}
-
-/// DER of the first certificate in `pem`.
-pub(crate) fn first_cert_der(pem: &str) -> Option<CertificateDer<'static>> {
-    CertificateDer::pem_slice_iter(pem.as_bytes()).next()?.ok()
 }

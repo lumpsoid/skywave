@@ -47,22 +47,19 @@ use skywave_proto::{
     TranscribeRequest, TranscribeResult, UPLOAD_OFFSET_HEADER, UploadResult, UsageLimitsResult,
     WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult, path,
 };
+use skywave_replica::transcription::TRANSCRIBE_TIMEOUT;
+use skywave_replica::workdir::{WORKDIR_TIMEOUT, WORKDIR_WRITE_TIMEOUT};
+use skywave_replica::{
+    BlobBody, BlobDownload, BoxFuture, ExpectedRun, Identity, RECLAIM_TIMEOUT, ServerAddress,
+    StagedUpload, Transport, TransportError, UploadFile, WORKTREES_TIMEOUT,
+};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
 use tokio_rustls::TlsConnector;
 
 use crate::encoding::{self, ZstdBody};
-use crate::identity::Identity;
-use crate::model::ServerAddress;
-use crate::sync::{RECLAIM_TIMEOUT, WORKTREES_TIMEOUT};
 use crate::tls;
-use crate::transcription::TRANSCRIBE_TIMEOUT;
-use crate::transport::{
-    BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
-    UploadFile,
-};
-use crate::workdir::{WORKDIR_TIMEOUT, WORKDIR_WRITE_TIMEOUT};
 
 /// Timeouts and pool size of an [`HttpsTransport`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1564,7 +1561,7 @@ mod tests {
             );
             assert_eq!(
                 err.rejection(),
-                Some(crate::LinkRejection::ProtocolMismatch {
+                Some(skywave_replica::LinkRejection::ProtocolMismatch {
                     client: PROTOCOL_VERSION,
                     server,
                 })

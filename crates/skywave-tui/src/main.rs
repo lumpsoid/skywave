@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use skywave_replica::{Core, CoreError};
+use skywave_replica_https::HttpsConnector;
 use skywave_tui::Notify;
 use skywave_tui::notify::VAR as NOTIFY_VAR;
 
@@ -67,7 +68,7 @@ fn main() -> ExitCode {
             data_dir.display()
         );
     }
-    let core = match Core::open(&data_dir) {
+    let core = match Core::open(&data_dir, HttpsConnector::default()) {
         Ok(core) => core,
         Err(err @ CoreError::ReplicaUnreadable { .. }) => {
             eprintln!("skywave-tui: opening {}: {err}", data_dir.display());

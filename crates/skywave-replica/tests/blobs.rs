@@ -22,10 +22,11 @@ use skywave_proto::{
 };
 use skywave_replica::{
     Action, Backoff, BlobBody, BlobChange, BlobDownload, BlobPolicy, BlobState, BlobStatus,
-    BoxFuture, Connector, Core, DeviceRef, EngineConfig, Entry, FullView, HttpsTransport, Jitter,
-    Link, Screen, Seam, Store, TimelineItem, Transport, TransportConfig, TransportError, ViewState,
-    blob_dir,
+    BoxFuture, Connector, Core, DeviceRef, EngineConfig, Entry, ExpectedRun, FullView, Identity,
+    Jitter, Link, PairError, Paired, Screen, Seam, ServerAddress, Store, TimelineItem, Transport,
+    TransportError, ViewState, blob_dir,
 };
+use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_testkit::Rng;
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript, Step};
 use skywaved::agent::{AdapterEvent, AgentCallId, HistoryItem, HistoryRead, ResultDisplay};
@@ -427,22 +428,39 @@ impl Spy {
             .await
             .unwrap()
     }
+}
 
-    fn connector(&self) -> Connector {
-        let spy = self.clone();
-        Connector::new(move |address, identity, config, run| {
-            let inner: Arc<dyn Transport> = Arc::new(HttpsTransport::new(
-                address,
-                identity,
-                config.clone(),
-                run.clone(),
-            )?);
-            *spy.transport.lock().unwrap() = Some(inner.clone());
-            Ok(Arc::new(Spied {
-                inner,
-                spy: spy.clone(),
-            }) as Arc<dyn Transport>)
-        })
+fn https() -> HttpsConnector {
+    HttpsConnector::new(TransportConfig {
+        connect_timeout: SOON,
+        request_timeout: SOON,
+        ..TransportConfig::default()
+    })
+}
+
+impl Connector for Spy {
+    fn connect(
+        &self,
+        address: &ServerAddress,
+        identity: &dyn Identity,
+        run: &ExpectedRun,
+    ) -> Result<Arc<dyn Transport>, TransportError> {
+        let inner = https().connect(address, identity, run)?;
+        *self.transport.lock().unwrap() = Some(inner.clone());
+        Ok(Arc::new(Spied {
+            inner,
+            spy: self.clone(),
+        }))
+    }
+
+    fn pair<'a>(
+        &'a self,
+        address: &'a ServerAddress,
+        code: &'a str,
+        fingerprint: &'a str,
+        device_name: &'a str,
+    ) -> BoxFuture<'a, Result<Paired, PairError>> {
+        Box::pin(async move { https().pair(address, code, fingerprint, device_name).await })
     }
 }
 
@@ -527,11 +545,6 @@ struct Client {
 impl Client {
     fn open(dir: &Path, spy: &Spy) -> Client {
         let config = EngineConfig {
-            transport: TransportConfig {
-                connect_timeout: SOON,
-                request_timeout: SOON,
-                ..TransportConfig::default()
-            },
             wait_secs: 1,
             backoff: Backoff {
                 base: Duration::from_millis(20),
@@ -539,8 +552,7 @@ impl Client {
             },
             jitter: Jitter::random(),
             device_name: Some("blob test".into()),
-            connector: spy.connector(),
-            ..EngineConfig::default()
+            ..EngineConfig::new(spy.clone())
         };
         let core = Core::open_with(dir, config).unwrap();
         let (tx, views) = watch::channel(core.view());

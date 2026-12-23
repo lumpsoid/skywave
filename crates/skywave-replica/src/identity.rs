@@ -14,13 +14,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use rustls_pki_types::CertificateDer;
+use rustls_pki_types::pem::PemObject;
 use serde::{Deserialize, Serialize};
 use skywave_proto::{DeviceId, Fingerprint};
 
 use crate::client::CoreError;
 use crate::model::{ServerAddress, ServerAddresses};
 use crate::store::Store;
-use crate::tls;
 
 /// A paired device's credentials.
 pub trait Identity: Send + Sync {
@@ -36,13 +37,21 @@ pub trait Identity: Send + Sync {
 
 /// Where the device's private key lives.
 ///
-/// Non-exhaustive: a Keystore-backed signer whose key never leaves secure
-/// hardware becomes another variant (D9, deferred).
+/// A Keystore-backed signer whose key never leaves secure hardware becomes
+/// another variant (D9, deferred).
 #[derive(Debug, Clone, Copy)]
-#[non_exhaustive]
 pub enum DeviceKey<'a> {
     /// PKCS#8 PEM held in app-private storage (the MVP).
     Pem(&'a str),
+}
+
+/// The fingerprint of the first certificate in `pem`; `None` when it holds
+/// no readable one.
+pub fn cert_fingerprint(pem: &str) -> Option<Fingerprint> {
+    let der = CertificateDer::pem_slice_iter(pem.as_bytes())
+        .next()?
+        .ok()?;
+    Some(Fingerprint::of_der(&der))
 }
 
 /// Credentials returned by pairing, ready to persist.
@@ -70,10 +79,10 @@ impl PairedCredentials {
     /// readable certificate is compared by its text instead.
     pub fn same_server(&self, other: &PairedCredentials) -> bool {
         match (
-            tls::first_cert_der(&self.ca_cert_pem),
-            tls::first_cert_der(&other.ca_cert_pem),
+            cert_fingerprint(&self.ca_cert_pem),
+            cert_fingerprint(&other.ca_cert_pem),
         ) {
-            (Some(a), Some(b)) => Fingerprint::of_der(&a) == Fingerprint::of_der(&b),
+            (Some(a), Some(b)) => a == b,
             (None, None) => self.ca_cert_pem.trim() == other.ca_cert_pem.trim(),
             _ => false,
         }

@@ -14,10 +14,11 @@ use skywave_proto::{
     SessionId, UploadResult, WorkdirQuery, WriteFileRequest, WriteFileResult,
 };
 use skywave_replica::{
-    Action, BlobDownload, Core, ExpectedRun, HttpsTransport, Identity, PairError,
-    PairedCredentials, Pairing, PairingStatus, Request, Screen, Seam, ServerAddress, StagedUpload,
-    SyncInbox, SyncReport, Transport, TransportConfig, TransportError, UploadFile, pair,
+    Action, BlobDownload, Core, ExpectedRun, Identity, PairError, PairedCredentials, Pairing,
+    PairingStatus, Request, Screen, Seam, ServerAddress, StagedUpload, SyncInbox, SyncReport,
+    Transport, TransportError, UploadFile,
 };
+use skywave_replica_https::{HttpsTransport, TransportConfig, pair};
 use skywave_testkit::{LinkProfile, LinkProxy, Rng, seed};
 use skywaved::agent::fake::FakeOutside;
 use skywaved::agent::{self, Listed};

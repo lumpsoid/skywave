@@ -21,14 +21,15 @@
 //! - [`identity`]: the device's pairing — its credentials behind
 //!   [`Identity`] and the server's addresses — as one stored record.
 //! - [`transport`]: the [`Transport`] trait to the server and its typed
-//!   errors; [`HttpsTransport`] is the mTLS implementation.
+//!   errors, and the [`Connector`] a head opens the core with;
+//!   `skywave-replica-https` implements both.
 //! - blob downloads ([`blob_dir`]) follow the [`BlobPolicy`] apart from
 //!   event sync.
 //! - [`workdir`]: reads of a session's workdir and the answers the replica
 //!   keeps.
 //! - [`search`]: what a search of the open session's timeline matches.
-//! - [`pairing`]: the pairing client, plus code, fingerprint and pairing
-//!   URI parsing for heads.
+//! - [`pairing`]: code, fingerprint and pairing URI parsing, and what an
+//!   attempt to pair came to.
 
 pub mod action;
 pub mod attachment;
@@ -36,9 +37,9 @@ mod blobs;
 mod client;
 mod completion;
 mod conversations;
-mod encoding;
 pub mod engine;
-mod https;
+#[cfg(test)]
+mod fakes;
 pub mod identity;
 mod jitter;
 mod limits;
@@ -57,7 +58,6 @@ pub mod store;
 mod sync;
 mod sync_inbox;
 mod sync_messages;
-mod tls;
 pub mod transcription;
 pub mod transport;
 pub mod view;
@@ -71,7 +71,6 @@ pub use engine::backoff::Backoff;
 pub use engine::downloads::{BlobFacts, BlobQueueChange};
 pub use engine::link::WALL_CHECK;
 pub use engine::outbox::MAX_SERVER_ERRORS;
-pub use https::{HttpsTransport, TransportConfig};
 pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
 pub use jitter::Jitter;
 pub use lines::LineIndex;
@@ -83,7 +82,7 @@ pub use model::{
     OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerAddress, ServerAddresses,
     ServerFacts, SessionSummary, SessionUsage, Settings, Snippet, SnippetId, TurnRecord,
 };
-pub use pairing::{PairError, PairUri, Paired, normalize_code, pair, parse_pair_uri};
+pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_pair_uri};
 pub use seam::{LinkServer, Request, Seam};
 pub use search::Query;
 pub use skywave_proto::PROTOCOL_VERSION;
@@ -93,9 +92,8 @@ pub use skywave_proto::{
 };
 pub use store::{Applied, Db, LogCheck, Snapshot, Store, StoreError};
 pub use sync::{
-    CONVERSATIONS_TIMEOUT, Connector, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT,
-    RECLAIM_TIMEOUT, STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT, WallClock,
-    default_device_name,
+    CONVERSATIONS_TIMEOUT, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT, RECLAIM_TIMEOUT,
+    STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT, WallClock, default_device_name,
 };
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
@@ -103,8 +101,8 @@ pub use sync_messages::{
     SyncReport,
 };
 pub use transport::{
-    BlobBody, BlobDownload, BoxFuture, ExpectedRun, StagedUpload, Transport, TransportError,
-    UploadFile,
+    BlobBody, BlobDownload, BoxFuture, Connector, ExpectedRun, StagedUpload, Transport,
+    TransportError, UploadFile,
 };
 pub use view::TranscriptionState;
 pub use view::{

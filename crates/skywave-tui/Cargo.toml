@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 skywave-replica.workspace = true
+# The connection `main` opens the core with.
+skywave-replica-https.workspace = true
 # Timeline sections and wording shared with the other heads.
 skywave-present.workspace = true
 clap.workspace = true

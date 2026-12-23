@@ -1,10 +1,12 @@
 //! How the core talks to the server (architecture.md "Protocol", D15): the [`Transport`]
-//! trait and its typed errors. [`HttpsTransport`](crate::HttpsTransport) is
-//! the MVP implementation; QUIC or SSE can replace it behind this trait.
+//! trait and its typed errors, and the [`Connector`] that builds one or
+//! pairs. The crate `skywave-replica-https` implements both; QUIC or SSE can
+//! replace it behind these traits.
 //!
-//! The trait is object-safe (`Arc<dyn Transport>`), so the sync engine and
+//! The traits are object-safe (`Arc<dyn Transport>`), so the sync engine and
 //! the link harness can wrap or inject one.
 
+use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -18,6 +20,9 @@ use skywave_proto::{
     UploadResult, UsageLimitsResult, WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult,
 };
 
+use crate::identity::Identity;
+use crate::model::ServerAddress;
+use crate::pairing::{PairError, Paired};
 use crate::view::{LinkFailure, LinkRejection};
 
 /// A boxed, sendable future, so [`Transport`] stays object-safe.
@@ -47,6 +52,39 @@ impl ExpectedRun {
     /// The run requests name now, if any.
     pub fn get(&self) -> Option<RunId> {
         *self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// The way to a server. A boundary: the real one, in `skywave-replica-https`,
+/// needs the network. A head opens the core with one; tests and the link
+/// harness wrap or replace it.
+pub trait Connector: Send + Sync {
+    /// The [`Transport`] to the server at `address` for `identity`, naming
+    /// the run `run` holds on every request. Built without connecting: an
+    /// error says the identity can't be used. One that ignores `run` leaves
+    /// the server's run unchecked.
+    fn connect(
+        &self,
+        address: &ServerAddress,
+        identity: &dyn Identity,
+        run: &ExpectedRun,
+    ) -> Result<Arc<dyn Transport>, TransportError>;
+
+    /// Pairs with the server at `address` using the one-time `code`, trusting
+    /// it only if its CA has `fingerprint`; both as the user typed them,
+    /// checked before anything touches the network. Stores nothing.
+    fn pair<'a>(
+        &'a self,
+        address: &'a ServerAddress,
+        code: &'a str,
+        fingerprint: &'a str,
+        device_name: &'a str,
+    ) -> BoxFuture<'a, Result<Paired, PairError>>;
+}
+
+impl fmt::Debug for dyn Connector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Connector")
     }
 }
 

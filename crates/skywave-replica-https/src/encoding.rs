@@ -6,9 +6,8 @@
 use bytes::Bytes;
 use hyper::header::{self, HeaderMap};
 use skywave_proto::encoding::ZSTD;
+use skywave_replica::{BlobBody, BoxFuture, TransportError};
 use zstd::stream::raw::{Decoder, Operation};
-
-use crate::transport::{BlobBody, BoxFuture, TransportError};
 
 /// Decoded output taken per decoder call.
 const SCRATCH: usize = 128 * 1024;

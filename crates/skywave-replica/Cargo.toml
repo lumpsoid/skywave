@@ -15,28 +15,26 @@ fakes = []
 skywave-proto.workspace = true
 bytes.workspace = true
 chrono.workspace = true
-http-body-util.workspace = true
-hyper = { workspace = true, features = ["client"] }
-hyper-util.workspace = true
 image.workspace = true
-rcgen.workspace = true
 rusqlite.workspace = true
-rustls.workspace = true
+# Server names and the certificates in a PEM; no TLS.
 rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "net", "rt-multi-thread"] }
-tokio-rustls.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread"] }
 tracing.workspace = true
 uuid.workspace = true
-zstd.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [dev-dependencies]
 skywaved = { path = "../skywaved" }
+# The engine's tests (tests/) run over the real connection. It depends on this
+# crate, so unit tests can't use it: they would see two copies of each type.
+skywave-replica-https.workspace = true
 skywave-testkit = { path = "../skywave-testkit" }
+rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }

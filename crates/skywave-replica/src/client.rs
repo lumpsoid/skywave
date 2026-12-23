@@ -31,6 +31,7 @@ use crate::store::{Db, Store, StoreError};
 use crate::sync::{Engine, EngineConfig};
 use crate::sync_inbox::SyncInbox;
 use crate::sync_messages::{SyncReport, SyncReports};
+use crate::transport::Connector;
 use crate::view::{BlobId, SessionId, ViewState};
 
 #[derive(Debug, thiserror::Error)]
@@ -252,11 +253,11 @@ pub(crate) struct State {
 
 impl Core {
     /// Opens the core over `data_dir` — the replica and, if the device is
-    /// paired, its identity — and starts the sync engine with the default
-    /// [`EngineConfig`]. The first snapshot renders from local data alone;
+    /// paired, its identity — and starts the sync engine, reaching the
+    /// server through `connector` ([`EngineConfig::new`]). The first snapshot renders from local data alone;
     /// the engine connects in the background once the device is paired.
-    pub fn open(data_dir: &Path) -> Result<Core, CoreError> {
-        Core::open_with(data_dir, EngineConfig::default())
+    pub fn open(data_dir: &Path, connector: impl Connector + 'static) -> Result<Core, CoreError> {
+        Core::open_with(data_dir, EngineConfig::new(connector))
     }
 
     /// [`open`](Core::open) with an engine tuned by `config`. A task of the
@@ -1185,6 +1186,7 @@ mod tests {
 
     use super::*;
     use crate::action::Route;
+    use crate::fakes::Offline;
     use crate::store::DB_FILE;
     use crate::view::Screen;
 
@@ -1232,7 +1234,7 @@ mod tests {
     fn shutdown_closes_the_store_so_the_dir_reopens_at_once() {
         let dir = tempfile::tempdir().unwrap();
         for _ in 0..3 {
-            let core = Core::open(dir.path()).unwrap();
+            let core = Core::open(dir.path(), Offline).unwrap();
             navigate(&core);
             let shared = Arc::downgrade(&core.shared);
             assert!(wal_exists(dir.path()));
@@ -1259,7 +1261,7 @@ mod tests {
         );
         assert_eq!(core.shutdown(TIMEOUT), Err(ShutdownError::InUse));
         drop(inbox);
-        let again = Core::open(dir.path()).unwrap();
+        let again = Core::open(dir.path(), Offline).unwrap();
         assert_eq!(again.shutdown(TIMEOUT), Ok(()));
     }
 
@@ -1294,7 +1296,7 @@ mod tests {
     #[test]
     fn shutdown_stops_the_engine_but_leaves_the_store_to_a_live_clone() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         let clone = core.clone();
         let engine = Arc::downgrade(clone.engine.as_ref().unwrap());
         let shared = Arc::downgrade(&core.shared);
@@ -1311,7 +1313,7 @@ mod tests {
     #[test]
     fn shutdown_inside_a_runtime_falls_back_instead_of_panicking() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         let shared = Arc::downgrade(&core.shared);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -1517,7 +1519,7 @@ mod tests {
     #[test]
     fn dispatch_returns_while_a_callback_blocks_the_delivery_thread() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         let (gate, entered, release) = Gate::new();
         gate.subscribe(&core);
         // The first snapshot goes out on the delivery thread too, which the
@@ -1559,7 +1561,7 @@ mod tests {
     #[test]
     fn every_subscriber_ends_on_the_latest_snapshot_under_concurrent_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         let seam = core.seam();
         let (watching, _) = Views::subscribe(&core);
         // A callback that dispatches from the delivery thread, through a
@@ -1609,7 +1611,7 @@ mod tests {
     #[test]
     fn unsubscribe_waits_for_a_callback_in_progress_and_ends_the_calls() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         let (gate, entered, release) = Gate::new();
         let id = gate.subscribe(&core);
         entered.recv_timeout(TIMEOUT).unwrap();
@@ -1645,7 +1647,7 @@ mod tests {
     #[test]
     fn shutdown_waits_for_a_callback_in_progress_and_joins_the_thread() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         navigate(&core);
         let (gate, entered, release) = Gate::new();
         gate.subscribe(&core);
@@ -1665,7 +1667,7 @@ mod tests {
     #[test]
     fn shutdown_gives_up_on_a_stuck_callback_and_the_store_closes_after_it() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         navigate(&core);
         let (gate, entered, release) = Gate::new();
         gate.subscribe(&core);
@@ -1685,7 +1687,7 @@ mod tests {
     #[test]
     fn a_panicking_callback_does_not_end_delivery() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
+        let core = Core::open(dir.path(), Offline).unwrap();
         core.subscribe(|_| panic!("callback blew up"));
         let (views, _) = Views::subscribe(&core);
         views.caught_up(&core);
