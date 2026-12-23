@@ -2583,6 +2583,7 @@ void main() {
             screen: screen,
             timeline: holding([row('s:1', 'a')]),
             send: sent.add,
+            onDetails: () {},
           ),
         ),
       );
@@ -3339,8 +3340,10 @@ void main() {
   testWidgets('the panel sums up the usage and All details opens the session '
       'info; the Now strip\'s usage opens nothing', (tester) async {
     final sent = <GuiIntent>[];
+    var details = 0;
     await pumpSession(
       tester,
+      onDetails: () => details++,
       screen: screenWith(
         usage: const [
           InfoFieldView(label: 'Last turn', value: r'$0.04'),
@@ -3366,9 +3369,8 @@ void main() {
       );
     }
     await tapInPanel(tester, 'All details');
-    expect(sent.whereType<GuiIntentAct>(), [
-      const GuiIntentAct(action: ActionIntentOpenSessionInfo(sessionId: 's1')),
-    ]);
+    expect(details, 1);
+    expect(sent.whereType<GuiIntentAct>(), isEmpty);
     expect(find.byType(BottomSheet), findsNothing, reason: 'it closed');
   });
 
@@ -3525,7 +3527,11 @@ void main() {
   });
 
   group('on a wide window', () {
-    Future<void> wide(WidgetTester tester, List<GuiIntent> sent) async {
+    Future<void> wide(
+      WidgetTester tester,
+      List<GuiIntent> sent, {
+      VoidCallback? onDetails,
+    }) async {
       tester.view
         ..physicalSize = const Size(1600, 900)
         ..devicePixelRatio = 1;
@@ -3535,6 +3541,7 @@ void main() {
         screen: screenWith(),
         timeline: holding([]),
         sent: sent,
+        onDetails: onDetails,
       );
     }
 
@@ -3587,17 +3594,13 @@ void main() {
     });
 
     testWidgets('the side panel stays open after an action', (tester) async {
-      final sent = <GuiIntent>[];
-      await wide(tester, sent);
+      var details = 0;
+      await wide(tester, [], onDetails: () => details++);
       await tester.tap(
         find.descendant(of: side, matching: find.text('All details')),
       );
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(
-          action: ActionIntentOpenSessionInfo(sessionId: 's1'),
-        ),
-      ]);
+      expect(details, 1);
       expect(side, findsOneWidget);
     });
   });
@@ -4013,6 +4016,7 @@ void main() {
                 ),
                 timeline: holding([row('s:1', 'first row')]),
                 send: (_) {},
+                onDetails: () {},
               ),
             ),
           ),
@@ -4139,6 +4143,7 @@ void main() {
               screen: screenWith(state: AgentState.working),
               timeline: holding([]),
               send: (_) {},
+              onDetails: () {},
             ),
           ),
         );
@@ -4327,6 +4332,7 @@ void main() {
             screen: screenWith(state: AgentState.working),
             timeline: holding([]),
             send: (_) {},
+            onDetails: () {},
           ),
         ),
       );

@@ -7,6 +7,7 @@ import '../fakes.dart';
 
 const worktrees = WorktreesRoute();
 const pairing = PairingRoute();
+const info = SessionInfoRoute('s1');
 
 final approvals = approvalsScreen();
 
@@ -173,6 +174,83 @@ void main() {
     openWorktrees();
     stack.drop(pairing);
     stack.drop(stack.live!);
+    expect(shown(), [ScreenViewSessionList, worktrees]);
+  });
+
+  group('a page over a session', () {
+    setUp(() {
+      stack.show(listScreen());
+      stack.show(sessionScreen());
+      expect(stack.coveredSession, isNull);
+      stack.open(info, from: stack.live!);
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession, info]);
+    });
+
+    test('stays while the session is updated, and covers it until closed', () {
+      expect(stack.coveredSession, 's1');
+      stack.show(sessionScreen());
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession, info]);
+      stack.close(info);
+      expect(stack.coveredSession, isNull);
+    });
+
+    test('goes when the user asks for that session, and for no other', () {
+      var told = 0;
+      stack.addListener(() => told++);
+      stack.uncover('s2');
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession, info]);
+      expect(told, 0);
+      stack.uncover('s1');
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+      expect(told, 1);
+      stack.uncover('s1');
+      expect(told, 1, reason: 'nothing was over it');
+    });
+
+    test('goes when that session is opened from the approvals', () {
+      stack.show(approvals);
+      expect(shown(), [
+        ScreenViewSessionList,
+        ScreenViewSession,
+        info,
+        ScreenViewApprovals,
+      ]);
+      expect(stack.coveredSession, isNull, reason: 'Rust left the session');
+      stack.show(sessionScreen());
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    });
+
+    test('goes with its session when Rust shows another', () {
+      stack.show(sessionScreen(sessionId: 's2'));
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+      expect(stack.live!.sessionId, 's2');
+      expect(stack.coveredSession, isNull);
+    });
+
+    test('goes with its session when another is opened from the approvals', () {
+      stack.show(approvals);
+      stack.show(sessionScreen(sessionId: 's2'));
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+      expect(stack.live!.sessionId, 's2');
+    });
+
+    test('goes with its session when Rust is back on the list', () {
+      stack.show(listScreen());
+      expect(shown(), [ScreenViewSessionList]);
+      expect(stack.coveredSession, isNull);
+    });
+
+    test('of no session stays when Rust shows another', () {
+      stack.open(pairing, from: info);
+      stack.show(sessionScreen(sessionId: 's2'));
+      expect(shown(), [ScreenViewSessionList, pairing, ScreenViewSession]);
+    });
+  });
+
+  test('a page over the list covers no session', () {
+    openWorktrees();
+    expect(stack.coveredSession, isNull);
+    stack.uncover('s1');
     expect(shown(), [ScreenViewSessionList, worktrees]);
   });
 

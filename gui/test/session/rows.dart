@@ -310,6 +310,7 @@ Future<void> pumpSession(
   required List<GuiIntent> sent,
   SearchHolder? search,
   ShellHolder? shell,
+  VoidCallback? onDetails,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -320,6 +321,7 @@ Future<void> pumpSession(
         shell: shell,
         search: search,
         send: sent.add,
+        onDetails: onDetails ?? () {},
       ),
     ),
   );

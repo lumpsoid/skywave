@@ -35,6 +35,7 @@ class SessionPanel extends StatelessWidget {
     required this.send,
     required this.stopping,
     required this.onPickContext,
+    required this.onDetails,
     this.onLeave,
     super.key,
   });
@@ -47,6 +48,9 @@ class SessionPanel extends StatelessWidget {
 
   /// Opens the contexts picker over the page.
   final VoidCallback onPickContext;
+
+  /// Opens the session's info page.
+  final VoidCallback onDetails;
 
   /// Runs before an action that leaves the panel for something else: a
   /// sheet closes. A task's Stop stays, to show its progress.
@@ -128,9 +132,7 @@ class SessionPanel extends StatelessWidget {
             title: const Text('All details'),
             subtitle: const Text('Usage, limits, agent and subagents'),
             trailing: const Icon(Icons.chevron_right),
-            onTap: leaving(
-              () => send.act(ActionIntentOpenSessionInfo(sessionId: id)),
-            ),
+            onTap: leaving(onDetails),
           ),
           const _Heading('Context'),
           if (current != null)

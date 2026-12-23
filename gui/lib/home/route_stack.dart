@@ -25,10 +25,19 @@ class RouteStack extends ChangeNotifier {
   /// The screen Rust is on: the topmost of its own. Null before the first.
   CoreRoute? get live => _routes.whereType<CoreRoute>().lastOrNull;
 
+  /// The session a page Dart opened lies over: Rust is on it, but the user
+  /// does not see it. Null when the page on screen is Rust's, or lies over
+  /// another screen.
+  String? get coveredSession =>
+      _routes.lastOrNull is CoreRoute ? null : live?.sessionId;
+
   /// Rust sent [update].
   ///
   /// - A place already in the stack: Rust is back on it, or updated it. What
-  ///   Rust showed over it goes; the pages Dart opened on it stay.
+  ///   Rust showed over it goes; the pages Dart opened on it stay. On a
+  ///   session Rust comes back to from another screen they go too: the user
+  ///   asked for the session.
+  /// - A session never lies over another one, which goes with its info page.
   /// - A screen Rust can't go back from, found nowhere in the stack, is a new
   ///   start: nothing stays under it.
   /// - Any other screen goes over the session list, or over a page Dart
@@ -36,6 +45,15 @@ class RouteStack extends ChangeNotifier {
   ///   it replaces.
   void show(ScreenUpdate update) {
     final next = CoreRoute(update);
+    final session = next.sessionId;
+    if (session != null) {
+      final updated = live?.place == next.place;
+      _routes = [
+        for (final route in _routes)
+          if (!_isOfAnotherSession(route, session)) route,
+      ];
+      if (!updated) _uncover(next.place);
+    }
     final at = _routes.lastIndexWhere(
       (route) => route is CoreRoute && route.place == next.place,
     );
@@ -58,6 +76,29 @@ class RouteStack extends ChangeNotifier {
       ];
     }
     notifyListeners();
+  }
+
+  static bool _isOfAnotherSession(AppRoute route, String session) =>
+      switch (route) {
+        CoreRoute(:final sessionId?) ||
+        SessionInfoRoute(:final sessionId) => sessionId != session,
+        _ => false,
+      };
+
+  /// The user asked for [sessionId]. If Rust is on it already it sends
+  /// nothing new, so the pages Dart opened over it go here.
+  void uncover(String sessionId) {
+    if (coveredSession != sessionId) return;
+    _uncover(live!.place);
+    notifyListeners();
+  }
+
+  /// Takes out what is over [place], if that is in the stack.
+  void _uncover(Object place) {
+    final at = _routes.lastIndexWhere(
+      (route) => route is CoreRoute && route.place == place,
+    );
+    if (at >= 0) _routes = _routes.sublist(0, at + 1);
   }
 
   /// Opens [route] over [from], the page it was asked from. Nothing happens

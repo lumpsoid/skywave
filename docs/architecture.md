@@ -2002,8 +2002,12 @@ no longer decodes rather than failing.
   them, else it loads them), so a subagent launched while it is on screen
   joins the list. Back returns to the session. `Core::session_info` answers
   the same for any session, wherever the core is, from the store when its
-  events are not loaded: `skywave_pages::pages::session_info` is built on it,
-  and the GUI's page moves to it next. `skywave_present::session_info`
+  events are not loaded. In the GUI it is a page on the worker, over its
+  session (`SessionInfoRoute`): `skywave_pages::pages::session_info::SessionInfoPage`
+  is built on that call, with `SessionInfoIntent` and `SessionInfoShown`
+  (`signals/session_info.rs`), mapped in `worker/session_info.rs`; the hub maps
+  the core's own screen, which only the TUI opens, to the session list.
+  `skywave_present::session_info`
   words the sections (Session, Usage, Agent, Models) and a row per
   subagent with its timeline status (`finished · 14 steps · 4.3s · ctx
   12k`). After the Session section both heads list an `Agent conversations`
@@ -2394,7 +2398,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
   (`worker/follow.rs`). The link, pairing, session list, worktrees,
-  notifications and settings pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
+  settings, notifications, server addresses, storage, usage, usage limits and
+  session info pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2418,13 +2423,17 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   A screen already in the stack is returned to, with the pages Dart opened on
   it; one Rust can't go back from, not in the stack, starts a new stack; any
   other goes over the session list or the page Dart opened there, or replaces
-  another screen of Rust's on top. The session list so stays open for the app's life.
+  another screen of Rust's on top. A session never lies over another one,
+  which goes with its info page. The user asking for the session under a page
+  of Dart's (a notification, the next-approval key, the approvals) closes that
+  page: Rust is on the session already and may send nothing new
+  (`RouteStack.uncover`). The session list so stays open for the app's life.
   Which list it shows (active, archived, all) is a tab, `RouteStack.sessions`;
   the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as
   the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, and is `Back` on a screen of Rust's.
   A page under the top one stays built, and one of Rust's sends nothing
   meanwhile. A session under a page of Dart's stays the core's open one, but is
-  not in view: Dart names it (`Action::CoverSession`) as long as it is, so its
+  not in view: Dart names it (`CoveredSession`, `Action::CoverSession`) as long as it is, so its
   approvals count as elsewhere, a long shell run there alerts, and nothing is
   marked read. The re-pair notice covers the whole stack, unless the pairing page
   is on top; back from that brings the notice again. A device never paired is
@@ -2494,8 +2503,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `SetSafetyCheck` of `SettingsIntent`; the core keeps them in its `settings`
   table and the page shows them back (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
-  settings, server addresses, notifications, usage, usage limits, worktrees
-  or pairing page)
+  settings, server addresses, notifications, storage, usage, usage limits,
+  session info, worktrees or pairing page)
   wherever a page can go back; it never leaves the app, and the session
   page's own Esc (closing the timeline's search bar, leaving the composer)
   comes first.

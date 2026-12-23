@@ -55,8 +55,10 @@ class ScreenNavigator extends StatelessWidget {
       // Rust still opens both: their screens go over whatever is on top.
       onApprovals: () =>
           send.act(const ActionIntentNavigate(route: RouteView.approvals)),
-      onOpenSession: (sessionId) =>
-          send.act(ActionIntentOpenSession(sessionId: sessionId)),
+      onOpenSession: (sessionId) {
+        holders.routes.uncover(sessionId);
+        send.act(ActionIntentOpenSession(sessionId: sessionId));
+      },
       builder: (context, link, repair) => ListenableBuilder(
         listenable: Listenable.merge([holders.routes, repair.notice]),
         builder: (context, _) {
@@ -169,6 +171,18 @@ class ScreenNavigator extends StatelessWidget {
             child: ServerAddressesPage(
               channel: channels.serverAddresses,
               link: link,
+              onBack: close,
+            ),
+          ),
+        ];
+      case SessionInfoRoute(:final sessionId):
+        return [
+          MaterialPage(
+            key: ValueKey((at, route)),
+            child: InfoPage(
+              channel: channels.sessionInfo,
+              link: link,
+              sessionId: sessionId,
               onBack: close,
             ),
           ),
@@ -301,14 +315,12 @@ class ScreenNavigator extends StatelessWidget {
         appScreen: holders.appScreen,
         search: holders.search,
         send: send,
+        onDetails: () => holders.routes.open(
+          SessionInfoRoute(session.sessionId),
+          from: route,
+        ),
       ),
       final ScreenViewApprovals screen => ApprovalsPage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
-      ),
-      final ScreenViewSessionInfo screen => InfoPage(
         link: link,
         screen: screen,
         canGoBack: update.canGoBack,

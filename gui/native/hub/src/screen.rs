@@ -2,7 +2,6 @@
 //! state (the open prompts, the composer), every label
 //! worded here as the TUI words it without its key hints.
 
-use chrono::DateTime;
 use skywave_pages::link::{can_retry, offline_label};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
@@ -14,7 +13,6 @@ use skywave_present::format::{
     scope_label, stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint,
     work_summary,
 };
-use skywave_present::limits;
 use skywave_present::now::{current_step, resting_usage};
 use skywave_present::policy::{question_unanswered, unanswered};
 use skywave_present::question::reply_text;
@@ -25,19 +23,17 @@ use skywave_present::session_info;
 use skywave_replica::{
     AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, Effort, Entry,
     Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen, SessionId,
-    SessionInfoView, SessionState, SessionView, Snippet, SubagentHeader, TimelineItem,
-    UsageLimitsView, ViewState, WaitingApproval,
+    SessionState, SessionView, Snippet, SubagentHeader, TimelineItem, ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
 use crate::signals::{
     AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, ComposerModeView, ComposerView,
-    ContextRow, ConversationIdView, CreatePrompt, EffortOption, EffortView, InfoFieldView,
-    InfoSectionView, LimitRowView, LimitsView, ModeOption, ModelOption, NowBackground, NowOffline,
-    NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel,
-    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
-    SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, SubagentHeaderView,
-    SubagentRowView, TaskRow, ToolKindView, ViewTab, count,
+    ContextRow, CreatePrompt, EffortOption, EffortView, InfoFieldView, ModeOption, ModelOption,
+    NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView,
+    QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow,
+    ScreenUpdate, ScreenView, SessionScreen, SessionViewKind, SnippetView, StopHeadings,
+    StopTarget, SubagentHeaderView, TaskRow, ToolKindView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -87,13 +83,14 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
             session: session_view(session, view, ui),
         },
         // The TUI's. The GUI never sends the core there: they are pages of
-        // Dart's over the session list.
-        Screen::Settings(_) | Screen::Storage(_) | Screen::Usage(_) | Screen::UsageLimits(_) => {
-            ScreenView::SessionList
-        }
+        // Dart's, over the session list or a session.
+        Screen::Settings(_)
+        | Screen::Storage(_)
+        | Screen::Usage(_)
+        | Screen::UsageLimits(_)
+        | Screen::SessionInfo(_) => ScreenView::SessionList,
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
         Screen::Approvals(view) => approvals_view(view),
-        Screen::SessionInfo(view) => session_info_view(view, ui.wall_ms),
         Screen::Workdir(workdir) => workdir::screen(workdir, ui.workdir_text, ui.wall_ms),
         Screen::Crop(crop) => crop::screen(crop),
     };
@@ -940,71 +937,11 @@ fn approvals_item(item: &WaitingApproval) -> ApprovalsItem {
     }
 }
 
-fn session_info_view(view: &SessionInfoView, wall_ms: i64) -> ScreenView {
-    let subagents: Vec<SubagentRowView> = session_info::subagents(view)
-        .into_iter()
-        .map(|row| SubagentRowView {
-            title: clean_line(&row.title),
-            detail: row.detail.as_deref().map(clean_line),
-            trail: clean_line(&row.trail),
-            status_label: clean_line(&row.status),
-            live: row.live,
-        })
-        .collect();
-    ScreenView::SessionInfo {
-        session_id: view.id.0.to_string(),
-        conversations: session_info::conversation_rows(view)
-            .into_iter()
-            .map(|row| ConversationIdView {
-                label: clean_line(&row.label),
-                conversation: row.conversation,
-            })
-            .collect(),
-        no_conversation_label: session_info::NO_CONVERSATION.to_owned(),
-        sections: session_info::sections(view)
-            .into_iter()
-            .map(|section| InfoSectionView {
-                title: section.title.to_owned(),
-                fields: section.fields.into_iter().map(info_field).collect(),
-            })
-            .collect(),
-        limits: limits_view(&view.limits, wall_ms),
-        subagents_empty_label: subagents
-            .is_empty()
-            .then(|| session_info::NO_SUBAGENTS.to_owned()),
-        subagents,
-    }
-}
-
 fn info_field(field: session_info::Field) -> InfoFieldView {
     InfoFieldView {
         label: clean_line(&field.label),
         // A workdir is shown whole; nothing here is multi-line.
         value: clean_line(&field.value),
-    }
-}
-
-fn limits_view(view: &UsageLimitsView, wall_ms: i64) -> LimitsView {
-    let now = DateTime::from_timestamp_millis(wall_ms).unwrap_or_default();
-    let (read_label, rows, empty_label) = match limits::body(view.answer.as_ref(), now) {
-        limits::Body::Limits { read, rows } => (Some(read), rows, None),
-        limits::Body::Empty(text) => (None, Vec::new(), Some(text)),
-    };
-    LimitsView {
-        status_label: limits::status_line(view),
-        read_label,
-        rows: rows.into_iter().map(limit_row_view).collect(),
-        empty_label,
-    }
-}
-
-fn limit_row_view(row: limits::LimitRow) -> LimitRowView {
-    LimitRowView {
-        label: clean_line(&row.label),
-        percent_label: row.percent,
-        fill_percent: row.fill.map(|fill| (fill * 100.0).round() as u32),
-        warning: row.warning,
-        resets_label: row.resets,
     }
 }
 

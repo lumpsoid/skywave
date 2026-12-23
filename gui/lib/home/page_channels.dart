@@ -1,5 +1,6 @@
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
+import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
@@ -17,6 +18,7 @@ class PageChannels {
     required this.notifications,
     required this.pairing,
     required this.serverAddresses,
+    required this.sessionInfo,
     required this.sessions,
     required this.settings,
     required this.storage,
@@ -29,6 +31,7 @@ class PageChannels {
   final NotificationsChannel notifications;
   final PairingChannel pairing;
   final ServerAddressesChannel serverAddresses;
+  final SessionInfoChannel sessionInfo;
   final SessionsChannel sessions;
   final SettingsChannel settings;
   final StorageChannel storage;

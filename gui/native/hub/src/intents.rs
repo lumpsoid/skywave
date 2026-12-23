@@ -174,9 +174,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::OpenWorkdir { session_id } => Action::OpenWorkdir {
             session_id: id("session", &session_id)?,
         },
-        ActionIntent::OpenSessionInfo { session_id } => Action::OpenSessionInfo {
-            session_id: id("session", &session_id)?,
-        },
         ActionIntent::ShowWorkdir {
             pane,
             path,
@@ -236,7 +233,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         },
         ActionIntent::SetCropKeep { keep } => Action::SetCropKeep(normalise(&spans(&keep))),
         ActionIntent::RetryNow => Action::RetryNow,
-        ActionIntent::RefreshUsageLimits => Action::RefreshUsageLimits,
         ActionIntent::Navigate { route } => Action::Navigate(match route {
             RouteView::SessionList => Route::SessionList,
             RouteView::Approvals => Route::Approvals,

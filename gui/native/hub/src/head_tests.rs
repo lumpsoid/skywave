@@ -14,8 +14,8 @@ use skywave_replica::{
 use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
-    ActionIntent, AgentState, ComposerFile, ComposerTranscription, ConversationIdView,
-    CreatePrompt, CreatePromptIntent, RouteView, RowKind, ScreenView, ShellPromptView, ToolState,
+    ActionIntent, AgentState, ComposerFile, ComposerTranscription, CreatePrompt,
+    CreatePromptIntent, RouteView, RowKind, ScreenView, ShellPromptView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -1506,93 +1506,6 @@ fn always_allow_from_the_approvals_screen_answers_its_rule() {
         panic!("not the approvals screen after the answer");
     };
     assert!(items.is_empty(), "always allow left it: {items:?}");
-}
-
-#[test]
-fn the_session_info_page_shows_its_sections_limits_and_subagents() {
-    let mut rig = Rig::new();
-    rig.seam
-        .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::OpenSessionInfo {
-            session_id: rig.session.0.to_string(),
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(
-        rig.actions.last(),
-        Some(&Action::OpenSessionInfo {
-            session_id: rig.session
-        })
-    );
-    match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::SessionInfo {
-            session_id,
-            sections,
-            limits,
-            subagents,
-            subagents_empty_label,
-            ..
-        } => {
-            assert_eq!(*session_id, rig.session.0.to_string());
-            let titles: Vec<_> = sections.iter().map(|s| s.title.as_str()).collect();
-            assert_eq!(titles, ["Session", "Usage", "Agent"]);
-            assert_eq!(sections[0].fields[1].label, "Workdir");
-            assert_eq!(limits.status_label.as_deref(), Some("Asking the agent…"));
-            assert!(subagents.is_empty());
-            assert_eq!(
-                subagents_empty_label.as_deref(),
-                Some(skywave_present::session_info::NO_SUBAGENTS)
-            );
-        }
-        other => panic!("not the session info page: {other:?}"),
-    }
-
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::RefreshUsageLimits,
-    });
-    assert_eq!(rig.actions.last(), Some(&Action::RefreshUsageLimits));
-}
-
-#[test]
-fn the_session_info_page_lists_each_contexts_agent_conversation() {
-    let mut rig = Rig::new();
-    rig.seam
-        .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
-    rig.log_in(
-        rig.session,
-        vec![EventKind::AgentConversation {
-            conversation: "4db19322-0630-45e3-be00-c8136df97cf0".into(),
-        }],
-    );
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::OpenSessionInfo {
-            session_id: rig.session.0.to_string(),
-        },
-    });
-    rig.results();
-    rig.view();
-    match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::SessionInfo {
-            conversations,
-            no_conversation_label,
-            ..
-        } => {
-            assert_eq!(
-                *conversations,
-                vec![ConversationIdView {
-                    label: "start".into(),
-                    conversation: Some("4db19322-0630-45e3-be00-c8136df97cf0".into()),
-                }]
-            );
-            assert_eq!(
-                no_conversation_label,
-                skywave_present::session_info::NO_CONVERSATION
-            );
-        }
-        other => panic!("not the session info page: {other:?}"),
-    }
 }
 
 impl Rig {

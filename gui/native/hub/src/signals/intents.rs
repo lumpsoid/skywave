@@ -478,11 +478,6 @@ pub enum ActionIntent {
     OpenWorkdir {
         session_id: String,
     },
-    /// The session's info page; it asks for the usage limits if none are
-    /// stored.
-    OpenSessionInfo {
-        session_id: String,
-    },
     /// A pane of the workdir screen: `path` names the diff's file, the
     /// directory or the file (ignored for `Changes` and `Commits`);
     /// `untracked` tells a diff's two entries for one path apart.
@@ -547,8 +542,6 @@ pub enum ActionIntent {
         keep: Vec<LineSpanView>,
     },
     RetryNow,
-    /// Ask the agent for its usage limits again (a session's info page).
-    RefreshUsageLimits,
     Navigate {
         route: RouteView,
     },

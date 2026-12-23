@@ -11,6 +11,7 @@ import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
+import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
@@ -44,6 +45,7 @@ void main() {
             link: silentChannel(),
             notifications: silentChannel(),
             pairing: silentChannel(),
+            sessionInfo: silentChannel(),
             sessions: SessionsChannel(
               shown: sessions.stream,
               send: (_) {},
@@ -137,6 +139,7 @@ void main() {
               ),
               notifications: silentChannel(),
               pairing: silentChannel(),
+              sessionInfo: silentChannel(),
               sessions: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
@@ -208,6 +211,7 @@ void main() {
             ),
             notifications: silentChannel(),
             pairing: silentChannel(),
+            sessionInfo: silentChannel(),
             sessions: silentChannel(),
             serverAddresses: silentChannel(),
             settings: silentChannel(),
@@ -384,6 +388,7 @@ void main() {
                 send: asked.add,
                 epoch: ValueNotifier(0),
               ),
+              sessionInfo: silentChannel(),
               sessions: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
@@ -468,6 +473,7 @@ void main() {
               link: silentChannel(),
               notifications: silentChannel(),
               pairing: silentChannel(),
+              sessionInfo: silentChannel(),
               sessions: SessionsChannel(
                 shown: shown.stream,
                 send: asked.add,
@@ -605,6 +611,7 @@ void main() {
               link: silentChannel(),
               notifications: silentChannel(),
               pairing: silentChannel(),
+              sessionInfo: silentChannel(),
               sessions: silentChannel(),
               serverAddresses: silentChannel(),
               settings: SettingsChannel(
@@ -883,6 +890,7 @@ void main() {
           ),
           notifications: silentChannel(),
           pairing: silentChannel(),
+          sessionInfo: silentChannel(),
           sessions: silentChannel(),
           serverAddresses: silentChannel(),
           settings: silentChannel(),
@@ -1045,6 +1053,116 @@ void main() {
       links.add(link(LinkState.online));
       await tester.pumpAndSettle();
       expect(find.byType(WorktreesPage), findsOneWidget);
+    });
+  });
+  group('the session info page', () {
+    late Holders holders;
+    late StreamController<LinkShown> links;
+    late List<GuiIntent> sent;
+    late List<SessionInfoIntent> asked;
+
+    /// The session `s1`, with its info page opened from the session panel.
+    Future<void> open(WidgetTester tester) async {
+      holders = fakeHolders();
+      links = StreamController.broadcast(sync: true);
+      addTearDown(links.close);
+      sent = [];
+      asked = [];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ScreenNavigator(
+            holders: holders,
+            channels: PageChannels(
+              link: LinkChannel(
+                shown: links.stream,
+                send: (_) {},
+                epoch: ValueNotifier(0),
+              ),
+              notifications: silentChannel(),
+              pairing: silentChannel(),
+              sessionInfo: SessionInfoChannel(
+                shown: const Stream.empty(),
+                send: asked.add,
+                epoch: ValueNotifier(0),
+              ),
+              sessions: silentChannel(),
+              serverAddresses: silentChannel(),
+              settings: silentChannel(),
+              storage: silentChannel(),
+              usage: silentChannel(),
+              usageLimits: silentChannel(),
+              worktrees: silentChannel(),
+            ),
+            send: sent.add,
+          ),
+        ),
+      );
+      holders.screen.apply(listScreen());
+      holders.screen.apply(sessionScreen());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('session-title')));
+      await tester.pumpAndSettle();
+      final details = find.text('All details');
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.byType(InfoPage), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect((asked.single as SessionInfoIntentOpen).sessionId, 's1');
+      sent.clear();
+    }
+
+    void expectClosedOnTheSession() {
+      expect(find.byType(InfoPage), findsNothing);
+      expect(find.byType(SessionPage), findsOneWidget);
+      expect(asked.last, isA<SessionInfoIntentClose>());
+    }
+
+    testWidgets('lies over its session, which stays, and closes on system '
+        'back without Rust', (tester) async {
+      await open(tester);
+      final session = tester.state(
+        find.byType(SessionPage, skipOffstage: false),
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expectClosedOnTheSession();
+      expect(tester.state(find.byType(SessionPage)), same(session));
+      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+    });
+
+    testWidgets('gives way to its session on the next-approval key', (
+      tester,
+    ) async {
+      await open(tester);
+      links.add(
+        link(
+          LinkState.online,
+          elsewhere: const ApprovalsElsewhereView(
+            count: 1,
+            label: '1 approval',
+            nextSessionId: 's1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expectClosedOnTheSession();
+      expect(sent.whereType<GuiIntentAct>(), [
+        const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's1')),
+      ]);
+    });
+
+    testWidgets('gives way to another session Rust shows', (tester) async {
+      await open(tester);
+      holders.screen.apply(sessionScreen(sessionId: 's2'));
+      await tester.pumpAndSettle();
+      expectClosedOnTheSession();
+      expect(find.byType(SessionPage, skipOffstage: false), findsOneWidget);
     });
   });
 }

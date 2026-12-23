@@ -3,10 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use super::crop::CropScreen;
 use super::search::Utf16Range;
-use super::session_info::{ConversationIdView, InfoSectionView, SubagentRowView};
 use super::session_list::CreatePrompt;
 use super::timeline::{OutgoingView, SectionView, ToolKindView};
-use super::usage_limits::LimitsView;
 use super::workdir::WorkdirScreen;
 
 /// The screen to show, with everything on it but the timeline (its own
@@ -50,25 +48,6 @@ pub enum ScreenView {
     /// first.
     Approvals {
         items: Vec<ApprovalsItem>,
-    },
-    /// A session's particulars: what it is, the account's usage limits
-    /// (as the usage limits page's), what its turns took, its agent's
-    /// settings, its models and every subagent it ran.
-    SessionInfo {
-        session_id: String,
-        /// Each context's agent conversation, in the session's order; empty
-        /// while the session is not open.
-        conversations: Vec<ConversationIdView>,
-        /// Shown for a context whose conversation is `None`.
-        no_conversation_label: String,
-        /// The session, its usage, its agent and its models (left out
-        /// while no turn reported usage), in that order.
-        sections: Vec<InfoSectionView>,
-        limits: LimitsView,
-        /// In the order they were launched, nested ones included.
-        subagents: Vec<SubagentRowView>,
-        /// What an empty subagent list says; `None` when it has rows.
-        subagents_empty_label: Option<String>,
     },
     /// A session's workdir, read on request and kept for offline reading.
     Workdir {

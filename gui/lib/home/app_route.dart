@@ -24,6 +24,12 @@ final class CoreRoute extends AppRoute {
     final screen => (screen.kind, null),
   };
 
+  /// The session shown, if this is a session's screen.
+  String? get sessionId => switch (update.screen) {
+    ScreenViewSession(:final session) => session.sessionId,
+    _ => null,
+  };
+
   /// The session list, which stays under what Rust opens over it.
   bool get isList => update.screen is ScreenViewSessionList;
 }
@@ -42,6 +48,20 @@ final class PairingRoute extends AppRoute {
 /// The paired server's addresses, over Settings.
 final class ServerAddressesRoute extends AppRoute {
   const ServerAddressesRoute();
+}
+
+/// A session's info page, over that session.
+final class SessionInfoRoute extends AppRoute {
+  const SessionInfoRoute(this.sessionId);
+
+  final String sessionId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionInfoRoute && other.sessionId == sessionId;
+
+  @override
+  int get hashCode => Object.hash(SessionInfoRoute, sessionId);
 }
 
 /// Settings, over the session list.

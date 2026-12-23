@@ -60,6 +60,7 @@ PageChannels silentChannels() => PageChannels(
   notifications: silentChannel(),
   pairing: silentChannel(),
   serverAddresses: silentChannel(),
+  sessionInfo: silentChannel(),
   sessions: silentChannel(),
   settings: silentChannel(),
   storage: silentChannel(),
@@ -228,12 +229,15 @@ const _headings = StopHeadings(
   stopTask: 'Stop this subagent?',
 );
 
-/// The session `s1`, in the view of [subagent] if given; its composer
+/// The session [sessionId], in the view of [subagent] if given; its composer
 /// is always the one it opened with (rev 1, empty).
-ScreenUpdate sessionScreen({SubagentHeaderView? subagent}) => ScreenUpdate(
+ScreenUpdate sessionScreen({
+  String sessionId = 's1',
+  SubagentHeaderView? subagent,
+}) => ScreenUpdate(
   screen: ScreenViewSession(
     session: SessionScreen(
-      sessionId: 's1',
+      sessionId: sessionId,
       title: 'work',
       state: AgentState.idle,
       badgeLabel: 'idle',

@@ -10,10 +10,12 @@ import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/effects/notifications.dart';
 import 'package:skywave_gui/holders.dart';
+import 'package:skywave_gui/home/covered_session.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
+import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
@@ -32,14 +34,21 @@ Future<void> main() async {
   await initializeRust(assignRustSignal);
 
   final messenger = GlobalKey<ScaffoldMessengerState>();
-  final notifications = SystemNotifications(sendToRust);
-  // Not awaited: on iOS and macOS it waits for the permission prompt.
-  unawaited(notifications.init());
+  late final Holders holders;
+  final notifications = SystemNotifications(
+    onOpenSession: (sessionId) {
+      holders.routes.uncover(sessionId);
+      sendToRust.act(ActionIntentOpenSession(sessionId: sessionId));
+    },
+  );
   // Listening before runApp: Kotlin may report the service already.
   final background = BackgroundService(sendToRust)..listen();
-  final holders = Holders(
+  holders = Holders(
     effects: AppEffectSink(messenger, notifications, background),
   )..connect();
+  CoveredSession(holders.routes, sendToRust);
+  // Not awaited: on iOS and macOS it waits for the permission prompt.
+  unawaited(notifications.init());
   final boot = BootHolder();
   unawaited(boot.connect());
 
@@ -69,6 +78,11 @@ Future<void> main() async {
           shown: ServerAddressesShown.rustSignalStream.map(
             (pack) => pack.message,
           ),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
+        sessionInfo: SessionInfoChannel(
+          shown: SessionInfoShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),
           epoch: boot.epoch,
         ),
