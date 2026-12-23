@@ -1,10 +1,12 @@
 //! The crop page's mapping: intents to calls of its controller, and its screen
 //! to [`CropShown`].
 
+use std::sync::Arc;
+
 use skywave_pages::pages::crop::{
     Content, Crop, CropModules, CropPage, CropScreen, Line, Preset, Window,
 };
-use skywave_replica::LineSpan;
+use skywave_replica::{LineIndex, LineSpan};
 
 use super::forward::PageIntent;
 use super::{Out, Shared};
@@ -63,15 +65,25 @@ pub(crate) fn handle(shared: &Shared, page: &mut CropPage, intent: CropIntent) -
     })
 }
 
-/// Hands the page the count of its output's lines, the answer to its request
+/// Hands the page the index of its output's lines, the answer to its request
 /// `req`.
-pub(crate) fn counted(
+pub(crate) fn indexed(
     shared: &Shared,
     page: &mut CropPage,
     req: u64,
-    result: Result<u64, String>,
+    result: Result<Arc<LineIndex>, String>,
 ) -> Option<Out> {
-    answer(Ok(page.counted(req, result, modules(shared))))
+    answer(Ok(page.indexed(req, result, modules(shared))))
+}
+
+/// Hands the page the texts of the lines it asked for in request `req`.
+pub(crate) fn lines_read(
+    shared: &Shared,
+    page: &mut CropPage,
+    req: u64,
+    result: Result<Vec<String>, String>,
+) -> Option<Out> {
+    answer(Ok(page.lines_read(req, result, modules(shared))))
 }
 
 /// The page if the replica's change changed it. `None` while closed.
@@ -240,7 +252,7 @@ mod tests {
         (synced, output)
     }
 
-    /// [`opened`], with the output downloaded and its lines counted.
+    /// [`opened`], with the output downloaded and its lines indexed.
     fn ready(dir: &tempfile::TempDir) -> (Synced, BlobId) {
         let (mut synced, output) = opened();
         let path = dir.path().join("output");
@@ -253,18 +265,7 @@ mod tests {
             matches!(shown.content, CropContent::Unready { download: None, .. }),
             "{shown:?}"
         );
-        let req = synced
-            .requests
-            .try_iter()
-            .find_map(|request| match request {
-                CoreRequest::CountLines { req, .. } => Some(req),
-                _ => None,
-            })
-            .unwrap();
-        let shown = page(synced.worker.answer(Request::Sync(SyncReport::Answer {
-            req,
-            answer: PageAnswer::Lines(Ok(3)),
-        })));
+        let shown = page(engine_reads(&mut synced));
         assert!(
             matches!(
                 shown.content,
@@ -277,6 +278,30 @@ mod tests {
             "{shown:?}"
         );
         (synced, output)
+    }
+
+    /// Plays the engine for the one read of the output the page asked for: the
+    /// worker's answer to what was read.
+    fn engine_reads(synced: &mut Synced) -> Vec<Out> {
+        let (req, answer) = synced
+            .requests
+            .try_iter()
+            .find_map(|request| match request {
+                CoreRequest::IndexLines { req, path } => {
+                    let index = LineIndex::open(&path).map(Arc::new);
+                    let index = index.map_err(|error| error.to_string());
+                    Some((req, PageAnswer::LinesIndexed(index)))
+                }
+                CoreRequest::ReadLines { req, index, window } => {
+                    let texts = index.texts(window.start.into()..window.end.into());
+                    let texts = texts.map_err(|error| error.to_string());
+                    Some((req, PageAnswer::LinesRead(texts)))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let report = SyncReport::Answer { req, answer };
+        synced.worker.answer(Request::Sync(report))
     }
 
     fn answer(synced: &mut Synced, intent: CropIntent) -> Vec<Out> {
@@ -311,6 +336,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut synced, output) = ready(&dir);
         answer(&mut synced, CropIntent::ShowLines { from: 1, count: 9 });
+        page(engine_reads(&mut synced));
         answer(
             &mut synced,
             CropIntent::SetKeep {

@@ -9,25 +9,30 @@
 //! since an OSC or DCS string can swallow a `\n` and shift the numbering.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, ErrorKind, Read};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use skywave_proto::strip_ansi;
 
 /// One line start in every `STRIDE` is kept: a 64 MiB blob of empty lines
 /// keeps 256 Ki offsets, not 64 Mi.
 const STRIDE: u64 = 256;
 
-/// A windowed reader of a file's lines. Plain blocking I/O: [`open`]
-/// reads the whole file once and [`lines`] reads from a kept line start
-/// on, so a head calls both off its UI thread. [`lines`] reads at an
-/// offset of its own, never through the file's shared cursor, so calls
-/// through a shared index may overlap.
+/// Most characters of a line's text ([`LineIndex::texts`]): a head shows it on
+/// one row, and a line may be the whole content.
+const TEXT_MAX: usize = 1000;
+
+/// Where the lines of a file start. Plain blocking I/O: [`open`] reads the
+/// whole file once and [`lines`] reads from a kept line start on, which is as
+/// long as the lines are, so a head calls both off its UI thread. It names the
+/// file and holds no handle: each read opens it, and fails once it is gone.
 ///
 /// [`open`]: LineIndex::open
 /// [`lines`]: LineIndex::lines
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineIndex {
-    file: File,
+    path: PathBuf,
     /// The offset of every `STRIDE`th line, from line 0.
     starts: Vec<u64>,
     len: u64,
@@ -66,7 +71,7 @@ impl LineIndex {
             offset += n as u64;
         }
         Ok(LineIndex {
-            file,
+            path: path.to_owned(),
             starts,
             len: if open { line + 1 } else { line },
         })
@@ -96,10 +101,9 @@ impl LineIndex {
         else {
             return Ok(Vec::new());
         };
-        let mut reader = BufReader::new(ReadAt {
-            file: &self.file,
-            offset: from,
-        });
+        let mut file = File::open(&self.path)?;
+        file.seek(SeekFrom::Start(from))?;
+        let mut reader = BufReader::new(file);
         let mut lines = Vec::new();
         let mut line = stride * STRIDE;
         while line < end {
@@ -114,25 +118,22 @@ impl LineIndex {
         }
         Ok(lines)
     }
-}
 
-/// A reader of `file` from `offset` on that keeps its own position:
-/// each read names the offset it reads at, so readers of one file don't
-/// move each other. Windows' `seek_read` also moves the file's cursor,
-/// which nothing here reads.
-struct ReadAt<'a> {
-    file: &'a File,
-    offset: u64,
-}
-
-impl Read for ReadAt<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        #[cfg(unix)]
-        let n = std::os::unix::fs::FileExt::read_at(self.file, buf, self.offset)?;
-        #[cfg(windows)]
-        let n = std::os::windows::fs::FileExt::seek_read(self.file, buf, self.offset)?;
-        self.offset += n as u64;
-        Ok(n)
+    /// The text of the lines in `range`, read as [`lines`](Self::lines) reads
+    /// them: each [stripped](strip_ansi) by itself, then cut to its first
+    /// 1,000 characters.
+    pub fn texts(&self, range: Range<u64>) -> io::Result<Vec<String>> {
+        let lines = self.lines(range)?;
+        Ok(lines
+            .iter()
+            .map(|bytes| {
+                let mut text = strip_ansi(&String::from_utf8_lossy(bytes));
+                if let Some((end, _)) = text.char_indices().nth(TEXT_MAX) {
+                    text.truncate(end);
+                }
+                text
+            })
+            .collect())
     }
 }
 
@@ -210,32 +211,21 @@ mod tests {
         assert_eq!(lines.lines(0..5).unwrap(), vec![b"\n".to_vec()]);
     }
 
-    /// Threads reading different windows through one shared index each
-    /// get their own lines: no read moves another's position.
+    /// The cut comes after the strip: a progress bar rewritten with `\r` past
+    /// the limit still shows its last write.
     #[test]
-    fn line_index_reads_overlapping_windows_from_threads() {
+    fn a_line_s_text_is_stripped_then_cut() {
         let dir = tempfile::tempdir().unwrap();
-        let content: Vec<u8> = (0..5000)
-            .flat_map(|i| format!("line {i}\n").into_bytes())
-            .collect();
-        let lines = std::sync::Arc::new(index(&dir, &content));
-        let threads: Vec<_> = (0..8u64)
-            .map(|t| {
-                let lines = lines.clone();
-                std::thread::spawn(move || {
-                    for round in 0..200u64 {
-                        let start = (t * 613 + round * 37) % 4990;
-                        let got = lines.lines(start..start + 7).unwrap();
-                        let want: Vec<Vec<u8>> = (start..start + 7)
-                            .map(|i| format!("line {i}\n").into_bytes())
-                            .collect();
-                        assert_eq!(got, want, "thread {t} round {round}");
-                    }
-                })
-            })
-            .collect();
-        for thread in threads {
-            thread.join().unwrap();
+        let mut content = "é".repeat(TEXT_MAX + 5);
+        content.push_str("\n\x1b[1mbold\x1b[0m\n");
+        for step in 0..TEXT_MAX {
+            content.push_str(&format!("\r{step} of {TEXT_MAX}"));
         }
+        content.push_str("\rdone\x1b[K\n");
+        let lines = index(&dir, content.as_bytes());
+        assert_eq!(
+            lines.texts(0..9).unwrap(),
+            ["é".repeat(TEXT_MAX), "bold\n".into(), "done\n".into()]
+        );
     }
 }

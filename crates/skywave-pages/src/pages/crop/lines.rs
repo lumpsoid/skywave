@@ -1,21 +1,20 @@
-//! The window of an output's lines on screen, read from its file.
+//! The window of an output's lines on screen. It is read off the worker, one
+//! read at a time: a line can be the whole output.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
 
-use skywave_present::output::output_text;
 use skywave_present::text::clean;
-use skywave_replica::LineIndex;
 
 /// Most lines of one window; a larger ask is cut to it.
-pub(super) const WINDOW_MAX: u32 = 1000;
+const WINDOW_MAX: u32 = 1000;
 
-/// The lines last asked for. The file is indexed once, which reads it whole,
-/// and each window is read once.
+/// The lines last asked for, and those last read: they stay on screen until
+/// the next ones are here.
 #[derive(Debug, Default)]
 pub(super) struct ShownLines {
     asked: Option<Range<u32>>,
-    index: Option<(PathBuf, Result<LineIndex, String>)>,
+    /// The read on its way, by its request's id.
+    reading: Option<(u64, Range<u32>)>,
     read: Option<Read>,
 }
 
@@ -32,35 +31,34 @@ impl ShownLines {
         self.asked = Some(from..from.saturating_add(count.min(WINDOW_MAX)));
     }
 
-    /// The window asked for of the file at `path`, cut to its `lines` lines;
-    /// `None` until one is asked for.
-    pub(super) fn of(&mut self, path: &Path, lines: u32) -> Option<&Read> {
-        let asked = self.asked.clone()?;
+    /// The window to read next, of a file of `lines` lines, for request `req`:
+    /// the one asked for, unless it is read already or a read is on its way.
+    pub(super) fn start_read(&mut self, req: u64, lines: u32) -> Option<Range<u32>> {
+        let asked = self.asked.as_ref()?;
         let window = asked.start.min(lines)..asked.end.min(lines);
-        if self.index.as_ref().is_none_or(|(of, _)| of != path) {
-            let index = LineIndex::open(path).map_err(|error| error.to_string());
-            self.index = Some((path.to_owned(), index));
-            self.read = None;
+        if self.reading.is_some() || self.read.as_ref().is_some_and(|read| read.window == window) {
+            return None;
         }
-        let (_, index) = self.index.as_ref()?;
-        if self.read.as_ref().is_none_or(|read| read.window != window) {
-            let text = match index {
-                Ok(index) => read(index, &window),
-                Err(error) => Err(error.clone()),
-            };
+        self.reading = Some((req, window.clone()));
+        Some(window)
+    }
+
+    /// Takes the answer to request `req`; one to another request changes
+    /// nothing.
+    pub(super) fn take(&mut self, req: u64, text: Result<Vec<String>, String>) {
+        if let Some((_, window)) = self.reading.take_if(|(reading, _)| *reading == req) {
+            let text = text.map(|lines| lines.iter().map(|line| clean(line)).collect());
             self.read = Some(Read { window, text });
         }
+    }
+
+    /// Drops what was read and the read on its way, keeping what was asked for.
+    pub(super) fn forget(&mut self) {
+        self.reading = None;
+        self.read = None;
+    }
+
+    pub(super) fn read(&self) -> Option<&Read> {
         self.read.as_ref()
     }
-}
-
-/// Each line is stripped by itself: an OSC string can swallow a `\n`.
-fn read(index: &LineIndex, window: &Range<u32>) -> Result<Vec<String>, String> {
-    let lines = index
-        .lines(u64::from(window.start)..u64::from(window.end))
-        .map_err(|error| error.to_string())?;
-    Ok(lines
-        .iter()
-        .map(|bytes| clean(&output_text(bytes, false)))
-        .collect())
 }

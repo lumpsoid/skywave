@@ -10012,7 +10012,7 @@ fn x_still_denies_and_shift_c_still_opens_contexts() {
 /// The id of the line count the crop page asked for.
 fn count_request(h: &Harness) -> u64 {
     match h.drain_requests().as_slice() {
-        [Request::CountLines { req, .. }] => *req,
+        [Request::IndexLines { req, .. }] => *req,
         other => panic!("expected one line count, got {other:?}"),
     }
 }

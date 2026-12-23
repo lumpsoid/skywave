@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 use std::convert::Infallible;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -27,6 +28,7 @@ use crate::engine::downloads::Queue;
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
 use crate::identity::{PairedCredentials, Pairing};
+use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
@@ -161,11 +163,19 @@ pub enum Request {
     /// `SyncReport::Answer` to `req`, written by [`Seam::login_finished`].
     /// The code is a secret: [`LoginFinish`]'s `Debug` leaves it out.
     LoginFinish { req: u64, finish: LoginFinish },
-    /// Count the lines of the downloaded blob at `path`, for the crop page,
-    /// as a crop counts them ([`skywave_proto::crop::count`]), off the
-    /// model's thread: up to 64 MiB are read. Reported as a
-    /// `SyncReport::Answer` to `req`, written by [`Seam::lines_counted`].
-    CountLines { req: u64, path: PathBuf },
+    /// Index the lines of the downloaded blob at `path`, for the crop page,
+    /// off the owner's thread: up to 64 MiB are read. Reported as a
+    /// `SyncReport::Answer` to `req`; the core's own crop page keeps their
+    /// count ([`Seam::lines_counted`]).
+    IndexLines { req: u64, path: PathBuf },
+    /// Read the texts of the lines `window` through `index`, for the crop
+    /// page, off the owner's thread: one line can be the whole blob. Reported
+    /// as a `SyncReport::Answer` to `req`.
+    ReadLines {
+        req: u64,
+        index: Arc<LineIndex>,
+        window: Range<u32>,
+    },
     /// Stage the recording at `recording` and ask for its words, trying again
     /// over a bad link until the server settles it
     /// ([`engine::transcription`](crate::engine::transcription)). Reported as
@@ -916,7 +926,7 @@ impl Seam {
         })
     }
 
-    /// The answer to [`Request::CountLines`] `req`, an error when the file
+    /// How many lines [`Request::IndexLines`] `req` found, an error when the file
     /// could not be read. Kept in memory only; an answer to any request but
     /// the one the crop page on screen waits on is ignored.
     pub fn lines_counted(&self, req: u64, result: Result<u64, String>) {

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use skywave_proto::{BlobRef, ContentHash, ContextId, Event, EventBatch, EventKind, ShellEnd};
 use skywave_replica::{BlobStatus, DeviceId, PairedCredentials, Seam, Seq, SessionId};
 
@@ -100,23 +102,66 @@ impl Fixture {
             .unwrap();
     }
 
-    /// The counts asked for since the last call.
+    /// The ids of the indexes asked for since the last call.
     fn asked(&self) -> Vec<u64> {
         std::iter::from_fn(|| self.seam.next_request())
             .filter_map(|request| match request {
-                Request::CountLines { req, .. } => Some(req),
+                Request::IndexLines { req, .. } => Some(req),
                 _ => None,
             })
             .collect()
     }
 
-    /// The page open on the output, here and counted.
+    /// The index of the downloaded output's lines, as the engine builds it.
+    fn index(&self) -> Arc<LineIndex> {
+        Arc::new(LineIndex::open(&self.dir.path().join("make-output")).unwrap())
+    }
+
+    /// Hands the page the index it asked for in request `req`.
+    fn indexed(&mut self, req: u64) -> Option<CropScreen> {
+        let index = self.index();
+        self.on(|page, modules| page.indexed(req, Ok(index), modules))
+    }
+
+    /// The windows asked for since the last call, each with its request's id.
+    fn windows(&self) -> Vec<(u64, Range<u32>)> {
+        std::iter::from_fn(|| self.seam.next_request())
+            .filter_map(|request| match request {
+                Request::ReadLines { req, window, .. } => Some((req, window)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The one window asked for since the last call.
+    fn window(&self) -> (u64, Range<u32>) {
+        let [window] = <[_; 1]>::try_from(self.windows()).unwrap();
+        window
+    }
+
+    /// Reads `window` for the page's request `req`, as the engine does.
+    fn lines_read(&mut self, req: u64, window: Range<u32>) -> Option<CropScreen> {
+        let texts = self
+            .index()
+            .texts(window.start.into()..window.end.into())
+            .unwrap();
+        self.on(|page, modules| page.lines_read(req, Ok(texts), modules))
+    }
+
+    /// The page once the lines it asks for by `show_lines` are read.
+    fn show_lines(&mut self, from: u32, count: u32) -> Ready {
+        self.on(|page, modules| page.show_lines(from, count, modules));
+        let (req, window) = self.window();
+        ready(self.lines_read(req, window))
+    }
+
+    /// The page open on the output, here and indexed.
     fn ready() -> Fixture {
         let mut f = Fixture::new();
         f.downloaded();
         f.open();
         let req = f.asked()[0];
-        f.on(|page, modules| page.counted(req, Ok(60), modules));
+        f.indexed(req);
         f
     }
 }
@@ -147,7 +192,7 @@ fn span(first: u32, count: u32) -> LineSpan {
 }
 
 #[test]
-fn an_output_not_here_offers_its_download_and_is_counted_once_it_came() {
+fn an_output_not_here_offers_its_download_and_is_indexed_once_it_came() {
     let mut f = Fixture::new();
     let page = f.open();
     assert_eq!(
@@ -171,9 +216,8 @@ fn an_output_not_here_offers_its_download_and_is_counted_once_it_came() {
     assert_eq!(f.on(|page, modules| page.synced(modules)), None);
     assert!(f.asked().is_empty(), "asked for once");
 
-    let stale = f.on(|page, modules| page.counted(asked[0] + 1, Ok(3), modules));
-    assert_eq!(stale, None);
-    let screen = f.on(|page, modules| page.counted(asked[0], Ok(60), modules));
+    assert_eq!(f.indexed(asked[0] + 1), None);
+    let screen = f.indexed(asked[0]);
     let shown = ready(screen);
     assert_eq!((shown.lines, shown.window), (60, None));
     assert_eq!(shown.keeps_label, "keeps 0 of 60 lines");
@@ -183,21 +227,90 @@ fn an_output_not_here_offers_its_download_and_is_counted_once_it_came() {
 }
 
 #[test]
-fn a_count_that_failed_says_why() {
+fn an_index_for_a_page_closed_or_on_another_output_since_changes_nothing() {
+    let mut f = Fixture::new();
+    f.downloaded();
+    f.open();
+    let late = f.asked()[0];
+    f.page.close(1);
+    assert_eq!(f.indexed(late), None);
+    assert!(!f.page.is_open());
+
+    f.open();
+    let late = f.asked()[0];
+    let other = BlobId::new();
+    let opened = f.on(|page, modules| page.open(2, other, "test", modules));
+    assert_eq!(f.indexed(late), None);
+    let page = f.on(|page, modules| page.show_lines(0, 3, modules));
+    assert_eq!(page, Some(opened));
+    assert!(f.windows().is_empty());
+}
+
+/// One read at a time: the lines read stay until the next are here, and of
+/// what was asked for meanwhile only the last is read.
+#[test]
+fn lines_asked_for_while_others_are_read_come_next() {
+    let mut f = Fixture::ready();
+    let shown = ready(f.on(|page, modules| page.show_lines(0, 3, modules)));
+    assert_eq!(shown.window, None);
+    f.on(|page, modules| page.show_lines(10, 3, modules));
+    f.on(|page, modules| page.show_lines(20, 3, modules));
+    let (first, window) = f.window();
+    assert_eq!(window, 0..3);
+
+    assert_eq!(f.lines_read(first + 1, 5..8), None);
+    let shown = ready(f.lines_read(first, window));
+    assert_eq!(shown.window.unwrap().from, 0);
+    let (second, window) = f.window();
+    assert_eq!(window, 20..23);
+    let shown = ready(f.on(|page, modules| page.toggle(0, 0, modules)));
+    assert!(shown.window.unwrap().lines[0].kept);
+    let shown = ready(f.lines_read(second, window));
+    assert_eq!(shown.window.unwrap().from, 20);
+    assert!(f.windows().is_empty());
+}
+
+#[test]
+fn an_output_that_went_is_indexed_and_read_anew_once_it_is_back() {
+    let mut f = Fixture::ready();
+    let shown = f.show_lines(0, 3);
+    f.seam
+        .blob_status(f.output, BlobStatus::NotDownloaded)
+        .unwrap();
+    let page = crop(f.on(|page, modules| page.synced(modules)));
+    assert!(message(&page.content).starts_with("This output isn't on this device"));
+
+    f.downloaded();
+    f.on(|page, modules| page.synced(modules));
+    let req = f.asked()[0];
+    assert_eq!(ready(f.indexed(req)).window, None);
+    let (req, window) = f.window();
+    assert_eq!(ready(f.lines_read(req, window)), shown);
+}
+
+#[test]
+fn an_output_that_cannot_be_read_says_why() {
     let mut f = Fixture::new();
     f.downloaded();
     f.open();
     let req = f.asked()[0];
-    let screen = f.on(|page, modules| page.counted(req, Err("denied".into()), modules));
+    let screen = f.on(|page, modules| page.indexed(req, Err("denied".into()), modules));
     let content = crop(screen).content;
     assert_eq!(message(&content), "Cannot read it here: denied");
+
+    let mut f = Fixture::ready();
+    f.on(|page, modules| page.show_lines(0, 3, modules));
+    let (req, _) = f.window();
+    let screen = f.on(|page, modules| page.lines_read(req, Err("gone".into()), modules));
+    let content = crop(screen).content;
+    assert_eq!(message(&content), "Cannot read it here: gone");
 }
 
 #[test]
 fn the_window_is_cleaned_cut_to_the_lines_there_are_and_marks_the_kept() {
     let mut f = Fixture::ready();
     f.on(|page, modules| page.set_keep(&[span(40, 10), span(1, 45)], modules));
-    let shown = ready(f.on(|page, modules| page.show_lines(0, 3, modules)));
+    let shown = f.show_lines(0, 3);
     assert_eq!(shown.keep, [span(1, 49)]);
     let line = |text: &str, kept| Line {
         text: text.into(),
@@ -214,7 +327,7 @@ fn the_window_is_cleaned_cut_to_the_lines_there_are_and_marks_the_kept() {
             ],
         })
     );
-    let shown = ready(f.on(|page, modules| page.show_lines(58, 10, modules)));
+    let shown = f.show_lines(58, 10);
     let window = shown.window.unwrap();
     assert_eq!((window.from, window.lines.len()), (58, 2));
 }
@@ -250,7 +363,7 @@ fn a_confirmed_crop_is_queued_and_ends_the_page() {
     // Opened again, it offers to take the crop back instead of another.
     f.open();
     let req = f.asked()[0];
-    f.on(|page, modules| page.counted(req, Ok(60), modules));
+    f.indexed(req);
     let page = crop(f.on(|page, modules| page.set_keep(&[span(0, 50)], modules)));
     let note = page.pending.unwrap();
     assert_eq!(note.note, "Crop queued");

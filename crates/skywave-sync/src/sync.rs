@@ -27,7 +27,7 @@
 //! - `ListConversations`, `Storage`, `ReclaimStorage`, `Worktrees`,
 //!   `UsageLimits`, `LoginStart`, `LoginFinish` and `Workdir` ask the server
 //!   the same way, each within its own timeout.
-//! - `DeviceStorage` and `CountLines` read this device's disk on a blocking
+//! - `DeviceStorage`, `IndexLines` and `ReadLines` read this device's disk on a blocking
 //!   thread and report the same way.
 //! - `ReclaimDeviceStorage` is passed on to the replica's owner, who gives the
 //!   database's free pages back a step at a time ([`SyncReport::ReclaimDeviceSpace`]).
@@ -149,8 +149,8 @@ use skywave_replica::workdir::{
 };
 use skywave_replica::{
     CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, DeviceReader, EngineStart, LOGIN_TIMEOUT,
-    LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT,
-    SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
+    LineIndex, LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request,
+    STORAGE_TIMEOUT, SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -562,11 +562,17 @@ impl Engine {
                     .await;
                 });
             }
-            Request::CountLines { req, path } => self.read_device(
-                "a line count",
+            Request::IndexLines { req, path } => self.read_device(
+                "a line index",
                 req,
-                || skywave_proto::crop::count(std::fs::File::open(path)?),
-                PageAnswer::Lines,
+                move || LineIndex::open(&path).map(Arc::new),
+                PageAnswer::LinesIndexed,
+            ),
+            Request::ReadLines { req, index, window } => self.read_device(
+                "a window of lines",
+                req,
+                move || index.texts(window.start.into()..window.end.into()),
+                PageAnswer::LinesRead,
             ),
         }
     }
@@ -2627,17 +2633,38 @@ mod tests {
         );
 
         let path = dir.path().join("missing");
-        requests.send(Request::CountLines { req: 8, path }).unwrap();
+        requests.send(Request::IndexLines { req: 8, path }).unwrap();
         let answered = reports.recv().await;
         assert!(
             matches!(
                 answered,
                 Some(SyncReport::Answer {
                     req: 8,
-                    answer: PageAnswer::Lines(Err(_)),
+                    answer: PageAnswer::LinesIndexed(Err(_)),
                 })
             ),
             "{answered:?}"
+        );
+
+        let path = dir.path().join("output");
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let index = Arc::new(LineIndex::open(&path).unwrap());
+        requests.send(Request::IndexLines { req: 9, path }).unwrap();
+        let answer = PageAnswer::LinesIndexed(Ok(index.clone()));
+        assert_eq!(
+            reports.recv().await,
+            Some(SyncReport::Answer { req: 9, answer })
+        );
+        let read = Request::ReadLines {
+            req: 10,
+            index,
+            window: 1..3,
+        };
+        requests.send(read).unwrap();
+        let answer = PageAnswer::LinesRead(Ok(vec!["two\n".into(), "three\n".into()]));
+        assert_eq!(
+            reports.recv().await,
+            Some(SyncReport::Answer { req: 10, answer })
         );
         engine.abort();
     }

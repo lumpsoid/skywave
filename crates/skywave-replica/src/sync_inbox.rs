@@ -131,7 +131,13 @@ impl SyncInbox {
                 result,
             } => seam.workdir_pushed(req, session, path, result)?,
             PageAnswer::Transcribed(result) => seam.transcribed(req, result),
-            PageAnswer::Lines(result) => seam.lines_counted(req, result),
+            PageAnswer::LinesIndexed(result) => {
+                seam.lines_counted(req, result.map(|index| index.len()));
+            }
+            // The core's own crop page never asks: its head reads them.
+            PageAnswer::LinesRead(_) => {
+                tracing::debug!(req, "lines nobody asked for dropped");
+            }
         }
         Ok(())
     }

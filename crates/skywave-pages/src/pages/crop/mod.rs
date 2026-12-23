@@ -1,11 +1,14 @@
 //! The crop page: which lines of a tool's or shell run's output the server and
 //! every device keep.
 //!
-//! The page keeps the selection, the count of the output's lines and the window
-//! of them on screen. Opening it downloads nothing. What a selection may be is
+//! The page keeps the selection, the index of the output's lines and the window
+//! of them on screen; the engine reads both from the output's file, off the
+//! worker. Opening the page downloads nothing. What a selection may be is
 //! [`skywave_present::crop`]'s, which the TUI uses too.
 
 mod lines;
+
+use std::sync::Arc;
 
 use skywave_present::blob_actions::{crop_confirmation, pending_note};
 use skywave_present::crop::{crop_enabled, keeps_label, kept, normalise, presets, toggle};
@@ -13,7 +16,7 @@ use skywave_present::format::{blob_size, bytes};
 use skywave_present::text::{clean, clean_line};
 use skywave_replica::{
     Action, BlobCommand, BlobId, BlobPending, BlobState, BlobView, CommandId, Core, CropContent,
-    LineSpan, Request,
+    LineIndex, LineSpan, Request,
 };
 
 use lines::ShownLines;
@@ -66,7 +69,7 @@ pub struct Ready {
     pub keeps_label: String,
     /// What to ask before the crop; `None` while the selection can't be sent.
     pub confirmation: Option<String>,
-    /// The lines last asked for; `None` before the first ask.
+    /// The lines last read of those asked for; `None` before the first are here.
     pub window: Option<Window>,
 }
 
@@ -114,7 +117,7 @@ type Answer = Result<Option<CropScreen>, CropPageError>;
 /// The crop page.
 #[derive(Debug, Default)]
 pub struct CropPage {
-    /// Id of the latest count asked for. Kept over a close and never reused, so
+    /// Id of the latest read asked for. Kept over a close and never reused, so
     /// a late answer fits no later page.
     last_req: u64,
     state: State,
@@ -134,27 +137,31 @@ struct Opened {
     blob: BlobId,
     title: String,
     keep: Vec<LineSpan>,
-    count: Count,
+    index: Index,
     lines: ShownLines,
     /// The screen last answered with.
     shown: Option<CropScreen>,
 }
 
-/// Where the count of the output's lines stands: asked for once per opening.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Count {
-    /// The output is not here yet.
+/// Where the index of the output's lines stands: asked for once each time the
+/// output comes here.
+#[derive(Debug)]
+enum Index {
+    /// The output is not here.
     Unasked,
     Asked {
         req: u64,
     },
-    Counted(u32),
+    Built {
+        index: Arc<LineIndex>,
+        lines: u32,
+    },
     Failed(String),
 }
 
 impl CropPage {
     /// Opens the page for `visit` on the output `blob`, called `title`, with
-    /// nothing kept. An output that is here has its lines counted.
+    /// nothing kept. An output that is here has its lines indexed.
     pub fn open(
         &mut self,
         visit: u32,
@@ -167,7 +174,7 @@ impl CropPage {
             blob,
             title: clean_line(title),
             keep: Vec::new(),
-            count: Count::Unasked,
+            index: Index::Unasked,
             lines: ShownLines::default(),
             shown: None,
         });
@@ -188,7 +195,8 @@ impl CropPage {
         matches!(self.state, State::Open(_))
     }
 
-    /// Shows lines `from .. from + count`, at most 1,000. `None` while closed.
+    /// Asks for lines `from .. from + count`, at most 1,000. They are in the
+    /// screen once read. `None` while closed.
     pub fn show_lines(
         &mut self,
         from: u32,
@@ -208,7 +216,7 @@ impl CropPage {
         modules: CropModules<'_>,
     ) -> Option<CropScreen> {
         self.select(modules, |open| {
-            if matches!(open.count, Count::Counted(lines) if first.max(last) < lines) {
+            if matches!(open.index, Index::Built { lines, .. } if first.max(last) < lines) {
                 open.keep = toggle(&open.keep, first, last);
             }
         })
@@ -287,23 +295,41 @@ impl CropPage {
         Ok(self.answer(modules))
     }
 
-    /// Takes the count of the output's lines, the answer to request `req`; an
+    /// Takes the index of the output's lines, the answer to request `req`; an
     /// answer to an older request changes nothing. `None` while closed, and
     /// when the screen is the one already shown.
-    pub fn counted(
+    pub fn indexed(
         &mut self,
         req: u64,
-        result: Result<u64, String>,
+        result: Result<Arc<LineIndex>, String>,
         modules: CropModules<'_>,
     ) -> Option<CropScreen> {
         if let State::Open(open) = &mut self.state
-            && open.count == (Count::Asked { req })
+            && matches!(open.index, Index::Asked { req: asked } if asked == req)
         {
-            open.count = match result.map(u32::try_from) {
-                Ok(Ok(lines)) => Count::Counted(lines),
-                Ok(Err(_)) => Count::Failed("too many lines".to_owned()),
-                Err(error) => Count::Failed(error),
+            open.index = match result {
+                Ok(index) => match u32::try_from(index.len()) {
+                    Ok(lines) => Index::Built { index, lines },
+                    Err(_) => Index::Failed("too many lines".to_owned()),
+                },
+                Err(error) => Index::Failed(error),
             };
+        }
+        self.synced(modules)
+    }
+
+    /// Takes the texts of a window of lines, the answer to request `req`, and
+    /// has the window asked for meanwhile read; an answer to an older request
+    /// changes nothing. `None` while closed, and when the screen is the one
+    /// already shown.
+    pub fn lines_read(
+        &mut self,
+        req: u64,
+        result: Result<Vec<String>, String>,
+        modules: CropModules<'_>,
+    ) -> Option<CropScreen> {
+        if let State::Open(open) = &mut self.state {
+            open.lines.take(req, result);
         }
         self.synced(modules)
     }
@@ -356,7 +382,8 @@ impl Opened {
         screen
     }
 
-    /// Where the output stands. One that came here has its lines counted.
+    /// Where the output stands. One that came here has its lines indexed, then
+    /// the window asked for read; one that went is read anew once it is back.
     fn content(&mut self, last_req: &mut u64, core: &Core) -> CropContent {
         let path = match core.blob_state(self.blob) {
             None => return CropContent::Gone,
@@ -366,28 +393,40 @@ impl Opened {
                 | BlobState::Requested { .. }
                 | BlobState::Downloading { .. }
                 | BlobState::Failed { .. }),
-            ) => return CropContent::NotHere(state),
+            ) => {
+                self.index = Index::Unasked;
+                self.lines.forget();
+                return CropContent::NotHere(state);
+            }
         };
-        match &self.count {
-            Count::Unasked => {
+        match &self.index {
+            Index::Unasked => {
                 *last_req += 1;
                 let req = *last_req;
-                self.count = Count::Asked { req };
-                core.request(Request::CountLines { req, path });
+                self.index = Index::Asked { req };
+                core.request(Request::IndexLines { req, path });
                 CropContent::Counting
             }
-            Count::Asked { .. } => CropContent::Counting,
-            Count::Counted(lines) => CropContent::Ready {
-                path,
-                lines: *lines,
-            },
-            Count::Failed(reason) => CropContent::Unreadable {
+            Index::Asked { .. } => CropContent::Counting,
+            Index::Built { index, lines } => {
+                let req = *last_req + 1;
+                if let Some(window) = self.lines.start_read(req, *lines) {
+                    *last_req = req;
+                    let index = Arc::clone(index);
+                    core.request(Request::ReadLines { req, index, window });
+                }
+                CropContent::Ready {
+                    path,
+                    lines: *lines,
+                }
+            }
+            Index::Failed(reason) => CropContent::Unreadable {
                 reason: reason.clone(),
             },
         }
     }
 
-    fn shown_content(&mut self, content: CropContent, pending: Option<&BlobPending>) -> Content {
+    fn shown_content(&self, content: CropContent, pending: Option<&BlobPending>) -> Content {
         let can_crop = crop_enabled(&content, &self.keep, pending);
         match content {
             CropContent::NotHere(state) => {
@@ -411,8 +450,8 @@ impl Opened {
                 "This output was deleted or cropped since: there is nothing to crop here."
                     .to_owned(),
             ),
-            CropContent::Ready { path, lines } => {
-                let window = match self.lines.of(&path, lines) {
+            CropContent::Ready { lines, .. } => {
+                let window = match self.lines.read() {
                     None => None,
                     Some(read) => match &read.text {
                         Ok(text) => Some(window(read.window.start, text, &self.keep)),

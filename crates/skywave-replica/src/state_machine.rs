@@ -281,7 +281,7 @@ enum Up {
 enum LineCount {
     /// Not asked: the blob is not held yet.
     Unasked,
-    /// [`Request::CountLines`] `req` is on its way.
+    /// [`Request::IndexLines`] `req` is on its way.
     Asked(u64),
     Counted(u32),
     Failed(String),
@@ -478,7 +478,7 @@ pub(crate) struct Model {
     /// What this device read of sessions' workdirs: as stored, plus the
     /// reads in flight and failed (in memory only).
     workdirs: Workdirs,
-    /// Id of the latest [`Request::CountLines`]; never reused, so the
+    /// Id of the latest [`Request::IndexLines`]; never reused, so the
     /// count of a page since closed or reopened is dropped.
     count_req: u64,
     /// What the Approvals screen knows of each waiting approval, loaded
@@ -3689,7 +3689,7 @@ impl Model {
         if let Place::Crop(page) = &mut self.place {
             page.lines = LineCount::Asked(req);
         }
-        Some(Request::CountLines { req, path })
+        Some(Request::IndexLines { req, path })
     }
 
     /// Each device's latest capture in the open session, asked for once
@@ -3729,7 +3729,7 @@ impl Model {
             .collect()
     }
 
-    /// The answer to [`Request::CountLines`] `req`; any but the one the
+    /// The answer to [`Request::IndexLines`] `req`; any but the one the
     /// page waits on is ignored.
     pub(crate) fn lines_counted(&mut self, req: u64, result: Result<u64, String>) {
         let Place::Crop(page) = &mut self.place else {
@@ -19840,7 +19840,7 @@ mod tests {
             /// The one line count the last change asked for.
             fn count_asked(live: &Live, path: &std::path::Path) -> u64 {
                 match &live.requests()[..] {
-                    [Request::CountLines { req, path: asked }] if asked == path => *req,
+                    [Request::IndexLines { req, path: asked }] if asked == path => *req,
                     other => panic!("expected one line count of {path:?}, got {other:?}"),
                 }
             }
@@ -19860,7 +19860,7 @@ mod tests {
                 assert!(
                     !live.requests().iter().any(|r| matches!(
                         r,
-                        Request::DownloadBlob(_) | Request::CountLines { .. }
+                        Request::DownloadBlob(_) | Request::IndexLines { .. }
                     )),
                     "opening asks for nothing"
                 );

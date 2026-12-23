@@ -271,8 +271,14 @@ impl Worker {
             }) => storage::device_read(shared, &mut pages.storage, req, result),
             Request::Sync(SyncReport::Answer {
                 req,
-                answer: PageAnswer::Lines(result),
-            }) => crop::counted(shared, &mut pages.crop, req, result)
+                answer: PageAnswer::LinesIndexed(result),
+            }) => crop::indexed(shared, &mut pages.crop, req, result)
+                .into_iter()
+                .collect(),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::LinesRead(result),
+            }) => crop::lines_read(shared, &mut pages.crop, req, result)
                 .into_iter()
                 .collect(),
             Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {

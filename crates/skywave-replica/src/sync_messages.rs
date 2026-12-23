@@ -15,6 +15,8 @@
 //! owner answers every one with a [`Request::Blob`](crate::Request::Blob) of
 //! that number, in the order they were sent.
 
+use std::sync::Arc;
+
 use skywave_proto::{
     Command, CommandResult, ContentHash, ConversationsResult, DirsResult, EventBatch,
     HelloResponse, LoginFinishResult, LoginStartResult, RunId, SessionId, StorageReport,
@@ -22,6 +24,7 @@ use skywave_proto::{
 };
 
 use crate::engine::downloads::{BlobFacts, BlobQueueChange};
+use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobLease, BlobRecord, BlobRefusal, BlobStatus, CropSource, OutboxFile,
     PendingCrop,
@@ -167,8 +170,11 @@ pub enum PageAnswer {
     },
     /// To [`Request::Transcribe`](crate::Request::Transcribe).
     Transcribed(Result<TranscribeResult, TransportError>),
-    /// To [`Request::CountLines`](crate::Request::CountLines).
-    Lines(Result<u64, String>),
+    /// To [`Request::IndexLines`](crate::Request::IndexLines).
+    LinesIndexed(Result<Arc<LineIndex>, String>),
+    /// To [`Request::ReadLines`](crate::Request::ReadLines): each line's text
+    /// ([`LineIndex::texts`]).
+    LinesRead(Result<Vec<String>, String>),
 }
 
 /// What one connection of the link brings or asks.

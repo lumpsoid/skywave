@@ -2031,10 +2031,11 @@ no longer decodes rather than failing.
   is the TUI's: the GUI has a page of its own (Crop lines, below), which moves
   no screen of the core. Opening downloads nothing:
   `CropContent::NotHere(BlobState)` offers `DownloadBlob` and shows its
-  progress. Once the blob is held the core asks `Request::CountLines`
+  progress. Once the blob is held the core asks `Request::IndexLines`
   once (checked after every core update, so a download, a local crop or
-  opening the page all lead to it); the engine runs `crop::count` on a
-  blocking task and reports the count (`PageAnswer::Lines`), a stale `req` dropped.
+  opening the page all lead to it); the engine opens a
+  `LineIndex` on a blocking task and reports it (`PageAnswer::LinesIndexed`); the
+  core keeps its count, a stale `req` dropped.
   Meanwhile the page is `Counting`, then `Ready { path, lines }` (or
   `Unreadable` if the file could not be read). A fate for the blob, or
   its purge, makes it `Gone`. The selection is `SetCropKeep`, stored as
@@ -2234,12 +2235,16 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
 - **Crop lines** never travel whole. The crop page is a page on the worker
   (`skywave_pages::pages::crop::CropPage`, `CropIntent` and `CropShown`), over
   the session or the storage page it was opened from (`CropRoute`). It keeps
-  the selection, the count of the output's lines (`Request::CountLines`, whose
-  answer the worker hands to the page and not to the core) and the window on
-  screen: Dart asks for one (`ShowLines`, at most 1,000 lines) as its
-  virtualised list scrolls, and it is part of the screen, each line stripped
-  and marked kept. The page opens the content's `LineIndex` once per file and
-  reads a window once. A line toggle (`Toggle`) is present's `crop::toggle`,
+  the selection, the output's `LineIndex` and the window on screen: Dart asks for
+  one (`ShowLines`, at most 1,000 lines) as its virtualised list scrolls, and it
+  is part of the screen, each line stripped, cut to 1,000 characters and marked
+  kept. The worker never reads the output's file: the engine builds the index
+  (`Request::IndexLines`) and reads each window through it
+  (`Request::ReadLines`), both on a blocking thread, as a single line can be the
+  whole output. The worker hands the answers to the page and not to the core,
+  and one that comes after the page was closed or opened on another output is
+  dropped. Only one window is read at a time; the last one read stays on screen
+  until the next is here. A line toggle (`Toggle`) is present's `crop::toggle`,
   the rule the TUI's `v` range uses too. A crop names the selection the user
   confirmed; once it is queued the page answers `Sent` with its blob, and Dart
   drops the route. Timeline rows, shell runs and storage rows carry a
