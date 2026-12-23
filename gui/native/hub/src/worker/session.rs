@@ -2221,6 +2221,11 @@ mod tests {
         for (seq, kind) in (4..).zip(checked) {
             synced.report(logged(session, seq, kind));
         }
+        // Online, the link page has no word of what is queued.
+        synced.report(LinkReport::Shown(PairedLink::CatchingUp {
+            have: Seq(5),
+            server: Seq(9),
+        }));
         synced
             .replica
             .core
