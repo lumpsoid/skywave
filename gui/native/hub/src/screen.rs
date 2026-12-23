@@ -998,8 +998,7 @@ fn limits_view(view: &UsageLimitsView, wall_ms: i64) -> LimitsView {
     }
 }
 
-/// A limit as listed on the usage limits page and a session's info page.
-pub(crate) fn limit_row_view(row: limits::LimitRow) -> LimitRowView {
+fn limit_row_view(row: limits::LimitRow) -> LimitRowView {
     LimitRowView {
         label: clean_line(&row.label),
         percent_label: row.percent,

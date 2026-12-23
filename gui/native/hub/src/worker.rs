@@ -21,6 +21,7 @@ mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
 mod server_addresses;
+mod session_info;
 mod sessions;
 mod settings;
 mod stay_connected;
@@ -38,6 +39,7 @@ use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::notifications::NotificationsPage;
 use skywave_pages::pages::pairing::PairingPage;
 use skywave_pages::pages::server_addresses::ServerAddressesPage;
+use skywave_pages::pages::session_info::SessionInfoPage;
 use skywave_pages::pages::sessions::SessionsPage;
 use skywave_pages::pages::settings::SettingsPage;
 use skywave_pages::pages::storage::StoragePage;
@@ -51,9 +53,10 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::head::HeadPreferences;
 use crate::signals::{
     LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
-    PlatformEffect, ServerAddressesIntent, ServerAddressesShown, SessionsIntent, SessionsShown,
-    SettingsIntent, SettingsShown, StorageIntent, StorageShown, UsageIntent, UsageLimitsIntent,
-    UsageLimitsShown, UsageShown, WorktreesIntent, WorktreesShown,
+    PlatformEffect, ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent,
+    SessionInfoShown, SessionsIntent, SessionsShown, SettingsIntent, SettingsShown, StorageIntent,
+    StorageShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorktreesIntent,
+    WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -81,6 +84,7 @@ pub(crate) enum Request {
     Notifications(NotificationsIntent),
     Pairing(PairingIntent),
     ServerAddresses(ServerAddressesIntent),
+    SessionInfo(SessionInfoIntent),
     Sessions(SessionsIntent),
     Settings(SettingsIntent),
     Storage(StorageIntent),
@@ -101,6 +105,7 @@ pub(crate) enum Out {
     Notifications(NotificationsShown),
     Pairing(PairingShown),
     ServerAddresses(ServerAddressesShown),
+    SessionInfo(SessionInfoShown),
     Sessions(SessionsShown),
     Settings(SettingsShown),
     Storage(StorageShown),
@@ -125,6 +130,7 @@ impl Out {
             Out::Notifications(shown) => shown.send_signal_to_dart(),
             Out::Pairing(shown) => shown.send_signal_to_dart(),
             Out::ServerAddresses(shown) => shown.send_signal_to_dart(),
+            Out::SessionInfo(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
             Out::Settings(shown) => shown.send_signal_to_dart(),
             Out::Storage(shown) => shown.send_signal_to_dart(),
@@ -163,6 +169,7 @@ pub(crate) struct Pages {
     notifications: NotificationsPage,
     pairing: PairingPage,
     server_addresses: ServerAddressesPage,
+    session_info: SessionInfoPage,
     sessions: SessionsPage,
     settings: SettingsPage,
     storage: StoragePage,
@@ -265,6 +272,9 @@ impl Worker {
             Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
             Request::ServerAddresses(intent) => {
                 server_addresses::handle(shared, &mut pages.server_addresses, intent)
+            }
+            Request::SessionInfo(intent) => {
+                session_info::handle(shared, &mut pages.session_info, intent, self.clock)
             }
             Request::Sessions(intent) => {
                 sessions::handle(shared, &mut pages.sessions, intent, self.clock)

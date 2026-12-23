@@ -3,8 +3,10 @@ use serde::{Deserialize, Serialize};
 
 use super::crop::CropScreen;
 use super::search::Utf16Range;
+use super::session_info::{ConversationIdView, InfoSectionView, SubagentRowView};
 use super::session_list::CreatePrompt;
 use super::timeline::{OutgoingView, SectionView, ToolKindView};
+use super::usage_limits::LimitsView;
 use super::workdir::WorkdirScreen;
 
 /// The screen to show, with everything on it but the timeline (its own
@@ -107,70 +109,11 @@ pub struct SearchRowView {
     pub matched: Vec<Utf16Range>,
 }
 
-/// The usage limits as listed, on their page and a session's info page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct LimitsView {
-    /// Asking, offline or failed; `None` otherwise.
-    pub status_label: Option<String>,
-    /// `Read 12 min ago`; `None` without limits to list.
-    pub read_label: Option<String>,
-    /// In the agent's order.
-    pub rows: Vec<LimitRowView>,
-    /// Why there is nothing to list; `None` when there are rows.
-    pub empty_label: Option<String>,
-}
-
-/// A titled group of a session info page's figures.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct InfoSectionView {
-    /// `Session`, `Usage`, `Agent`, `Models`.
-    pub title: String,
-    pub fields: Vec<InfoFieldView>,
-}
-
 /// One labelled figure: `Tokens in` `153k`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct InfoFieldView {
     pub label: String,
     pub value: String,
-}
-
-/// One context and the agent's own id for its conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct ConversationIdView {
-    /// The context's name.
-    pub label: String,
-    pub conversation: Option<String>,
-}
-
-/// A subagent on a session's info page, as its row in the timeline reads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct SubagentRowView {
-    pub title: String,
-    /// The kind of subagent (e.g. `Explore`).
-    pub detail: Option<String>,
-    /// The subagents it ran under, outermost first: `outer › inner`; empty
-    /// for one the main agent launched.
-    pub trail: String,
-    /// `finished · 14 steps · 4.3s · ctx 12k`.
-    pub status_label: String,
-    /// Still at work.
-    pub live: bool,
-}
-
-/// One limit of [`LimitsView`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct LimitRowView {
-    /// `Session`, `Weekly`, `Weekly · Fable`.
-    pub label: String,
-    /// `75%`; `None` when the agent did not say.
-    pub percent_label: Option<String>,
-    /// How full its bar is, 0 to 100; `None` without a percent.
-    pub fill_percent: Option<u32>,
-    /// The agent warns that this limit is close.
-    pub warning: bool,
-    /// `resets in 2 h 13 min`; `None` when the agent did not say.
-    pub resets_label: Option<String>,
 }
 
 /// The rename prompt, over the open session.

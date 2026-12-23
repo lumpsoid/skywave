@@ -40,8 +40,8 @@ use crate::notify;
 use crate::panics::panic_message;
 use crate::signals::{
     Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotificationsIntent, NotifyKind, PairingIntent,
-    PlatformEffect, ScreenUpdate, ScreenView, ServerAddressesIntent, SessionsIntent,
-    SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
+    PlatformEffect, ScreenUpdate, ScreenView, ServerAddressesIntent, SessionInfoIntent,
+    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -105,6 +105,7 @@ struct PageIntents {
     notifications: SignalReceiver<DartSignalPack<NotificationsIntent>>,
     pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
     server_addresses: SignalReceiver<DartSignalPack<ServerAddressesIntent>>,
+    session_info: SignalReceiver<DartSignalPack<SessionInfoIntent>>,
     sessions: SignalReceiver<DartSignalPack<SessionsIntent>>,
     settings: SignalReceiver<DartSignalPack<SettingsIntent>>,
     storage: SignalReceiver<DartSignalPack<StorageIntent>>,
@@ -120,6 +121,7 @@ impl PageIntents {
             notifications: NotificationsIntent::get_dart_signal_receiver(),
             pairing: PairingIntent::get_dart_signal_receiver(),
             server_addresses: ServerAddressesIntent::get_dart_signal_receiver(),
+            session_info: SessionInfoIntent::get_dart_signal_receiver(),
             sessions: SessionsIntent::get_dart_signal_receiver(),
             settings: SettingsIntent::get_dart_signal_receiver(),
             storage: StorageIntent::get_dart_signal_receiver(),
@@ -146,6 +148,12 @@ impl PageIntents {
                 epoch,
                 worker.clone(),
                 Request::ServerAddresses
+            ),
+            forward(
+                &self.session_info,
+                epoch,
+                worker.clone(),
+                Request::SessionInfo
             ),
             forward(&self.sessions, epoch, worker.clone(), Request::Sessions),
             forward(&self.settings, epoch, worker.clone(), Request::Settings),
@@ -1038,6 +1046,7 @@ mod tests {
         let (_notifications_dart, notifications) = rinf::signal_channel();
         let (_pairing_dart, pairing) = rinf::signal_channel();
         let (_server_addresses_dart, server_addresses) = rinf::signal_channel();
+        let (_session_info_dart, session_info) = rinf::signal_channel();
         let (_sessions_dart, sessions) = rinf::signal_channel();
         let (_settings_dart, settings) = rinf::signal_channel();
         let (_storage_dart, storage) = rinf::signal_channel();
@@ -1060,6 +1069,7 @@ mod tests {
             notifications,
             pairing,
             server_addresses,
+            session_info,
             sessions,
             settings,
             storage,

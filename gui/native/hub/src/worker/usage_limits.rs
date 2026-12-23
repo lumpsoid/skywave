@@ -8,8 +8,7 @@ use skywave_pages::usage_limits::Limits;
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
-use crate::screen::limit_row_view;
-use crate::signals::{LimitsView, UsageLimitsIntent, UsageLimitsShown};
+use crate::signals::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};
 
 impl PageIntent for UsageLimitsIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -67,12 +66,27 @@ fn answer(screen: Result<Option<Limits>, String>) -> Option<Out> {
 
 fn shown(screen: Limits) -> UsageLimitsShown {
     UsageLimitsShown::Limits {
-        limits: LimitsView {
-            status_label: screen.status,
-            read_label: screen.read,
-            rows: screen.rows.into_iter().map(limit_row_view).collect(),
-            empty_label: screen.empty,
-        },
+        limits: limits_view(screen),
+    }
+}
+
+/// The limits as this page and a session's info page list them.
+pub(super) fn limits_view(limits: Limits) -> LimitsView {
+    LimitsView {
+        status_label: limits.status,
+        read_label: limits.read,
+        rows: limits
+            .rows
+            .into_iter()
+            .map(|row| LimitRowView {
+                label: row.label,
+                percent_label: row.percent,
+                fill_percent: row.fill.map(|fill| (fill * 100.0).round() as u32),
+                warning: row.warning,
+                resets_label: row.resets,
+            })
+            .collect(),
+        empty_label: limits.empty,
     }
 }
 
@@ -85,7 +99,6 @@ mod tests {
     use super::super::tests::{Replica, Synced};
     use super::super::{ClockError, Request, Worker};
     use super::*;
-    use crate::signals::LimitRowView;
 
     const OPEN: UsageLimitsIntent = UsageLimitsIntent::Open { epoch: 0, visit: 1 };
 

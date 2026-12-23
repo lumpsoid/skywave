@@ -4,15 +4,15 @@
 use skywave_replica::SyncReport;
 
 use crate::signals::{
-    CreatePromptIntent, NotificationsIntent, ServerAddressesIntent, SessionsIntent, SettingsIntent,
-    StorageIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
+    CreatePromptIntent, NotificationsIntent, ServerAddressesIntent, SessionInfoIntent,
+    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
-    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, sessions, settings,
-    storage, usage, usage_limits, worktrees,
+    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, session_info, sessions,
+    settings, storage, usage, usage_limits, worktrees,
 };
 use crate::head::HeadPreferences;
 
@@ -25,6 +25,7 @@ pub(crate) struct Followers {
     link: bool,
     pairing: bool,
     server_addresses: bool,
+    session_info: bool,
     sessions: bool,
     settings: bool,
     storage: bool,
@@ -67,6 +68,9 @@ pub(crate) struct Followers {
 ///   command it queues, the link page counts.
 /// - The settings page shows the server's address and counts the others. A
 ///   switch reconnects, which moves what the link does.
+/// - A session's info page shows its name, all the log says of it, and the usage
+///   limits with their ages. Both it and the usage limits page can be open, and
+///   each one's read of the limits shows on the other.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -76,6 +80,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             settings: true,
             storage: true,
             usage: true,
+            session_info: true,
             usage_limits: true,
             ..Followers::default()
         },
@@ -88,6 +93,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             sessions: true,
             settings: true,
             usage: true,
+            session_info: true,
             usage_limits: true,
             ..Followers::default()
         },
@@ -146,11 +152,24 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionsIntent::Rename { .. }
             | SessionsIntent::Delete { .. },
         ) => Followers {
+            session_info: true,
             link: true,
             storage: true,
             usage: true,
             ..Followers::default()
         },
+        Request::UsageLimits(UsageLimitsIntent::Open { .. } | UsageLimitsIntent::Refresh) => {
+            Followers {
+                session_info: true,
+                ..Followers::default()
+            }
+        }
+        Request::SessionInfo(SessionInfoIntent::Open { .. } | SessionInfoIntent::RefreshLimits) => {
+            Followers {
+                usage_limits: true,
+                ..Followers::default()
+            }
+        }
         Request::Sessions(
             SessionsIntent::CreateLike { .. }
             | SessionsIntent::Dismiss { .. }
@@ -219,11 +238,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | UsageIntent::PickSpan { .. }
             | UsageIntent::PickGrouping { .. },
         )
-        | Request::UsageLimits(
-            UsageLimitsIntent::Open { .. }
-            | UsageLimitsIntent::Close { .. }
-            | UsageLimitsIntent::Refresh,
-        )
+        | Request::UsageLimits(UsageLimitsIntent::Close { .. })
+        | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
@@ -248,7 +264,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// shows the server, the trusted commands and that login. The pairing page
 /// shows how an attempt to pair ended, and nothing else sync brings; the server
 /// addresses page the addresses it left. The usage page totals the turns in the
-/// log, and the usage limits page shows what became of the read it asked for. The
+/// log, and the usage limits page shows what became of the read it asked for, as a
+/// session's info page does beside what the log says of the session. The
 /// storage page follows the sessions and blobs it lists, and says when the
 /// server can't be asked.
 fn synced(report: &SyncReport) -> Followers {
@@ -259,6 +276,7 @@ fn synced(report: &SyncReport) -> Followers {
             settings: true,
             storage: true,
             usage: true,
+            session_info: true,
             usage_limits: true,
             worktrees: true,
             ..Followers::default()
@@ -271,6 +289,7 @@ fn synced(report: &SyncReport) -> Followers {
             settings: true,
             storage: true,
             usage: true,
+            session_info: true,
             usage_limits: true,
             worktrees: true,
             ..Followers::default()
@@ -279,6 +298,7 @@ fn synced(report: &SyncReport) -> Followers {
         SyncReport::Answer { .. } => Followers {
             link: true,
             settings: true,
+            session_info: true,
             usage_limits: true,
             ..Followers::default()
         },
@@ -307,6 +327,13 @@ pub(crate) fn refresh(
         outs.extend(server_addresses::refresh(
             shared,
             &mut pages.server_addresses,
+        ));
+    }
+    if followers.session_info {
+        outs.extend(session_info::refresh(
+            shared,
+            &mut pages.session_info,
+            clock,
         ));
     }
     if followers.sessions {

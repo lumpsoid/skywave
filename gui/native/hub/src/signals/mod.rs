@@ -18,6 +18,8 @@
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
+//! - [`session_info`]: a session's info page's own channel
+//!   (`SessionInfoIntent` in, `SessionInfoShown` out).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
 //!   `SessionsShown` out).
 //! - [`settings`]: the settings page's own channel (`SettingsIntent` in,
@@ -51,6 +53,7 @@ mod pairing;
 mod screen;
 mod search;
 mod server_addresses;
+mod session_info;
 mod session_list;
 mod settings;
 mod shell;
@@ -82,16 +85,18 @@ pub use pairing::{
 };
 pub use screen::{
     AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, ComposerFile, ComposerImage,
-    ComposerModeView, ComposerTranscription, ComposerView, ContextRow, ConversationIdView,
-    EffortOption, EffortView, HistoryRowView, HistorySearchView, InfoFieldView, InfoSectionView,
-    LimitRowView, LimitsView, ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop,
-    NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt,
-    RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView,
-    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
-    SubagentHeaderView, SubagentRowView, TaskRow, ViewTab,
+    ComposerModeView, ComposerTranscription, ComposerView, ContextRow, EffortOption, EffortView,
+    HistoryRowView, HistorySearchView, InfoFieldView, ModeOption, ModelOption, NowBackground,
+    NowOffline, NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel,
+    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
+    SearchRowView, SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings,
+    StopTarget, SubagentHeaderView, TaskRow, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
+pub use session_info::{
+    ConversationIdView, InfoSectionView, SessionInfoIntent, SessionInfoShown, SubagentRowView,
+};
 pub use session_list::{
     CandidateView, CompletionPopup, ConversationRowView, ConversationsView, CreatePrompt,
     CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView, NoteView,
@@ -114,7 +119,7 @@ pub use timeline::{
     TimelineUpdate, ToolFacts, ToolKindView, ToolState,
 };
 pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageSpanView};
-pub use usage_limits::{UsageLimitsIntent, UsageLimitsShown};
+pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};
 pub use workdir::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirLine, WorkdirLineKind, WorkdirPaneKind, WorkdirPushRow, WorkdirScreen,

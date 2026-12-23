@@ -1,7 +1,5 @@
-use rinf::{DartSignal, RustSignal};
+use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
-
-use super::screen::LimitsView;
 
 /// A usage-limits-page intent from Dart, answered with a [`UsageLimitsShown`]
 /// while the page is open.
@@ -29,4 +27,32 @@ pub enum UsageLimitsShown {
     /// The page keeps what it showed and shows `message` until the next
     /// intent.
     Failed { message: String },
+}
+
+/// The usage limits as listed, on their page and a session's info page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct LimitsView {
+    /// Asking, offline or failed; `None` otherwise.
+    pub status_label: Option<String>,
+    /// `Read 12 min ago`; `None` without limits to list.
+    pub read_label: Option<String>,
+    /// In the agent's order.
+    pub rows: Vec<LimitRowView>,
+    /// Why there is nothing to list; `None` when there are rows.
+    pub empty_label: Option<String>,
+}
+
+/// One limit of [`LimitsView`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct LimitRowView {
+    /// `Session`, `Weekly`, `Weekly · Fable`.
+    pub label: String,
+    /// `75%`; `None` when the agent did not say.
+    pub percent_label: Option<String>,
+    /// How full its bar is, 0 to 100; `None` without a percent.
+    pub fill_percent: Option<u32>,
+    /// The agent warns that this limit is close.
+    pub warning: bool,
+    /// `resets in 2 h 13 min`; `None` when the agent did not say.
+    pub resets_label: Option<String>,
 }
