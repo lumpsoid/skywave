@@ -24,7 +24,7 @@ use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
-use crate::view::{BlobId, PairingView, SessionId, ViewState};
+use crate::view::{BlobId, ListKind, PairingView, SessionId, SessionListView, ViewState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -288,6 +288,12 @@ impl Core {
     /// what this device's own commands on their way change of it.
     pub fn worktree_sessions(&self) -> Vec<WorktreeSession> {
         lock(&self.shared.state).model.worktree_sessions()
+    }
+
+    /// The `kind` list as of now, with no completion and no conversations:
+    /// those are the shown list's.
+    pub fn sessions(&self, kind: ListKind) -> SessionListView {
+        lock(&self.shared.state).model.sessions_of(kind)
     }
 
     /// The link and what else is said on every page, as of now.

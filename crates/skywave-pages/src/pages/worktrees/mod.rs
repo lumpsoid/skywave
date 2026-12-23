@@ -140,7 +140,10 @@ impl WorktreesPage {
         let Some(offered) = screen.offered(session) else {
             return Ok(Some(screen));
         };
-        if sessions.iter().any(|s| s.id == session && on_its_way(s)) {
+        if sessions
+            .iter()
+            .any(|s| s.id == session && s.removal_on_its_way())
+        {
             return Ok(Some(screen));
         }
         let removal = Action::RemoveWorktree {
@@ -245,14 +248,6 @@ fn removed(sessions: &[WorktreeSession]) -> HashSet<SessionId> {
         .filter(|s| s.worktree_removed || matches!(s.removal, Some(Outgoing::Accepted(_))))
         .map(|s| s.id)
         .collect()
-}
-
-/// Whether a removal of the session's worktree was asked for and not refused.
-fn on_its_way(session: &WorktreeSession) -> bool {
-    match session.removal {
-        Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_)) => true,
-        Some(Outgoing::Failed(_)) | None => false,
-    }
 }
 
 #[cfg(test)]

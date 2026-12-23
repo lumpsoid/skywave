@@ -3762,6 +3762,11 @@ impl Model {
         }
     }
 
+    /// The `kind` list, wherever the head is.
+    pub(crate) fn sessions_of(&self, kind: ListKind) -> SessionListView {
+        self.session_list(kind, None)
+    }
+
     /// The `kind` list; `page` is what the active list on screen keeps,
     /// none when another place falls back to the list.
     fn session_list(&self, kind: ListKind, page: Option<&ListPage>) -> SessionListView {

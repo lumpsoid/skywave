@@ -19,3 +19,13 @@ pub struct WorktreeSession {
     /// the replica. `None` once the worktree is removed.
     pub removal: Option<Outgoing>,
 }
+
+impl WorktreeSession {
+    /// Whether a removal of its worktree was asked for and not refused.
+    pub fn removal_on_its_way(&self) -> bool {
+        match self.removal {
+            Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_)) => true,
+            Some(Outgoing::Failed(_)) | None => false,
+        }
+    }
+}
