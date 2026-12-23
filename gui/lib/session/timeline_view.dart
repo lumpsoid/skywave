@@ -41,6 +41,7 @@ class TimelineView extends StatefulWidget {
     required this.timeline,
     required this.search,
     required this.send,
+    required this.onCrop,
     this.highlight,
     super.key,
   });
@@ -50,6 +51,9 @@ class TimelineView extends StatefulWidget {
   final TimelineHolder timeline;
   final SearchHolder search;
   final SendIntent send;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   /// The row of the call an ask waits on, once Show in chat revealed it:
   /// edged and tinted in the warning colour, still, until the page drops
@@ -477,6 +481,7 @@ class TimelineViewState extends State<TimelineView> {
                             sessionId: widget.sessionId,
                             row: row,
                             send: widget.send,
+                            onCrop: widget.onCrop,
                             timeline: widget.timeline,
                             hit: searching
                                 ? widget.search.hitFor(row.key)

@@ -34,6 +34,27 @@ final class CoreRoute extends AppRoute {
   bool get isList => update.screen is ScreenViewSessionList;
 }
 
+/// Which lines of an output to keep, over the session or the storage page it
+/// was opened from.
+final class CropRoute extends AppRoute {
+  const CropRoute(this.blobId, this.title, {this.sessionId});
+
+  final String blobId;
+
+  /// What the page it was opened from calls the output.
+  final String title;
+
+  /// The session it lies over; null over the storage page.
+  final String? sessionId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CropRoute && other.blobId == blobId;
+
+  @override
+  int get hashCode => Object.hash(CropRoute, blobId);
+}
+
 /// Settings' notification switches, over Settings.
 final class NotificationsRoute extends AppRoute {
   const NotificationsRoute();

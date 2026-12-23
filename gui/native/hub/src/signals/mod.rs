@@ -35,9 +35,8 @@
 //!   (`UsageLimitsIntent` in, `UsageLimitsShown` out).
 //! - [`workdir`]: a session's workdir page's own channel (`WorkdirIntent` in,
 //!   `WorkdirShown` out).
-//! - [`crop`]: the crop page (`ScreenView::Crop`), its line windows
-//!   (`CropLinesUpdate`), and the blob a delete or crop names
-//!   (`BlobTargetView`).
+//! - [`crop`]: the crop page's own channel (`CropIntent` in, `CropShown` out),
+//!   and the blob a delete or crop names (`BlobTargetView`).
 //! - [`effects`]: one-shot platform effects (`PlatformEffect`).
 //! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
 //!   `WorktreesShown` out).
@@ -70,8 +69,8 @@ pub use app_screen::{
 };
 pub use boot::{Boot, BootFailed, Booted, HubFailed};
 pub use crop::{
-    BlobTargetView, BlobUseView, CropContentKind, CropLine, CropLinesUpdate, CropPresetView,
-    CropScreen, LineSpanView,
+    BlobTargetView, CropContent, CropIntent, CropLine, CropPresetView, CropScreen, CropShown,
+    CropWindow, LineSpanView,
 };
 pub use effects::{NotifyKind, PlatformEffect};
 pub use intents::{ActionIntent, CopyWhat, DecisionView, GuiIntent, QuestionAnswerView, RouteView};

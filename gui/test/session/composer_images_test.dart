@@ -35,6 +35,7 @@ Future<void> _pumpOnce(
         send: sent.add,
         onDetails: () {},
         onWorkdir: () {},
+        onCrop: (_) {},
       ),
     ),
   );

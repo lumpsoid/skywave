@@ -29,6 +29,7 @@ class RowTile extends StatelessWidget {
     required this.sessionId,
     required this.row,
     required this.send,
+    required this.onCrop,
     required this.timeline,
     this.hit,
     this.current = false,
@@ -41,6 +42,9 @@ class RowTile extends StatelessWidget {
   final String sessionId;
   final TimelineRow row;
   final SendIntent send;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   /// The holder the row is in, for the reader.
   final TimelineHolder timeline;
@@ -386,7 +390,7 @@ class RowTile extends StatelessWidget {
                 : () => send(GuiIntentOpenFull(blobId: section.blob!.blobId)),
             blobMenu: switch (row.blobTarget) {
               final target? when section.blob?.blobId == target.blobId =>
-                BlobMenu.sending(target: target, send: send),
+                BlobMenu.sending(target: target, onCrop: onCrop, send: send),
               _ => null,
             },
           ),

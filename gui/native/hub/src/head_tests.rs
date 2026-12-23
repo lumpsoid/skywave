@@ -2103,7 +2103,7 @@ fn an_edit_expanded_before_its_result_downloads_the_output_when_it_comes() {
 /// takes it, and its blob may be deleted but not cropped.
 #[test]
 fn a_long_message_shows_its_head_and_expands_to_its_whole() {
-    use crate::signals::{BlobUseView, CopyWhat};
+    use crate::signals::CopyWhat;
     use skywave_proto::{BlobId, BlobRef, ContentHash, EventKind, Full};
     let mut rig = Rig::new();
     let blob = BlobId::new();
@@ -2127,7 +2127,6 @@ fn a_long_message_shows_its_head_and_expands_to_its_whole() {
     assert_eq!(facts.label, "not downloaded · 39.1 KiB");
     let target = row.blob_target.as_ref().expect("a target");
     assert!(!target.can_crop && target.delete_question.is_some());
-    assert_eq!(target.holds, BlobUseView::Message);
 
     rig.actions.clear();
     rig.intent(GuiIntent::ExpandItem {
@@ -5743,22 +5742,10 @@ fn the_app_screen_goes_out_only_when_it_changes() {
 }
 
 mod blob_actions {
-    use skywave_present::blob_actions::crop_confirmation;
-    use skywave_replica::{BlobId, LineSpan};
+    use skywave_replica::BlobId;
 
     use super::*;
-    use crate::signals::{
-        BlobTargetView, BlobUseView, CropContentKind, CropLine, CropLinesUpdate, CropPresetView,
-        CropScreen, LineSpanView,
-    };
-
-    fn span(first: u32, count: u32) -> LineSpanView {
-        LineSpanView { first, count }
-    }
-
-    fn core_span(first: u32, count: u32) -> LineSpan {
-        LineSpan { first, count }
-    }
+    use crate::signals::BlobTargetView;
 
     fn act(rig: &mut Rig, action: ActionIntent) -> Vec<Out> {
         let mut outs = rig.intent(GuiIntent::Act { action });
@@ -5767,25 +5754,9 @@ mod blob_actions {
         outs
     }
 
-    fn crop_screen(rig: &Rig) -> CropScreen {
-        match &rig.head.sent.screen.as_ref().unwrap().screen {
-            ScreenView::Crop { crop } => crop.clone(),
-            other => panic!("not the crop page: {other:?}"),
-        }
-    }
-
-    fn crop_lines(outs: &[Out]) -> Vec<CropLinesUpdate> {
-        outs.iter()
-            .filter_map(|out| match out {
-                Out::CropLines(update) => Some(update.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// A finished run of `make` by this device whose 60-line output is
-    /// downloaded; its id and the blob's.
-    fn downloaded_run(rig: &mut Rig) -> (CommandId, BlobId) {
+    /// downloaded; the blob's id.
+    fn downloaded_run(rig: &mut Rig) -> BlobId {
         rig.switch_to_shell();
         let blob = skywave_proto::BlobId::new();
         let output = skywave_proto::BlobRef {
@@ -5793,7 +5764,7 @@ mod blob_actions {
             size: 400,
             sha256: skywave_proto::ContentHash::of(b""),
         };
-        let run = rig.finished_run("make", "line 59\nline 60", 60, Some(output));
+        rig.finished_run("make", "line 59\nline 60", 60, Some(output));
         let mut text = String::from("\x1b[1mline 1\x1b[0m\nline\t2\n");
         for n in 3..=60 {
             text.push_str(&format!("line {n}\n"));
@@ -5804,13 +5775,13 @@ mod blob_actions {
             .blob_status(blob, skywave_replica::BlobStatus::Available { path })
             .unwrap();
         rig.view();
-        (run, blob)
+        blob
     }
 
     #[test]
     fn a_runs_output_offers_a_crop_and_a_delete_with_its_question() {
         let mut rig = Rig::new();
-        let (_, blob) = downloaded_run(&mut rig);
+        let blob = downloaded_run(&mut rig);
         assert_eq!(
             rig.runs()[0].target,
             Some(BlobTargetView {
@@ -5823,218 +5794,10 @@ mod blob_actions {
                 ),
                 pending_note: None,
                 discard_id: None,
-                session_id: rig.session.0.to_string(),
-                holds: BlobUseView::ShellOutput,
                 title: "make".into(),
             })
         );
         assert_eq!(rig.runs()[0].output_note, None);
-    }
-
-    #[test]
-    fn the_crop_page_sends_its_lines_a_window_at_a_time_and_each_intent_its_action() {
-        let mut rig = Rig::new();
-        let requests = rig.seam.take_requests().unwrap();
-        let (_, blob) = downloaded_run(&mut rig);
-        let target = rig.runs()[0].target.clone().unwrap();
-        rig.actions.clear();
-
-        let outs = act(
-            &mut rig,
-            ActionIntent::OpenCrop {
-                blob_id: target.blob_id.clone(),
-                session_id: target.session_id.clone(),
-                holds: target.holds,
-                title: target.title.clone(),
-            },
-        );
-        assert_eq!(
-            rig.actions,
-            [Action::OpenCrop {
-                blob,
-                session: rig.session,
-                holds: skywave_replica::BlobUse::ShellOutput,
-                title: "make".into(),
-            }]
-        );
-        let page = crop_screen(&rig);
-        assert_eq!(page.content, CropContentKind::Counting);
-        assert_eq!(page.message.as_deref(), Some("Counting its lines…"));
-        assert!(crop_lines(&outs).is_empty(), "no window asked for");
-
-        let req = requests
-            .try_iter()
-            .find_map(|r| match r {
-                skywave_replica::Request::CountLines { req, .. } => Some(req),
-                _ => None,
-            })
-            .expect("the core asked for a count");
-        rig.seam.lines_counted(req, Ok(60));
-        rig.view();
-        let page = crop_screen(&rig);
-        assert_eq!(
-            (page.content, page.lines, page.message),
-            (CropContentKind::Ready, 60, None)
-        );
-        assert_eq!(
-            page.presets,
-            [
-                CropPresetView {
-                    label: "First 50".into(),
-                    keep: vec![span(0, 50)],
-                },
-                CropPresetView {
-                    label: "Last 50".into(),
-                    keep: vec![span(10, 50)],
-                },
-            ]
-        );
-        assert_eq!(page.keeps_label.as_deref(), Some("keeps 0 of 60 lines"));
-        assert!(!page.can_crop && page.confirmation.is_none());
-
-        // A window: those lines alone, stripped and cleaned one by one.
-        let outs = rig.intent(GuiIntent::CropLines { from: 0, count: 3 });
-        let line = |index, text: &str, kept| CropLine {
-            index,
-            text: text.into(),
-            kept,
-        };
-        assert_eq!(
-            crop_lines(&outs),
-            [CropLinesUpdate {
-                blob_id: blob.0.to_string(),
-                from: 0,
-                lines: vec![
-                    line(0, "line 1", false),
-                    line(1, "line    2", false),
-                    line(2, "line 3", false),
-                ],
-                error: None,
-            }]
-        );
-        // Past the end, cut to the lines there are.
-        let outs = rig.intent(GuiIntent::CropLines {
-            from: 58,
-            count: 10,
-        });
-        let window = &crop_lines(&outs)[0];
-        assert_eq!((window.from, window.lines.len()), (58, 2));
-        assert_eq!(window.lines[1], line(59, "line 60", false));
-        rig.intent(GuiIntent::CropLines { from: 0, count: 3 });
-
-        // A preset: its spans, normalised, and the window marks them.
-        rig.actions.clear();
-        let outs = act(
-            &mut rig,
-            ActionIntent::SetCropKeep {
-                keep: vec![span(40, 10), span(0, 45)],
-            },
-        );
-        assert_eq!(rig.actions, [Action::SetCropKeep(vec![core_span(0, 50)])]);
-        let page = crop_screen(&rig);
-        assert_eq!(page.keep, [span(0, 50)]);
-        assert_eq!(page.keeps_label.as_deref(), Some("keeps 50 of 60 lines"));
-        assert!(page.can_crop);
-        assert_eq!(page.confirmation, Some(crop_confirmation(50, 60)));
-        let marked: Vec<bool> = crop_lines(&outs)[0].lines.iter().map(|l| l.kept).collect();
-        assert_eq!(marked, [true, true, true]);
-
-        // Two taps before the core's view of the first: the second builds
-        // on the first.
-        rig.actions.clear();
-        rig.intent(GuiIntent::CropToggle { first: 1, last: 1 });
-        rig.intent(GuiIntent::CropToggle { first: 2, last: 2 });
-        assert_eq!(
-            rig.actions,
-            [
-                Action::SetCropKeep(vec![core_span(0, 1), core_span(2, 48)]),
-                Action::SetCropKeep(vec![core_span(0, 1), core_span(3, 47)]),
-            ]
-        );
-        rig.results();
-        let outs = rig.view();
-        let marked: Vec<bool> = crop_lines(&outs)[0].lines.iter().map(|l| l.kept).collect();
-        assert_eq!(marked, [true, false, false]);
-        // A range, in either order, all kept: taken out.
-        rig.actions.clear();
-        rig.intent(GuiIntent::CropToggle { first: 9, last: 3 });
-        assert_eq!(
-            rig.actions,
-            [Action::SetCropKeep(vec![
-                core_span(0, 1),
-                core_span(10, 40)
-            ])]
-        );
-        rig.results();
-        rig.view();
-
-        // The confirmed crop: its spans, and the page leaves.
-        let keep = crop_screen(&rig).keep;
-        rig.actions.clear();
-        act(
-            &mut rig,
-            ActionIntent::CropBlob {
-                blob_id: blob.0.to_string(),
-                keep,
-            },
-        );
-        assert_eq!(
-            rig.actions,
-            [Action::CropBlob {
-                blob,
-                keep: vec![core_span(0, 1), core_span(10, 40)],
-            }]
-        );
-        assert!(
-            matches!(
-                rig.head.sent.screen.as_ref().unwrap().screen,
-                ScreenView::Session { .. }
-            ),
-            "back on the session"
-        );
-        // The run now says its crop is on its way, and offers nothing.
-        let target = rig.runs()[0].target.clone().unwrap();
-        assert_eq!(target.pending_note.as_deref(), Some("Crop queued"));
-        assert!(!target.can_crop && target.delete_question.is_none());
-    }
-
-    #[test]
-    fn an_output_not_here_offers_its_download_and_no_lines() {
-        let mut rig = Rig::new();
-        rig.switch_to_shell();
-        let blob = skywave_proto::BlobId::new();
-        let output = skywave_proto::BlobRef {
-            id: blob,
-            size: 4096,
-            sha256: skywave_proto::ContentHash::of(b""),
-        };
-        rig.finished_run("make", "a\nb", 90, Some(output));
-        rig.core
-            .dispatch(Action::SetBlobPolicy(skywave_replica::BlobPolicy::OnDemand))
-            .unwrap();
-        rig.view();
-        let target = rig.runs()[0].target.clone().unwrap();
-        act(
-            &mut rig,
-            ActionIntent::OpenCrop {
-                blob_id: target.blob_id,
-                session_id: target.session_id,
-                holds: target.holds,
-                title: target.title,
-            },
-        );
-        let page = crop_screen(&rig);
-        assert_eq!(page.content, CropContentKind::NotHere);
-        assert_eq!(
-            page.message.as_deref(),
-            Some("This output isn't on this device. Download 4.0 KiB to choose lines.")
-        );
-        let download = page.download.expect("its download");
-        assert!(download.can_download, "{download:?}");
-        assert_eq!(download.blob_id, blob.0.to_string());
-        assert!(page.presets.is_empty() && page.keeps_label.is_none() && !page.can_crop);
-        let outs = rig.intent(GuiIntent::CropLines { from: 0, count: 10 });
-        assert!(crop_lines(&outs).is_empty(), "nothing to read");
     }
 
     #[test]
@@ -6051,7 +5814,6 @@ mod blob_actions {
             .clone();
         let target = row.blob_target.unwrap();
         assert_eq!(target.blob_id, output.0.to_string());
-        assert_eq!(target.holds, BlobUseView::ToolOutput);
         assert!(target.can_crop);
 
         rig.actions.clear();

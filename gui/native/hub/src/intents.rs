@@ -1,16 +1,14 @@
 //! Plain intents as core [`Action`]s: ids parsed from the strings Dart
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
-use skywave_present::crop::normalise;
 use skywave_replica::{
-    Action, BlobUse, Decision, Effort, LineSpan, PermissionMode, QuestionAnswer, Route,
-    SafetyJudgment, TaskId,
+    Action, Decision, Effort, PermissionMode, QuestionAnswer, Route, SafetyJudgment, TaskId,
 };
 use uuid::Uuid;
 
 use crate::signals::{
-    ActionIntent, BlobUseView, DecisionView, EffortView, LineSpanView, PermissionModeView,
-    QuestionAnswerView, RouteView, SafetyJudgmentView,
+    ActionIntent, DecisionView, EffortView, PermissionModeView, QuestionAnswerView, RouteView,
+    SafetyJudgmentView,
 };
 
 /// `intent` as a core action, or why it is not one.
@@ -171,22 +169,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ),
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
-        ActionIntent::CropBlob { blob_id, keep } => Action::CropBlob {
-            blob: id("blob", &blob_id)?,
-            keep: spans(&keep),
-        },
-        ActionIntent::OpenCrop {
-            blob_id,
-            session_id,
-            holds,
-            title,
-        } => Action::OpenCrop {
-            blob: id("blob", &blob_id)?,
-            session: id("session", &session_id)?,
-            holds: blob_use(holds),
-            title,
-        },
-        ActionIntent::SetCropKeep { keep } => Action::SetCropKeep(normalise(&spans(&keep))),
         ActionIntent::RetryNow => Action::RetryNow,
         ActionIntent::Navigate { route } => Action::Navigate(match route {
             RouteView::SessionList => Route::SessionList,
@@ -230,29 +212,6 @@ fn effort(effort: EffortView) -> Effort {
         EffortView::High => Effort::High,
         EffortView::XHigh => Effort::XHigh,
         EffortView::Max => Effort::Max,
-    }
-}
-
-/// Spans as Dart sent them, as core takes them.
-pub fn spans(keep: &[LineSpanView]) -> Vec<LineSpan> {
-    keep.iter()
-        .map(|s| LineSpan {
-            first: s.first,
-            count: s.count,
-        })
-        .collect()
-}
-
-fn blob_use(holds: BlobUseView) -> BlobUse {
-    match holds {
-        BlobUseView::ToolInput => BlobUse::ToolInput,
-        BlobUseView::ToolBody => BlobUse::ToolBody,
-        BlobUseView::ToolOutput => BlobUse::ToolOutput,
-        BlobUseView::ApprovalInput => BlobUse::ApprovalInput,
-        BlobUseView::ShellOutput => BlobUse::ShellOutput,
-        BlobUseView::Message => BlobUse::Message,
-        BlobUseView::Attachment => BlobUse::Attachment,
-        BlobUseView::ScreenCapture => BlobUse::ScreenCapture,
     }
 }
 

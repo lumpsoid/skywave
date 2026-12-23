@@ -37,7 +37,6 @@ use crate::signals::{
 };
 use skywave_present::text::{clean, clean_line};
 
-use crate::crop;
 use crate::item_row::{key_string, outgoing_view, preview_view, tool_kind};
 
 /// Most lines of the gated call's content the approval panel shows.
@@ -87,10 +86,10 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         | Screen::Usage(_)
         | Screen::UsageLimits(_)
         | Screen::SessionInfo(_)
-        | Screen::Workdir(_) => ScreenView::SessionList,
+        | Screen::Workdir(_)
+        | Screen::Crop(_) => ScreenView::SessionList,
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
         Screen::Approvals(view) => approvals_view(view),
-        Screen::Crop(crop) => crop::screen(crop),
     };
     ScreenUpdate {
         screen,

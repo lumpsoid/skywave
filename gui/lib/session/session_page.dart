@@ -48,6 +48,7 @@ class SessionPage extends StatefulWidget {
     required this.send,
     required this.onDetails,
     required this.onWorkdir,
+    required this.onCrop,
     this.shell,
     this.appScreen,
     this.search,
@@ -65,6 +66,9 @@ class SessionPage extends StatefulWidget {
 
   /// Opens the session's workdir page.
   final VoidCallback onWorkdir;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   /// The app's shell holder; without one the page keeps its own.
   final ShellHolder? shell;
@@ -635,6 +639,7 @@ class _SessionPageState extends State<SessionPage> {
                         timeline: widget.timeline,
                         search: _search,
                         send: widget.send,
+                        onCrop: widget.onCrop,
                         highlight: _highlight,
                       ),
                       SessionViewKind.shell => ShellView(
@@ -642,6 +647,7 @@ class _SessionPageState extends State<SessionPage> {
                         sessionId: screen.sessionId,
                         shell: _shellRuns,
                         send: widget.send,
+                        onCrop: widget.onCrop,
                       ),
                       SessionViewKind.screen => AppScreenView(
                         sessionId: screen.sessionId,

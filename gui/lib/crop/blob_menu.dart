@@ -30,14 +30,6 @@ Future<bool> confirmIrreversible(
   return confirmed ?? false;
 }
 
-/// The action that opens the crop page, still a screen of Rust's, on [target].
-ActionIntentOpenCrop openCrop(BlobTargetView target) => ActionIntentOpenCrop(
-  blobId: target.blobId,
-  sessionId: target.sessionId,
-  holds: target.holds,
-  title: target.title,
-);
-
 enum _BlobChoice { crop, delete }
 
 /// What may be done to an output kept as a blob, as Rust's [target] says:
@@ -53,19 +45,14 @@ class BlobMenu extends StatelessWidget {
     super.key,
   });
 
-  /// The menu on a screen of Rust's, which hands every choice to [send].
-  /// [beforeCrop] runs before the crop page opens: e.g. closing a dialog over
-  /// the session, which would cover the page.
+  /// The menu on a screen of Rust's, which hands every choice but the crop to
+  /// [send].
   BlobMenu.sending({
     required this.target,
+    required this.onCrop,
     required SendIntent send,
-    VoidCallback? beforeCrop,
     super.key,
-  }) : onCrop = ((target) {
-         beforeCrop?.call();
-         send.act(openCrop(target));
-       }),
-       onDelete = ((blobId) =>
+  }) : onDelete = ((blobId) =>
            send.act(ActionIntentDeleteBlob(blobId: blobId))),
        onDiscard = ((commandId) =>
            send.act(ActionIntentDiscard(commandId: commandId)));

@@ -53,6 +53,7 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
 
 /// Every page's channel, silent.
 PageChannels silentChannels() => PageChannels(
+  crop: silentChannel(),
   link: silentChannel(),
   notifications: silentChannel(),
   pairing: silentChannel(),

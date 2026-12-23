@@ -1,3 +1,4 @@
+import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/session/info_page.dart';
@@ -15,6 +16,7 @@ import 'package:skywave_gui/worktrees/worktrees_page.dart';
 /// The pages still on `Holders` have none yet.
 class PageChannels {
   const PageChannels({
+    required this.crop,
     required this.link,
     required this.notifications,
     required this.pairing,
@@ -29,6 +31,7 @@ class PageChannels {
     required this.worktrees,
   });
 
+  final CropChannel crop;
   final LinkChannel link;
   final NotificationsChannel notifications;
   final PairingChannel pairing;

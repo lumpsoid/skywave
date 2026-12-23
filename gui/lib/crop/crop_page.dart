@@ -1,39 +1,49 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
-import 'package:skywave_gui/crop/crop_lines_holder.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
+
+typedef CropChannel = PageChannel<CropShown, CropIntent>;
 
 /// The crop page: which lines of an output every device keeps. The rules
-/// are Rust's (`skywave_present::crop`): the presets, the selection the
-/// core holds, whether Crop may be sent and what to ask first. This page
-/// shows them, a virtualised list of the lines Rust sends a window at a
-/// time (`CropLines`), and a gutter that toggles lines (`CropToggle`): a
-/// tap toggles one, a shift-tap or long press the range from the line
-/// tapped last.
+/// are Rust's: the presets, the selection, whether Crop may be sent and what
+/// to ask first. This page shows them, a virtualised list of the lines Rust
+/// sends a window at a time (`ShowLines`), and a gutter that toggles lines
+/// (`Toggle`): a tap toggles one, a shift-tap or long press the range from the
+/// line tapped last. The `RouteStack` holds it while it is open.
 class CropPage extends StatefulWidget {
   const CropPage({
+    required this.channel,
     required this.link,
-    required this.screen,
-    required this.lines,
-    required this.send,
-    this.canGoBack = false,
+    required this.blobId,
+    required this.title,
+    required this.onBack,
+    required this.onSent,
     super.key,
   });
 
+  final CropChannel channel;
   final AppBarLink link;
 
-  final CropScreen screen;
-  final CropLinesHolder lines;
-  final SendIntent send;
-  final bool canGoBack;
+  /// The output shown, the same for the page's life.
+  final String blobId;
+
+  /// What the page it was opened from calls the output.
+  final String title;
+
+  final VoidCallback onBack;
+
+  /// The crop is queued: the page has done its work.
+  final VoidCallback onSent;
 
   /// Lines asked for around the first one missing.
   static const window = 300;
@@ -46,20 +56,72 @@ class CropPage extends StatefulWidget {
 }
 
 class _CropPageState extends State<CropPage> {
+  /// The openings of the page in this run of the app.
+  static int _visits = 0;
+
+  /// Names this opening in `Open` and `Close`: opened again during its exit
+  /// animation, the new page's `Open` comes before this one's `Close`.
+  final int _visit = ++_visits;
+
+  late final StreamSubscription<CropShown> _subscription;
+
+  /// The last screen Rust sent; null before the answer to `Open`.
+  CropScreen? _screen;
+
+  /// Why the last thing the user asked for failed, shown until the next.
+  String? _failure;
+
   /// The window last asked for, `(from, count)`, so a line missing from
-  /// it asks only once.
+  /// it asks only once. Null after each `Open`: Rust then knows of none.
   (int, int)? _asked;
 
   /// The line tapped last: where a shift-tap or long press extends from.
   int? _anchor;
 
   @override
-  void didUpdateWidget(CropPage old) {
-    super.didUpdateWidget(old);
-    if (old.screen.blobId != widget.screen.blobId) {
-      _asked = null;
-      _anchor = null;
+  void initState() {
+    super.initState();
+    _subscription = widget.channel.shown.listen(_onShown);
+    widget.channel.epoch.addListener(_open);
+    _open();
+  }
+
+  @override
+  void dispose() {
+    widget.channel.epoch.removeListener(_open);
+    widget.channel.send(CropIntentClose(visit: _visit));
+    unawaited(_subscription.cancel());
+    super.dispose();
+  }
+
+  void _open() {
+    _asked = null;
+    widget.channel.send(
+      CropIntentOpen(
+        epoch: widget.channel.epoch.value,
+        visit: _visit,
+        blobId: widget.blobId,
+        title: widget.title,
+      ),
+    );
+  }
+
+  void _onShown(CropShown shown) {
+    switch (shown) {
+      case CropShownFailed(:final message):
+        setState(() => _failure = message);
+      // Another output's is for the page that took this one's place.
+      case CropShownCrop(:final crop) when crop.blobId == widget.blobId:
+        setState(() => _screen = crop);
+      case CropShownSent(:final blobId) when blobId == widget.blobId:
+        widget.onSent();
     }
+  }
+
+  void _send(CropIntent intent) {
+    if (!mounted) return;
+    setState(() => _failure = null);
+    widget.channel.send(intent);
   }
 
   /// Asks for the window around line [index] once the frame is built.
@@ -72,52 +134,46 @@ class _CropPageState extends State<CropPage> {
     _asked = (from, CropPage.window);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      widget.send(GuiIntentCropLines(from: from, count: CropPage.window));
+      // Scrolling is no answer to a failure, which stays.
+      widget.channel.send(
+        CropIntentShowLines(from: from, count: CropPage.window),
+      );
     });
   }
 
   void _tap(int index, {required bool extend}) {
     final anchor = _anchor;
     final first = extend && anchor != null ? anchor : index;
-    widget.send(GuiIntentCropToggle(first: first, last: index));
-    setState(() => _anchor = index);
+    _anchor = index;
+    _send(CropIntentToggle(first: first, last: index));
   }
 
-  Future<void> _crop() async {
-    final screen = widget.screen;
-    final question = screen.confirmation;
-    if (!screen.canCrop || question == null) return;
+  Future<void> _crop(CropContentReady content, String question) async {
     final yes = await confirmIrreversible(
       context,
       question: question,
       action: 'Crop',
     );
-    if (yes) {
-      widget.send.act(
-        ActionIntentCropBlob(blobId: screen.blobId, keep: screen.keep),
-      );
-    }
+    if (yes) _send(CropIntentCrop(keep: content.keep));
   }
 
   @override
   Widget build(BuildContext context) {
-    final screen = widget.screen;
+    final screen = _screen;
+    final content = screen?.content;
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
     return Scaffold(
       appBar: AppBar(
-        leading: backButton(
-          canGoBack: widget.canGoBack,
-          onBack: () => widget.send.act(const ActionIntentBack()),
-        ),
+        leading: BackButton(onPressed: widget.onBack),
         toolbarHeight: LinkTitle.toolbarHeight(context),
         flexibleSpace: LinkProgress(link: widget.link),
         title: LinkTitle(
           title: const Text('Crop'),
           subtitle: Text(
-            screen.title,
+            screen?.title ?? widget.title,
             style: muted,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -130,7 +186,14 @@ class _CropPageState extends State<CropPage> {
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
               key: const Key('crop-send'),
-              onPressed: screen.canCrop ? _crop : null,
+              onPressed: switch (content) {
+                final CropContentReady content =>
+                  switch (content.confirmation) {
+                    final question? => () => _crop(content, question),
+                    null => null,
+                  },
+                _ => null,
+              },
               icon: const Icon(Icons.content_cut),
               label: const Text('Crop'),
             ),
@@ -139,24 +202,47 @@ class _CropPageState extends State<CropPage> {
       ),
       body: ReadableWidth(
         maxWidth: 1100,
-        child: screen.content == CropContentKind.ready
-            ? _ready(context, screen, muted)
-            : _notReady(screen, muted),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_failure case final failure?) FailureNote(message: failure),
+            if (screen != null)
+              Expanded(
+                child: switch (content) {
+                  final CropContentReady content => _ready(
+                    context,
+                    screen,
+                    content,
+                    muted,
+                  ),
+                  final CropContentUnready content => _notReady(
+                    screen,
+                    content,
+                    muted,
+                  ),
+                  _ => const SizedBox.shrink(),
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
 
   /// The message, and for content not here its download.
-  Widget _notReady(CropScreen screen, TextStyle? muted) {
-    final download = screen.download;
+  Widget _notReady(
+    CropScreen screen,
+    CropContentUnready content,
+    TextStyle? muted,
+  ) {
+    final download = content.download;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (screen.message case final message?)
-              Text(message, textAlign: TextAlign.center),
+            Text(content.message, textAlign: TextAlign.center),
             if (download != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -167,9 +253,7 @@ class _CropPageState extends State<CropPage> {
                 padding: const EdgeInsets.only(top: 12),
                 child: FilledButton.icon(
                   key: const Key('crop-download'),
-                  onPressed: () => widget.send.act(
-                    ActionIntentDownloadBlob(blobId: download.blobId),
-                  ),
+                  onPressed: () => _send(const CropIntentDownload()),
                   icon: const Icon(Icons.download),
                   label: const Text('Download'),
                 ),
@@ -191,15 +275,19 @@ class _CropPageState extends State<CropPage> {
         if (screen.discardId case final id?)
           TextButton(
             key: const Key('crop-discard'),
-            onPressed: () =>
-                widget.send.act(ActionIntentDiscard(commandId: id)),
+            onPressed: () => _send(CropIntentDiscard(commandId: id)),
             child: const Text('Discard'),
           ),
       ],
     ),
   );
 
-  Widget _ready(BuildContext context, CropScreen screen, TextStyle? muted) {
+  Widget _ready(
+    BuildContext context,
+    CropScreen screen,
+    CropContentReady content,
+    TextStyle? muted,
+  ) {
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -207,7 +295,7 @@ class _CropPageState extends State<CropPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Text(
-            screen.keepsLabel ?? '',
+            content.keepsLabel,
             key: const Key('crop-keeps'),
             style: theme.textTheme.titleSmall,
           ),
@@ -217,20 +305,19 @@ class _CropPageState extends State<CropPage> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: _pending(screen),
           ),
-        if (screen.presets.isNotEmpty)
+        if (content.presets.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final (i, preset) in screen.presets.indexed)
+                for (final (i, preset) in content.presets.indexed)
                   ActionChip(
                     key: Key('crop-preset-$i'),
                     label: Text(preset.label),
-                    onPressed: () => widget.send.act(
-                      ActionIntentSetCropKeep(keep: preset.keep),
-                    ),
+                    onPressed: () =>
+                        _send(CropIntentSetKeep(keep: preset.keep)),
                   ),
               ],
             ),
@@ -245,39 +332,31 @@ class _CropPageState extends State<CropPage> {
         ),
         const Divider(height: 1),
         Expanded(
-          child: ListenableBuilder(
-            listenable: widget.lines,
-            builder: (context, _) {
-              if (widget.lines.error(screen.blobId) case final error?) {
-                return Center(
-                  child: Text(
-                    error,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                );
-              }
-              return ListView.builder(
-                key: const Key('crop-lines'),
-                itemCount: screen.lines,
-                itemExtent: CropPage.lineHeight,
-                itemBuilder: (context, i) => _line(context, screen, i),
-              );
-            },
+          child: ListView.builder(
+            key: const Key('crop-lines'),
+            itemCount: content.lines,
+            itemExtent: CropPage.lineHeight,
+            itemBuilder: (context, i) => _line(context, content, i),
           ),
         ),
       ],
     );
   }
 
-  Widget _line(BuildContext context, CropScreen screen, int i) {
+  /// Line [index] (0 the first), if the window holds it.
+  static CropLine? _lineOf(CropWindow? window, int index) {
+    if (window == null) return null;
+    final at = index - window.from;
+    return at >= 0 && at < window.lines.length ? window.lines[at] : null;
+  }
+
+  Widget _line(BuildContext context, CropContentReady content, int i) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    // Until this page asked, the holder's window may be an earlier page's
-    // of the same output, with its selection.
-    final line = _asked == null ? null : widget.lines.line(screen.blobId, i);
+    final line = _lineOf(content.window, i);
     if (line == null) _want(i);
     final kept = line?.kept ?? false;
-    final digits = '${screen.lines}'.length;
+    final digits = '${content.lines}'.length;
     final mono = theme.textTheme.bodySmall?.copyWith(
       fontFamily: monoFamily,
       fontFamilyFallback: monoFallback,

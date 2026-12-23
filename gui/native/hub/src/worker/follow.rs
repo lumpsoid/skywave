@@ -4,7 +4,7 @@
 use skywave_replica::SyncReport;
 
 use crate::signals::{
-    CreatePromptIntent, NotificationsIntent, ServerAddressesIntent, SessionInfoIntent,
+    CreatePromptIntent, CropIntent, NotificationsIntent, ServerAddressesIntent, SessionInfoIntent,
     SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
     WorktreesIntent,
 };
@@ -12,8 +12,8 @@ use crate::signals::{
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
-    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, session_info, sessions,
-    settings, storage, usage, usage_limits, workdir, worktrees,
+    Clock, Out, Pages, Request, Shared, crop, link, pairing, server_addresses, session_info,
+    sessions, settings, storage, usage, usage_limits, workdir, worktrees,
 };
 use crate::head::HeadPreferences;
 
@@ -23,6 +23,7 @@ pub(crate) struct Followers {
     /// The head, as long as it reads the preferences: they say which alerts it
     /// posts.
     head: bool,
+    crop: bool,
     link: bool,
     pairing: bool,
     server_addresses: bool,
@@ -75,10 +76,14 @@ pub(crate) struct Followers {
 ///   each one's read of the limits shows on the other.
 /// - A session's workdir page shows its name and how long ago each commit was
 ///   made. What it reads, downloads and pushes shows on it alone.
+/// - The crop page says where its output stands: on this device or not, deleted,
+///   and what is on its way for it. What the page queues or takes back, the link
+///   page counts and the storage page notes on the output's row.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
         Request::OnScreen(_) | Request::ReplicaChanged => Followers {
+            crop: true,
             link: true,
             sessions: true,
             settings: true,
@@ -141,6 +146,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
                 ..Followers::default()
             }
         }
+        Request::Crop(CropIntent::Crop { .. } | CropIntent::Discard { .. }) => Followers {
+            link: true,
+            storage: true,
+            ..Followers::default()
+        },
         Request::Worktrees(WorktreesIntent::RemoveWorktree { .. }) => Followers {
             link: true,
             sessions: true,
@@ -261,6 +271,14 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | WorkdirIntent::Push { .. }
             | WorkdirIntent::CancelPush { .. },
         )
+        | Request::Crop(
+            CropIntent::Open { .. }
+            | CropIntent::Close { .. }
+            | CropIntent::ShowLines { .. }
+            | CropIntent::Toggle { .. }
+            | CropIntent::SetKeep { .. }
+            | CropIntent::Download,
+        )
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
@@ -289,10 +307,12 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// session's info page does beside what the log says of the session. The
 /// storage page follows the sessions and blobs it lists, and says when the
 /// server can't be asked. A session's workdir page shows what its reads and
-/// pushes came to, and how far each download is.
+/// pushes came to, and how far each download is; the crop page, how far its
+/// output's is, and whether it is still there to crop.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
+            crop: true,
             link: true,
             sessions: true,
             settings: true,
@@ -305,6 +325,7 @@ fn synced(report: &SyncReport) -> Followers {
             ..Followers::default()
         },
         SyncReport::Pairing(_) => Followers {
+            crop: true,
             link: true,
             pairing: true,
             server_addresses: true,
@@ -328,6 +349,7 @@ fn synced(report: &SyncReport) -> Followers {
             ..Followers::default()
         },
         SyncReport::Blob { .. } | SyncReport::BlobQueue(_) => Followers {
+            crop: true,
             workdir: true,
             ..Followers::default()
         },
@@ -345,6 +367,9 @@ pub(crate) fn refresh(
     clock: Clock,
 ) -> Vec<Out> {
     let mut outs = Vec::new();
+    if followers.crop {
+        outs.extend(crop::refresh(shared, &mut pages.crop));
+    }
     if followers.link {
         outs.extend(link::refresh(shared, &mut pages.link, clock));
     }

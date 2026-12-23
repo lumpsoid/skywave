@@ -13,7 +13,8 @@
 //! - [`forward`]: a page's Dart channel into the worker's queue.
 //! - [`thread`]: the thread and its queue.
 
-pub(crate) mod follow;
+pub(crate) mod crop;
+mod follow;
 pub(crate) mod forward;
 mod link;
 mod notifications;
@@ -36,6 +37,7 @@ use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rinf::RustSignal;
+use skywave_pages::pages::crop::CropPage;
 use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::notifications::NotificationsPage;
 use skywave_pages::pages::pairing::PairingPage;
@@ -54,11 +56,11 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::head::HeadPreferences;
 use crate::signals::{
-    LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
-    PlatformEffect, ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent,
-    SessionInfoShown, SessionsIntent, SessionsShown, SettingsIntent, SettingsShown, StorageIntent,
-    StorageShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent,
-    WorkdirShown, WorktreesIntent, WorktreesShown,
+    CropIntent, CropShown, LinkIntent, LinkShown, NotificationsIntent, NotificationsShown,
+    PairingIntent, PairingShown, PlatformEffect, ServerAddressesIntent, ServerAddressesShown,
+    SessionInfoIntent, SessionInfoShown, SessionsIntent, SessionsShown, SettingsIntent,
+    SettingsShown, StorageIntent, StorageShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown,
+    UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -82,6 +84,7 @@ pub(crate) enum Request {
     /// The hub is closing: save what must be saved. The last request, but
     /// for what sync may still report.
     Stop,
+    Crop(CropIntent),
     Link(LinkIntent),
     Notifications(NotificationsIntent),
     Pairing(PairingIntent),
@@ -104,6 +107,7 @@ pub(crate) enum Request {
 /// `Shown`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
+    Crop(CropShown),
     Link(LinkShown),
     Notifications(NotificationsShown),
     Pairing(PairingShown),
@@ -130,6 +134,7 @@ impl Out {
     /// Sends the signal to Dart, and what is the head's to `head`.
     pub(crate) fn send(self, head: &UnboundedSender<HeadPreferences>) {
         match self {
+            Out::Crop(shown) => shown.send_signal_to_dart(),
             Out::Link(shown) => shown.send_signal_to_dart(),
             Out::Notifications(shown) => shown.send_signal_to_dart(),
             Out::Pairing(shown) => shown.send_signal_to_dart(),
@@ -170,6 +175,7 @@ pub(crate) struct Shared {
 /// Every page's controller.
 #[derive(Debug, Default)]
 pub(crate) struct Pages {
+    crop: CropPage,
     link: LinkPage,
     notifications: NotificationsPage,
     pairing: PairingPage,
@@ -263,6 +269,12 @@ impl Worker {
                 req,
                 answer: PageAnswer::DeviceStorage(result),
             }) => storage::device_read(shared, &mut pages.storage, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Lines(result),
+            }) => crop::counted(shared, &mut pages.crop, req, result)
+                .into_iter()
+                .collect(),
             Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
                 storage::reclaim_step(shared, &mut pages.storage, req)
             }
@@ -271,6 +283,9 @@ impl Worker {
                 Vec::new()
             }
             Request::ReplicaChanged | Request::Tick | Request::Stop => Vec::new(),
+            Request::Crop(intent) => crop::handle(shared, &mut pages.crop, intent)
+                .into_iter()
+                .collect(),
             Request::Link(intent) => link::handle(shared, &mut pages.link, intent, self.clock),
             Request::Notifications(intent) => {
                 notifications::handle(shared, &mut pages.notifications, intent)

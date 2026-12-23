@@ -1,7 +1,6 @@
 use rinf::{RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::crop::CropScreen;
 use super::search::Utf16Range;
 use super::session_list::CreatePrompt;
 use super::timeline::{OutgoingView, SectionView, ToolKindView};
@@ -47,11 +46,6 @@ pub enum ScreenView {
     /// first.
     Approvals {
         items: Vec<ApprovalsItem>,
-    },
-    /// Which lines of an output to keep (`OpenCrop`); back returns to the
-    /// session it was opened from, or to the session list.
-    Crop {
-        crop: CropScreen,
     },
 }
 

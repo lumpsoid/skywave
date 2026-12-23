@@ -2585,6 +2585,7 @@ void main() {
             send: sent.add,
             onDetails: () {},
             onWorkdir: () {},
+            onCrop: (_) {},
           ),
         ),
       );
@@ -4018,6 +4019,7 @@ void main() {
                 send: (_) {},
                 onDetails: () {},
                 onWorkdir: () {},
+                onCrop: (_) {},
               ),
             ),
           ),
@@ -4146,6 +4148,7 @@ void main() {
               send: (_) {},
               onDetails: () {},
               onWorkdir: () {},
+              onCrop: (_) {},
             ),
           ),
         );
@@ -4336,6 +4339,7 @@ void main() {
             send: (_) {},
             onDetails: () {},
             onWorkdir: () {},
+            onCrop: (_) {},
           ),
         ),
       );

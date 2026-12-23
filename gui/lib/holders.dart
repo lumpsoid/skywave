@@ -1,4 +1,3 @@
-import 'package:skywave_gui/crop/crop_lines_holder.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/screen/screen_holder.dart';
@@ -22,7 +21,6 @@ class Holders {
   final shell = ShellHolder();
   final appScreen = AppScreenHolder();
   final search = SearchHolder();
-  final cropLines = CropLinesHolder();
   final EffectsListener effects;
 
   /// The pages of the app, those Rust navigates to among them.
@@ -34,7 +32,6 @@ class Holders {
     shell.connect();
     appScreen.connect();
     search.connect();
-    cropLines.connect();
     effects.connect();
   }
 }

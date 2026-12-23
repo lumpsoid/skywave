@@ -312,6 +312,7 @@ Future<void> pumpSession(
   ShellHolder? shell,
   VoidCallback? onDetails,
   VoidCallback? onWorkdir,
+  void Function(BlobTargetView target)? onCrop,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -324,6 +325,7 @@ Future<void> pumpSession(
         send: sent.add,
         onDetails: onDetails ?? () {},
         onWorkdir: onWorkdir ?? () {},
+        onCrop: onCrop ?? (_) {},
       ),
     ),
   );

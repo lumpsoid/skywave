@@ -43,6 +43,7 @@ ShellRunRow shellRun(
   bool expanded = false,
   String? whole,
   String? wholeNote,
+  BlobTargetView? target,
 }) => ShellRunRow(
   key: key,
   command: command,
@@ -55,6 +56,7 @@ ShellRunRow shellRun(
   expanded: expanded,
   whole: whole,
   wholeNote: wholeNote,
+  target: target,
   stopping: false,
   discardable: discardable,
   canStop: canStop,
@@ -300,6 +302,48 @@ void main() {
     expect(view, findsNothing);
     expect(sent.whereType<GuiIntentCollapseShellRun>().single.runId, 'r1');
   });
+
+  testWidgets(
+    'a crop from the whole output closes it and hands its target on',
+    (tester) async {
+      const target = BlobTargetView(
+        blobId: 'b1',
+        canCrop: true,
+        title: 'cargo test',
+      );
+      final cropped = <BlobTargetView>[];
+      await pumpSession(
+        tester,
+        screen: screenWith(composer: shellComposer()),
+        timeline: timelineOf('hello'),
+        shell: ShellHolder()
+          ..apply(
+            ShellUpdateSnapshot(
+              sessionId: 's1',
+              runs: [
+                shellRun('r1', 'cargo test', tail: 'line 1', target: target),
+              ],
+            ),
+          ),
+        sent: [],
+        onCrop: cropped.add,
+      );
+      await tester.tap(find.byKey(const Key('shell-show-r1')));
+      await tester.pumpAndSettle();
+      final view = find.byType(ShellOutputView);
+      await tester.tap(
+        find.descendant(
+          of: view,
+          matching: find.byKey(const Key('blob-menu-b1')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('blob-crop')));
+      await tester.pumpAndSettle();
+      expect(view, findsNothing);
+      expect(cropped, [target]);
+    },
+  );
 
   testWidgets('the condition chip steps, and resets once a run is sent', (
     tester,

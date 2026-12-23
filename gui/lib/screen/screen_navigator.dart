@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
-import 'package:skywave_gui/crop/blob_menu.dart' show openCrop;
 import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/app_route.dart';
@@ -142,6 +141,20 @@ class ScreenNavigator extends StatelessWidget {
               child: _page(link, route, top: top),
             ),
         ];
+      case CropRoute(:final blobId, :final title):
+        return [
+          MaterialPage(
+            key: ValueKey((at, route)),
+            child: CropPage(
+              channel: channels.crop,
+              link: link,
+              blobId: blobId,
+              title: title,
+              onBack: close,
+              onSent: () => holders.routes.drop(route),
+            ),
+          ),
+        ];
       case NotificationsRoute():
         return [
           MaterialPage(
@@ -219,10 +232,13 @@ class ScreenNavigator extends StatelessWidget {
               channel: channels.storage,
               link: link,
               onBack: close,
-              // Rust still opens both: their screens go over this page.
+              // Rust still opens sessions: its screen goes over this page.
               onOpenSession: (sessionId) =>
                   send.act(ActionIntentOpenSession(sessionId: sessionId)),
-              onCrop: (target) => send.act(openCrop(target)),
+              onCrop: (target) => holders.routes.open(
+                CropRoute(target.blobId, target.title),
+                from: route,
+              ),
             ),
           ),
         ];
@@ -336,17 +352,14 @@ class ScreenNavigator extends StatelessWidget {
         ),
         onWorkdir: () =>
             holders.routes.open(WorkdirRoute(session.sessionId), from: route),
+        onCrop: (target) => holders.routes.open(
+          CropRoute(target.blobId, target.title, sessionId: session.sessionId),
+          from: route,
+        ),
       ),
       final ScreenViewApprovals screen => ApprovalsPage(
         link: link,
         screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
-      ),
-      ScreenViewCrop(:final crop) => CropPage(
-        link: link,
-        screen: crop,
-        lines: holders.cropLines,
         canGoBack: update.canGoBack,
         send: send,
       ),

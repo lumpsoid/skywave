@@ -270,8 +270,6 @@ void main() {
       blobId: 'b1',
       canCrop: true,
       deleteQuestion: question,
-      sessionId: 's1',
-      holds: BlobUseView.toolOutput,
       title: 'fix the build · tool output',
     );
 
@@ -309,8 +307,6 @@ void main() {
             canCrop: false,
             pendingNote: 'Delete queued',
             discardId: 'c1',
-            sessionId: 's1',
-            holds: BlobUseView.toolOutput,
             title: 'fix the build · tool output',
           ),
         ),

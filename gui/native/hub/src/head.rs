@@ -11,7 +11,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use skywave_pages::preferences::{NotificationSwitches, Preferences};
 use skywave_present::app_screen::{self as present, Input};
-use skywave_present::crop::toggle;
 use skywave_present::format;
 use skywave_present::policy::{
     AlertWatcher, DraftSaver, ExpandFetch, IdleWatcher, Jump, PromptHistory, ReadMarker, Recall,
@@ -33,7 +32,6 @@ use skywave_replica::{
 use crate::attach::{AttachSource, Prepared};
 use crate::chat::parse_steps_key;
 use crate::clip::{COPY_MAX, Copied, copy, copy_output};
-use crate::crop::CropLines;
 use crate::dispatcher::{Dispatched, Tag};
 use crate::global_search::GlobalSearch;
 use crate::item_row::{BlobHeads, Rows, RuleCandidates, parse_key};
@@ -44,10 +42,9 @@ use crate::notify::{Kind, NotificationIds};
 use crate::screen::{RecreateUi, Ui, rename_initial};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, CropLinesUpdate, GuiIntent,
-    HistoryRowView, HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate,
-    SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, TimelineRow, TimelineUpdate,
-    Utf16Range,
+    ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, GuiIntent, HistoryRowView,
+    HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate, SearchUpdate,
+    SessionViewKind, ShellRunRow, ShellUpdate, TimelineRow, TimelineUpdate, Utf16Range,
 };
 
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -105,8 +102,6 @@ pub enum Out {
     /// The open session's app screen, whole, when it changed (D65).
     AppScreen(AppScreenUpdate),
     Search(SearchUpdate),
-    /// The crop page's line window.
-    CropLines(CropLinesUpdate),
     Effect(PlatformEffect),
     /// Hand `action` to the dispatcher with `tag`.
     Dispatch(Tag, Action),
@@ -345,7 +340,6 @@ struct Sent {
     /// The app screen last sent, whole.
     app_screen: Option<AppScreenUpdate>,
     search: Option<SearchUpdate>,
-    crop_lines: Option<CropLinesUpdate>,
 }
 
 /// The preferences the head reads, as the worker last told it. Goes with the
@@ -398,8 +392,6 @@ pub struct Head {
     recreate: Option<RecreateUi>,
     rename: Option<RenamePrompt>,
     rename_tag: Option<Tag>,
-    /// The crop page's line window (`CropLines`).
-    crop_lines: CropLines,
     /// The search page's query and hits (`GuiIntent::GlobalSearchTyped`).
     global_search: GlobalSearch,
     session: Option<SessionHead>,
@@ -762,11 +754,6 @@ impl Head {
             }
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
-                if let (Action::SetCropKeep(keep), Some(Screen::Crop(view))) =
-                    (&action, self.view.as_ref().map(|v| &v.screen))
-                {
-                    self.crop_lines.sent_keep(view.blob, keep.clone());
-                }
                 self.dispatch_user(action, Purpose::Plain, clock, out);
             }
             GuiIntent::DraftEdited {
@@ -1346,16 +1333,6 @@ impl Head {
                 self.rename_tag = Some(tag);
             }
             GuiIntent::RenameCancel => self.rename = None,
-            GuiIntent::CropLines { from, count } => self.crop_lines.ask(from, count),
-            GuiIntent::CropToggle { first, last } => {
-                // Off the crop page, a late tap has nothing to toggle.
-                let Some(Screen::Crop(view)) = self.view.as_ref().map(|v| &v.screen) else {
-                    return Ok(());
-                };
-                let keep = toggle(self.crop_lines.keep(view), first, last);
-                self.crop_lines.sent_keep(view.blob, keep.clone());
-                self.dispatch_user(Action::SetCropKeep(keep), Purpose::Plain, clock, out);
-            }
             GuiIntent::AppBackgrounded => self.moved(Moved::Backgrounded, clock, out),
             GuiIntent::AppForegrounded => self.moved(Moved::Foregrounded, clock, out),
             GuiIntent::BackgroundService { running } => {
@@ -1607,19 +1584,6 @@ impl Head {
         if self.sent.screen.as_ref() != Some(&shown) {
             self.sent.screen = Some(shown.clone());
             out.push(Out::Screen(shown));
-        }
-        // After the screen, so Dart knows the page its lines are of.
-        let lines = match &view.screen {
-            Screen::Crop(crop) => self.crop_lines.update(crop),
-            _ => {
-                self.crop_lines.close();
-                self.sent.crop_lines = None;
-                None
-            }
-        };
-        if let Some(lines) = lines.filter(|l| self.sent.crop_lines.as_ref() != Some(l)) {
-            self.sent.crop_lines = Some(lines.clone());
-            out.push(Out::CropLines(lines));
         }
         if !rows {
             return;

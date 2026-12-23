@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
@@ -42,6 +43,7 @@ void main() {
         home: ScreenNavigator(
           holders: holders,
           channels: PageChannels(
+            crop: silentChannel(),
             link: silentChannel(),
             notifications: silentChannel(),
             pairing: silentChannel(),
@@ -133,6 +135,7 @@ void main() {
           child: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              crop: silentChannel(),
               link: LinkChannel(
                 shown: links.stream,
                 send: (_) {},
@@ -206,6 +209,7 @@ void main() {
         home: ScreenNavigator(
           holders: holders,
           channels: PageChannels(
+            crop: silentChannel(),
             link: LinkChannel(
               shown: links.stream,
               send: linkSent.add,
@@ -380,6 +384,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              crop: silentChannel(),
               link: LinkChannel(
                 shown: links.stream,
                 send: (_) {},
@@ -474,6 +479,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              crop: silentChannel(),
               link: silentChannel(),
               notifications: silentChannel(),
               pairing: silentChannel(),
@@ -613,6 +619,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              crop: silentChannel(),
               link: silentChannel(),
               notifications: silentChannel(),
               pairing: silentChannel(),
@@ -854,8 +861,6 @@ void main() {
             target: BlobTargetView(
               blobId: 'b1',
               canCrop: true,
-              sessionId: 's1',
-              holds: BlobUseView.toolOutput,
               title: 'fix the build · tool output',
             ),
           ),
@@ -865,16 +870,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('blob-crop')));
       await tester.pumpAndSettle();
-      expect(sent, [
-        const GuiIntentAct(
-          action: ActionIntentOpenCrop(
-            blobId: 'b1',
-            sessionId: 's1',
-            holds: BlobUseView.toolOutput,
-            title: 'fix the build · tool output',
-          ),
-        ),
-      ]);
+      expect(sent, isEmpty, reason: 'Rust is not told to go there');
+      final page = tester.widget<CropPage>(find.byType(CropPage));
+      expect((page.blobId, page.title), ('b1', 'fix the build · tool output'));
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(CropPage), findsNothing);
+      expect(find.byType(StoragePage), findsOneWidget);
     });
   });
 
@@ -889,6 +892,7 @@ void main() {
       home: ScreenNavigator(
         holders: holders,
         channels: PageChannels(
+          crop: silentChannel(),
           link: LinkChannel(
             shown: links.stream,
             send: (_) {},
@@ -1080,6 +1084,7 @@ void main() {
           home: ScreenNavigator(
             holders: holders,
             channels: PageChannels(
+              crop: silentChannel(),
               link: LinkChannel(
                 shown: links.stream,
                 send: (_) {},

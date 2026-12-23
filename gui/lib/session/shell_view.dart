@@ -22,6 +22,7 @@ class ShellView extends StatelessWidget {
     required this.sessionId,
     required this.shell,
     required this.send,
+    required this.onCrop,
     super.key,
   });
 
@@ -31,6 +32,9 @@ class ShellView extends StatelessWidget {
   final String sessionId;
   final ShellHolder shell;
   final SendIntent send;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   @override
   Widget build(BuildContext context) {
@@ -74,6 +78,7 @@ class ShellView extends StatelessWidget {
                   run: run,
                   shell: shell,
                   send: send,
+                  onCrop: onCrop,
                 );
               },
             ),
@@ -94,6 +99,7 @@ class ShellRunTile extends StatelessWidget {
     required this.run,
     required this.shell,
     required this.send,
+    required this.onCrop,
     super.key,
   });
 
@@ -106,6 +112,9 @@ class ShellRunTile extends StatelessWidget {
   /// Where the open output view reads the run from.
   final ShellHolder shell;
   final SendIntent send;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   @override
   Widget build(BuildContext context) {
@@ -239,7 +248,11 @@ class ShellRunTile extends StatelessWidget {
                         child: const Text('Download'),
                       ),
                     if (run.target case final target?)
-                      BlobMenu.sending(target: target, send: send),
+                      BlobMenu.sending(
+                        target: target,
+                        onCrop: onCrop,
+                        send: send,
+                      ),
                     TextButton(
                       key: Key('shell-show-${run.key}'),
                       onPressed: () => showShellOutput(
@@ -249,6 +262,7 @@ class ShellRunTile extends StatelessWidget {
                         shell: shell,
                         link: link,
                         send: send,
+                        onCrop: onCrop,
                       ),
                       child: const Text('Show all'),
                     ),

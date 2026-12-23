@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rinf/rinf.dart';
 import 'package:skywave_gui/app.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
+import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/effects/notifications.dart';
@@ -58,6 +59,11 @@ Future<void> main() async {
       boot: boot,
       holders: holders,
       channels: PageChannels(
+        crop: CropChannel(
+          shown: CropShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
         link: LinkChannel(
           shown: LinkShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),

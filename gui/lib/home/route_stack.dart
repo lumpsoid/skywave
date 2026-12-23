@@ -85,6 +85,7 @@ class RouteStack extends ChangeNotifier {
   static bool _isOfAnotherSession(AppRoute route, String session) =>
       switch (route) {
         CoreRoute(:final sessionId?) ||
+        CropRoute(:final sessionId?) ||
         SessionInfoRoute(:final sessionId) ||
         WorkdirRoute(:final sessionId) => sessionId != session,
         _ => false,

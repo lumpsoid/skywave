@@ -17,6 +17,7 @@ Future<void> showShellOutput(
   required ShellHolder shell,
   required AppBarLink link,
   required SendIntent send,
+  required void Function(BlobTargetView target) onCrop,
 }) async {
   send(GuiIntentExpandShellRun(sessionId: sessionId, runId: runKey));
   await showDialog<void>(
@@ -28,6 +29,7 @@ Future<void> showShellOutput(
         shell: shell,
         link: link,
         send: send,
+        onCrop: onCrop,
       ),
     ),
   );
@@ -45,6 +47,7 @@ class ShellOutputView extends StatelessWidget {
     required this.runKey,
     required this.shell,
     required this.send,
+    required this.onCrop,
     super.key,
   });
 
@@ -54,6 +57,9 @@ class ShellOutputView extends StatelessWidget {
   final String runKey;
   final ShellHolder shell;
   final SendIntent send;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   @override
   Widget build(BuildContext context) {
@@ -98,7 +104,10 @@ class ShellOutputView extends StatelessWidget {
                   send: send,
                   // This view is a dialog over the session: it would
                   // cover the crop page.
-                  beforeCrop: () => Navigator.of(context).pop(),
+                  onCrop: (target) {
+                    Navigator.of(context).pop();
+                    onCrop(target);
+                  },
                 ),
             ],
           ),

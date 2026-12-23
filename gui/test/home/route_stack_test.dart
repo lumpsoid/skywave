@@ -291,6 +291,35 @@ void main() {
     });
   });
 
+  group('a crop page', () {
+    test('over a session goes with it when Rust shows another', () {
+      const crop = CropRoute('b1', 'make', sessionId: 's1');
+      stack.show(listScreen());
+      stack.show(sessionScreen());
+      stack.open(crop, from: stack.live!);
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession, crop]);
+      expect(stack.coveredSession, 's1');
+      stack.show(sessionScreen(sessionId: 's2'));
+      expect(shown(), [ScreenViewSessionList, ScreenViewSession]);
+    });
+
+    test('over storage stays when Rust shows a session', () {
+      const storage = StorageRoute();
+      const crop = CropRoute('b1', 'make');
+      stack.show(listScreen());
+      stack.open(storage, from: stack.live!);
+      stack.open(crop, from: storage);
+      expect(stack.coveredSession, isNull);
+      stack.show(sessionScreen(sessionId: 's2'));
+      expect(shown(), [
+        ScreenViewSessionList,
+        storage,
+        crop,
+        ScreenViewSession,
+      ]);
+    });
+  });
+
   test('a page over the list covers no session', () {
     openWorktrees();
     expect(stack.coveredSession, isNull);

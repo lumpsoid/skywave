@@ -2027,9 +2027,9 @@ no longer decodes rather than failing.
   run's output to keep. The head opening it names the blob as `CropBlob`
   will (a view's current blob) with its session, what it holds and the
   title to show; back returns to the session on screen, or to the storage
-  screen (asked again) or the session list if it was opened there. The GUI's
-  storage page is Dart's, over the core's session list, so from it back goes to
-  that list and the page shows again. Opening downloads nothing:
+  screen (asked again) or the session list if it was opened there. This screen
+  is the TUI's: the GUI has a page of its own (Crop lines, below), which moves
+  no screen of the core. Opening downloads nothing:
   `CropContent::NotHere(BlobState)` offers `DownloadBlob` and shows its
   progress. Once the blob is held the core asks `Request::CountLines`
   once (checked after every core update, so a download, a local crop or
@@ -2231,21 +2231,24 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   every line crosses to Dart), with a diff's line kinds from `diff_lines`. A
   screen sent again, as on each step of a transfer, carries the lines again.
   "Open" opens the whole file as plain text.
-- **Crop lines** never travel whole. The crop page asks for a window
-  (`CropLines`, at most 1,000 lines) as its virtualised list scrolls; the
-  hub opens the content's `LineIndex` once per page and file, reads the
-  window once, and sends it (`CropLinesUpdate`, each line stripped and
-  marked kept) again when the window or the selection changes. A line
-  toggle (`CropToggle`) is turned into `SetCropKeep` by the hub (present's
-  `crop::toggle`, the rule the TUI's `v` range uses too), from the
-  selection it sent last, so two taps faster than a snapshot do not lose
-  one. Timeline rows, shell runs and storage rows carry a
+- **Crop lines** never travel whole. The crop page is a page on the worker
+  (`skywave_pages::pages::crop::CropPage`, `CropIntent` and `CropShown`), over
+  the session or the storage page it was opened from (`CropRoute`). It keeps
+  the selection, the count of the output's lines (`Request::CountLines`, whose
+  answer the worker hands to the page and not to the core) and the window on
+  screen: Dart asks for one (`ShowLines`, at most 1,000 lines) as its
+  virtualised list scrolls, and it is part of the screen, each line stripped
+  and marked kept. The page opens the content's `LineIndex` once per file and
+  reads a window once. A line toggle (`Toggle`) is present's `crop::toggle`,
+  the rule the TUI's `v` range uses too. A crop names the selection the user
+  confirmed; once it is queued the page answers `Sent` with its blob, and Dart
+  drops the route. Timeline rows, shell runs and storage rows carry a
   `BlobTargetView` (present's `BlobTarget`, worded), so Dart's delete and
   crop menu decides nothing; every delete or crop goes through an
   `AlertDialog` with present's question first. The menu (`BlobMenu`) takes a
-  callback each for crop, delete and discard: on the timeline and the shell
-  they send `GuiIntent`s, on the storage page the last two go on its own
-  channel. That page's ticks are Rust's too: a tick is an intent, and the
+  callback each for crop, delete and discard: the first opens the crop page;
+  on the timeline and the shell the others send `GuiIntent`s, on the storage
+  page they go on its own channel. That page's ticks are Rust's too: a tick is an intent, and the
   screen's `selection` names the sessions each bulk action (archive, remove
   from this device, delete everywhere) may take, with the question to ask
   before the two deletes. A tap on a session row opens it (`OpenSession`) where
@@ -2404,7 +2407,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   then re-sends the screens of the pages the request changes
   (`worker/follow.rs`). The link, pairing, session list, worktrees,
   settings, notifications, server addresses, storage, usage, usage limits,
-  session info and workdir pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
+  session info, workdir and crop pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2511,7 +2514,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   table and the page shows them back (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
   settings, server addresses, notifications, storage, usage, usage limits,
-  session info, workdir, worktrees or pairing page, or going up inside the
+  session info, workdir, crop, worktrees or pairing page, or going up inside the
   workdir page)
   wherever a page can go back; it never leaves the app, and the session
   page's own Esc (closing the timeline's search bar, leaving the composer)

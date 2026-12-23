@@ -97,6 +97,7 @@ void main() {
           send: sent.add,
           onDetails: () {},
           onWorkdir: () {},
+          onCrop: (_) {},
         ),
       ),
     );

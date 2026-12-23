@@ -39,10 +39,10 @@ use crate::lifecycle::{Awake, Holder};
 use crate::notify;
 use crate::panics::panic_message;
 use crate::signals::{
-    Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotificationsIntent, NotifyKind, PairingIntent,
-    PlatformEffect, ScreenUpdate, ScreenView, ServerAddressesIntent, SessionInfoIntent,
-    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
-    WorktreesIntent,
+    Boot, Booted, CropIntent, GuiIntent, HubFailed, LinkIntent, NotificationsIntent, NotifyKind,
+    PairingIntent, PlatformEffect, ScreenUpdate, ScreenView, ServerAddressesIntent,
+    SessionInfoIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent,
+    UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -102,6 +102,7 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
 
 /// The Dart channels of the pages that left the head, one field each.
 struct PageIntents {
+    crop: SignalReceiver<DartSignalPack<CropIntent>>,
     link: SignalReceiver<DartSignalPack<LinkIntent>>,
     notifications: SignalReceiver<DartSignalPack<NotificationsIntent>>,
     pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
@@ -119,6 +120,7 @@ struct PageIntents {
 impl PageIntents {
     fn receivers() -> PageIntents {
         PageIntents {
+            crop: CropIntent::get_dart_signal_receiver(),
             link: LinkIntent::get_dart_signal_receiver(),
             notifications: NotificationsIntent::get_dart_signal_receiver(),
             pairing: PairingIntent::get_dart_signal_receiver(),
@@ -138,6 +140,7 @@ impl PageIntents {
     /// `epoch` on. Never ends: that the worker is gone is the loop's to say.
     async fn forward(&self, epoch: u32, worker: UnboundedSender<Request>) -> Infallible {
         tokio::join!(
+            forward(&self.crop, epoch, worker.clone(), Request::Crop),
             forward(&self.link, epoch, worker.clone(), Request::Link),
             forward(
                 &self.notifications,
@@ -614,7 +617,6 @@ fn perform(
             Out::Shell(update) => update.send_signal_to_dart(),
             Out::AppScreen(update) => update.send_signal_to_dart(),
             Out::Search(update) => update.send_signal_to_dart(),
-            Out::CropLines(update) => update.send_signal_to_dart(),
             Out::Effect(effect) => effect.send_signal_to_dart(),
             Out::Dispatch(tag, action) => {
                 tracing::debug!(tag, ?action, "dispatch");
@@ -669,7 +671,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
         ScreenView::Session { .. } => "session",
         ScreenView::Search { .. } => "search",
         ScreenView::Approvals { .. } => "approvals",
-        ScreenView::Crop { .. } => "crop",
     }
 }
 
@@ -1044,6 +1045,7 @@ mod tests {
         let (_workdir_dart, workdir) = rinf::signal_channel();
         let (dart, worktrees) = rinf::signal_channel();
         // Silent, and they hold up no other page's.
+        let (_crop_dart, crop) = rinf::signal_channel();
         let (_link_dart, link) = rinf::signal_channel();
         let (_notifications_dart, notifications) = rinf::signal_channel();
         let (_pairing_dart, pairing) = rinf::signal_channel();
@@ -1067,6 +1069,7 @@ mod tests {
             });
         }
         let pages = PageIntents {
+            crop,
             link,
             notifications,
             pairing,

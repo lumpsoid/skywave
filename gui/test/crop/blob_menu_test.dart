@@ -7,8 +7,6 @@ const target = BlobTargetView(
   blobId: 'b1',
   canCrop: true,
   deleteQuestion: 'Delete this output?',
-  sessionId: 's1',
-  holds: BlobUseView.toolOutput,
   title: 'make test',
 );
 
@@ -26,7 +24,7 @@ void main() {
             body: BlobMenu.sending(
               target: target,
               send: done.add,
-              beforeCrop: () => done.add('before crop'),
+              onCrop: done.add,
             ),
           ),
         ),
@@ -37,21 +35,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('crop runs beforeCrop, then opens the crop page', (tester) async {
+  testWidgets('crop hands its target on', (tester) async {
     await pump(tester, target);
     await tap(tester, 'blob-menu-b1');
     await tap(tester, 'blob-crop');
-    expect(done, [
-      'before crop',
-      const GuiIntentAct(
-        action: ActionIntentOpenCrop(
-          blobId: 'b1',
-          sessionId: 's1',
-          holds: BlobUseView.toolOutput,
-          title: 'make test',
-        ),
-      ),
-    ]);
+    expect(done, [target]);
   });
 
   testWidgets('delete is sent once its question is confirmed', (tester) async {
@@ -74,8 +62,6 @@ void main() {
         canCrop: false,
         pendingNote: 'Delete queued',
         discardId: 'c1',
-        sessionId: 's1',
-        holds: BlobUseView.toolOutput,
         title: 'make test',
       ),
     );
