@@ -20,6 +20,8 @@
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
+//! - [`session`]: the session page's own channel (`SessionIntent` in,
+//!   `SessionShown` out), so far with the agent's settings.
 //! - [`session_info`]: a session's info page's own channel
 //!   (`SessionInfoIntent` in, `SessionInfoShown` out).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
@@ -58,6 +60,7 @@ mod screen;
 mod search;
 mod search_page;
 mod server_addresses;
+mod session;
 mod session_info;
 mod session_list;
 mod settings;
@@ -92,17 +95,20 @@ pub use pairing::{
     PairingProblemsView, PairingShown,
 };
 pub use screen::{
-    AgentSettingsView, AgentState, ApprovalPanel, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerTranscription, ComposerView, ContextRow, EffortOption, EffortView, HistoryRowView,
-    HistorySearchView, InfoFieldView, ModeOption, ModelOption, NowBackground, NowOffline, NowStep,
-    NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView,
-    RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
+    AgentState, ApprovalPanel, ComposerFile, ComposerImage, ComposerModeView,
+    ComposerTranscription, ComposerView, ContextRow, HistoryRowView, HistorySearchView,
+    InfoFieldView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, QuestionOptionView,
+    QuestionPanel, QuestionView, RenamePrompt, RuleOption, ScheduleRow, ScreenUpdate, ScreenView,
     SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
     SubagentHeaderView, TaskRow, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
+pub use session::{
+    AgentSettingsView, EffortOption, EffortView, ModeOption, ModelOption, PermissionModeView,
+    SafetyCheckView, SessionIntent, SessionShown,
+};
 pub use session_info::{
     ConversationIdView, InfoSectionView, SessionInfoIntent, SessionInfoShown, SubagentRowView,
 };

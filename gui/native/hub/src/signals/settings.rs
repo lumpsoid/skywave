@@ -3,7 +3,7 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::screen::PermissionModeView;
+use super::session::PermissionModeView;
 
 /// A settings-page intent from Dart, answered with a [`SettingsShown`] while
 /// the page is open.

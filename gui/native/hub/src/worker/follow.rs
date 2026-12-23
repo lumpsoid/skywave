@@ -5,15 +5,15 @@ use skywave_replica::SyncReport;
 
 use crate::signals::{
     ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, SearchIntent,
-    ServerAddressesIntent, SessionInfoIntent, SessionsIntent, SettingsIntent, StorageIntent,
-    UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
+    ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
+    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
     Clock, Out, Pages, Request, Shared, approvals, crop, link, pairing, search, server_addresses,
-    session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
+    session, session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
 };
 use crate::head::HeadPreferences;
 
@@ -29,6 +29,7 @@ pub(crate) struct Followers {
     pairing: bool,
     search: bool,
     server_addresses: bool,
+    session: bool,
     session_info: bool,
     sessions: bool,
     settings: bool,
@@ -88,6 +89,8 @@ pub(crate) struct Followers {
 /// - The search page says how long ago each hit was, and names the one session
 ///   it searches; once that is gone it searches every session. Its hits stay
 ///   those of its last search.
+/// - A switch of the agent's settings on the session page joins the link page's
+///   queue, and the session's info page lists the settings.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -100,6 +103,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             settings: true,
             storage: true,
             usage: true,
+            session: true,
             session_info: true,
             usage_limits: true,
             workdir: true,
@@ -204,6 +208,16 @@ pub(crate) fn followers(request: &Request) -> Followers {
                 ..Followers::default()
             }
         }
+        Request::Session(
+            SessionIntent::SetMode { .. }
+            | SessionIntent::SetModel { .. }
+            | SessionIntent::SetEffort { .. }
+            | SessionIntent::SetSafetyCheck { .. },
+        ) => Followers {
+            link: true,
+            session_info: true,
+            ..Followers::default()
+        },
         Request::SessionInfo(SessionInfoIntent::Open { .. } | SessionInfoIntent::RefreshLimits) => {
             Followers {
                 usage_limits: true,
@@ -279,6 +293,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | UsageIntent::PickGrouping { .. },
         )
         | Request::UsageLimits(UsageLimitsIntent::Close { .. })
+        | Request::Session(SessionIntent::Open { .. } | SessionIntent::Close { .. })
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(
             WorkdirIntent::Open { .. }
@@ -352,6 +367,7 @@ fn synced(report: &SyncReport) -> Followers {
             settings: true,
             storage: true,
             usage: true,
+            session: true,
             session_info: true,
             usage_limits: true,
             workdir: true,
@@ -369,6 +385,7 @@ fn synced(report: &SyncReport) -> Followers {
             settings: true,
             storage: true,
             usage: true,
+            session: true,
             session_info: true,
             usage_limits: true,
             workdir: true,
@@ -423,6 +440,9 @@ pub(crate) fn refresh(
             shared,
             &mut pages.server_addresses,
         ));
+    }
+    if followers.session {
+        outs.extend(session::refresh(shared, &mut pages.session));
     }
     if followers.session_info {
         outs.extend(session_info::refresh(

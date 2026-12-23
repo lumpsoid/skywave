@@ -1,0 +1,311 @@
+//! The session page's mapping: intents to calls of its controller, and its
+//! screen to [`SessionShown`].
+
+use skywave_pages::pages::session::{
+    AgentSettings, SafetyCheck, SessionModules, SessionPage, SessionScreen,
+};
+
+use super::forward::PageIntent;
+use super::{Out, Shared};
+use crate::intents;
+use crate::screen::{effort_view, mode_view};
+use crate::signals::{
+    AgentSettingsView, EffortOption, ModeOption, ModelOption, SafetyCheckView, SessionIntent,
+    SessionShown,
+};
+
+impl PageIntent for SessionIntent {
+    fn opened_at(&self) -> Option<u32> {
+        match self {
+            SessionIntent::Open { epoch, .. } => Some(*epoch),
+            SessionIntent::Close { .. }
+            | SessionIntent::SetMode { .. }
+            | SessionIntent::SetModel { .. }
+            | SessionIntent::SetEffort { .. }
+            | SessionIntent::SetSafetyCheck { .. } => None,
+        }
+    }
+}
+
+/// Answers one session intent with the page's screen, or its failure. Nothing
+/// while the page is closed or its session is not on this device.
+pub(crate) fn handle(shared: &Shared, page: &mut SessionPage, intent: SessionIntent) -> Vec<Out> {
+    let shown = match screen(shared, page, intent) {
+        Ok(screen) => screen.map(shown),
+        Err(message) => Some(SessionShown::Failed { message }),
+    };
+    shown.map(Out::Session).into_iter().collect()
+}
+
+fn screen(
+    shared: &Shared,
+    page: &mut SessionPage,
+    intent: SessionIntent,
+) -> Result<Option<SessionScreen>, String> {
+    let modules = modules(shared);
+    let session = |id: &str| intents::id("session", id);
+    let answer = match intent {
+        SessionIntent::Open {
+            epoch: _,
+            visit,
+            session_id,
+        } => return Ok(page.open(visit, session(&session_id)?, modules)),
+        SessionIntent::Close { visit } => {
+            page.close(visit);
+            return Ok(None);
+        }
+        SessionIntent::SetMode { session_id, mode } => page.set_mode(
+            session(&session_id)?,
+            intents::permission_mode(mode),
+            modules,
+        ),
+        SessionIntent::SetModel { session_id, model } => {
+            page.set_model(session(&session_id)?, &model, modules)
+        }
+        SessionIntent::SetEffort { session_id, effort } => {
+            page.set_effort(session(&session_id)?, intents::effort(effort), modules)
+        }
+        SessionIntent::SetSafetyCheck { session_id, on } => {
+            page.set_safety_check(session(&session_id)?, on, modules)
+        }
+    };
+    answer.map_err(|error| error.to_string())
+}
+
+/// The page if the replica's change changed it, for a follow; `None` while
+/// closed.
+pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage) -> Option<Out> {
+    page.synced(modules(shared)).map(shown).map(Out::Session)
+}
+
+fn modules(shared: &Shared) -> SessionModules<'_> {
+    SessionModules { core: &shared.core }
+}
+
+fn shown(screen: SessionScreen) -> SessionShown {
+    SessionShown::Page {
+        session_id: screen.session.0.to_string(),
+        agent: Box::new(agent_view(screen.agent)),
+        safety_check: safety_check_view(screen.safety_check),
+    }
+}
+
+fn agent_view(agent: AgentSettings) -> AgentSettingsView {
+    AgentSettingsView {
+        mode_label: agent.mode_label,
+        model_label: agent.model_label,
+        effort_label: agent.effort_label,
+        pill_label: agent.pill_label,
+        pill_short: agent.pill_short,
+        model_name: agent.model_name,
+        mode_refusal: agent.mode_refusal,
+        model_refusal: agent.model_refusal,
+        effort_refusal: agent.effort_refusal,
+        modes: agent
+            .modes
+            .into_iter()
+            .map(|option| ModeOption {
+                mode: mode_view(option.mode),
+                label: option.label.to_owned(),
+                detail: option.detail.to_owned(),
+                needs_confirmation: option.needs_confirmation,
+                current: option.current,
+                pending: option.pending,
+            })
+            .collect(),
+        models: agent
+            .models
+            .into_iter()
+            .map(|option| ModelOption {
+                id: option.id,
+                label: option.label,
+                detail: option.detail,
+                current: option.current,
+                pending: option.pending,
+            })
+            .collect(),
+        efforts: agent
+            .efforts
+            .into_iter()
+            .map(|option| EffortOption {
+                effort: effort_view(option.effort),
+                label: option.label.to_owned(),
+                current: option.current,
+                pending: option.pending,
+            })
+            .collect(),
+    }
+}
+
+fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
+    SafetyCheckView {
+        label: check.label,
+        turn_on: check.turn_on,
+        on: check.on,
+        pending: check.pending,
+        refusal: check.refusal,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use skywave_proto::{CommandKind, Effort, Event, EventBatch, EventKind, PermissionMode};
+    use skywave_replica::{ContextId, LinkReport, PairedLink, Seq, SessionId};
+
+    use super::super::Request;
+    use super::super::tests::{Synced, hello, linked};
+    use super::*;
+    use crate::signals::{EffortView, PermissionModeView, SessionInfoIntent};
+
+    fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
+        synced.worker.answer(Request::Session(intent))
+    }
+
+    fn open(session: SessionId) -> SessionIntent {
+        SessionIntent::Open {
+            epoch: 0,
+            visit: 1,
+            session_id: session.0.to_string(),
+        }
+    }
+
+    /// The batch that logs `kind` as event `seq` of `session`.
+    fn logged(session: SessionId, seq: u64, kind: EventKind) -> LinkReport {
+        LinkReport::Batch(EventBatch {
+            from: Seq(seq),
+            events: vec![Event {
+                session_id: session,
+                at: chrono::Utc::now(),
+                command_id: None,
+                context: ContextId::first_of(session),
+                kind,
+            }],
+        })
+    }
+
+    /// An online worker with one session, and no page open.
+    fn synced() -> (Synced, SessionId) {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Hello(hello()));
+        synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+        let session = SessionId::new();
+        let created = EventKind::SessionCreated {
+            workdir: "/srv/work".into(),
+            context_name: "start".into(),
+            from: None,
+            worktree: None,
+        };
+        synced.report(logged(session, 1, created));
+        (synced, session)
+    }
+
+    /// The mode's label, of a page that is the first of `outs`.
+    fn mode(outs: &[Out]) -> &str {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { agent, .. })) => &agent.mode_label,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    fn queued(synced: &Synced) -> Vec<CommandKind> {
+        let pending = synced.replica.core.seam().pending_outbox().unwrap();
+        pending.into_iter().map(|e| e.command.kind).collect()
+    }
+
+    #[test]
+    fn it_shows_its_session_and_follows_what_sync_brings() {
+        let (mut synced, session) = synced();
+        let outs = answer(&mut synced, open(session));
+        let [Out::Session(SessionShown::Page { session_id, .. })] = &outs[..] else {
+            panic!("expected the page, got {outs:?}");
+        };
+        assert_eq!(*session_id, session.0.to_string());
+        assert_eq!(mode(&outs), "mode unknown");
+
+        let plan = EventKind::PermissionModeChanged {
+            mode: PermissionMode::Plan,
+            answers: None,
+        };
+        let outs = synced.worker.answer(linked(logged(session, 2, plan)));
+        assert_eq!(mode(&outs), "plan");
+        assert_eq!(outs.len(), 1, "{outs:?}");
+        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+    }
+
+    #[test]
+    fn each_switch_is_queued_and_moves_the_info_page() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        synced
+            .worker
+            .answer(Request::SessionInfo(SessionInfoIntent::Open {
+                epoch: 0,
+                visit: 1,
+                session_id: session_id.clone(),
+            }));
+        answer(&mut synced, open(session));
+        let set_mode = SessionIntent::SetMode {
+            session_id: session_id.clone(),
+            mode: PermissionModeView::DontAsk,
+        };
+        let outs = answer(&mut synced, set_mode);
+        assert_eq!(mode(&outs), "unknown → don't ask");
+        assert!(matches!(&outs[1..], [Out::SessionInfo(_)]), "{outs:?}");
+        for intent in [
+            SessionIntent::SetModel {
+                session_id: session_id.clone(),
+                model: "opus".into(),
+            },
+            SessionIntent::SetEffort {
+                session_id: session_id.clone(),
+                effort: EffortView::XHigh,
+            },
+            SessionIntent::SetSafetyCheck {
+                session_id,
+                on: true,
+            },
+        ] {
+            answer(&mut synced, intent);
+        }
+        assert_eq!(
+            queued(&synced),
+            [
+                CommandKind::SetPermissionMode {
+                    session_id: session,
+                    mode: PermissionMode::DontAsk,
+                },
+                CommandKind::SetModel {
+                    session_id: session,
+                    model: "opus".into(),
+                },
+                CommandKind::SetEffort {
+                    session_id: session,
+                    effort: Effort::XHigh,
+                },
+                CommandKind::SetSafetyCheck {
+                    session_id: session,
+                    on: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failure_goes_out_as_failed_and_a_closed_page_answers_nothing() {
+        let (mut synced, session) = synced();
+        answer(&mut synced, open(session));
+        let check = |session_id: &str| SessionIntent::SetSafetyCheck {
+            session_id: session_id.into(),
+            on: true,
+        };
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a session id: \"s1\"".into(),
+        });
+        assert_eq!(answer(&mut synced, check("s1")), [failed]);
+
+        assert_eq!(answer(&mut synced, SessionIntent::Close { visit: 1 }), []);
+        assert_eq!(answer(&mut synced, check(&session.0.to_string())), []);
+        assert_eq!(queued(&synced), []);
+    }
+}

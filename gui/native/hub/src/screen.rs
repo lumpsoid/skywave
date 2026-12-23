@@ -707,7 +707,7 @@ fn safety_check(session: &SessionView) -> SafetyCheckView {
     }
 }
 
-fn effort_view(effort: Effort) -> EffortView {
+pub(crate) fn effort_view(effort: Effort) -> EffortView {
     match effort {
         Effort::Low => EffortView::Low,
         Effort::Medium => EffortView::Medium,

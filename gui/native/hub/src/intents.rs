@@ -203,7 +203,7 @@ fn safety_judgment(judgment: SafetyJudgmentView) -> SafetyJudgment {
     }
 }
 
-fn effort(effort: EffortView) -> Effort {
+pub(crate) fn effort(effort: EffortView) -> Effort {
     match effort {
         EffortView::Low => Effort::Low,
         EffortView::Medium => Effort::Medium,

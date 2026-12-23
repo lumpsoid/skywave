@@ -2,7 +2,8 @@ use rinf::{DartSignal, SignalPiece};
 use serde::Deserialize;
 
 use super::app_screen::AppScreenKeyView;
-use super::screen::{EffortView, PermissionModeView, SessionViewKind};
+use super::screen::SessionViewKind;
+use super::session::{EffortView, PermissionModeView};
 use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
 
