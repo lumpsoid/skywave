@@ -12,7 +12,6 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use skywave_proto::{
     CaptureFormat, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenOutcome, Worktree,
-    WorktreeList,
 };
 
 pub use skywave_proto::{
@@ -603,7 +602,6 @@ pub enum Screen {
     ServerAddresses(ServerAddressesView),
     Usage(UsageView),
     Storage(StorageView),
-    Worktrees(WorktreesView),
     UsageLimits(UsageLimitsView),
     SessionInfo(Box<SessionInfoView>),
     Workdir(WorkdirView),
@@ -1121,37 +1119,6 @@ pub enum StorageUnavailable {
     /// The server's free disk is below what a reclaim needs (`507`): it did
     /// nothing.
     NoRoomToReclaim,
-}
-
-/// Where the worktrees screen's list stands.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorktreesStatus {
-    /// Asked; the list shown, if any, is the one before.
-    Loading,
-    /// The list is the server's latest answer.
-    Ready,
-    /// The last ask failed; the list shown, if any, is older.
-    Unavailable(WorktreesUnavailable),
-}
-
-/// Why the worktrees screen has no fresh list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorktreesUnavailable {
-    /// Not connected: nothing was asked.
-    Offline,
-    /// The request failed, worded by the transport.
-    Failed(String),
-}
-
-/// The worktrees screen.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WorktreesView {
-    pub status: WorktreesStatus,
-    /// The latest list; kept while a refresh is asked or fails.
-    pub list: Option<WorktreeList>,
-    /// The sessions running in each listed worktree, by its path, in the
-    /// replica's session order; a worktree no session runs in has no key.
-    pub sessions: std::collections::HashMap<String, Vec<crate::model::WorktreeSession>>,
 }
 
 /// The search page ([`Screen::Search`]).

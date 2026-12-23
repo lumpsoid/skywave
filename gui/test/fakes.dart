@@ -54,7 +54,7 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
 );
 
 /// Every page's channel, silent.
-PageChannels silentChannels() => PageChannels(epoch: ValueNotifier(0));
+PageChannels silentChannels() => PageChannels(worktrees: silentChannel());
 
 /// A plain agent message row keyed [key].
 TimelineRow row(String key, String text) => TimelineRow(

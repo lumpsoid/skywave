@@ -18,6 +18,7 @@ class SessionListPage extends StatelessWidget {
   const SessionListPage({
     required this.screen,
     required this.send,
+    required this.onWorktrees,
     this.canGoBack = false,
     super.key,
   });
@@ -25,6 +26,9 @@ class SessionListPage extends StatelessWidget {
   final ScreenViewSessionList screen;
   final bool canGoBack;
   final SendIntent send;
+
+  /// Opens the worktrees page.
+  final VoidCallback onWorktrees;
 
   @override
   Widget build(BuildContext context) {
@@ -57,9 +61,7 @@ class SessionListPage extends StatelessWidget {
                 IconButton(
                   tooltip: 'Worktrees',
                   icon: const Icon(Icons.account_tree_outlined),
-                  onPressed: () => send.act(
-                    const ActionIntentNavigate(route: RouteView.worktrees),
-                  ),
+                  onPressed: onWorktrees,
                 ),
                 IconButton(
                   tooltip: 'Settings',

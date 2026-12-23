@@ -13,6 +13,7 @@ import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// Starts Rust, subscribes the holders, then boots the core. The GUI shows
 /// the startup page until Rust answers [Booted].
@@ -37,7 +38,13 @@ Future<void> main() async {
     SkywaveApp(
       boot: boot,
       holders: holders,
-      channels: PageChannels(epoch: boot.epoch),
+      channels: PageChannels(
+        worktrees: WorktreesChannel(
+          shown: WorktreesShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
+      ),
       send: sendToRust,
       messenger: messenger,
       onReattach: () => unawaited(notifications.openLaunching()),

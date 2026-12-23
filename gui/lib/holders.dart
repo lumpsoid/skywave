@@ -15,7 +15,7 @@ import 'package:skywave_gui/workdir/workdir_text_holder.dart';
 /// so nothing Rust sends after boot is missed.
 class Holders {
   Holders({required EffectSink effects}) : effects = EffectsListener(effects) {
-    screen.addListener(_leaveNotifications);
+    screen.addListener(_closeLocalPages);
   }
 
   final link = LinkHolder();
@@ -29,15 +29,19 @@ class Holders {
   final EffectsListener effects;
 
   /// Whether Settings' notifications page is open. It is a Flutter-local
-  /// page, so this is the only state it has; see [_leaveNotifications].
+  /// page, so this is the only state it has; see [_closeLocalPages].
   final notificationsOpen = ValueNotifier<bool>(false);
 
-  /// Leaving Settings closes its notifications page, so that reopening
-  /// Settings shows Settings itself.
-  void _leaveNotifications() {
-    if (screen.screen?.screen is! ScreenViewSettings) {
-      notificationsOpen.value = false;
-    }
+  /// Whether the worktrees page is open over the session list. Rust's screen
+  /// stays the list under it; see [_closeLocalPages].
+  final worktreesOpen = ValueNotifier<bool>(false);
+
+  /// Leaving the screen a local page goes over closes the page, so that
+  /// coming back shows Settings, or the session list, itself.
+  void _closeLocalPages() {
+    final shown = screen.screen?.screen;
+    if (shown is! ScreenViewSettings) notificationsOpen.value = false;
+    if (shown is! ScreenViewSessionList) worktreesOpen.value = false;
   }
 
   void connect() {

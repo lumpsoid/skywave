@@ -5,6 +5,7 @@
 use std::any::Any;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -78,6 +79,15 @@ type Callback = Box<dyn FnMut(ViewState) + Send>;
 #[derive(Clone)]
 pub struct Core {
     pub(crate) shared: Arc<Shared>,
+}
+
+/// By its data dir: the replica itself would fill a log.
+impl fmt::Debug for Core {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Core")
+            .field("data_dir", &self.shared.data_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(crate) struct Shared {

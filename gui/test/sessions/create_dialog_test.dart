@@ -21,7 +21,11 @@ void main() {
   Future<void> pump(WidgetTester tester, CreatePrompt? create) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SessionListPage(screen: withPrompt(create), send: sent.add),
+        home: SessionListPage(
+          screen: withPrompt(create),
+          send: sent.add,
+          onWorktrees: () {},
+        ),
       ),
     );
     await tester.pump();

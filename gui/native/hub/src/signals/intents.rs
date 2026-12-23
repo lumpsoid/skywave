@@ -700,8 +700,6 @@ pub enum ActionIntent {
     RemoveWorktree {
         session_id: String,
     },
-    /// Ask the server for its worktree list again, on the worktrees screen.
-    RefreshWorktrees,
     /// Send again a message refused because a file it writes is already in
     /// the workdir, replacing that file; the GUI asks the user first.
     ResendReplacing {
@@ -753,7 +751,6 @@ pub enum RouteView {
     Pairing,
     Usage,
     Storage,
-    Worktrees,
     UsageLimits,
     Approvals,
 }

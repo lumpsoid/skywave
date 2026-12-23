@@ -935,6 +935,7 @@ dependencies = [
  "rinf",
  "serde",
  "serde_json",
+ "skywave-pages",
  "skywave-present",
  "skywave-proto",
  "skywave-replica",

@@ -116,7 +116,11 @@ impl SyncInbox {
             PageAnswer::Storage(result) => seam.storage_reported(req, result),
             PageAnswer::StorageReclaimed(result) => seam.storage_reclaimed(req, result),
             PageAnswer::DeviceStorage(result) => seam.device_storage_read(req, result),
-            PageAnswer::Worktrees(result) => seam.worktrees_listed(req, result),
+            // The worktrees page takes it before it gets here: nothing of it
+            // is stored.
+            PageAnswer::Worktrees(_) => {
+                tracing::debug!(req, "a worktree list nobody asked for dropped");
+            }
             PageAnswer::UsageLimits(result) => seam.usage_limits_answered(req, result)?,
             PageAnswer::LoginStarted(result) => seam.login_started(req, result),
             PageAnswer::LoginFinished(result) => seam.login_finished(req, result)?,
@@ -1233,10 +1237,6 @@ mod tests {
         let device = crate::store::read_device_storage(&f.seam.data_dir()).unwrap();
         let req = ask(f, [Action::RefreshStorage], asks!(DeviceStorage));
         taken_only_for(f, req, &PageAnswer::DeviceStorage(Ok(device)));
-
-        let worktrees = [Action::Navigate(Route::Worktrees)];
-        let req = ask(f, worktrees, asks!(Worktrees));
-        taken_only_for(f, req, &PageAnswer::Worktrees(Err(DOWN)));
 
         let limits = [Action::Navigate(Route::UsageLimits)];
         let req = ask(f, limits, asks!(UsageLimits));

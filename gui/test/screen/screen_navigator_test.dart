@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
+import 'package:skywave_gui/holders.dart';
+import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/link/link_banner.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/screen/screen_holder.dart';
@@ -13,6 +17,7 @@ import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 import '../fakes.dart';
 
@@ -492,5 +497,130 @@ void main() {
     expect(find.byType(NotificationsPage), findsNothing);
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(sent, isEmpty);
+  });
+
+  group('the worktrees page', () {
+    late Holders holders;
+    late StreamController<WorktreesShown> shown;
+    late List<GuiIntent> sent;
+    late List<WorktreesIntent> asked;
+
+    /// The session list, with the worktrees page opened from its app bar.
+    Future<void> open(WidgetTester tester) async {
+      holders = fakeHolders();
+      shown = StreamController.broadcast(sync: true);
+      addTearDown(shown.close);
+      sent = [];
+      asked = [];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LinkShortcuts(
+            send: sent.add,
+            child: ScreenNavigator(
+              holders: holders,
+              channels: PageChannels(
+                worktrees: WorktreesChannel(
+                  shown: shown.stream,
+                  send: asked.add,
+                  epoch: ValueNotifier(0),
+                ),
+              ),
+              send: sent.add,
+            ),
+          ),
+        ),
+      );
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(WorktreesPage), findsNothing);
+      await tester.tap(find.byTooltip('Worktrees'));
+      await tester.pumpAndSettle();
+      expect(find.byType(WorktreesPage), findsOneWidget);
+      expect(asked.single, isA<WorktreesIntentOpen>());
+      expect(sent, isEmpty);
+    }
+
+    void expectClosedOnTheList() {
+      expect(holders.worktreesOpen.value, isFalse);
+      expect(find.byType(WorktreesPage), findsNothing);
+      expect(find.byType(SessionListPage), findsOneWidget);
+      expect(asked.last, isA<WorktreesIntentClose>());
+      expect(sent, isEmpty);
+    }
+
+    testWidgets('opens over the session list, which stays', (tester) async {
+      await open(tester);
+      expect(find.byType(SessionListPage, skipOffstage: false), findsOneWidget);
+      // The list sent again keeps the page open.
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(WorktreesPage), findsOneWidget);
+      expect(asked, hasLength(1));
+    });
+
+    testWidgets('closes on system back', (tester) async {
+      await open(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expectClosedOnTheList();
+    });
+
+    testWidgets('closes on its back button', (tester) async {
+      await open(tester);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expectClosedOnTheList();
+    });
+
+    testWidgets('closes on Escape', (tester) async {
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expectClosedOnTheList();
+    });
+
+    testWidgets('goes once Rust shows the session opened from it', (
+      tester,
+    ) async {
+      await open(tester);
+      shown.add(
+        const WorktreesShownList(
+          repos: [
+            WorktreeRepoView(
+              repo: '/srv/app',
+              worktrees: [
+                WorktreeView(
+                  path: '/srv/app-fix',
+                  branch: 'fix-login',
+                  tags: [],
+                  sessions: [
+                    WorktreeSessionView(sessionId: 's1', title: 'work'),
+                  ],
+                  archived: [],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('worktree-session-s1')));
+      await tester.pumpAndSettle();
+      expect(sent, [
+        const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's1')),
+      ]);
+      expect(find.byType(WorktreesPage), findsOneWidget);
+
+      holders.screen.apply(sessionScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(WorktreesPage), findsNothing);
+      expect(find.byType(SessionPage), findsOneWidget);
+      expect(asked.last, isA<WorktreesIntentClose>());
+
+      // Back on the list, the list itself shows.
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(WorktreesPage), findsNothing);
+    });
   });
 }

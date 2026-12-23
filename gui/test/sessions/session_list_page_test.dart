@@ -71,15 +71,23 @@ Finder rowText(String text) =>
 
 void main() {
   late List<GuiIntent> sent;
+  late int worktreesOpened;
 
   Future<void> pump(WidgetTester tester, ScreenViewSessionList screen) =>
       tester.pumpWidget(
         MaterialApp(
-          home: SessionListPage(screen: screen, send: sent.add),
+          home: SessionListPage(
+            screen: screen,
+            send: sent.add,
+            onWorktrees: () => worktreesOpened++,
+          ),
         ),
       );
 
-  setUp(() => sent = []);
+  setUp(() {
+    sent = [];
+    worktreesOpened = 0;
+  });
 
   testWidgets('a row shows its labels and a tap opens it', (tester) async {
     await pump(tester, list(rows: [sessionRow('a')]));
@@ -401,11 +409,8 @@ void main() {
   testWidgets('the app bar opens the worktrees page', (tester) async {
     await pump(tester, list());
     await tester.tap(find.byTooltip('Worktrees'));
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.worktrees),
-      ),
-    ]);
+    expect(worktreesOpened, 1);
+    expect(sent, isEmpty);
   });
 
   testWidgets('Ctrl+F opens the search over every session', (tester) async {

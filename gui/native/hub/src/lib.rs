@@ -41,10 +41,6 @@ mod shell;
 mod signals;
 mod timeline;
 mod workdir;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no page has moved onto the worker yet")
-)]
 mod worker;
 
 use rinf::{dart_shutdown, write_interface};

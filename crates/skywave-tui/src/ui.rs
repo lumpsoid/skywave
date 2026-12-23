@@ -102,11 +102,6 @@ pub fn render_at(frame: &mut Frame, app: &App, wall: SystemTime) {
             Screen::ServerAddresses(view) => render_server_addresses(frame, body, view),
             Screen::Usage(usage) => usage::render(frame, body, app, usage, wall),
             Screen::Storage(view) => storage::render(frame, body, app, view),
-            Screen::Worktrees(_) => frame.render_widget(
-                Paragraph::new("The worktrees page is in the GUI only.")
-                    .block(Block::bordered().title(" Worktrees ")),
-                body,
-            ),
             Screen::Search(_) => frame.render_widget(
                 Paragraph::new("Search is in the GUI.").block(Block::bordered().title(" Search ")),
                 body,
@@ -1061,9 +1056,7 @@ fn footer_keys(app: &App) -> &'static str {
         Screen::Storage(_) => {
             "↑↓ select · D delete · K crop · r refresh · Tab list · Esc back · ? help · q quit"
         }
-        Screen::Worktrees(_) | Screen::Approvals(_) | Screen::Search(_) => {
-            "Esc back · ? help · q quit"
-        }
+        Screen::Approvals(_) | Screen::Search(_) => "Esc back · ? help · q quit",
         Screen::Workdir(view) => match view.pane {
             WorkdirPane::Changes | WorkdirPane::Commits | WorkdirPane::Dir { .. } => {
                 "↑↓ select · Enter open · Tab changes/files · r refresh · y copy · Esc back · ? help · q quit"
@@ -1448,9 +1441,6 @@ fn help_lines(app: &App) -> Vec<Line<'static>> {
             Line::from("  Read from the server when the screen opens, so only online."),
             Line::from("  A session's size is its events in the log and their blobs."),
         ]),
-        Screen::Worktrees(_) => {
-            lines.extend([section("Worktrees"), key("Esc", "back to sessions")])
-        }
         Screen::Approvals(_) => {
             lines.extend([section("Approvals"), key("Esc", "back to sessions")])
         }

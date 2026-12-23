@@ -49,7 +49,11 @@ void main() {
   Future<void> pump(WidgetTester tester, ScreenViewSessionList screen) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SessionListPage(screen: screen, send: sent.add),
+        home: SessionListPage(
+          screen: screen,
+          send: sent.add,
+          onWorktrees: () {},
+        ),
       ),
     );
     await tester.pump();

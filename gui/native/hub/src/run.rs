@@ -17,7 +17,8 @@
 //! link, nobody would see the Restart page, so the hub reopens the core
 //! itself, once ([`Recovery`]).
 
-use std::future::{Future, poll_fn};
+use std::convert::Infallible;
+use std::future::{Future, pending, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::task::Poll;
@@ -39,8 +40,10 @@ use crate::panics::panic_message;
 use crate::prefs;
 use crate::signals::{
     Boot, Booted, GuiIntent, HubFailed, NotifyKind, PlatformEffect, ScreenUpdate, ScreenView,
+    WorktreesIntent,
 };
 use crate::worker::Request;
+use crate::worker::forward::forward;
 
 /// Waits for `Boot` and opens the core, answering `Booted`, or
 /// `BootFailed` and waiting for the next `Boot`; then runs the loop. After
@@ -53,6 +56,7 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
     // loop, are the only ones. Intents sent before the loop are queued.
     let boot = Boot::get_dart_signal_receiver();
     let intents = GuiIntent::get_dart_signal_receiver();
+    let pages = PageIntents::receivers();
     let mut gate = Gate::default();
     let mut recovery = Recovery::default();
     // A core the hub reopened itself after a failure.
@@ -73,11 +77,41 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
                 }
             },
         };
-        match serve(hub, &boot, &intents, &mut gate, &mut recovery, &mut stop).await {
+        match serve(
+            hub,
+            &boot,
+            &intents,
+            &pages,
+            &mut gate,
+            &mut recovery,
+            &mut stop,
+        )
+        .await
+        {
             Served::Stopped => return,
             Served::Failed(message) => gate.failed(message).send_signal_to_dart(),
         }
         reopened = recover(&mut recovery).await;
+    }
+}
+
+/// The Dart channels of the pages that left the head, one field each.
+struct PageIntents {
+    worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
+}
+
+impl PageIntents {
+    fn receivers() -> PageIntents {
+        PageIntents {
+            worktrees: WorktreesIntent::get_dart_signal_receiver(),
+        }
+    }
+
+    /// Forwards every channel to `worker`, from each page's first `Open` of
+    /// `epoch` on. Never ends: that the worker is gone is the loop's to say.
+    async fn forward(&self, epoch: u32, worker: UnboundedSender<Request>) -> Infallible {
+        forward(&self.worktrees, epoch, worker, Request::Worktrees).await;
+        pending().await
     }
 }
 
@@ -306,11 +340,20 @@ async fn serve(
     mut hub: Running,
     boot: &SignalReceiver<DartSignalPack<Boot>>,
     intents: &SignalReceiver<DartSignalPack<GuiIntent>>,
+    pages: &PageIntents,
     gate: &mut Gate,
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Served {
-    let ran = catching(run(&mut hub, boot, intents, gate, recovery, stop)).await;
+    // Its clone of the worker's queue goes with it, which `close` waits for.
+    let forwarding = pages.forward(gate.epoch, hub.worker.queue());
+    let ran = catching(async {
+        tokio::select! {
+            ran = run(&mut hub, boot, intents, gate, recovery, stop) => ran,
+            never = forwarding => match never {},
+        }
+    })
+    .await;
     hub.close();
     match ran {
         Ok(Ok(())) => Served::Stopped,
@@ -549,7 +592,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
         ScreenView::ServerAddresses { .. } => "server addresses",
         ScreenView::Usage { .. } => "usage",
         ScreenView::Storage { .. } => "storage",
-        ScreenView::Worktrees { .. } => "worktrees",
         ScreenView::Search { .. } => "search",
         ScreenView::Approvals { .. } => "approvals",
         ScreenView::UsageLimits { .. } => "usage limits",
@@ -656,13 +698,23 @@ mod tests {
         let intents = GuiIntent::get_dart_signal_receiver();
         let (_running, never) = oneshot::channel();
         let mut stop = Stop::new(never);
+        let pages = PageIntents::receivers();
         let mut recovery = booted_once(dir.path());
         recovery.holders = away(true);
 
         let mut gate = Gate::default();
         let hub = reopen(dir.path()).await;
         PANIC_NEXT_STEP.with(|asked| asked.set(true));
-        let served = serve(hub, &boot, &intents, &mut gate, &mut recovery, &mut stop).await;
+        let served = serve(
+            hub,
+            &boot,
+            &intents,
+            &pages,
+            &mut gate,
+            &mut recovery,
+            &mut stop,
+        )
+        .await;
         assert!(matches!(served, Served::Failed(_)));
 
         let hub = tokio::time::timeout(Duration::from_secs(10), recover(&mut recovery))
@@ -671,7 +723,16 @@ mod tests {
             .expect("the core reopened");
         assert_eq!(recovery.holders, away(true));
         let mut stop = stopped();
-        let served = serve(hub, &boot, &intents, &mut gate, &mut recovery, &mut stop).await;
+        let served = serve(
+            hub,
+            &boot,
+            &intents,
+            &pages,
+            &mut gate,
+            &mut recovery,
+            &mut stop,
+        )
+        .await;
         assert!(matches!(served, Served::Stopped));
     }
 
@@ -721,6 +782,7 @@ mod tests {
             hub,
             &boot,
             &intents,
+            &PageIntents::receivers(),
             &mut gate,
             &mut Recovery::default(),
             &mut stop,
@@ -739,6 +801,7 @@ mod tests {
                 hub,
                 &boot,
                 &intents,
+                &PageIntents::receivers(),
                 &mut gate,
                 &mut Recovery::default(),
                 &mut stopped()
@@ -777,6 +840,7 @@ mod tests {
                 hub,
                 &boot,
                 &intents,
+                &PageIntents::receivers(),
                 &mut Gate::default(),
                 &mut Recovery::default(),
                 &mut stop,
@@ -796,6 +860,7 @@ mod tests {
                 hub,
                 &boot,
                 &intents,
+                &PageIntents::receivers(),
                 &mut Gate::default(),
                 &mut Recovery::default(),
                 &mut stopped()
@@ -822,6 +887,7 @@ mod tests {
                 hub,
                 &boot,
                 &intents,
+                &PageIntents::receivers(),
                 &mut Gate::default(),
                 &mut Recovery::default(),
                 &mut stop,
@@ -860,6 +926,7 @@ mod tests {
                 hub,
                 &boot,
                 &intents,
+                &PageIntents::receivers(),
                 &mut Gate::default(),
                 &mut Recovery::default(),
                 &mut stop,
@@ -880,6 +947,7 @@ mod tests {
                 hub,
                 &boot,
                 &intents,
+                &PageIntents::receivers(),
                 &mut Gate::default(),
                 &mut Recovery::default(),
                 &mut stopped()
@@ -944,6 +1012,39 @@ mod tests {
             &searched,
         );
         hub.close();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_page_intent_reaches_the_worker_from_an_open_of_the_epoch_on() {
+        let (dart, worktrees) = rinf::signal_channel();
+        let open = WorktreesIntent::Open { epoch: 1, visit: 2 };
+        for message in [
+            WorktreesIntent::Open { epoch: 0, visit: 1 },
+            WorktreesIntent::Refresh,
+            open.clone(),
+            WorktreesIntent::Refresh,
+        ] {
+            dart.send(DartSignalPack {
+                message,
+                binary: Vec::new(),
+            });
+        }
+        let pages = PageIntents { worktrees };
+        let (queue, mut requests) = unbounded_channel();
+        tokio::select! {
+            biased;
+            never = pages.forward(1, queue) => match never {},
+            // Polled only once the forward waits for more.
+            () = std::future::ready(()) => {}
+        }
+        for expected in [open, WorktreesIntent::Refresh] {
+            let request = requests.try_recv().unwrap();
+            assert!(
+                matches!(&request, Request::Worktrees(intent) if *intent == expected),
+                "{request:?}"
+            );
+        }
+        assert!(requests.try_recv().is_err());
     }
 
     #[test]

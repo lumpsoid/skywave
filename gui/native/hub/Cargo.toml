@@ -28,6 +28,8 @@ skywave-replica.workspace = true
 skywave-replica-https.workspace = true
 # The sync engine beside the core.
 skywave-sync.workspace = true
+# The controllers of the pages that left the head.
+skywave-pages.workspace = true
 skywave-present.workspace = true
 skywave-proto.workspace = true
 skywave-safety.workspace = true
@@ -43,6 +45,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+# `Db::refuse_writes`.
+skywave-replica = { workspace = true, features = ["fakes"] }
 image.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

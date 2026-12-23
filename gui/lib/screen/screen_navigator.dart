@@ -59,6 +59,7 @@ class ScreenNavigator extends StatelessWidget {
               listenable: Listenable.merge([
                 holders.screen,
                 holders.notificationsOpen,
+                holders.worktreesOpen,
               ]),
               builder: (context, _) {
                 final update = holders.screen.screen;
@@ -78,12 +79,20 @@ class ScreenNavigator extends StatelessWidget {
                         final ScreenViewSettings screen => screen,
                         _ => null,
                       };
+                // The worktrees page goes over the session list, the same way.
+                final worktrees =
+                    !covered &&
+                    holders.worktreesOpen.value &&
+                    update.screen is ScreenViewSessionList;
                 return PopScope(
-                  canPop: !update.canGoBack && notifications == null,
+                  canPop:
+                      !update.canGoBack && notifications == null && !worktrees,
                   onPopInvokedWithResult: (didPop, _) {
                     if (didPop) return;
                     if (notifications != null) {
                       holders.notificationsOpen.value = false;
+                    } else if (worktrees) {
+                      holders.worktreesOpen.value = false;
                     } else {
                       send.act(const ActionIntentBack());
                     }
@@ -96,7 +105,10 @@ class ScreenNavigator extends StatelessWidget {
                             ? RepairPage(notice: repair, send: send)
                             : _page(
                                 update,
-                                top: subagent == null && notifications == null,
+                                top:
+                                    subagent == null &&
+                                    notifications == null &&
+                                    !worktrees,
                               ),
                       ),
                       // A subagent's view goes over its session's, which
@@ -115,6 +127,20 @@ class ScreenNavigator extends StatelessWidget {
                             send: send,
                             onBack: () =>
                                 holders.notificationsOpen.value = false,
+                          ),
+                        ),
+                      if (worktrees)
+                        MaterialPage<void>(
+                          key: ValueKey((kind, 'worktrees', covered)),
+                          child: WorktreesPage(
+                            channel: channels.worktrees,
+                            send: send,
+                            onBack: () => holders.worktreesOpen.value = false,
+                            // The page goes once Rust shows the session;
+                            // closing it now would flash the list.
+                            onOpenSession: (sessionId) => send.act(
+                              ActionIntentOpenSession(sessionId: sessionId),
+                            ),
                           ),
                         ),
                     ],
@@ -154,6 +180,7 @@ class ScreenNavigator extends StatelessWidget {
           screen: screen,
           canGoBack: update.canGoBack,
           send: send,
+          onWorktrees: () => holders.worktreesOpen.value = true,
         ),
         ScreenViewSession(:final session) => SessionPage(
           screen: session,
@@ -187,11 +214,6 @@ class ScreenNavigator extends StatelessWidget {
           send: send,
         ),
         final ScreenViewApprovals screen => ApprovalsPage(
-          screen: screen,
-          canGoBack: update.canGoBack,
-          send: send,
-        ),
-        final ScreenViewWorktrees screen => WorktreesPage(
           screen: screen,
           canGoBack: update.canGoBack,
           send: send,

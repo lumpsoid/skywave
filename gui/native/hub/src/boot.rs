@@ -10,9 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use skywave_replica::{
-    Core, CoreError, StillInUse, SubscriptionId, SyncInbox, SyncReport, ViewState,
-};
+use skywave_replica::{Core, CoreError, StillInUse, SubscriptionId, SyncReport, ViewState};
 use skywave_replica_https::HttpsConnector;
 use skywave_sync::{EngineConfig, InsideRuntime, SyncEngine, engine_requests};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -128,7 +126,7 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         .map_err(|err| failed(format!("Cannot start the dispatcher: {err}")))?;
     opening.beside.dispatcher = Some(dispatcher);
     let (worker_failed_tx, worker_failed) = oneshot::channel();
-    let worker = Worker::new(core.db(), SyncInbox::new(core.seam()), Clock::WALL);
+    let worker = Worker::new(core.clone(), Clock::WALL);
     let worker = WorkerThread::start(worker, queue, requests, Out::send, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
     opening.beside.worker = Some(worker);

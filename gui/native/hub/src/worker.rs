@@ -17,11 +17,16 @@ pub(crate) mod forward;
 #[cfg(test)]
 pub(crate) mod probe;
 mod thread;
+mod worktrees;
 
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use skywave_replica::{Db, SyncInbox, SyncReport};
+use rinf::RustSignal;
+use skywave_pages::pages::worktrees::WorktreesPage;
+use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
+
+use crate::signals::{WorktreesIntent, WorktreesShown};
 
 pub(crate) use thread::{WorkerThread, sync_reports};
 
@@ -36,6 +41,7 @@ pub(crate) enum Request {
     /// The hub is closing: save what must be saved. The last request, but
     /// for what sync may still report.
     Stop,
+    Worktrees(WorktreesIntent),
     #[cfg(test)]
     Probe(probe::ProbeIntent),
     #[cfg(test)]
@@ -45,6 +51,7 @@ pub(crate) enum Request {
 /// One signal to Dart. Each page that moves adds its `Shown`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
+    Worktrees(WorktreesShown),
     #[cfg(test)]
     Probe(probe::ProbeShown),
     #[cfg(test)]
@@ -55,6 +62,7 @@ impl Out {
     /// Sends the signal to Dart.
     pub(crate) fn send(self) {
         match self {
+            Out::Worktrees(shown) => shown.send_signal_to_dart(),
             // No Dart side.
             #[cfg(test)]
             Out::Probe(_) | Out::Echo(_) => {}
@@ -65,13 +73,18 @@ impl Out {
 /// What more than one page uses, lent to a page for one call.
 #[derive(Debug)]
 pub(crate) struct Shared {
+    /// The replica, which the head shows too until no page is left there.
+    /// Gone with the worker, before the core closes.
+    core: Core,
     /// The core's one connection: each concept and page store keeps a clone.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page that moved stores"))]
     db: Db,
 }
 
 /// Every page's controller.
 #[derive(Debug, Default)]
 pub(crate) struct Pages {
+    worktrees: WorktreesPage,
     #[cfg(test)]
     probe: probe::ProbePage,
     #[cfg(test)]
@@ -85,6 +98,10 @@ pub(crate) struct Worker {
     pages: Pages,
     /// Writes what sync brings. No page is lent it.
     inbox: SyncInbox,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no page that moved needs the time")
+    )]
     clock: Clock,
     /// Whether the app is on screen. Off it the system may kill the app at
     /// any time, so nothing may wait to be saved.
@@ -92,13 +109,15 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    /// A worker with every page closed, over `db`, the app on screen.
-    /// `inbox` writes to the same core's replica.
-    pub(crate) fn new(db: Db, inbox: SyncInbox, clock: Clock) -> Worker {
+    /// A worker with every page closed, over `core`, the app on screen.
+    pub(crate) fn new(core: Core, clock: Clock) -> Worker {
         Worker {
-            shared: Shared { db },
+            inbox: SyncInbox::new(core.seam()),
+            shared: Shared {
+                db: core.db(),
+                core,
+            },
             pages: Pages::default(),
-            inbox,
             clock,
             on_screen: true,
         }
@@ -115,11 +134,17 @@ impl Worker {
                 self.on_screen = on_screen;
                 Vec::new()
             }
+            // Kept nowhere, so it goes to its page and not to the inbox.
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Worktrees(result),
+            }) => worktrees::listed(shared, &mut pages.worktrees, req, result),
             Request::Sync(report) => {
                 self.inbox.take(report);
                 Vec::new()
             }
             Request::Stop => Vec::new(),
+            Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
             #[cfg(test)]
             Request::Probe(intent) => probe::handle(shared, &mut pages.probe, intent, self.clock),
             #[cfg(test)]
@@ -157,6 +182,10 @@ impl Clock {
 
     /// Runs `op` at the time the clock reads. A clock that can't be read, or
     /// `op` failing, gives the message the page shows.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no page that moved needs the time")
+    )]
     pub(crate) fn run<T, E: fmt::Display>(
         self,
         op: impl FnOnce(i64) -> Result<T, E>,
@@ -214,7 +243,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn worker(&self, clock: Clock) -> Worker {
-            Worker::new(self.core.db(), SyncInbox::new(self.core.seam()), clock)
+            Worker::new(self.core.clone(), clock)
         }
     }
 
@@ -296,14 +325,24 @@ pub(crate) mod tests {
     }
 
     /// A worker over a paired core, and what it asks of the engine.
-    struct Synced {
-        replica: Replica,
-        requests: Receiver<CoreRequest>,
-        worker: Worker,
+    pub(crate) struct Synced {
+        pub(crate) replica: Replica,
+        pub(crate) requests: Receiver<CoreRequest>,
+        pub(crate) worker: Worker,
+    }
+
+    /// What the engine's one connection reports.
+    pub(crate) fn linked(report: LinkReport) -> Request {
+        // The core paired once, which began replica 1.
+        let connection = ConnectionId {
+            replica: 1,
+            number: 1,
+        };
+        Request::Sync(SyncReport::Link { connection, report })
     }
 
     impl Synced {
-        fn new() -> Synced {
+        pub(crate) fn new() -> Synced {
             let replica = Replica::new();
             let seam = replica.core.seam();
             let credentials = PairedCredentials {
@@ -321,15 +360,9 @@ pub(crate) mod tests {
             }
         }
 
-        /// The engine's one connection reports.
-        fn report(&mut self, report: LinkReport) {
-            // The core paired once, which began replica 1.
-            let connection = ConnectionId {
-                replica: 1,
-                number: 1,
-            };
-            let report = SyncReport::Link { connection, report };
-            assert_eq!(self.worker.answer(Request::Sync(report)), []);
+        /// The engine's one connection reports, with no page open.
+        pub(crate) fn report(&mut self, report: LinkReport) {
+            assert_eq!(self.worker.answer(linked(report)), []);
         }
 
         /// The engine's blob downloader asks: the one answer it gets.
@@ -359,7 +392,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn hello() -> HelloResponse {
+    pub(crate) fn hello() -> HelloResponse {
         HelloResponse {
             protocol_version: PROTOCOL_VERSION,
             server_id: ServerId::new(),

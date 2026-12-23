@@ -130,6 +130,7 @@ void main() {
           home: SessionListPage(
             screen: list(rows: [working]),
             send: (_) {},
+            onWorktrees: () {},
           ),
         ),
       );

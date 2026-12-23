@@ -254,7 +254,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::RefreshStorage => Action::RefreshStorage,
         ActionIntent::ReclaimServerSpace => Action::ReclaimServerSpace,
         ActionIntent::ReclaimDeviceSpace => Action::ReclaimDeviceSpace,
-        ActionIntent::RefreshWorktrees => Action::RefreshWorktrees,
         ActionIntent::RefreshUsageLimits => Action::RefreshUsageLimits,
         // Checked here too so a typo is shown, not silently dropped.
         ActionIntent::SetServerAddress { address } => {
@@ -271,7 +270,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             RouteView::Pairing => Route::Pairing,
             RouteView::Usage => Route::Usage,
             RouteView::Storage => Route::Storage,
-            RouteView::Worktrees => Route::Worktrees,
             RouteView::UsageLimits => Route::UsageLimits,
             RouteView::Approvals => Route::Approvals,
         }),

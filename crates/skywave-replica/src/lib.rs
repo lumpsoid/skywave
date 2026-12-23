@@ -58,7 +58,6 @@ pub mod transcription;
 pub mod transport;
 pub mod view;
 pub mod workdir;
-mod worktrees;
 
 pub use action::{Action, Route};
 pub use blobs::{blob_dir, part_path, read_head, remove_blob_files};
@@ -132,4 +131,3 @@ pub use view::{
 };
 pub use view::{LoginCodeRefused, LoginFlowView, LoginNoAnswer, LoginOutcome, LoginView};
 pub use view::{SearchScope, SearchView};
-pub use view::{WorktreesStatus, WorktreesUnavailable, WorktreesView};

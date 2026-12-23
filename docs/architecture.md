@@ -1211,8 +1211,8 @@ no longer decodes rather than failing.
   (`skywave_present::session_list::by_repo`) with this key: the session's
   own worktree's repo; else the repo of a worktree session in the same
   workdir (a plain session started in a worktree joins its repo); else the
-  workdir. A plain create makes no git call. The worktrees screen (below)
-  lists them; the TUI has no worktree UI yet.
+  workdir. A plain create makes no git call. The GUI's worktrees page
+  (below) lists them; the TUI has no such page.
 - **Sync engine** (D7, `skywave-sync`): it does the I/O and asks pure rules in
   `skywave-replica`'s `engine` what to do next: `engine::link` when a
   connection ends (wait, or stop), `engine::outbox` when a send fails (send
@@ -1768,35 +1768,42 @@ no longer decodes rather than failing.
   device's delete pulled while the screen is open, or this device's own
   settled in the log before the refresh it asked for answers. The fate
   decides the row; nothing asks the server again for it.
-- **Worktrees screen** (`Route::Worktrees`, D52): opening it asks
-  `GET /v1/worktrees` within `WORKTREES_TIMEOUT` (20 s), and
-  `RefreshWorktrees` asks again, as does this device's own `RemoveWorktree`
-  settling accepted while the screen is open (by its reply or, the reply
-  lost, by the log). Offline nothing is asked. `WorktreesView.status` is
-  `Loading`, `Ready` or `Unavailable(Offline | Failed)`. The list stays
-  during a refresh and after a failed one; `list` is the latest answer.
-  `sessions` maps each listed worktree's path to the sessions whose workdir
-  is that path, latest message first, each with its title, `archived`,
-  `worktree` (made in a skywave worktree), `worktree_removed` and the
-  delivery state of its latest `RemoveWorktree` (`removal`). A listed
-  worktree no session runs in has no key. Nothing is stored: opening the
-  screen drops the last list and asks again. `skywave_present::worktrees`
-  words it for both heads. The GUI's hub (`gui/native/hub/src/screen.rs`)
+- **Worktrees page** (GUI only, D52, D72): a page of its own on the hub's
+  worker, not a core route. Its controller is
+  `skywave_pages::pages::worktrees::WorktreesPage`, which reads the replica
+  through `Core::online` and `Core::worktree_sessions`; its signals are
+  `WorktreesIntent` and `WorktreesShown` (`signals/worktrees.rs`), mapped in
+  `worker/worktrees.rs`. `Open` asks `GET /v1/worktrees` within
+  `WORKTREES_TIMEOUT` (20 s), and `Refresh` asks again, as does the page
+  itself when a session's worktree is found removed while it is open, by this
+  device or another. Offline nothing is asked. The answer
+  (`PageAnswer::Worktrees`) goes from the worker to the page and is not
+  stored; opening the page drops the last list. The list stays
+  during a refresh and after a failed one, with a status line that says why
+  it is old. The worker sends the page's list again after what sync brings
+  (`worker/follow.rs`). An intent that fails, such as a removal the
+  device could not save, is `WorktreesShown::Failed`: the page shows it
+  above the list until the user's next intent. The controller
   orders the page: a repository with a linked (non-main) worktree first, then
   one with only its main working tree, then gone or failed ones, each group in
   the server's path order. Inside a repository, linked worktrees with a
   non-archived session come first, then the other linked worktrees, and the
-  main working tree last; git's order holds within each group. The hub splits
-  each worktree's sessions into `WorktreeView.sessions` and `archived`, latest
-  message first in both. The GUI folds the archived ones behind an "N archived"
-  toggle, collapsed by default. Removal is per worktree card:
-  `WorktreeView.remove` names the first removable session (a skywave worktree
+  main working tree last; git's order holds within each group. A worktree
+  has the sessions whose workdir is its path, split into `sessions` and
+  `archived`, latest message first in both. The GUI folds the archived ones
+  behind an "N archived" toggle, collapsed by default. A worktree's tags
+  cross as an enum, worded in `gui/lib/labels.dart`. Removal is per worktree
+  card: `remove` names the first removable session (a skywave worktree
   not yet removed, non-archived before archived), and `RemoveWorktree` for it
-  is sent after a confirm. `removal_label` is the first removal on its way or
+  is sent after a confirm; one the list doesn't offer, or already on its way,
+  changes nothing. `removal_label` is the first removal on its way or
   failed among the worktree's sessions. The main working tree has none, and a
   worktree no session runs in can't be removed from the page. Tapping a session
-  line sends `OpenSession`. The card leads with the branch, with the path under
-  it.
+  line opens it. The card leads with the branch, with the path under
+  it. In Dart it goes over the session list, as the notifications page goes
+  over Settings: `Holders.worktreesOpen` opens it, back closes it, and it
+  closes when Rust's screen is no longer a session list. Back from a session
+  opened there goes to the list.
 - **Server addresses page** (`Route::ServerAddresses`,
   `Screen::ServerAddresses(ServerAddressesView)`): the address in use and
   the server's other addresses (see Pairing), from the replica's settings.
@@ -2068,6 +2075,7 @@ page; the section describes the code as it is now.
 
 ```
 Flutter (gui/lib)            one holder per signal; widgets send GuiIntent
+                             (a moved page: its own PageChannel, see The worker)
    ▲ Rust signals           │ GuiIntent (one ordered enum)
 hub (gui/native/hub, rinf)   maps snapshots to GUI-shaped signals, intents to Actions
    ▲                         │
@@ -2314,8 +2322,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   as they leave `Head`: one plain thread, `skywave-hub-worker`, that owns
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
-  (`worker/follow.rs`). No page has moved yet, but the worker already writes
-  what the link, the outbox, pairing and page answers bring: it owns the core's
+  (`worker/follow.rs`). The worktrees page is the first to have moved. The
+  worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
   engine holds the queue weakly, as it outlives the worker. It runs beside `Head`
@@ -2327,7 +2335,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   drops the page's intents until an `Open` with the current `HubFailed`
   epoch: that replaces `HubFailedSeen`, which fences `GuiIntent` only. In
   Dart, `BootHolder.epoch` holds that epoch, and `PageChannels`
-  (`gui/lib/home/`) will hold one `PageChannel` per moved page.
+  (`gui/lib/home/`) holds one `PageChannel` per moved page. A page's `Open`
+  and `Close` also carry its `visit`, a number per opening: Flutter keeps a
+  popped page through its exit animation, so a reopened page's `Open` can come
+  before the old one's `Close`, which then changes nothing.
 - **Boot:** Dart sends its application support directory and device name;
   the hub opens the core in `<dir>/skywave`. The GUI is its own device with
   its own data (D25). A hot restart reruns Rust's `main` and reopens the
@@ -2378,7 +2389,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `SetDefaultSafetyCheck`; the core keeps them in its `settings` table and
   shows them back on the settings view (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
-  notifications page) wherever a page can go back; it never leaves the app,
+  notifications or worktrees page) wherever a page can go back; it never leaves the app,
   and the session page's own Esc (closing the timeline's search bar, leaving
   the composer) comes first.
 - **Approve and deny** (GUI): on the session page Ctrl+Shift+A approves and

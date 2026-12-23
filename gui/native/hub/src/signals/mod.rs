@@ -19,6 +19,8 @@
 //!   (`CropLinesUpdate`), and the blob a delete or crop names
 //!   (`BlobTargetView`).
 //! - [`effects`]: one-shot platform effects (`PlatformEffect`).
+//! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
+//!   `WorktreesShown` out).
 
 mod app_screen;
 mod boot;
@@ -31,6 +33,7 @@ mod search;
 mod shell;
 mod timeline;
 mod workdir;
+mod worktrees;
 
 pub use app_screen::{
     AppScreenCapture, AppScreenDevice, AppScreenKeyView, AppScreenRow, AppScreenTextResult,
@@ -60,7 +63,7 @@ pub use screen::{
     SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
     StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
     SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
-    ViewTab, WorktreeRemoveView, WorktreeRepoView, WorktreeSessionView, WorktreeView,
+    ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
@@ -74,4 +77,8 @@ pub use workdir::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirLine, WorkdirLineKind, WorkdirPaneKind, WorkdirPushRow, WorkdirScreen,
     WorkdirTextUpdate,
+};
+pub use worktrees::{
+    WorktreeRepoView, WorktreeSessionView, WorktreeTagView, WorktreeView, WorktreesIntent,
+    WorktreesShown,
 };

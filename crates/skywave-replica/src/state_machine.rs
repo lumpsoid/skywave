@@ -15,9 +15,9 @@ use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
 use skywave_proto::{
     BackgroundTask, BlobRef, Command, CommandKind, CommandResult, ContentHash, ConversationsResult,
     DeviceInfo, DirsResult, Event, EventBatch, EventKind, Fingerprint, Full, ImportedItem,
-    LoginFinishResult, LoginStartResult, PermissionMode, QuestionAnswer, RejectReason, RepoListing,
+    LoginFinishResult, LoginStartResult, PermissionMode, QuestionAnswer, RejectReason,
     RuleSuggestion, SafetyJudgment, ScreenAction, ScreenOutcome, ScreenShot, SessionOrigin,
-    SessionState as LogState, TaskId, ToolCall, ToolKind, ToolResult, WorktreeList, answers_fit,
+    SessionState as LogState, TaskId, ToolCall, ToolKind, ToolResult, answers_fit,
 };
 
 use crate::action::{Action, Route};
@@ -58,10 +58,9 @@ use crate::view::{
     SnippetId, StorageReport, StorageSession, StorageView, SubagentHeader, SubagentStatus,
     SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView, UsageLimitsResult,
     UsageLimitsUnavailable, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
-    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView, WorktreesView,
+    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
-use crate::worktrees::Worktrees;
 
 /// Work the core must do for an action, in order. Persistence effects come
 /// before the requests that make the action visible to the network.
@@ -165,7 +164,6 @@ enum Place {
     Pairing,
     Usage(Up),
     Storage(Up),
-    Worktrees,
     Approvals,
     /// The usage limits page, opened from the session on screen, if any:
     /// back returns there.
@@ -297,7 +295,6 @@ impl From<Route> for Place {
             Route::Pairing => Place::Pairing,
             Route::Usage => Place::Usage(Up::default()),
             Route::Storage => Place::Storage(Up::default()),
-            Route::Worktrees => Place::Worktrees,
             Route::Approvals => Place::Approvals,
             Route::UsageLimits => Place::UsageLimits(None),
         }
@@ -453,8 +450,6 @@ pub(crate) struct Model {
     conversations_req: u64,
     /// The storage screen's report; in memory only.
     storage: Storage,
-    /// The worktrees screen's list; in memory only.
-    worktrees: Worktrees,
     /// The usage limits page: the stored answer, and the read in flight
     /// or failed (in memory only).
     usage_limits: UsageLimits,
@@ -552,7 +547,6 @@ impl Model {
             dirs_req: 0,
             conversations_req: 0,
             storage: Storage::default(),
-            worktrees: Worktrees::default(),
             usage_limits: UsageLimits::default(),
             login: AgentLogin::default(),
             opening: None,
@@ -924,17 +918,6 @@ impl Model {
                 }
                 self.storage
                     .reclaim_device()
-                    .map(Effect::Request)
-                    .into_iter()
-                    .collect()
-            }
-            Action::RefreshWorktrees => {
-                if self.device().is_none() || self.place != Place::Worktrees {
-                    return Vec::new();
-                }
-                let online = self.online();
-                self.worktrees
-                    .refresh(online)
                     .map(Effect::Request)
                     .into_iter()
                     .collect()
@@ -1666,7 +1649,6 @@ impl Model {
                 let online = self.online();
                 let asked: Vec<Request> = match self.place {
                     Place::Storage(_) => self.storage.open(online),
-                    Place::Worktrees => self.worktrees.open(online).into_iter().collect(),
                     Place::UsageLimits(_) => self.usage_limits.open(online).into_iter().collect(),
                     _ => Vec::new(),
                 };
@@ -1749,7 +1731,6 @@ impl Model {
             | Place::Pairing
             | Place::Usage(Up::SessionList)
             | Place::Storage(Up::SessionList)
-            | Place::Worktrees
             | Place::Approvals => Route::SessionList,
             Place::ServerAddresses | Place::Usage(Up::Settings) | Place::Storage(Up::Settings) => {
                 Route::Settings
@@ -2960,10 +2941,8 @@ impl Model {
     /// The first result is final, as in the store.
     ///
     /// A delete or crop of a blob this settles as accepted changed what the
-    /// server stores, so an open storage screen asks for its report again;
-    /// a `RemoveWorktree` settled as accepted changes the worktree list, so
-    /// an open worktrees screen asks for it again. That holds whether the
-    /// reply or the log settled it.
+    /// server stores, so an open storage screen asks for its report again,
+    /// whether the reply or the log settled it.
     pub(crate) fn command_result(
         &mut self,
         id: CommandId,
@@ -2979,16 +2958,12 @@ impl Model {
                 entry.command.kind,
                 CommandKind::DeleteBlob { .. } | CommandKind::CropBlob { .. }
             );
-        let removes = accepted && matches!(entry.command.kind, CommandKind::RemoveWorktree { .. });
         entry.status = OutboxStatus::Done(result);
         entry.answered_at = Some(now);
         let online = self.online();
         let paired = self.device().is_some();
         match self.place {
             Place::Storage(_) if frees && paired => self.storage.refresh(online),
-            Place::Worktrees if removes && paired => {
-                self.worktrees.refresh(online).into_iter().collect()
-            }
             _ => Vec::new(),
         }
     }
@@ -3140,14 +3115,6 @@ impl Model {
         result: Result<StorageReport, TransportError>,
     ) {
         self.storage.reclaimed(req, result);
-    }
-
-    pub(crate) fn worktrees_listed(
-        &mut self,
-        req: u64,
-        result: Result<WorktreeList, TransportError>,
-    ) {
-        self.worktrees.listed(req, result);
     }
 
     /// Whether `req` is the request `ask` still waits on: anything else is
@@ -3506,7 +3473,6 @@ impl Model {
             Place::All => Screen::SessionList(self.session_list(ListKind::All, None)),
             Place::Usage(_) => Screen::Usage(self.usage_view()),
             Place::Storage(_) => Screen::Storage(self.storage_view()),
-            Place::Worktrees => Screen::Worktrees(self.worktrees_view()),
             Place::Approvals => Screen::Approvals(self.approvals_view()),
             Place::UsageLimits(_) => Screen::UsageLimits(self.usage_limits.view()),
             Place::Session { id, open, scope } => {
@@ -3945,35 +3911,6 @@ impl Model {
                 removal: removal(summary),
             })
             .collect()
-    }
-
-    fn worktrees_view(&self) -> WorktreesView {
-        let (status, list) = self.worktrees.shown();
-        let paths = list
-            .iter()
-            .flat_map(|list| &list.repos)
-            .filter_map(|repo| match &repo.listing {
-                RepoListing::Worktrees { worktrees, .. } => Some(worktrees),
-                RepoListing::Gone | RepoListing::Failed { .. } => None,
-            })
-            .flatten()
-            .map(|entry| entry.path.as_str());
-        let all = self.worktree_sessions();
-        let sessions: HashMap<String, Vec<WorktreeSession>> = paths
-            .filter_map(|path| {
-                let running: Vec<WorktreeSession> = all
-                    .iter()
-                    .filter(|s| s.workdir.as_deref() == Some(path))
-                    .cloned()
-                    .collect();
-                (!running.is_empty()).then(|| (path.to_owned(), running))
-            })
-            .collect();
-        WorktreesView {
-            status,
-            list,
-            sessions,
-        }
     }
 
     fn session_view(
@@ -6412,7 +6349,6 @@ mod tests {
     use super::*;
     use crate::view::{
         CandidateSource, Completion, CompletionStatus, FailReason, LinkRejection, Refusal,
-        WorktreesStatus, WorktreesUnavailable,
     };
 
     /// Paired as `device` at `srv:7443` with a server CA whose DER is
@@ -15442,46 +15378,6 @@ mod tests {
         );
     }
 
-    fn worktrees_view(f: &Fixture) -> WorktreesView {
-        match f.model.view().screen {
-            Screen::Worktrees(view) => view,
-            other => panic!("expected the worktrees screen, got {other:?}"),
-        }
-    }
-
-    fn worktrees_req(effects: &[Effect]) -> Option<u64> {
-        match effects {
-            [] => None,
-            [Effect::Request(Request::Worktrees { req })] => Some(*req),
-            other => panic!("expected a worktrees request, got {other:?}"),
-        }
-    }
-
-    /// One repository, `/srv/app`, whose worktrees are at `paths`.
-    fn worktree_list(paths: &[&str]) -> skywave_proto::WorktreeList {
-        skywave_proto::WorktreeList {
-            at: Utc::now(),
-            repos: vec![skywave_proto::RepoWorktrees {
-                repo: "/srv/app".into(),
-                listing: skywave_proto::RepoListing::Worktrees {
-                    worktrees: paths
-                        .iter()
-                        .map(|path| skywave_proto::WorktreeEntry {
-                            path: (*path).into(),
-                            branch: Some("feat/x".into()),
-                            head: None,
-                            main: false,
-                            missing: false,
-                            dirty: Some(false),
-                            merged: true,
-                        })
-                        .collect(),
-                    more: false,
-                },
-            }],
-        }
-    }
-
     /// A session created in a skywave worktree of `/srv/app`, in `workdir`.
     fn created_in_worktree(workdir: &str) -> EventKind {
         EventKind::SessionCreated {
@@ -15496,129 +15392,40 @@ mod tests {
     }
 
     #[test]
-    fn the_worktrees_screen_asks_on_opening_and_on_refresh() {
+    fn the_worktrees_page_is_told_of_every_session_and_its_removal() {
         let mut f = Fixture::paired();
-        assert_eq!(worktrees_req(&f.dispatch(Action::RefreshWorktrees)), None);
-
-        let first = worktrees_req(&f.dispatch(Action::Navigate(Route::Worktrees))).unwrap();
-        let view = worktrees_view(&f);
-        assert_eq!(view.status, WorktreesStatus::Loading);
-        assert_eq!(view.list, None);
-        let list = worktree_list(&["/srv/app-a"]);
-        f.model.worktrees_listed(first, Ok(list.clone()));
-        let view = worktrees_view(&f);
-        assert_eq!(view.status, WorktreesStatus::Ready);
-        assert_eq!(view.list, Some(list.clone()));
-
-        // A refresh keeps the list until its answer, and a failure keeps it.
-        let second = worktrees_req(&f.dispatch(Action::RefreshWorktrees)).unwrap();
-        assert_ne!(second, first);
-        assert_eq!(worktrees_view(&f).status, WorktreesStatus::Loading);
-        assert_eq!(worktrees_view(&f).list, Some(list.clone()));
-        f.model
-            .worktrees_listed(second, Err(TransportError::BadStatus(503)));
-        let view = worktrees_view(&f);
-        assert_eq!(
-            view.status,
-            WorktreesStatus::Unavailable(WorktreesUnavailable::Failed(
-                TransportError::BadStatus(503).to_string()
-            ))
-        );
-        assert_eq!(view.list, Some(list));
-
-        // Offline nothing is asked.
-        f.model.set_link(PairedLink::Reconnecting {
-            attempt: 1,
-            retry_at: chrono::Utc::now() + chrono::TimeDelta::seconds(1),
-            offline_since: chrono::Utc::now(),
-            reason: crate::view::LinkFailure::Unreachable,
-        });
-        assert_eq!(worktrees_req(&f.dispatch(Action::RefreshWorktrees)), None);
-        assert_eq!(
-            worktrees_view(&f).status,
-            WorktreesStatus::Unavailable(WorktreesUnavailable::Offline)
-        );
-
-        // Elsewhere a refresh asks nothing.
-        f.model.set_link(PairedLink::Online { latency_ms: 5 });
-        f.dispatch(Action::Navigate(Route::Settings));
-        assert_eq!(worktrees_req(&f.dispatch(Action::RefreshWorktrees)), None);
-    }
-
-    #[test]
-    fn the_worktrees_screen_names_the_sessions_in_each_worktree() {
-        let mut f = Fixture::paired();
-        let (p, q) = ("/srv/app-a", "/srv/app-b");
+        let workdir = "/srv/app-a";
         let a = SessionId::new();
-        f.log(a, vec![created_in_worktree(p)]);
+        f.log(a, vec![created_in_worktree(workdir)]);
         let b = SessionId::new();
-        f.log(b, vec![created_in_worktree(p)]);
+        f.log(b, vec![created_in_worktree(workdir)]);
         queued(&f.dispatch(archive(b, true)));
-        let c = f.session("/srv/other");
 
-        let first = worktrees_req(&f.dispatch(Action::Navigate(Route::Worktrees))).unwrap();
-        f.model.worktrees_listed(first, Ok(worktree_list(&[p, q])));
-        let view = worktrees_view(&f);
         // The replica's order: most recently active first, so B (logged
         // after A) leads.
-        let running = &view.sessions[p];
-        let ids: Vec<SessionId> = running.iter().map(|s| s.id).collect();
+        let sessions = f.model.worktree_sessions();
+        let ids: Vec<SessionId> = sessions.iter().map(|s| s.id).collect();
         assert_eq!(ids, vec![b, a]);
-        assert!(running[0].archived);
-        assert!(!running[1].archived && running[1].worktree && !running[1].worktree_removed);
-        assert!(!view.sessions.contains_key(q));
-        assert!(view.sessions.values().flatten().all(|s| s.id != c));
+        assert!(sessions[0].archived);
+        assert!(!sessions[1].archived && sessions[1].worktree && !sessions[1].worktree_removed);
+        assert_eq!(sessions[1].workdir.as_deref(), Some(workdir));
 
-        // Removing it shows as queued on its row, and nowhere else.
+        // Removing it shows as queued on its session, and nowhere else.
         let remove = queued(&f.dispatch(Action::RemoveWorktree { session_id: a }));
         assert_eq!(remove.kind, CommandKind::RemoveWorktree { session_id: a });
-        let view = worktrees_view(&f);
-        assert_eq!(view.sessions[p][0].removal, None);
-        assert_eq!(view.sessions[p][1].removal, Some(Outgoing::Queued));
+        let sessions = f.model.worktree_sessions();
+        assert_eq!(sessions[0].removal, None);
+        assert_eq!(sessions[1].removal, Some(Outgoing::Queued));
 
         // Its title is the one the session list shows.
-        let title = view.sessions[p][1].title.clone();
-        f.dispatch(Action::Back);
+        f.dispatch(Action::Navigate(Route::SessionList));
         let row = f
             .list_view()
             .sessions
             .into_iter()
             .find(|r| r.id == a)
             .unwrap();
-        assert_eq!(title, row.title);
-    }
-
-    #[test]
-    fn an_accepted_remove_worktree_refreshes_an_open_worktrees_screen() {
-        let mut f = Fixture::paired();
-        let a = SessionId::new();
-        f.log(a, vec![created_in_worktree("/srv/app-a")]);
-        let first = worktrees_req(&f.dispatch(Action::Navigate(Route::Worktrees))).unwrap();
-
-        // A refusal changed nothing on the server.
-        let refused = queued(&f.dispatch(Action::RemoveWorktree { session_id: a }));
-        let rejected = CommandResult::Rejected {
-            reason: RejectReason::ShellRunning,
-        };
-        assert!(
-            f.model
-                .command_result(refused.id, rejected, Utc::now())
-                .is_empty()
-        );
-
-        let removed = queued(&f.dispatch(Action::RemoveWorktree { session_id: a }));
-        let Some(Request::Worktrees { req }) = accept(&mut f, removed.id, 5) else {
-            panic!("expected a worktrees request");
-        };
-        assert_ne!(req, first);
-        assert_eq!(worktrees_view(&f).status, WorktreesStatus::Loading);
-        // Only the first answer counts.
-        assert_eq!(accept(&mut f, removed.id, 5), None);
-
-        // Closed, nothing is asked.
-        f.dispatch(Action::Navigate(Route::Settings));
-        let closed = queued(&f.dispatch(Action::RemoveWorktree { session_id: a }));
-        assert_eq!(accept(&mut f, closed.id, 6), None);
+        assert_eq!(sessions[1].title, row.title);
     }
 
     fn usage_limits_view(f: &Fixture) -> crate::view::UsageLimitsView {
@@ -16299,7 +16106,6 @@ mod tests {
             Screen::ServerAddresses(_) => "server addresses",
             Screen::Usage(_) => "usage",
             Screen::Storage(_) => "storage",
-            Screen::Worktrees(_) => "worktrees",
             Screen::Approvals(_) => "approvals",
             Screen::Search(_) => "search",
             Screen::UsageLimits(_) => "usage limits",
@@ -16361,7 +16167,6 @@ mod tests {
         };
         assert_back(&mut f, from_list(Route::Usage), "usage", "active list");
         assert_back(&mut f, from_list(Route::Storage), "storage", "active list");
-        assert_back(&mut f, nav(Route::Worktrees), "worktrees", "active list");
         assert_back(&mut f, nav(Route::Approvals), "approvals", "active list");
         // Re-pairing a paired device can be cancelled.
         assert_back(&mut f, nav(Route::Pairing), "pairing", "active list");

@@ -27,8 +27,6 @@ use skywave_present::session_info;
 use skywave_present::session_list::by_repo;
 use skywave_present::storage::{self, Grouping as StorageGrouping};
 use skywave_present::usage::{Grouping, NO_TURNS, Report, Span, Totals};
-use skywave_present::worktrees;
-use skywave_proto::{RepoListing, RepoWorktrees, WorktreeEntry};
 use skywave_replica::{
     AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, Candidate,
     CandidateSource, Completion, CompletionStatus, ComposerMode, ConversationPicker,
@@ -37,7 +35,6 @@ use skywave_replica::{
     RuleSuggestion, SafetyRuleView, Screen, SessionId, SessionInfoView, SessionListView,
     SessionRow, SessionState, SessionView, SettingsView, Snippet, StorageStatus, StorageView,
     SubagentHeader, TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
-    WorktreeSession, WorktreesView,
 };
 
 use crate::global_search::{self, GlobalSearch};
@@ -54,8 +51,7 @@ use crate::signals::{
     ScheduleRow, ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SessionViewKind,
     SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
     StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
-    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab, WorktreeRemoveView,
-    WorktreeRepoView, WorktreeSessionView, WorktreeView,
+    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -137,7 +133,6 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         },
         Screen::Usage(usage) => usage_view(usage, ui.usage, ui.wall_ms),
         Screen::Storage(view) => storage_view(view, ui.storage),
-        Screen::Worktrees(view) => worktrees_view(view),
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
         Screen::Approvals(view) => approvals_view(view),
         Screen::UsageLimits(view) => ScreenView::UsageLimits {
@@ -1509,94 +1504,6 @@ fn approvals_item(item: &WaitingApproval) -> ApprovalsItem {
         approval_id: item.id.0.to_string(),
         panel,
         note,
-    }
-}
-
-/// The worktrees screen: each repository's worktrees, with the sessions
-/// running in each. Repositories with a linked worktree in use come first.
-fn worktrees_view(view: &WorktreesView) -> ScreenView {
-    let mut repos: Vec<(u8, WorktreeRepoView)> = view
-        .list
-        .iter()
-        .flat_map(|list| &list.repos)
-        .map(|repo| (repo_rank(repo), worktree_repo_view(view, repo)))
-        .collect();
-    repos.sort_by_key(|(rank, _)| *rank);
-    ScreenView::Worktrees {
-        status_label: worktrees::status_line(view),
-        repos: repos.into_iter().map(|(_, repo)| repo).collect(),
-        empty_label: worktrees::empty_label(view),
-    }
-}
-
-/// Where a repository sorts on the worktrees screen: 0 when it lists a linked
-/// worktree, 1 when only its main one, 2 when gone or failed.
-fn repo_rank(repo: &RepoWorktrees) -> u8 {
-    match &repo.listing {
-        RepoListing::Worktrees {
-            worktrees: listed, ..
-        } if listed.iter().any(|entry| !entry.main) => 0,
-        RepoListing::Worktrees { .. } => 1,
-        RepoListing::Gone | RepoListing::Failed { .. } => 2,
-    }
-}
-
-fn worktree_repo_view(view: &WorktreesView, repo: &RepoWorktrees) -> WorktreeRepoView {
-    let mut entries: Vec<WorktreeView> = match &repo.listing {
-        RepoListing::Worktrees {
-            worktrees: listed, ..
-        } => listed
-            .iter()
-            .map(|entry| worktree_view(view, entry))
-            .collect(),
-        RepoListing::Gone | RepoListing::Failed { .. } => Vec::new(),
-    };
-    // Linked worktrees in use first, then the other linked ones, the main
-    // working tree last (`false` sorts first).
-    entries.sort_by_key(|w| (w.main, w.sessions.is_empty()));
-    WorktreeRepoView {
-        repo: clean_line(&repo.repo),
-        note: worktrees::listing_note(&repo.listing).map(|note| clean_line(&note)),
-        worktrees: entries,
-    }
-}
-
-fn worktree_view(view: &WorktreesView, entry: &WorktreeEntry) -> WorktreeView {
-    let (active, archived): (Vec<&WorktreeSession>, Vec<&WorktreeSession>) = view
-        .sessions
-        .get(&entry.path)
-        .into_iter()
-        .flatten()
-        .partition(|session| !session.archived);
-    // The first session that may be removed, archived ones last.
-    let remove = active
-        .iter()
-        .chain(&archived)
-        .find(|session| session.worktree && !session.worktree_removed)
-        .map(|session| WorktreeRemoveView {
-            session_id: session.id.0.to_string(),
-            title: clean_line(&session.title),
-        });
-    let removal_label = active
-        .iter()
-        .chain(&archived)
-        .find_map(|session| worktrees::removal_label(session.removal.as_ref()));
-    WorktreeView {
-        path: clean_line(&entry.path),
-        branch: clean_line(&worktrees::branch_label(entry)),
-        tags: worktrees::tags(entry),
-        main: entry.main,
-        sessions: active.into_iter().map(worktree_session_view).collect(),
-        archived: archived.into_iter().map(worktree_session_view).collect(),
-        remove,
-        removal_label,
-    }
-}
-
-fn worktree_session_view(session: &WorktreeSession) -> WorktreeSessionView {
-    WorktreeSessionView {
-        session_id: session.id.0.to_string(),
-        title: clean_line(&session.title),
     }
 }
 
