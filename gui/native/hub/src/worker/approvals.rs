@@ -131,7 +131,7 @@ mod tests {
     use super::super::Request;
     use super::super::tests::{Synced, hello, linked};
     use super::*;
-    use crate::signals::{DecisionView, ListKindView, SessionsIntent, SettingsIntent};
+    use crate::signals::{DecisionView, SettingsIntent};
 
     const OPEN: ApprovalsIntent = ApprovalsIntent::Open { epoch: 0, visit: 1 };
 
@@ -251,15 +251,8 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_under_it_follow_a_trust() {
+    fn the_settings_page_under_it_follows_a_trust() {
         let (mut synced, _, id) = waiting();
-        synced
-            .worker
-            .answer(Request::Sessions(SessionsIntent::Open {
-                epoch: 0,
-                visit: 1,
-                list: ListKindView::Active,
-            }));
         let settings = SettingsIntent::Open { epoch: 0, visit: 1 };
         synced.worker.answer(Request::Settings(settings));
         answer(&mut synced, OPEN);
@@ -269,10 +262,7 @@ mod tests {
         };
         let outs = answer(&mut synced, trust);
         assert_eq!(outs[0], empty());
-        assert!(
-            matches!(&outs[1..], [Out::Sessions(_), Out::Settings(_)]),
-            "{outs:?}"
-        );
+        assert!(matches!(&outs[1..], [Out::Settings(_)]), "{outs:?}");
         assert_eq!(queued(&synced).len(), 2, "the rule, then the approval");
     }
 

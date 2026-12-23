@@ -82,8 +82,8 @@ pub(crate) struct Followers {
 ///   page counts and the storage page notes on the output's row.
 /// - The approvals page names the sessions, and loses the approvals of one
 ///   that is gone. An answer given there leaves the link page's bell and joins
-///   its queue, leaves the session's count on the list, and can bring a trusted
-///   command to the settings page.
+///   its queue, and can bring a trusted command to the settings page. The
+///   session list counts what waits in the log, which only sync changes.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -162,7 +162,6 @@ pub(crate) fn followers(request: &Request) -> Followers {
             ApprovalsIntent::Resolve { .. } | ApprovalsIntent::TrustAndApprove { .. },
         ) => Followers {
             link: true,
-            sessions: true,
             settings: true,
             ..Followers::default()
         },
