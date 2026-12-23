@@ -53,10 +53,10 @@ use crate::view::{
     PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
-    ScreenRequestState, Seq, SessionFrameView, SessionId, SessionInfoView, SessionListView,
-    SessionNowView, SessionRef, SessionRow, SessionSettingsView, SessionState, SessionView,
-    SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView, Snippet,
-    SnippetId, StepView, StorageReport, StorageSession, StorageView, SubagentHeader,
+    ScreenRequestState, Seq, SessionAskView, SessionFrameView, SessionId, SessionInfoView,
+    SessionListView, SessionNowView, SessionRef, SessionRow, SessionSettingsView, SessionState,
+    SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView,
+    Snippet, SnippetId, StepView, StorageReport, StorageSession, StorageView, SubagentHeader,
     SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView,
     UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView, ViewState,
     WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
@@ -4061,53 +4061,11 @@ impl Model {
         let summary = self.session_or_creating(id)?;
         let events = open.map_or(&[][..], |open| open.events.as_slice());
         let (mut timeline, rules) = self.timeline(id, events);
-        let pending_approval = summary.pending_approval().and_then(|approval| {
-            events.iter().find_map(|(_, event)| match &event.kind {
-                EventKind::ApprovalRequested {
-                    id,
-                    call,
-                    tool,
-                    summary,
-                    input,
-                    suggestions,
-                    shell,
-                } if *id == approval => Some(ApprovalPrompt {
-                    id: *id,
-                    call: *call,
-                    from: call
-                        .and_then(|call| tool_item(&timeline, call)?.0)
-                        .and_then(|outer| subagent_item(&timeline, outer))
-                        .map(|(_, view)| view.title.clone()),
-                    tool: tool.clone(),
-                    summary: summary.clone(),
-                    input: input.as_ref().map(|f| self.full_view(f)),
-                    suggestions: suggestions.clone(),
-                    shell: shell.clone(),
-                    answer: self.local_answer(*id, suggestions, true),
-                }),
-                _ => None,
-            })
-        });
-        let pending_question = summary.pending_approval().and_then(|approval| {
-            events.iter().find_map(|(_, event)| match &event.kind {
-                EventKind::QuestionAsked {
-                    id,
-                    call,
-                    questions,
-                } if *id == approval => Some(QuestionPrompt {
-                    id: *id,
-                    call: *call,
-                    from: call
-                        .and_then(|call| tool_item(&timeline, call)?.0)
-                        .and_then(|outer| subagent_item(&timeline, outer))
-                        .map(|(_, view)| view.title.clone()),
-                    questions: questions.clone(),
-                    answer: self.local_answer(*id, &[], true),
-                    answers: self.local_answers(*id),
-                }),
-                _ => None,
-            })
-        });
+        let asked = summary.pending_approval();
+        let pending_approval =
+            asked.and_then(|asked| self.approval_prompt(events, &timeline, asked));
+        let pending_question =
+            asked.and_then(|asked| self.question_prompt(events, &timeline, asked));
         let state = session_state(&summary);
         let interrupt = self.session_interrupt(id, &state);
         let stop = self.session_stop(id);
@@ -4657,12 +4615,7 @@ impl Model {
     pub(crate) fn session_now(&self, id: SessionId) -> Option<SessionNowView> {
         let summary = self.session_or_creating(id)?;
         let events = self.events(id);
-        let scope = match &self.place {
-            Place::Session {
-                id: shown, scope, ..
-            } if *shown == id => *scope,
-            _ => Scope::default(),
-        };
+        let scope = self.scope_of(id);
         let subagent = scope
             .subagent
             .and_then(|call| Some((call, self.subagent_status(id, events, call)?)));
@@ -4697,6 +4650,123 @@ impl Model {
         })
     }
 
+    /// What session `id`'s agent waits on the user for, in the scope the screen
+    /// shows of it; `None` for nothing, and before the session's events are
+    /// loaded. The timeline is folded only while something waits, and from the
+    /// calls it is about on.
+    pub(crate) fn session_ask(&self, id: SessionId) -> Option<SessionAskView> {
+        let asked = self.session_or_creating(id)?.pending_approval()?;
+        let events = self.events(id);
+        let (timeline, _) = self.timeline(id, &events[ask_start(events, asked)?..]);
+        let scope = self.scope_of(id);
+        // As the screen narrows to a subagent: one the events do not name
+        // shows the main view.
+        let subagent = scope
+            .subagent
+            .filter(|call| call_at(events, *call, Some(ToolKind::Subagent)).is_some());
+        let on_screen = |item: &&TimelineItem| match item {
+            TimelineItem::Logged {
+                parent, context, ..
+            } => match subagent {
+                Some(_) => *parent == subagent,
+                None => parent.is_none() && scope.context.is_none_or(|viewing| viewing == *context),
+            },
+            TimelineItem::Pending { .. } | TimelineItem::Change { .. } => false,
+        };
+        let call_item = |asking: Option<CallId>| {
+            let is_call = |item: &&TimelineItem| {
+                matches!(
+                    item,
+                    TimelineItem::Logged { entry: Entry::Tool(tool), .. } if asking == Some(tool.call)
+                )
+            };
+            timeline.iter().find(is_call).filter(on_screen).cloned()
+        };
+        if let Some(prompt) = self.approval_prompt(events, &timeline, asked) {
+            let alone = |item: &&TimelineItem| {
+                matches!(
+                    item,
+                    TimelineItem::Logged { entry: Entry::Approval { id, .. }, .. } if *id == asked
+                )
+            };
+            let item = match prompt.call {
+                Some(call) => call_item(Some(call)),
+                None => timeline.iter().find(alone).filter(on_screen).cloned(),
+            };
+            return Some(SessionAskView::Approval { prompt, item });
+        }
+        let prompt = self.question_prompt(events, &timeline, asked)?;
+        let item = call_item(prompt.call);
+        Some(SessionAskView::Question { prompt, item })
+    }
+
+    /// The prompt of the approval `asked`, if `events` hold it; `timeline` is
+    /// their fold.
+    fn approval_prompt(
+        &self,
+        events: &[(Seq, Event)],
+        timeline: &[TimelineItem],
+        asked: ApprovalId,
+    ) -> Option<ApprovalPrompt> {
+        events.iter().find_map(|(_, event)| match &event.kind {
+            EventKind::ApprovalRequested {
+                id,
+                call,
+                tool,
+                summary,
+                input,
+                suggestions,
+                shell,
+            } if *id == asked => Some(ApprovalPrompt {
+                id: *id,
+                call: *call,
+                from: asking_subagent(timeline, *call),
+                tool: tool.clone(),
+                summary: summary.clone(),
+                input: input.as_ref().map(|f| self.full_view(f)),
+                suggestions: suggestions.clone(),
+                shell: shell.clone(),
+                answer: self.local_answer(*id, suggestions, true),
+            }),
+            _ => None,
+        })
+    }
+
+    /// As [`Model::approval_prompt`], for a question.
+    fn question_prompt(
+        &self,
+        events: &[(Seq, Event)],
+        timeline: &[TimelineItem],
+        asked: ApprovalId,
+    ) -> Option<QuestionPrompt> {
+        events.iter().find_map(|(_, event)| match &event.kind {
+            EventKind::QuestionAsked {
+                id,
+                call,
+                questions,
+            } if *id == asked => Some(QuestionPrompt {
+                id: *id,
+                call: *call,
+                from: asking_subagent(timeline, *call),
+                questions: questions.clone(),
+                answer: self.local_answer(*id, &[], true),
+                answers: self.local_answers(*id),
+            }),
+            _ => None,
+        })
+    }
+
+    /// What the screen shows of session `id`: all of its main view unless it is
+    /// on it.
+    fn scope_of(&self, id: SessionId) -> Scope {
+        match &self.place {
+            Place::Session {
+                id: shown, scope, ..
+            } if *shown == id => *scope,
+            _ => Scope::default(),
+        }
+    }
+
     /// This device's latest interrupt of session `id`, in `state`, until its
     /// effect is in the replica.
     fn session_interrupt(&self, id: SessionId, state: &SessionState) -> Option<Outgoing> {
@@ -4714,9 +4784,7 @@ impl Model {
         events: &[(Seq, Event)],
         call: CallId,
     ) -> Option<SubagentStatus> {
-        let start = events.iter().position(|(_, event)| {
-            matches!(&event.kind, EventKind::ToolCall(tool) if tool.call == Some(call))
-        })?;
+        let start = call_at(events, call, None)?;
         let (items, _) = self.timeline(id, &events[start..]);
         subagent_item(&items, call)?.1.subagent.clone()
     }
@@ -6435,6 +6503,50 @@ fn subagent_item(items: &[TimelineItem], call: CallId) -> Option<(Option<CallId>
     tool_item(items, call).filter(|(_, view)| view.kind == ToolKind::Subagent)
 }
 
+/// The title of the subagent whose call `call` is; `None` for the main agent's,
+/// and for a call not in `items`.
+fn asking_subagent(items: &[TimelineItem], call: Option<CallId>) -> Option<String> {
+    let outer = tool_item(items, call?)?.0?;
+    Some(subagent_item(items, outer)?.1.title.clone())
+}
+
+/// Where `events` log the call `call`, of `kind` if one is given.
+fn call_at(events: &[(Seq, Event)], call: CallId, kind: Option<ToolKind>) -> Option<usize> {
+    events.iter().position(|(_, event)| {
+        matches!(
+            &event.kind,
+            EventKind::ToolCall(tool) if tool.call == Some(call)
+                && kind.is_none_or(|kind| kind == tool.display.kind)
+        )
+    })
+}
+
+/// From where on `events` tell all of what `asked` is about: its call, and the
+/// call of the subagent that made it. `None` when they do not hold it.
+fn ask_start(events: &[(Seq, Event)], asked: ApprovalId) -> Option<usize> {
+    let (at, call) = events
+        .iter()
+        .enumerate()
+        .find_map(|(at, (_, event))| match &event.kind {
+            EventKind::ApprovalRequested { id, call, .. }
+            | EventKind::QuestionAsked { id, call, .. }
+                if *id == asked =>
+            {
+                Some((at, *call))
+            }
+            _ => None,
+        })?;
+    let Some(called) = call.and_then(|call| call_at(events, call, None)) else {
+        return Some(at);
+    };
+    let outer = match &events[called].1.kind {
+        EventKind::ToolCall(tool) => tool.parent,
+        _ => None,
+    };
+    let outer = outer.and_then(|outer| call_at(events, outer, None));
+    Some(outer.unwrap_or(called).min(called).min(at))
+}
+
 /// The subagent the `Agent` call `call` runs, from a folded timeline: its
 /// trail follows the calls it runs under while they are subagents' too.
 fn subagent_header(items: &[TimelineItem], call: CallId) -> Option<SubagentHeader> {
@@ -7336,6 +7448,52 @@ mod tests {
         ));
     }
 
+    /// What waits is told as the screen tells it, and its call only where the
+    /// screen shows it.
+    #[test]
+    fn an_ask_comes_with_its_call_where_the_screen_shows_it() {
+        let mut f = Fixture::paired();
+        let sid = f.session("/srv/a");
+        let (outer, call, approval) = (CallId::new(), CallId::new(), ApprovalId::new());
+        let of_subagent = |kind| match kind {
+            EventKind::ToolCall(tool) => EventKind::ToolCall(ToolCall {
+                parent: Some(outer),
+                ..tool
+            }),
+            other => other,
+        };
+        f.log(
+            sid,
+            vec![
+                EventKind::SessionStateChanged(LogState::AgentWorking),
+                tool_call(Some(CallId::new()), ToolKind::Shell, "$ ls"),
+                tool_call(Some(outer), ToolKind::Subagent, "Explore"),
+                of_subagent(tool_call(Some(call), ToolKind::Shell, "$ make")),
+            ],
+        );
+        assert_eq!(f.model.session_ask(sid), None);
+        f.log(sid, vec![approval_requested(approval, Some(call))]);
+        assert_eq!(f.model.session_ask(sid), None, "its events are not loaded");
+
+        f.open(sid);
+        let ask = |f: &Fixture| match f.model.session_ask(sid) {
+            Some(SessionAskView::Approval { prompt, item }) => {
+                assert_eq!(Some(&prompt), f.session_view().pending_approval.as_ref());
+                assert_eq!(prompt.from.as_deref(), Some("Explore"));
+                item
+            }
+            other => panic!("not an approval: {other:?}"),
+        };
+        assert_eq!(ask(&f), None, "the main view does not show it");
+        f.dispatch(Action::ViewSubagent {
+            session_id: sid,
+            call: Some(outer),
+        });
+        let item = ask(&f);
+        assert!(item.is_some());
+        assert_eq!(item, f.session_view().timeline.last().cloned());
+    }
+
     #[test]
     fn question_prompt_takes_answers_that_fit_or_a_denial() {
         let mut f = Fixture::paired();
@@ -7378,6 +7536,13 @@ mod tests {
                 questions: questions.clone(),
                 answer: None,
                 answers: Vec::new(),
+            })
+        );
+        assert_eq!(
+            f.model.session_ask(sid),
+            Some(SessionAskView::Question {
+                prompt: view.pending_question.unwrap(),
+                item: view.timeline.last().cloned(),
             })
         );
         let Some(Entry::Tool(tool)) = entries(&f).into_iter().nth(1) else {

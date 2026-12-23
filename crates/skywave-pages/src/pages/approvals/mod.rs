@@ -2,7 +2,9 @@
 //! session, oldest first, answered in place (D63). A question is listed, and
 //! answered in its session.
 
-use skywave_present::approval::{always_label, answer_label, full_input_label, rule_text};
+use skywave_present::approval::{
+    always_label, answer_label, full_input_label, resolution, rule_text, trust_and_approve,
+};
 use skywave_present::format::approval_origin;
 use skywave_present::sections::approval_lost;
 use skywave_present::text::clean_line;
@@ -137,15 +139,9 @@ impl ApprovalsPage {
         modules: ApprovalsModules<'_>,
     ) -> Answer {
         self.run(approval, modules, |_, prompt| {
-            let offered = rule.is_none_or(|rule| {
-                decision == Decision::Approve && usize::from(rule) < prompt.rules.len()
-            });
-            let answer = Action::ResolveApproval {
-                id: approval,
-                decision,
-                rule,
-            };
-            if offered { vec![answer] } else { Vec::new() }
+            resolution(approval, decision, rule, prompt.rules.len())
+                .into_iter()
+                .collect()
         })
     }
 
@@ -160,23 +156,7 @@ impl ApprovalsPage {
         modules: ApprovalsModules<'_>,
     ) -> Answer {
         self.run(approval, modules, |session_id, prompt| {
-            let offered = |rule: &Vec<String>| {
-                !rule.is_empty() && prompt.commands.iter().any(|words| words.starts_with(rule))
-            };
-            if rules.is_empty() || !rules.iter().all(offered) {
-                return Vec::new();
-            }
-            let trust = rules.into_iter().map(|words| Action::SetSafetyRule {
-                session_id,
-                words,
-                on: true,
-            });
-            let approve = Action::ResolveApproval {
-                id: approval,
-                decision: Decision::Approve,
-                rule: None,
-            };
-            trust.chain([approve]).collect()
+            trust_and_approve(session_id, approval, &prompt.commands, rules).unwrap_or_default()
         })
     }
 

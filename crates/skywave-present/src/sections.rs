@@ -522,6 +522,69 @@ pub fn tool_sections(view: &ToolView) -> Vec<Section<'_>> {
     out
 }
 
+/// The lines of some content; a final line break ends the last line, it
+/// does not start one. Nothing for empty content.
+pub fn content_lines(text: &str) -> Vec<&str> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+/// While collapsed: how many more lines there are, `… +12 lines`. Where
+/// the blob behind them stands is its label, not the note.
+pub fn more_note(section: &Section, preview: usize, shown: usize) -> Option<String> {
+    let whole = section
+        .lines
+        .map_or(preview, |lines| lines as usize)
+        .max(preview);
+    let rest = whole.checked_sub(shown).filter(|&rest| rest > 0)?;
+    Some(format!(
+        "… +{rest} {}",
+        if rest == 1 { "line" } else { "lines" }
+    ))
+}
+
+/// What a line of a section is, for its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineStyle {
+    Plain,
+    /// A diff's `+` line.
+    Added,
+    /// A diff's `-` line.
+    Removed,
+    /// A diff's `+++`/`---` line.
+    FileHeader,
+    /// A diff's `@@` line.
+    Hunk,
+    /// What a failed tool said.
+    Error,
+}
+
+/// A content line's colour: diff lines by their sign, an error's all red.
+pub fn line_style(section: &Section, line: &str) -> LineStyle {
+    if section.error {
+        return LineStyle::Error;
+    }
+    if section.format != BodyFormat::Diff {
+        return LineStyle::Plain;
+    }
+    if line.starts_with("+++") || line.starts_with("---") {
+        LineStyle::FileHeader
+    } else if line.starts_with('+') {
+        LineStyle::Added
+    } else if line.starts_with('-') {
+        LineStyle::Removed
+    } else if line.starts_with("@@") {
+        LineStyle::Hunk
+    } else {
+        LineStyle::Plain
+    }
+}
+
 /// Kinds whose content is a file's lines.
 fn is_file(kind: ToolKind) -> bool {
     matches!(kind, ToolKind::FileWrite | ToolKind::FileRead)

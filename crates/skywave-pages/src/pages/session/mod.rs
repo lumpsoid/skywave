@@ -1,16 +1,25 @@
-//! The session page. So far its header, the session panel, the Now strip and how
-//! the session's agent is set, with what the user can do in each; the rest of the
-//! page is still the head's.
+//! The session page. So far its header, the session panel, the Now strip with
+//! what the agent asks the user, and how the session's agent is set, with what
+//! the user can do in each; the rest of the page is still the head's.
 
+mod ask;
 mod frame;
 mod now;
 mod settings;
 
+use skywave_present::approval::{resolution, trust_and_approve};
+use skywave_present::policy::question_unanswered;
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    Action, AgentView, Core, Effort, PermissionMode, SessionFrameView, SessionId, TaskId,
+    Action, AgentView, ApprovalId, Core, Decision, Effort, PermissionMode, QuestionPrompt,
+    SessionAskView, SessionFrameView, SessionId, TaskId,
 };
 
+pub use ask::{
+    ApprovalAsk, Ask, GivenAnswer, OwnAnswer, Preview, PreviewLine, QuestionAsk, QuestionChoice,
+    QuestionPart,
+};
+use ask::{Picks, approval, ask, one_tap, tapped};
 pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
 use frame::{background_work, frame};
 pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
@@ -25,6 +34,9 @@ pub struct SessionScreen {
     pub frame: Frame,
     pub work: BackgroundWork,
     pub now: Now,
+    /// What the agent waits on the user for; `None` for nothing, and until the
+    /// core's screen has loaded the session.
+    pub ask: Option<Ask>,
     pub agent: AgentSettings,
     pub safety_check: SafetyCheck,
 }
@@ -54,6 +66,8 @@ pub enum SessionPageError {
     TurnNotStopped,
     #[error("The link was not retried: this device could not read its own data. Try again.")]
     LinkNotRetried,
+    #[error("Your answer could not be saved on this device. Answer again.")]
+    NotAnswered,
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -67,6 +81,9 @@ pub struct SessionModules<'a> {
 #[derive(Debug, Default)]
 pub struct SessionPage {
     state: State,
+    /// What the user picked for the question they picked for last. Kept over a
+    /// close, so leaving the session loses none of it.
+    picks: Option<Picks>,
 }
 
 #[derive(Debug, Default)]
@@ -97,7 +114,7 @@ impl SessionPage {
         session: SessionId,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
-        let shown = look(session, modules);
+        let shown = look(session, self.picks.as_ref(), modules);
         self.state = State::Open {
             visit,
             session,
@@ -296,13 +313,133 @@ impl SessionPage {
         })
     }
 
+    /// Queues the answer to `asked`, which `session` waits on, stored before this
+    /// returns; `rule` grants that offered rule with an approval. A denial
+    /// declines a question. One no longer waiting for this device (a second tap,
+    /// another device's answer), a question approved or a rule not offered
+    /// changes nothing, as for a session the page is not open on.
+    pub fn resolve(
+        &mut self,
+        session: SessionId,
+        asked: ApprovalId,
+        decision: Decision,
+        rule: Option<u8>,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.reply(session, modules, |view| {
+            let offered = match view {
+                SessionAskView::Approval { prompt, item } => {
+                    let ask = approval(&prompt, item.as_ref());
+                    (ask.approval == asked && ask.can_answer).then_some(ask.rules.len())
+                }
+                SessionAskView::Question { prompt, .. } => {
+                    (decision == Decision::Deny && waits(&prompt, asked)).then_some(0)
+                }
+            };
+            Some(vec![resolution(asked, decision, rule, offered?)?])
+        })
+    }
+
+    /// Queues the trust in each of `rules`, then the approval `asked`, which a
+    /// rule alone would leave waiting. Each rule is the first words of a command
+    /// the approval offers; if one is not, or there is none, nothing changes, as
+    /// for what [`SessionPage::resolve`] leaves alone.
+    pub fn trust_and_approve(
+        &mut self,
+        session: SessionId,
+        asked: ApprovalId,
+        rules: Vec<Vec<String>>,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.reply(session, modules, |view| match view {
+            SessionAskView::Approval { prompt, item } if prompt.id == asked => {
+                // It offers none once answered.
+                let commands = approval(&prompt, item.as_ref()).commands;
+                trust_and_approve(session, asked, &commands, rules)
+            }
+            SessionAskView::Approval { .. } | SessionAskView::Question { .. } => None,
+        })
+    }
+
+    /// Picks `option` of part `part` of the question `asked`, or takes the pick
+    /// back, as `on` says. Where one tap answers, it queues that answer, stored
+    /// before this returns. An option already so or not offered, and a question
+    /// no longer waiting for this device, change nothing.
+    pub fn pick(
+        &mut self,
+        session: SessionId,
+        asked: ApprovalId,
+        part: usize,
+        option: usize,
+        on: bool,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let mut answers = None;
+        if let Some(prompt) = self.waiting_question(session, asked, modules) {
+            if one_tap(&prompt.questions) {
+                answers = tapped(&prompt, option).filter(|_| on && part == 0);
+            } else {
+                self.picks_for(&prompt)
+                    .pick(&prompt.questions, part, option, on);
+            }
+        }
+        self.reply(session, modules, |_| {
+            Some(vec![Action::AnswerQuestion {
+                id: asked,
+                answers: answers?,
+            }])
+        })
+    }
+
+    /// Takes `text` as the user's own answer to part `part` of the question
+    /// `asked`. An edit of a field emptied since it was filled at `rev` changes
+    /// nothing, nor does one of a question no longer waiting for this device.
+    pub fn write_answer(
+        &mut self,
+        session: SessionId,
+        asked: ApprovalId,
+        part: usize,
+        rev: u32,
+        text: &str,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        if let Some(prompt) = self.waiting_question(session, asked, modules) {
+            self.picks_for(&prompt)
+                .write(&prompt.questions, part, rev, text);
+        }
+        self.run(session, modules, || None)
+    }
+
+    /// Queues what is picked and written for the question `asked`, stored before
+    /// this returns. One with a part unanswered, or no longer waiting for this
+    /// device (a second tap), changes nothing.
+    pub fn send_answers(
+        &mut self,
+        session: SessionId,
+        asked: ApprovalId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let answers = self
+            .waiting_question(session, asked, modules)
+            .and_then(|prompt| {
+                let picks = self.picks.as_ref().filter(|picks| picks.are_for(asked))?;
+                picks.answers(&prompt.questions)
+            });
+        self.reply(session, modules, |_| {
+            Some(vec![Action::AnswerQuestion {
+                id: asked,
+                answers: answers?,
+            }])
+        })
+    }
+
     /// The screen after the replica changed; `None` while closed, and when it
     /// is the one already shown.
     pub fn synced(&mut self, modules: SessionModules<'_>) -> Option<SessionScreen> {
         let State::Open { session, shown, .. } = &mut self.state else {
             return None;
         };
-        let next = look(*session, modules);
+        let next = look(*session, self.picks.as_ref(), modules);
         if **shown == next {
             return None;
         }
@@ -337,14 +474,64 @@ impl SessionPage {
         })
     }
 
-    /// Dispatches `action`, if there is one and the page is open on `session`,
-    /// and shows what follows. The error beside it is what a refused write
-    /// answers.
+    /// The question `asked`, while the page is open on `session`, which waits on
+    /// it, and this device may answer.
+    fn waiting_question(
+        &self,
+        session: SessionId,
+        asked: ApprovalId,
+        modules: SessionModules<'_>,
+    ) -> Option<QuestionPrompt> {
+        if !matches!(&self.state, State::Open { session: open, .. } if *open == session) {
+            return None;
+        }
+        match modules.core.session_ask(session)? {
+            SessionAskView::Question { prompt, .. } => waits(&prompt, asked).then_some(prompt),
+            SessionAskView::Approval { .. } => None,
+        }
+    }
+
+    /// The picks for `prompt`, in place of another question's.
+    fn picks_for(&mut self, prompt: &QuestionPrompt) -> &mut Picks {
+        let kept = self.picks.take().filter(|picks| picks.are_for(prompt.id));
+        self.picks
+            .insert(kept.unwrap_or_else(|| Picks::new(prompt)))
+    }
+
+    /// [`SessionPage::run_all`] with the answer `actions` makes of what the
+    /// session waits on now.
+    fn reply(
+        &mut self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+        actions: impl FnOnce(SessionAskView) -> Option<Vec<Action>>,
+    ) -> Answer {
+        self.run_all(session, modules, || {
+            let actions = actions(modules.core.session_ask(session)?)?;
+            Some((actions, SessionPageError::NotAnswered))
+        })
+    }
+
+    /// [`SessionPage::run_all`] with one action.
     fn run(
         &mut self,
         session: SessionId,
         modules: SessionModules<'_>,
         action: impl FnOnce() -> Option<(Action, SessionPageError)>,
+    ) -> Answer {
+        self.run_all(session, modules, || {
+            action().map(|(action, failure)| (vec![action], failure))
+        })
+    }
+
+    /// Dispatches `actions` in order, if there are any and the page is open on
+    /// `session`, and shows what follows. The error beside them is what a refused
+    /// write answers.
+    fn run_all(
+        &mut self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+        actions: impl FnOnce() -> Option<(Vec<Action>, SessionPageError)>,
     ) -> Answer {
         let State::Open {
             session: open,
@@ -355,19 +542,30 @@ impl SessionPage {
             return Ok(None);
         };
         if *open == session
-            && let Some((action, failure)) = action()
+            && let Some((actions, failure)) = actions()
         {
-            modules.core.dispatch(action).map_err(|error| {
-                tracing::warn!(session = %session.0, %error, "session not changed");
-                failure
-            })?;
+            for action in actions {
+                if let Err(error) = modules.core.dispatch(action) {
+                    tracing::warn!(session = %session.0, %error, "session not changed");
+                    return Err(failure);
+                }
+            }
         }
-        **shown = look(*open, modules);
+        **shown = look(*open, self.picks.as_ref(), modules);
         Ok((**shown).clone())
     }
 }
 
-fn look(session: SessionId, modules: SessionModules<'_>) -> Option<SessionScreen> {
+/// `prompt` is the question `asked`, and this device may answer it.
+fn waits(prompt: &QuestionPrompt, asked: ApprovalId) -> bool {
+    prompt.id == asked && question_unanswered(prompt)
+}
+
+fn look(
+    session: SessionId,
+    picks: Option<&Picks>,
+    modules: SessionModules<'_>,
+) -> Option<SessionScreen> {
     let settings = modules.core.session_settings(session)?;
     let view = modules.core.session_frame(session)?;
     Some(SessionScreen {
@@ -379,6 +577,10 @@ fn look(session: SessionId, modules: SessionModules<'_>) -> Option<SessionScreen
             &view,
             &modules.core.link_facts().link,
         ),
+        ask: modules
+            .core
+            .session_ask(session)
+            .map(|view| ask(&view, picks)),
         agent: agent_settings(&settings.agent),
         safety_check: safety_check(&settings),
     })

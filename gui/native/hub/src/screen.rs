@@ -4,18 +4,17 @@
 
 use skywave_present::approval::{always_label, answer_label, full_input_label, rule_text};
 use skywave_present::format::{
-    TRAIL_SEPARATOR, approval_origin, context_moved_label, context_row, delivery_label,
-    move_refusal, outgoing_label, subagent_status, trail, viewing_hint,
+    TRAIL_SEPARATOR, approval_origin, context_moved_label, context_row, move_refusal,
+    outgoing_label, subagent_status, trail, viewing_hint,
 };
 use skywave_present::policy::{question_unanswered, unanswered};
-use skywave_present::question::reply_text;
+use skywave_present::question::reply_label;
 use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
 };
 use skywave_replica::{
-    ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, Outgoing, PermissionMode,
-    QuestionPrompt, Screen, SessionId, SessionView, Snippet, SubagentHeader, TimelineItem,
-    ViewState,
+    ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, PermissionMode, QuestionPrompt,
+    Screen, SessionId, SessionView, Snippet, SubagentHeader, TimelineItem, ViewState,
 };
 
 use crate::signals::{
@@ -378,16 +377,6 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
             _ => None,
         })
     });
-    let answer_label = prompt.answer.as_ref().map(|answer| {
-        let label = match (&answer.outgoing, &answer.delivery) {
-            (Outgoing::Queued | Outgoing::Sending, Some(delivery)) => {
-                delivery_label(delivery, &answer.outgoing)
-            }
-            _ => outgoing_label(&answer.outgoing),
-        };
-        let words = clean_line(&reply_text(prompt).unwrap_or_default());
-        format!("{words} · {label}")
-    });
     QuestionPanel {
         approval_id: prompt.id.0.to_string(),
         from: prompt
@@ -414,7 +403,7 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
             })
             .collect(),
         can_answer: question_unanswered(prompt),
-        answer_label,
+        answer_label: reply_label(prompt),
         answer: prompt.answer.as_ref().map(|a| outgoing_view(&a.outgoing)),
     }
 }

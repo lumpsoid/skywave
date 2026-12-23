@@ -1836,6 +1836,22 @@ pub struct SessionNowView {
     pub waiting: usize,
 }
 
+/// What a session's agent waits on the user for, for a head's page of its own.
+/// `item` is the timeline's item of the call it is about (or, for an approval of
+/// no logged call, of the approval), where the core's screen shows it: not a
+/// subagent's in the main view, nor one of a context the view leaves out.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionAskView {
+    Approval {
+        prompt: ApprovalPrompt,
+        item: Option<TimelineItem>,
+    },
+    Question {
+        prompt: QuestionPrompt,
+        item: Option<TimelineItem>,
+    },
+}
+
 /// A step of an agent's: a tool call, or a message it wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepView {

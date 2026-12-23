@@ -29,9 +29,9 @@ use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind,
-    PairingView, SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView,
-    SessionSettingsView, StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane,
-    WorkdirView,
+    PairingView, SessionAskView, SessionFrameView, SessionId, SessionInfoView, SessionListView,
+    SessionNowView, SessionSettingsView, StorageView, UsageLimitsView, UsageView, ViewState,
+    WorkdirPane, WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -371,6 +371,14 @@ impl Core {
     /// the log already has, come from those the core's screen has loaded.
     pub fn session_now(&self, id: SessionId) -> Option<SessionNowView> {
         lock(&self.shared.state).model.session_now(id)
+    }
+
+    /// What session `id`'s agent waits on the user for, with this device's
+    /// answer on its way; `None` while it waits for nothing. It moves no screen
+    /// and reads no events from the store: `None` too until the core's screen
+    /// has loaded the session's.
+    pub fn session_ask(&self, id: SessionId) -> Option<SessionAskView> {
+        lock(&self.shared.state).model.session_ask(id)
     }
 
     /// What session `id` is called now; `None` for one the replica does not

@@ -907,3 +907,265 @@ fn offline_the_strip_counts_what_waits_and_retries() {
         Some(skywave_replica::Request::RetryNow)
     ));
 }
+
+impl Fixture {
+    /// The agent waits on the shell command `command`, offering one rule.
+    fn asks_to_run(&self, call: Option<CallId>, command: &str) -> ApprovalId {
+        let id = ApprovalId::new();
+        self.log(EventKind::ApprovalRequested {
+            id,
+            call,
+            tool: "Bash".into(),
+            summary: format!("$ {command}"),
+            input: None,
+            suggestions: vec![skywave_proto::RuleSuggestion {
+                label: "Bash(git:*)".into(),
+                scope: skywave_proto::RuleScope::Session,
+            }],
+            shell: Some(command.into()),
+        });
+        id
+    }
+
+    /// The agent asks one question per entry of `multi`, whether it takes
+    /// several of its two options.
+    fn asks_about(&self, multi: &[bool]) -> ApprovalId {
+        let id = ApprovalId::new();
+        let option = |label: &str| skywave_replica::QuestionOption {
+            label: label.into(),
+            description: String::new(),
+            preview: None,
+        };
+        let question = |multi_select: &bool| skywave_replica::Question {
+            header: "Bread".into(),
+            text: "Which bread?".into(),
+            options: vec![option("Rye"), option("Spelt")],
+            multi_select: *multi_select,
+        };
+        self.log(EventKind::QuestionAsked {
+            id,
+            call: None,
+            questions: multi.iter().map(question).collect(),
+        });
+        id
+    }
+
+    fn resolve(&mut self, id: ApprovalId, decision: Decision, rule: Option<u8>) -> Answer {
+        let session = self.session;
+        self.call(|page, modules| page.resolve(session, id, decision, rule, modules))
+    }
+
+    fn pick(&mut self, id: ApprovalId, part: usize, option: usize, on: bool) -> QuestionAsk {
+        let session = self.session;
+        let answer = self.call(|page, m| page.pick(session, id, part, option, on, m));
+        question_of(&answer.unwrap().unwrap())
+    }
+
+    fn write(&mut self, id: ApprovalId, part: usize, rev: u32, text: &str) -> QuestionAsk {
+        let session = self.session;
+        let answer = self.call(|page, m| page.write_answer(session, id, part, rev, text, m));
+        question_of(&answer.unwrap().unwrap())
+    }
+
+    fn send_answers(&mut self, id: ApprovalId) -> QuestionAsk {
+        let session = self.session;
+        let answer = self.call(|page, modules| page.send_answers(session, id, modules));
+        question_of(&answer.unwrap().unwrap())
+    }
+}
+
+fn approval_of(screen: &SessionScreen) -> ApprovalAsk {
+    match &screen.ask {
+        Some(Ask::Approval(ask)) => (**ask).clone(),
+        other => panic!("not an approval: {other:?}"),
+    }
+}
+
+fn question_of(screen: &SessionScreen) -> QuestionAsk {
+    match &screen.ask {
+        Some(Ask::Question(ask)) => (**ask).clone(),
+        other => panic!("not a question: {other:?}"),
+    }
+}
+
+fn picked(part: &QuestionPart) -> Vec<bool> {
+    part.options.iter().map(|option| option.picked).collect()
+}
+
+#[test]
+fn an_approval_shows_its_call_and_a_few_lines_of_it() {
+    let mut f = Fixture::new();
+    assert_eq!(f.on_screen().ask, None);
+    let call = CallId::new();
+    let lines: Vec<String> = (0..12).map(|n| format!("+line {n}")).collect();
+    f.log(EventKind::ToolCall(ToolCall {
+        call: Some(call),
+        parent: None,
+        name: "Edit".into(),
+        display: ToolDisplay {
+            kind: ToolKind::FileEdit,
+            title: "src/lib.rs".into(),
+            detail: Some("1 change".into()),
+            body: Some(skywave_proto::Body {
+                format: skywave_proto::BodyFormat::Diff,
+                preview: lines.join("\n"),
+                lines: 12,
+                full: None,
+            }),
+        },
+        input: None,
+    }));
+    f.asks_to_run(Some(call), "git status");
+    let ask = approval_of(&f.open());
+    assert_eq!((&*ask.tool, &*ask.title), ("Edit", "src/lib.rs"));
+    assert_eq!(ask.detail.as_deref(), Some("1 change"));
+    assert!(ask.call.is_some() && ask.can_answer);
+    let preview = ask.preview.unwrap();
+    assert_eq!(preview.lines.len(), 10);
+    assert_eq!(
+        preview.lines[0].style,
+        skywave_present::sections::LineStyle::Added
+    );
+    assert_eq!(preview.note.as_deref(), Some("… +2 lines"));
+    let always = ask.always_label.unwrap();
+    assert!(always.starts_with("Always allow Bash(git:*) ("), "{always}");
+}
+
+#[test]
+fn an_approval_is_answered_once() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let id = f.asks_to_run(None, "git status");
+    let shown = f.open();
+    let same = f.resolve(id, Decision::Approve, Some(1));
+    assert_eq!(same, Ok(Some(shown.clone())), "no such rule");
+    let same = f.resolve(ApprovalId::new(), Decision::Approve, None);
+    assert_eq!(same, Ok(Some(shown)), "another approval");
+
+    for _ in 0..2 {
+        let screen = f.resolve(id, Decision::Approve, Some(0)).unwrap().unwrap();
+        let ask = approval_of(&screen);
+        assert!(!ask.can_answer);
+        assert_eq!((ask.rules.len(), ask.commands.len()), (0, 0));
+        assert_eq!(ask.always_label, None);
+        assert!(ask.answer.unwrap().label.starts_with("you approved"));
+    }
+    let answer = CommandKind::ResolveApproval {
+        id,
+        decision: Decision::Approve,
+        rule: Some(0),
+    };
+    assert_eq!(f.queued(), [answer]);
+}
+
+#[test]
+fn trusting_a_command_approves_too() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let id = f.asks_to_run(None, "git status");
+    f.open();
+    let session = f.session;
+    let mut trust = |word: &str| {
+        let rules = vec![vec![word.to_owned()]];
+        f.call(|page, modules| page.trust_and_approve(session, id, rules, modules))
+            .unwrap()
+    };
+    assert!(approval_of(&trust("rm").unwrap()).can_answer, "not offered");
+    trust("git");
+    trust("git");
+    let rule = CommandKind::SetSafetyRule {
+        session_id: session,
+        words: vec!["git".into()],
+        on: true,
+    };
+    let approve = CommandKind::ResolveApproval {
+        id,
+        decision: Decision::Approve,
+        rule: None,
+    };
+    assert_eq!(f.queued(), [rule, approve]);
+}
+
+#[test]
+fn one_question_of_one_option_is_answered_by_picking_it() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let id = f.asks_about(&[false]);
+    let ask = question_of(&f.open());
+    assert!(ask.one_tap && ask.can_answer && !ask.can_send);
+    assert!(f.pick(id, 0, 7, true).can_answer, "not offered");
+    let approved = f.resolve(id, Decision::Approve, None).unwrap().unwrap();
+    assert!(question_of(&approved).can_answer, "takes no approval");
+
+    for _ in 0..2 {
+        let ask = f.pick(id, 0, 1, true);
+        assert!(!ask.can_answer);
+        let label = ask.answer.unwrap().label;
+        assert!(label.starts_with("you answered: Spelt · "), "{label}");
+    }
+    let answers = vec![skywave_replica::QuestionAnswer {
+        picked: vec![1],
+        other: None,
+    }];
+    assert_eq!(f.queued(), [CommandKind::AnswerQuestion { id, answers }]);
+}
+
+#[test]
+fn picks_wait_until_every_question_has_an_answer() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let id = f.asks_about(&[false, true]);
+    f.open();
+    let ask = f.write(id, 0, 0, "Barley");
+    assert_eq!(ask.parts[0].own.text, "Barley");
+    assert!(!ask.can_send && !ask.one_tap);
+    f.send_answers(id);
+    assert_eq!(f.queued(), [], "one has no answer");
+
+    // An option takes the place of the words, and an edit of the field as it
+    // was before comes too late.
+    let own = f.pick(id, 0, 0, true).parts[0].own.clone();
+    assert_eq!((&*own.text, own.rev), ("", 1));
+    let ask = f.write(id, 0, 0, "Barley!");
+    assert_eq!(picked(&ask.parts[0]), [true, false]);
+    // A repeated tap is no second one.
+    f.pick(id, 1, 1, true);
+    let ask = f.pick(id, 1, 1, true);
+    assert_eq!(picked(&ask.parts[1]), [false, true]);
+    f.pick(id, 1, 0, true);
+    f.pick(id, 1, 0, false);
+    assert!(f.write(id, 1, 0, "seeds").can_send);
+
+    // The page closed and opened again keeps them.
+    f.page.close(1);
+    assert!(question_of(&f.open()).can_send);
+    for _ in 0..2 {
+        assert!(!f.send_answers(id).can_answer);
+    }
+    let answer = |at, other: Option<&str>| skywave_replica::QuestionAnswer {
+        picked: vec![at],
+        other: other.map(str::to_owned),
+    };
+    let answers = vec![answer(0, None), answer(1, Some("seeds"))];
+    assert_eq!(f.queued(), [CommandKind::AnswerQuestion { id, answers }]);
+}
+
+#[test]
+fn a_question_is_declined_and_an_answer_not_saved_says_so() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let id = f.asks_about(&[false]);
+    f.open();
+    f.core.db().refuse_writes().unwrap();
+    let failed = f.resolve(id, Decision::Deny, None);
+    assert_eq!(failed, Err(SessionPageError::NotAnswered));
+    assert!(question_of(&f.open()).can_answer);
+
+    let mut f = Fixture::new();
+    f.on_screen();
+    let id = f.asks_about(&[true]);
+    f.open();
+    let screen = f.resolve(id, Decision::Deny, None).unwrap().unwrap();
+    let label = question_of(&screen).answer.unwrap().label;
+    assert!(label.starts_with("you declined · "), "{label}");
+}

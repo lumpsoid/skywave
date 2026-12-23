@@ -22,7 +22,8 @@ use skywave_present::format::{
 };
 use skywave_present::markdown as md;
 use skywave_present::sections::{
-    ItemKey, PREVIEW_LINES, Section, change_note, delivery, sections, selectable, unseen_blob,
+    ItemKey, LineStyle as PresentLineStyle, PREVIEW_LINES, Section, change_note, content_lines,
+    delivery, line_style, more_note, sections, selectable, unseen_blob,
 };
 use skywave_present::text::{clean_line, clean_text};
 use skywave_replica::attachment::attachment_path;
@@ -1010,6 +1011,18 @@ fn section_view(section: &Section, expanded: bool, heads: &mut BlobHeads) -> Opt
     Some(view)
 }
 
+/// A line's colour, for Dart.
+pub fn line_style_view(style: PresentLineStyle) -> LineStyle {
+    match style {
+        PresentLineStyle::Plain => LineStyle::Plain,
+        PresentLineStyle::Added => LineStyle::Added,
+        PresentLineStyle::Removed => LineStyle::Removed,
+        PresentLineStyle::FileHeader => LineStyle::FileHeader,
+        PresentLineStyle::Hunk => LineStyle::Hunk,
+        PresentLineStyle::Error => LineStyle::Error,
+    }
+}
+
 /// A section's head as the approval panel shows it: at most `max` lines of
 /// its preview, then what was left out.
 pub fn preview_view(section: &Section, max: usize) -> SectionView {
@@ -1037,7 +1050,7 @@ fn view_of(
         lines: lines
             .into_iter()
             .map(|text| SectionLine {
-                style: line_style(section, &text),
+                style: line_style_view(line_style(section, &text)),
                 text,
             })
             .collect(),
@@ -1109,20 +1122,6 @@ fn span(span: md::Span) -> MarkdownSpan {
     }
 }
 
-/// While collapsed: how many more lines there are, `… +12 lines`. Where
-/// the blob behind them stands is its label, not the note.
-fn more_note(section: &Section, preview: usize, shown: usize) -> Option<String> {
-    let whole = section
-        .lines
-        .map_or(preview, |lines| lines as usize)
-        .max(preview);
-    let rest = whole.checked_sub(shown).filter(|&rest| rest > 0)?;
-    Some(format!(
-        "… +{rest} {}",
-        if rest == 1 { "line" } else { "lines" }
-    ))
-}
-
 /// A section's blob with where its download stands ([`download_state`]):
 /// `not downloaded · 4.0 KiB`, `downloading · 1.0 KiB of 4.0 KiB (25%)`.
 pub fn blob_facts(blob: &BlobView) -> BlobFacts {
@@ -1151,39 +1150,6 @@ pub fn blob_facts(blob: &BlobView) -> BlobFacts {
             BlobState::NotDownloaded { .. } | BlobState::Failed { .. }
         ),
     }
-}
-
-/// A content line's colour: diff lines by their sign, an error's all red.
-fn line_style(section: &Section, line: &str) -> LineStyle {
-    if section.error {
-        return LineStyle::Error;
-    }
-    if section.format != BodyFormat::Diff {
-        return LineStyle::Plain;
-    }
-    if line.starts_with("+++") || line.starts_with("---") {
-        LineStyle::FileHeader
-    } else if line.starts_with('+') {
-        LineStyle::Added
-    } else if line.starts_with('-') {
-        LineStyle::Removed
-    } else if line.starts_with("@@") {
-        LineStyle::Hunk
-    } else {
-        LineStyle::Plain
-    }
-}
-
-/// The lines of some content; a final line break ends the last line, it
-/// does not start one. Nothing for empty content.
-pub fn content_lines(text: &str) -> Vec<&str> {
-    let text = text.strip_suffix('\n').unwrap_or(text);
-    if text.is_empty() {
-        return Vec::new();
-    }
-    text.split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect()
 }
 
 #[cfg(test)]
