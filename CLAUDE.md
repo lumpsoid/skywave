@@ -154,10 +154,12 @@ Meta: `<meta id>` · Commits: <shas>
 
 - The Rust workspace follows @ARCH-RUST-WORKSPACE.md.
 - The GUI (`gui/` and its hub, `gui/native/hub`) follows @ARCH-CORE-HEAD.md:
-  the Rust side decides, Flutter renders and sends intents. The hub's
-  `worker.rs` and Dart's `PageChannels` are its skeleton; no page has moved
-  onto them yet, and the rest of the hub (`head.rs`, `run.rs`) and `gui/lib`
-  (`Holders`) predate it. Write new GUI code to it, and
+  the Rust side decides, Flutter renders and sends intents. The reference
+  page is worktrees: `crates/skywave-pages/src/pages/worktrees/`,
+  `signals/worktrees.rs` and `worker/worktrees.rs` in `gui/native/hub/src/`,
+  `gui/lib/worktrees/worktrees_page.dart`, and their tests. Read it before
+  writing a page. The pages not moved yet still run on `Head`, `GuiIntent`
+  and `Holders`, and move one by one (D72). Write new GUI code to it, and
   don't restructure existing code as a side effect (principle 12).
 
 ## Layout
@@ -166,7 +168,15 @@ Meta: `<meta id>` · Commits: <shas>
 - `crates/skywaved`: server: event log, supervisor, agent adapters
   (`src/agent/claude_code/`), pairing and the CA.
 - `crates/skywave-replica`: the device's copy of the server's log and its
-  outbox: storage and pure rules. Sync, link and transport still live in it.
+  outbox: storage and pure rules. No runtime; it spawns nothing.
+- `crates/skywave-sync`: the sync engine (link, outbox sender, blob
+  downloads) on its own tokio runtime. Holds no handle to the replica; the
+  head starts and stops it.
+- `crates/skywave-replica-https`: the HTTPS connection to the server (TLS,
+  zstd, pairing requests), behind the replica's `Connector` and `Transport`.
+  Only heads and tests name it.
+- `crates/skywave-pages`: the GUI's page controllers (D72): each page's
+  state, intents and screen. The hub maps signals to them.
 - `crates/skywave-present`: presentation decisions shared by every head.
 - `crates/skywave-safety`: the safety check (D59): proves a shell command
   read-only inside a workdir. No side effects (reads only file metadata);
