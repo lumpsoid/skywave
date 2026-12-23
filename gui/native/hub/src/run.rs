@@ -41,7 +41,7 @@ use crate::panics::panic_message;
 use crate::signals::{
     Boot, Booted, GuiIntent, HubFailed, LinkIntent, NotificationsIntent, NotifyKind, PairingIntent,
     PlatformEffect, ScreenUpdate, ScreenView, ServerAddressesIntent, SessionsIntent,
-    SettingsIntent, WorktreesIntent,
+    SettingsIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -107,6 +107,8 @@ struct PageIntents {
     server_addresses: SignalReceiver<DartSignalPack<ServerAddressesIntent>>,
     sessions: SignalReceiver<DartSignalPack<SessionsIntent>>,
     settings: SignalReceiver<DartSignalPack<SettingsIntent>>,
+    usage: SignalReceiver<DartSignalPack<UsageIntent>>,
+    usage_limits: SignalReceiver<DartSignalPack<UsageLimitsIntent>>,
     worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
 }
 
@@ -119,6 +121,8 @@ impl PageIntents {
             server_addresses: ServerAddressesIntent::get_dart_signal_receiver(),
             sessions: SessionsIntent::get_dart_signal_receiver(),
             settings: SettingsIntent::get_dart_signal_receiver(),
+            usage: UsageIntent::get_dart_signal_receiver(),
+            usage_limits: UsageLimitsIntent::get_dart_signal_receiver(),
             worktrees: WorktreesIntent::get_dart_signal_receiver(),
         }
     }
@@ -143,6 +147,13 @@ impl PageIntents {
             ),
             forward(&self.sessions, epoch, worker.clone(), Request::Sessions),
             forward(&self.settings, epoch, worker.clone(), Request::Settings),
+            forward(&self.usage, epoch, worker.clone(), Request::Usage),
+            forward(
+                &self.usage_limits,
+                epoch,
+                worker.clone(),
+                Request::UsageLimits
+            ),
             forward(&self.worktrees, epoch, worker, Request::Worktrees),
         );
         pending().await
@@ -642,11 +653,9 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
         ScreenView::Unpaired => "unpaired",
         ScreenView::SessionList => "session list",
         ScreenView::Session { .. } => "session",
-        ScreenView::Usage { .. } => "usage",
         ScreenView::Storage { .. } => "storage",
         ScreenView::Search { .. } => "search",
         ScreenView::Approvals { .. } => "approvals",
-        ScreenView::UsageLimits { .. } => "usage limits",
         ScreenView::SessionInfo { .. } => "session info",
         ScreenView::Workdir { .. } => "workdir",
         ScreenView::Crop { .. } => "crop",
@@ -1029,6 +1038,8 @@ mod tests {
         let (_server_addresses_dart, server_addresses) = rinf::signal_channel();
         let (_sessions_dart, sessions) = rinf::signal_channel();
         let (_settings_dart, settings) = rinf::signal_channel();
+        let (_usage_dart, usage) = rinf::signal_channel();
+        let (_usage_limits_dart, usage_limits) = rinf::signal_channel();
         let open = WorktreesIntent::Open { epoch: 1, visit: 2 };
         for message in [
             WorktreesIntent::Open { epoch: 0, visit: 1 },
@@ -1048,6 +1059,8 @@ mod tests {
             server_addresses,
             sessions,
             settings,
+            usage,
+            usage_limits,
             worktrees,
         };
         let (queue, mut requests) = unbounded_channel();

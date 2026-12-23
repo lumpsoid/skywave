@@ -5,14 +5,14 @@ use skywave_replica::SyncReport;
 
 use crate::signals::{
     CreatePromptIntent, NotificationsIntent, ServerAddressesIntent, SessionsIntent, SettingsIntent,
-    WorktreesIntent,
+    UsageIntent, UsageLimitsIntent, WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
-    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, sessions, settings,
-    worktrees,
+    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, sessions, settings, usage,
+    usage_limits, worktrees,
 };
 use crate::head::HeadPreferences;
 
@@ -27,6 +27,8 @@ pub(crate) struct Followers {
     server_addresses: bool,
     sessions: bool,
     settings: bool,
+    usage: bool,
+    usage_limits: bool,
     worktrees: bool,
     #[cfg(test)]
     echo: bool,
@@ -38,6 +40,10 @@ pub(crate) struct Followers {
 /// - The app coming back on screen may be days later: the link page's login
 ///   warning counts them, and the session list says how long ago each session
 ///   was active. A minute passing changes only the latter.
+/// - The usage page counts days back from today, and the usage limits page says
+///   how long ago the limits were read and when each resets.
+/// - The usage page names the sessions and marks the archived ones; one deleted
+///   takes its turns with it.
 /// - What the head dispatches changes the link page (a queued command, the
 ///   open session, whose approvals are not elsewhere) and the session list
 ///   (a draft, what was read, a session just created). The worktrees page
@@ -62,6 +68,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
             link: true,
             sessions: true,
             settings: true,
+            usage: true,
+            usage_limits: true,
             ..Followers::default()
         },
         Request::Notifications(NotificationsIntent::Turn { .. }) => Followers {
@@ -72,6 +80,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
         Request::Tick => Followers {
             sessions: true,
             settings: true,
+            usage: true,
+            usage_limits: true,
             ..Followers::default()
         },
         Request::Settings(
@@ -108,8 +118,14 @@ pub(crate) fn followers(request: &Request) -> Followers {
         Request::Sessions(
             SessionsIntent::SetArchived { .. }
             | SessionsIntent::Rename { .. }
-            | SessionsIntent::Delete { .. }
-            | SessionsIntent::CreateLike { .. }
+            | SessionsIntent::Delete { .. },
+        ) => Followers {
+            link: true,
+            usage: true,
+            ..Followers::default()
+        },
+        Request::Sessions(
+            SessionsIntent::CreateLike { .. }
             | SessionsIntent::Dismiss { .. }
             | SessionsIntent::ConversationPick { .. }
             | SessionsIntent::Create {
@@ -160,6 +176,17 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SettingsIntent::RetryLogin
             | SettingsIntent::DismissLogin,
         )
+        | Request::Usage(
+            UsageIntent::Open { .. }
+            | UsageIntent::Close { .. }
+            | UsageIntent::PickSpan { .. }
+            | UsageIntent::PickGrouping { .. },
+        )
+        | Request::UsageLimits(
+            UsageLimitsIntent::Open { .. }
+            | UsageLimitsIntent::Close { .. }
+            | UsageLimitsIntent::Refresh,
+        )
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
@@ -183,13 +210,16 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// a page's answer can change too: a login from this device. The settings page
 /// shows the server, the trusted commands and that login. The pairing page
 /// shows how an attempt to pair ended, and nothing else sync brings; the server
-/// addresses page the addresses it left.
+/// addresses page the addresses it left. The usage page totals the turns in the
+/// log, and the usage limits page shows what became of the read it asked for.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
             link: true,
             sessions: true,
             settings: true,
+            usage: true,
+            usage_limits: true,
             worktrees: true,
             ..Followers::default()
         },
@@ -199,6 +229,8 @@ fn synced(report: &SyncReport) -> Followers {
             server_addresses: true,
             sessions: true,
             settings: true,
+            usage: true,
+            usage_limits: true,
             worktrees: true,
             ..Followers::default()
         },
@@ -206,6 +238,7 @@ fn synced(report: &SyncReport) -> Followers {
         SyncReport::Answer { .. } => Followers {
             link: true,
             settings: true,
+            usage_limits: true,
             ..Followers::default()
         },
         SyncReport::LinkStopped { .. }
@@ -240,6 +273,16 @@ pub(crate) fn refresh(
     }
     if followers.settings {
         outs.extend(settings::refresh(shared, &mut pages.settings, clock));
+    }
+    if followers.usage {
+        outs.extend(usage::refresh(shared, &mut pages.usage, clock));
+    }
+    if followers.usage_limits {
+        outs.extend(usage_limits::refresh(
+            shared,
+            &mut pages.usage_limits,
+            clock,
+        ));
     }
     if followers.worktrees {
         outs.extend(worktrees::refresh(shared, &mut pages.worktrees));

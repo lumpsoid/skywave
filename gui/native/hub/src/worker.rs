@@ -25,6 +25,8 @@ mod sessions;
 mod settings;
 mod stay_connected;
 mod thread;
+mod usage;
+mod usage_limits;
 mod worktrees;
 
 use std::fmt;
@@ -37,6 +39,8 @@ use skywave_pages::pages::pairing::PairingPage;
 use skywave_pages::pages::server_addresses::ServerAddressesPage;
 use skywave_pages::pages::sessions::SessionsPage;
 use skywave_pages::pages::settings::SettingsPage;
+use skywave_pages::pages::usage::UsagePage;
+use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
 use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
@@ -46,7 +50,8 @@ use crate::head::HeadPreferences;
 use crate::signals::{
     LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
     PlatformEffect, ServerAddressesIntent, ServerAddressesShown, SessionsIntent, SessionsShown,
-    SettingsIntent, SettingsShown, WorktreesIntent, WorktreesShown,
+    SettingsIntent, SettingsShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown,
+    WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -76,6 +81,8 @@ pub(crate) enum Request {
     ServerAddresses(ServerAddressesIntent),
     Sessions(SessionsIntent),
     Settings(SettingsIntent),
+    Usage(UsageIntent),
+    UsageLimits(UsageLimitsIntent),
     Worktrees(WorktreesIntent),
     #[cfg(test)]
     Probe(probe::ProbeIntent),
@@ -93,6 +100,8 @@ pub(crate) enum Out {
     ServerAddresses(ServerAddressesShown),
     Sessions(SessionsShown),
     Settings(SettingsShown),
+    Usage(UsageShown),
+    UsageLimits(UsageLimitsShown),
     Worktrees(WorktreesShown),
     /// Of no page: the background service.
     Effect(PlatformEffect),
@@ -114,6 +123,8 @@ impl Out {
             Out::ServerAddresses(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
             Out::Settings(shown) => shown.send_signal_to_dart(),
+            Out::Usage(shown) => shown.send_signal_to_dart(),
+            Out::UsageLimits(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
             Out::Effect(effect) => effect.send_signal_to_dart(),
             // The loop is gone during shutdown.
@@ -149,6 +160,8 @@ pub(crate) struct Pages {
     server_addresses: ServerAddressesPage,
     sessions: SessionsPage,
     settings: SettingsPage,
+    usage: UsagePage,
+    usage_limits: UsageLimitsPage,
     worktrees: WorktreesPage,
     #[cfg(test)]
     probe: probe::ProbePage,
@@ -237,6 +250,10 @@ impl Worker {
             }
             Request::Settings(intent) => {
                 settings::handle(shared, &mut pages.settings, intent, self.clock)
+            }
+            Request::Usage(intent) => usage::handle(shared, &mut pages.usage, intent, self.clock),
+            Request::UsageLimits(intent) => {
+                usage_limits::handle(shared, &mut pages.usage_limits, intent, self.clock)
             }
             Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
             #[cfg(test)]

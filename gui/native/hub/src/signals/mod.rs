@@ -25,6 +25,10 @@
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
+//! - [`usage`]: the usage page's own channel (`UsageIntent` in, `UsageShown`
+//!   out).
+//! - [`usage_limits`]: the usage limits page's own channel
+//!   (`UsageLimitsIntent` in, `UsageLimitsShown` out).
 //! - [`workdir`]: the workdir screen's data (`ScreenView::Workdir`), and the
 //!   text of its shown diff or file (`WorkdirTextUpdate`), once per blob.
 //! - [`crop`]: the crop page (`ScreenView::Crop`), its line windows
@@ -49,6 +53,8 @@ mod session_list;
 mod settings;
 mod shell;
 mod timeline;
+mod usage;
+mod usage_limits;
 mod workdir;
 mod worktrees;
 
@@ -80,8 +86,7 @@ pub use screen::{
     RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView,
     SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
     StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
-    SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
-    ViewTab,
+    SubagentHeaderView, SubagentRowView, TaskRow, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
@@ -101,6 +106,8 @@ pub use timeline::{
     SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TimelineRow,
     TimelineUpdate, ToolFacts, ToolKindView, ToolState,
 };
+pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageSpanView};
+pub use usage_limits::{UsageLimitsIntent, UsageLimitsShown};
 pub use workdir::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirLine, WorkdirLineKind, WorkdirPaneKind, WorkdirPushRow, WorkdirScreen,

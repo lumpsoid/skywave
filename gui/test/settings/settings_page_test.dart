@@ -49,6 +49,7 @@ void main() {
         onNotifications: () => opened.add('notifications'),
         onRepair: () => opened.add('pairing'),
         onServerAddresses: () => opened.add('server addresses'),
+        onUsage: () => opened.add('usage'),
       ),
     ),
   );
@@ -116,6 +117,7 @@ void main() {
             onNotifications: () {},
             onRepair: () {},
             onServerAddresses: () {},
+            onUsage: () {},
           ),
         },
       ),
@@ -284,8 +286,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
     }
+    expect(opened, ['usage']);
     expect(sent, [
-      const GuiIntentAct(action: ActionIntentNavigate(route: RouteView.usage)),
       const GuiIntentAct(
         action: ActionIntentNavigate(route: RouteView.storage),
       ),

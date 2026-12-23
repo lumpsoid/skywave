@@ -20,7 +20,6 @@ use skywave_present::policy::{
 use skywave_present::sections::{ItemKey, call_content, find, main_content, sections, wanted_blob};
 use skywave_present::steps;
 use skywave_present::storage::Grouping as StorageGrouping;
-use skywave_present::usage::{Grouping, Span};
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
 use skywave_replica::attachment;
@@ -49,7 +48,7 @@ use crate::signals::{
     ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, CropLinesUpdate, GuiIntent,
     HistoryRowView, HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate,
     SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow,
-    TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
+    TimelineUpdate, Utf16Range, WorkdirTextUpdate,
 };
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -404,8 +403,6 @@ pub struct Head {
     recreate: Option<RecreateUi>,
     rename: Option<RenamePrompt>,
     rename_tag: Option<Tag>,
-    /// The usage screen's days and grouping (`UsageShow`).
-    usage: (Span, Grouping),
     /// The storage screen's list (`StorageShow`).
     storage: StorageGrouping,
     /// The text of the workdir diff or file shown.
@@ -1395,22 +1392,6 @@ impl Head {
                 self.rename_tag = Some(tag);
             }
             GuiIntent::RenameCancel => self.rename = None,
-            GuiIntent::UsageShow { span, grouping } => {
-                self.usage = (
-                    match span {
-                        UsageSpanView::Today => Span::Today,
-                        UsageSpanView::Week => Span::Week,
-                        UsageSpanView::Month => Span::Month,
-                        UsageSpanView::All => Span::All,
-                    },
-                    match grouping {
-                        UsageGroupingView::Day => Grouping::Day,
-                        UsageGroupingView::Session => Grouping::Session,
-                        UsageGroupingView::Workdir => Grouping::Workdir,
-                        UsageGroupingView::Model => Grouping::Model,
-                    },
-                );
-            }
             GuiIntent::StorageShow { grouping } => {
                 self.storage = match grouping {
                     StorageGroupingView::Sessions => StorageGrouping::Sessions,
@@ -1703,7 +1684,6 @@ impl Head {
             recreate: self.recreate.as_ref(),
             rename: self.rename.as_ref(),
             composer: composer.as_ref(),
-            usage: self.usage,
             storage: self.storage,
             wall_ms: clock.wall_ms,
             workdir_text,

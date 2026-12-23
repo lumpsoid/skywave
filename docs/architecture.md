@@ -1699,10 +1699,13 @@ no longer decodes rather than failing.
   by local day, session, workdir or model. A turn with no cost is unpriced,
   never $0. Archived sessions count; a session deleted from this device took
   its turns with it, and the screen says so. The TUI opens it with `u` from
-  the session list; the GUI from Settings. Back from it, as from the
-  storage screen, returns to where it was opened: Settings or the session
-  list. In the GUI the core goes back to its session list, on which Dart keeps
-  Settings open.
+  the session list, and back returns to where it was opened. In the GUI it is
+  a page on the worker, over Settings (`UsageRoute`):
+  `skywave_pages::pages::usage::UsagePage`, `UsageIntent` and `UsageShown`
+  (`signals/usage.rs`), mapped in `worker/usage.rs`. The span and the grouping
+  are picked by an intent each, and the page keeps both over a close, until
+  the app ends. The storage screen is still Rust's: back from it the core goes
+  to its session list, on which Dart keeps Settings open.
 - **Context fill and subagent figures** (D46): two separate numbers, never
   added. The session's `SessionUsage::context` is the newest `TurnUsage`'s
   `context_tokens` of the context's limit, set at each turn's end; a turn
@@ -1863,8 +1866,12 @@ no longer decodes rather than failing.
   scope, percent, bar fill, warning, `resets in 2 h 13 min`), when the
   limits were read and why there is nothing to list; a figure the agent
   did not report is left out. The TUI opens it with `L` (session list,
-  usage screen); the GUI from the usage page. From a session the limits
-  show on its info page instead.
+  usage screen). In the GUI it is a page on the worker, over the usage page
+  (`UsageLimitsRoute`): `skywave_pages::pages::usage_limits::UsageLimitsPage`,
+  `UsageLimitsIntent` and `UsageLimitsShown` (`signals/usage_limits.rs`),
+  mapped in `worker/usage_limits.rs`. It asks through
+  `Core::open_usage_limits` and `Core::refresh_usage_limits`, which move no
+  screen of the core. From a session the limits show on its info page instead.
 - **Approvals screen** (`Route::Approvals`, D63): every approval this device
   can answer, from every session, oldest first (`Model::waiting_approvals`).
   Each item's `Asks` is an `Approval` prompt, a `Question` (answered in its
@@ -2445,8 +2452,9 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   worker, over `SettingsIntent` and `SettingsShown`
   (`skywave_pages::pages::settings`, mapped in `worker/settings.rs`), and
   `SettingsRoute` in the `RouteStack`, opened over the session list. The
-  server addresses page is `ServerAddressesRoute`, over it. Usage and storage
-  are still screens of Rust's, which go over it too. The TUI has its own
+  server addresses page is `ServerAddressesRoute` and the usage page
+  `UsageRoute`, over it. Storage is still a screen of Rust's, which goes over
+  it too. The TUI has its own
   `Screen::Settings`.
 - **Settings → Notifications** (`gui/lib/settings/notifications_page.dart`):
   four switches, Notifications, Approvals, Agent idle and Long shell runs; the
@@ -2461,7 +2469,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `SetSafetyCheck` of `SettingsIntent`; the core keeps them in its `settings`
   table and the page shows them back (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
-  settings, server addresses, notifications, worktrees or pairing page)
+  settings, server addresses, notifications, usage, usage limits, worktrees
+  or pairing page)
   wherever a page can go back; it never leaves the app, and the session
   page's own Esc (closing the timeline's search bar, leaving the composer)
   comes first.

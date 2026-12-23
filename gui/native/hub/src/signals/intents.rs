@@ -3,10 +3,7 @@ use serde::Deserialize;
 
 use super::app_screen::AppScreenKeyView;
 use super::crop::{BlobUseView, LineSpanView};
-use super::screen::{
-    EffortView, PermissionModeView, SessionViewKind, StorageGroupingView, UsageGroupingView,
-    UsageSpanView,
-};
+use super::screen::{EffortView, PermissionModeView, SessionViewKind, StorageGroupingView};
 use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
 use super::workdir::WorkdirPaneKind;
@@ -312,12 +309,6 @@ pub enum GuiIntent {
         name: String,
     },
     RenameCancel,
-    /// What the usage screen totals: the days and the grouping. Kept
-    /// while away from it.
-    UsageShow {
-        span: UsageSpanView,
-        grouping: UsageGroupingView,
-    },
     /// Which list the storage screen shows. Kept while away from it.
     StorageShow {
         grouping: StorageGroupingView,
@@ -574,7 +565,7 @@ pub enum ActionIntent {
     ReclaimServerSpace,
     /// Compact this device's database (the storage screen).
     ReclaimDeviceSpace,
-    /// Ask the agent for its usage limits again (the usage limits page).
+    /// Ask the agent for its usage limits again (a session's info page).
     RefreshUsageLimits,
     Navigate {
         route: RouteView,
@@ -606,9 +597,7 @@ pub enum DecisionView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
 pub enum RouteView {
     SessionList,
-    Usage,
     Storage,
-    UsageLimits,
     Approvals,
 }
 

@@ -30,21 +30,6 @@ pub enum ScreenView {
     Session {
         session: SessionScreen,
     },
-    /// Cost and tokens across sessions, from the replica alone.
-    Usage {
-        /// The days counted; `UsageShow` picks them.
-        span: UsageSpanView,
-        /// What the rows are; `UsageShow` picks it.
-        grouping: UsageGroupingView,
-        /// Every turn in the span.
-        total: UsageRowView,
-        /// Newest day first, else costliest first.
-        rows: Vec<UsageRowView>,
-        /// What an empty span says; `None` when it has rows.
-        empty_label: Option<String>,
-        /// What the totals leave out: sessions deleted from this device.
-        note: String,
-    },
     /// What the server's data takes on its disk, asked for on opening.
     Storage {
         /// Which list the rows are; `StorageShow` picks it.
@@ -99,11 +84,6 @@ pub enum ScreenView {
     Approvals {
         items: Vec<ApprovalsItem>,
     },
-    /// The usage limits of the account the server's agent runs as: the
-    /// stored ones, asked for on opening only when none are stored.
-    UsageLimits {
-        limits: LimitsView,
-    },
     /// A session's particulars: what it is, the account's usage limits
     /// (as the usage limits page's), what its turns took, its agent's
     /// settings, its models and every subagent it ran.
@@ -146,22 +126,6 @@ pub struct ApprovalsItem {
     /// What to say instead of a panel, e.g. "a question · answer it in its
     /// session".
     pub note: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
-pub enum UsageSpanView {
-    Today,
-    Week,
-    Month,
-    All,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
-pub enum UsageGroupingView {
-    Day,
-    Session,
-    Workdir,
-    Model,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
@@ -292,7 +256,7 @@ pub struct SubagentRowView {
     pub live: bool,
 }
 
-/// One limit of the usage limits page.
+/// One limit of [`LimitsView`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct LimitRowView {
     /// `Session`, `Weekly`, `Weekly · Fable`.
@@ -305,22 +269,6 @@ pub struct LimitRowView {
     pub warning: bool,
     /// `resets in 2 h 13 min`; `None` when the agent did not say.
     pub resets_label: Option<String>,
-}
-
-/// One line of the usage screen: a day, session, directory or model, or
-/// the total.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct UsageRowView {
-    /// `2026-11-02 Mon`, a session's title, a directory, a model, `Total`.
-    pub label: String,
-    /// A session row whose session is archived.
-    pub archived: bool,
-    /// `$1.27`, `$1.27 + 2 unpriced`, `cost unknown`.
-    pub cost_label: String,
-    /// `3.1k in · 812 out`, `tokens unknown`.
-    pub tokens_label: String,
-    /// `7 turns`.
-    pub turns_label: String,
 }
 
 /// The rename prompt, over the open session.

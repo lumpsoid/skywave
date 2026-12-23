@@ -96,13 +96,13 @@ void main() {
     expect(shown(), [ScreenViewSessionList, worktrees]);
   });
 
-  test('usage opened over Settings comes back to Settings', () {
+  test('storage opened over Settings comes back to Settings', () {
     const settings = SettingsRoute();
     stack.show(listScreen());
     stack.open(settings, from: stack.live!);
-    stack.show(usageScreen());
-    expect(shown(), [ScreenViewSessionList, settings, ScreenViewUsage]);
-    // Rust's Back from usage is its session list.
+    stack.show(storageScreen());
+    expect(shown(), [ScreenViewSessionList, settings, ScreenViewStorage]);
+    // Rust's Back from storage is its session list.
     stack.show(listScreen());
     expect(shown(), [ScreenViewSessionList, settings]);
   });

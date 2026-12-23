@@ -49,6 +49,16 @@ final class SettingsRoute extends AppRoute {
   const SettingsRoute();
 }
 
+/// The usage limits, over the usage page.
+final class UsageLimitsRoute extends AppRoute {
+  const UsageLimitsRoute();
+}
+
+/// Cost and tokens across sessions, over Settings.
+final class UsageRoute extends AppRoute {
+  const UsageRoute();
+}
+
 /// The worktrees page, over the session list.
 final class WorktreesRoute extends AppRoute {
   const WorktreesRoute();

@@ -248,9 +248,7 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::RefreshUsageLimits => Action::RefreshUsageLimits,
         ActionIntent::Navigate { route } => Action::Navigate(match route {
             RouteView::SessionList => Route::SessionList,
-            RouteView::Usage => Route::Usage,
             RouteView::Storage => Route::Storage,
-            RouteView::UsageLimits => Route::UsageLimits,
             RouteView::Approvals => Route::Approvals,
         }),
         ActionIntent::Back => Action::Back,

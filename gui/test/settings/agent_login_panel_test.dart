@@ -79,6 +79,7 @@ void main() {
           onNotifications: () {},
           onRepair: () {},
           onServerAddresses: () {},
+          onUsage: () {},
         ),
       ),
     );

@@ -1358,71 +1358,6 @@ fn each_session_has_its_own_notification_taken_down_when_answered_elsewhere() {
 }
 
 #[test]
-fn the_usage_screen_totals_what_usage_show_picks() {
-    use crate::signals::{UsageGroupingView, UsageRowView, UsageSpanView};
-
-    let mut rig = Rig::new();
-    let turn = |cost| Event {
-        session_id: rig.session,
-        at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 1, 0).unwrap(),
-        command_id: None,
-        context: skywave_proto::ContextId::first_of(rig.session),
-        kind: EventKind::TurnUsage(skywave_proto::TurnUsage {
-            tokens_in: Some(3_100),
-            tokens_out: Some(812),
-            cost_usd: cost,
-            model: Some("model-a".into()),
-            ..skywave_proto::TurnUsage::default()
-        }),
-    };
-    let events = vec![turn(Some(1.27)), turn(None)];
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events,
-        })
-        .unwrap();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::Usage,
-        },
-    });
-    rig.results();
-    rig.intent(GuiIntent::UsageShow {
-        span: UsageSpanView::All,
-        grouping: UsageGroupingView::Workdir,
-    });
-    rig.view();
-    let row = |label: &str, cost: &str| UsageRowView {
-        label: label.into(),
-        archived: false,
-        cost_label: cost.into(),
-        tokens_label: "6.2k in · 1.6k out".into(),
-        turns_label: "2 turns".into(),
-    };
-    match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::Usage {
-            span,
-            grouping,
-            total,
-            rows,
-            empty_label,
-            note,
-        } => {
-            assert_eq!(
-                (*span, *grouping),
-                (UsageSpanView::All, UsageGroupingView::Workdir)
-            );
-            assert_eq!(*total, row("Total", "$1.27 + 1 unpriced"));
-            assert_eq!(*rows, [row("/srv/work", "$1.27 + 1 unpriced")]);
-            assert_eq!(*empty_label, None);
-            assert!(note.contains("deleted from this device"), "{note}");
-        }
-        other => panic!("not the usage screen: {other:?}"),
-    }
-}
-
-#[test]
 fn the_storage_screen_shows_the_report_and_the_list_storage_show_picks() {
     use crate::signals::{
         StorageGroupingView, StorageRowView, StorageSessionView, StorageTotalView,
@@ -1835,79 +1770,6 @@ fn the_storage_intents_reach_the_core() {
 }
 
 #[test]
-fn the_usage_limits_page_shows_each_limit_with_its_bar() {
-    use crate::signals::LimitRowView;
-
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.online_on_the_list();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::UsageLimits,
-        },
-    });
-    rig.results();
-    rig.view();
-    let page = |rig: &Rig| match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::UsageLimits { limits } => (
-            limits.status_label.clone(),
-            limits.read_label.clone(),
-            limits.rows.clone(),
-            limits.empty_label.clone(),
-        ),
-        other => panic!("not the usage limits page: {other:?}"),
-    };
-    let (status, read, rows, empty) = page(&rig);
-    assert_eq!(status.as_deref(), Some("Asking the agent…"));
-    assert_eq!(read, None);
-    assert!(rows.is_empty());
-    assert_eq!(empty.as_deref(), Some("No usage limits read yet."));
-
-    let req = requests
-        .try_iter()
-        .find_map(|r| match r {
-            skywave_replica::Request::UsageLimits { req } => Some(req),
-            _ => None,
-        })
-        .expect("the core asked for the limits");
-    rig.seam
-        .usage_limits_answered(
-            req,
-            Ok(skywave_proto::UsageLimitsResult::Read {
-                at: Utc::now(),
-                limits: vec![skywave_proto::UsageLimit {
-                    window: skywave_proto::LimitWindow::Weekly,
-                    scope: Some("Fable".into()),
-                    percent: Some(22),
-                    severity: Some(skywave_proto::LimitSeverity::Normal),
-                    resets_at: None,
-                }],
-            }),
-        )
-        .unwrap();
-    rig.view();
-    let (status, read, rows, empty) = page(&rig);
-    assert_eq!(status, None);
-    assert!(read.is_some_and(|read| read.starts_with("Read ")));
-    assert_eq!(
-        rows,
-        [LimitRowView {
-            label: "Weekly · Fable".into(),
-            percent_label: Some("22%".into()),
-            fill_percent: Some(22),
-            warning: false,
-            resets_label: None,
-        }]
-    );
-    assert_eq!(empty, None);
-
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::RefreshUsageLimits,
-    });
-    assert_eq!(rig.actions.last(), Some(&Action::RefreshUsageLimits));
-}
-
-#[test]
 fn the_session_info_page_shows_its_sections_limits_and_subagents() {
     let mut rig = Rig::new();
     rig.seam
@@ -1947,6 +1809,11 @@ fn the_session_info_page_shows_its_sections_limits_and_subagents() {
         }
         other => panic!("not the session info page: {other:?}"),
     }
+
+    rig.intent(GuiIntent::Act {
+        action: ActionIntent::RefreshUsageLimits,
+    });
+    assert_eq!(rig.actions.last(), Some(&Action::RefreshUsageLimits));
 }
 
 #[test]

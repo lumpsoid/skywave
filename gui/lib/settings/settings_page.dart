@@ -41,13 +41,14 @@ class SettingsPage extends StatefulWidget {
     required this.onNotifications,
     required this.onRepair,
     required this.onServerAddresses,
+    required this.onUsage,
     super.key,
   });
 
   final SettingsChannel channel;
   final AppBarLink link;
 
-  /// For the pages Rust still opens: usage and storage.
+  /// For the storage page, which Rust still opens.
   final SendIntent send;
   final VoidCallback onBack;
   final VoidCallback onNotifications;
@@ -55,6 +56,7 @@ class SettingsPage extends StatefulWidget {
   /// Opens the pairing page, which says what pairing again drops.
   final VoidCallback onRepair;
   final VoidCallback onServerAddresses;
+  final VoidCallback onUsage;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -109,9 +111,6 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _failure = null);
     widget.channel.send(intent);
   }
-
-  void _navigate(RouteView route) =>
-      widget.send.act(ActionIntentNavigate(route: route));
 
   /// Opens the agent's login page in a browser.
   Future<void> _openLogin(String url) async {
@@ -271,7 +270,7 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('Usage'),
         subtitle: const Text('Cost and tokens across sessions'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => _navigate(RouteView.usage),
+        onTap: widget.onUsage,
       ),
       ListTile(
         key: const Key('storage'),
@@ -279,7 +278,9 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('Server storage'),
         subtitle: const Text("Space the server's data takes on its disk"),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => _navigate(RouteView.storage),
+        onTap: () => widget.send.act(
+          const ActionIntentNavigate(route: RouteView.storage),
+        ),
       ),
       ListTile(
         key: const Key('blob-policy'),

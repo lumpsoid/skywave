@@ -4,6 +4,8 @@ import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
+import 'package:skywave_gui/usage/limits_page.dart';
+import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// Every page's channel with Rust, one field each, built once in `main`.
@@ -16,6 +18,8 @@ class PageChannels {
     required this.serverAddresses,
     required this.sessions,
     required this.settings,
+    required this.usage,
+    required this.usageLimits,
     required this.worktrees,
   });
 
@@ -25,5 +29,7 @@ class PageChannels {
   final ServerAddressesChannel serverAddresses;
   final SessionsChannel sessions;
   final SettingsChannel settings;
+  final UsageChannel usage;
+  final UsageLimitsChannel usageLimits;
   final WorktreesChannel worktrees;
 }

@@ -17,6 +17,8 @@ import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/storage/storage_page.dart';
+import 'package:skywave_gui/usage/limits_page.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
@@ -49,6 +51,8 @@ void main() {
             ),
             serverAddresses: silentChannel(),
             settings: silentChannel(),
+            usage: silentChannel(),
+            usageLimits: silentChannel(),
             worktrees: silentChannel(),
           ),
           send: sent.add,
@@ -140,6 +144,8 @@ void main() {
               sessions: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
+              usage: silentChannel(),
+              usageLimits: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: (_) {},
@@ -208,6 +214,8 @@ void main() {
             sessions: silentChannel(),
             serverAddresses: silentChannel(),
             settings: silentChannel(),
+            usage: silentChannel(),
+            usageLimits: silentChannel(),
             worktrees: silentChannel(),
           ),
           send: sent.add,
@@ -291,7 +299,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(usageScreen());
+    holders.screen.apply(storageScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -312,7 +320,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(usageScreen());
+    holders.screen.apply(storageScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -338,13 +346,13 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(usageScreen(canGoBack: false));
+    holders.screen.apply(storageScreen(canGoBack: false));
     await tester.pumpAndSettle();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(sent, isEmpty);
-    expect(find.byType(UsagePage), findsOneWidget);
+    expect(find.byType(StoragePage), findsOneWidget);
   });
 
   group('the pairing page', () {
@@ -381,6 +389,8 @@ void main() {
               sessions: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
+              usage: silentChannel(),
+              usageLimits: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: sent.add,
@@ -466,6 +476,8 @@ void main() {
               ),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
+              usage: silentChannel(),
+              usageLimits: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: sent.add,
@@ -595,6 +607,8 @@ void main() {
                 send: asked.add,
                 epoch: ValueNotifier(0),
               ),
+              usage: silentChannel(),
+              usageLimits: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: sent.add,
@@ -707,19 +721,45 @@ void main() {
       expectBackOnSettings();
     });
 
-    testWidgets('stays under usage opened from it, and back returns to it as '
+    testWidgets('stays under usage opened from it, and usage under its '
+        'limits, without Rust', (tester) async {
+      await open(tester);
+      await tester.ensureVisible(find.byKey(const Key('usage')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('usage')));
+      await tester.pumpAndSettle();
+      expect(find.byType(UsagePage), findsOneWidget);
+      expect(find.byType(SettingsPage), findsNothing);
+      await tester.tap(find.byTooltip('Usage limits'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LimitsPage), findsOneWidget);
+      expect(find.byType(UsagePage), findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(LimitsPage), findsNothing);
+      expect(find.byType(UsagePage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(UsagePage), findsNothing);
+      expectBackOnSettings();
+    });
+
+    testWidgets('stays under storage opened from it, and back returns to it as '
         'it was', (tester) async {
       await open(tester);
       final page = tester.state(find.byType(SettingsPage));
-      await tester.tap(find.byKey(const Key('usage')));
+      await tester.ensureVisible(find.byKey(const Key('storage')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('storage')));
       expect(sent, [
         const GuiIntentAct(
-          action: ActionIntentNavigate(route: RouteView.usage),
+          action: ActionIntentNavigate(route: RouteView.storage),
         ),
       ]);
-      holders.screen.apply(usageScreen());
+      holders.screen.apply(storageScreen());
       await tester.pumpAndSettle();
-      expect(find.byType(UsagePage), findsOneWidget);
+      expect(find.byType(StoragePage), findsOneWidget);
       expect(find.byType(SettingsPage), findsNothing);
 
       sent.clear();
@@ -729,7 +769,7 @@ void main() {
       // Rust goes back to its list, on which Settings is open.
       holders.screen.apply(listScreen());
       await tester.pumpAndSettle();
-      expect(find.byType(UsagePage), findsNothing);
+      expect(find.byType(StoragePage), findsNothing);
       expect(tester.state(find.byType(SettingsPage)), same(page));
       sent.clear();
       expectBackOnSettings();
@@ -757,6 +797,8 @@ void main() {
           sessions: silentChannel(),
           serverAddresses: silentChannel(),
           settings: silentChannel(),
+          usage: silentChannel(),
+          usageLimits: silentChannel(),
           worktrees: WorktreesChannel(
             shown: shown.stream,
             send: asked.add,

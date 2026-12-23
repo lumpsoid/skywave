@@ -179,8 +179,7 @@ class ScreenNavigator extends StatelessWidget {
             child: SettingsPage(
               channel: channels.settings,
               link: link,
-              // Rust still opens usage and storage: their screens go over
-              // this page.
+              // Rust still opens storage: its screen goes over this page.
               send: send,
               onBack: close,
               onNotifications: () =>
@@ -191,6 +190,32 @@ class ScreenNavigator extends StatelessWidget {
                 const ServerAddressesRoute(),
                 from: route,
               ),
+              onUsage: () =>
+                  holders.routes.open(const UsageRoute(), from: route),
+            ),
+          ),
+        ];
+      case UsageLimitsRoute():
+        return [
+          MaterialPage(
+            key: ValueKey((at, UsageLimitsRoute)),
+            child: LimitsPage(
+              channel: channels.usageLimits,
+              link: link,
+              onBack: close,
+            ),
+          ),
+        ];
+      case UsageRoute():
+        return [
+          MaterialPage(
+            key: ValueKey((at, UsageRoute)),
+            child: UsagePage(
+              channel: channels.usage,
+              link: link,
+              onBack: close,
+              onLimits: () =>
+                  holders.routes.open(const UsageLimitsRoute(), from: route),
             ),
           ),
         ];
@@ -261,12 +286,6 @@ class ScreenNavigator extends StatelessWidget {
         search: holders.search,
         send: send,
       ),
-      final ScreenViewUsage screen => UsagePage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
-      ),
       final ScreenViewStorage screen => StoragePage(
         link: link,
         screen: screen,
@@ -274,12 +293,6 @@ class ScreenNavigator extends StatelessWidget {
         send: send,
       ),
       final ScreenViewApprovals screen => ApprovalsPage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
-      ),
-      final ScreenViewUsageLimits screen => LimitsPage(
         link: link,
         screen: screen,
         canGoBack: update.canGoBack,

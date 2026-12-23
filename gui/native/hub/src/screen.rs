@@ -2,7 +2,7 @@
 //! state (the open prompts, the composer), every label
 //! worded here as the TUI words it without its key hints.
 
-use chrono::{DateTime, Local};
+use chrono::DateTime;
 use skywave_pages::link::{can_retry, offline_label};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
@@ -23,12 +23,11 @@ use skywave_present::sections::{
 };
 use skywave_present::session_info;
 use skywave_present::storage::{self, Grouping as StorageGrouping};
-use skywave_present::usage::{Grouping, NO_TURNS, Report, Span, Totals};
 use skywave_replica::{
     AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, Effort, Entry,
     Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen, SessionId,
     SessionInfoView, SessionState, SessionView, Snippet, StorageStatus, StorageView,
-    SubagentHeader, TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
+    SubagentHeader, TimelineItem, UsageLimitsView, ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
@@ -40,8 +39,7 @@ use crate::signals::{
     QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
     SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
     StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
-    SubagentRowView, TaskRow, ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView,
-    ViewTab, count,
+    SubagentRowView, TaskRow, ToolKindView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -58,11 +56,9 @@ pub struct Ui<'a> {
     pub rename: Option<&'a RenamePrompt>,
     /// The open session's composer.
     pub composer: Option<&'a ComposerView>,
-    /// The usage screen's days and grouping.
-    pub usage: (Span, Grouping),
     /// The storage screen's list.
     pub storage: StorageGrouping,
-    /// The wall clock in unix-epoch millis: the usage span ends on its day.
+    /// The wall clock in unix-epoch millis: ages count from it.
     pub wall_ms: i64,
     /// The text of the workdir blob shown ([`workdir::WorkdirText::of`]).
     pub workdir_text: Option<&'a Result<workdir::Text, String>>,
@@ -94,16 +90,12 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         Screen::Session(session) => ScreenView::Session {
             session: session_view(session, view, ui),
         },
-        // The TUI's. The GUI never sends the core there: its Settings is a page
-        // of Dart's over the session list.
-        Screen::Settings(_) => ScreenView::SessionList,
-        Screen::Usage(usage) => usage_view(usage, ui.usage, ui.wall_ms),
+        // The TUI's. The GUI never sends the core there: they are pages of
+        // Dart's over the session list.
+        Screen::Settings(_) | Screen::Usage(_) | Screen::UsageLimits(_) => ScreenView::SessionList,
         Screen::Storage(view) => storage_view(view, ui.storage),
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
         Screen::Approvals(view) => approvals_view(view),
-        Screen::UsageLimits(view) => ScreenView::UsageLimits {
-            limits: limits_view(view, ui.wall_ms),
-        },
         Screen::SessionInfo(view) => session_info_view(view, ui.wall_ms),
         Screen::Workdir(workdir) => workdir::screen(workdir, ui.workdir_text, ui.wall_ms),
         Screen::Crop(crop) => crop::screen(crop),
@@ -925,43 +917,6 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
     }
 }
 
-fn usage_view(view: &UsageView, (span, grouping): (Span, Grouping), wall_ms: i64) -> ScreenView {
-    let now = DateTime::from_timestamp_millis(wall_ms)
-        .unwrap_or_default()
-        .with_timezone(&Local);
-    let report = Report::new(view, span, &now);
-    let row = |label: String, archived, totals: &Totals| UsageRowView {
-        label,
-        archived,
-        cost_label: totals.cost_label(),
-        tokens_label: totals.tokens_label(),
-        turns_label: totals.turns_label(),
-    };
-    let rows: Vec<UsageRowView> = report
-        .rows(grouping)
-        .iter()
-        .map(|r| row(clean_line(&r.label), r.archived, &r.totals))
-        .collect();
-    ScreenView::Usage {
-        span: match span {
-            Span::Today => UsageSpanView::Today,
-            Span::Week => UsageSpanView::Week,
-            Span::Month => UsageSpanView::Month,
-            Span::All => UsageSpanView::All,
-        },
-        grouping: match grouping {
-            Grouping::Day => UsageGroupingView::Day,
-            Grouping::Session => UsageGroupingView::Session,
-            Grouping::Workdir => UsageGroupingView::Workdir,
-            Grouping::Model => UsageGroupingView::Model,
-        },
-        total: row("Total".to_owned(), false, &report.total),
-        empty_label: rows.is_empty().then(|| NO_TURNS.to_owned()),
-        rows,
-        note: report.note,
-    }
-}
-
 fn storage_view(view: &StorageView, grouping: StorageGrouping) -> ScreenView {
     let rows: Vec<StorageRowView> = storage::rows(view, grouping)
         .into_iter()
@@ -1145,17 +1100,19 @@ fn limits_view(view: &UsageLimitsView, wall_ms: i64) -> LimitsView {
     LimitsView {
         status_label: limits::status_line(view),
         read_label,
-        rows: rows
-            .into_iter()
-            .map(|row| LimitRowView {
-                label: clean_line(&row.label),
-                percent_label: row.percent,
-                fill_percent: row.fill.map(|fill| (fill * 100.0).round() as u32),
-                warning: row.warning,
-                resets_label: row.resets,
-            })
-            .collect(),
+        rows: rows.into_iter().map(limit_row_view).collect(),
         empty_label,
+    }
+}
+
+/// A limit as listed on the usage limits page and a session's info page.
+pub(crate) fn limit_row_view(row: limits::LimitRow) -> LimitRowView {
+    LimitRowView {
+        label: clean_line(&row.label),
+        percent_label: row.percent,
+        fill_percent: row.fill.map(|fill| (fill * 100.0).round() as u32),
+        warning: row.warning,
+        resets_label: row.resets,
     }
 }
 
@@ -1232,7 +1189,6 @@ mod tests {
             recreate: None,
             rename: None,
             composer: None,
-            usage: Default::default(),
             storage: Default::default(),
             wall_ms: 0,
             workdir_text: None,

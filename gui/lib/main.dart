@@ -19,6 +19,8 @@ import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/usage/limits_page.dart';
+import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// Starts Rust, subscribes the holders, then boots the core. The GUI shows
@@ -76,6 +78,16 @@ Future<void> main() async {
         ),
         settings: SettingsChannel(
           shown: SettingsShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
+        usage: UsageChannel(
+          shown: UsageShown.rustSignalStream.map((pack) => pack.message),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
+        usageLimits: UsageLimitsChannel(
+          shown: UsageLimitsShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),
           epoch: boot.epoch,
         ),

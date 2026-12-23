@@ -21,3 +21,19 @@ String worktreeTagLabel(WorktreeTagView tag) => switch (tag) {
   WorktreeTagView.merged => 'merged',
   WorktreeTagView.notMerged => 'not merged',
 };
+
+/// The days the usage page counts, as its chip says them.
+String usageSpanLabel(UsageSpanView span) => switch (span) {
+  UsageSpanView.today => 'Today',
+  UsageSpanView.week => '7 days',
+  UsageSpanView.month => '30 days',
+  UsageSpanView.all => 'All',
+};
+
+/// What the usage page's rows are, as its chip says it.
+String usageGroupingLabel(UsageGroupingView grouping) => switch (grouping) {
+  UsageGroupingView.day => 'By day',
+  UsageGroupingView.session => 'By session',
+  UsageGroupingView.workdir => 'By directory',
+  UsageGroupingView.model => 'By model',
+};

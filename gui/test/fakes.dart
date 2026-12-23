@@ -62,6 +62,8 @@ PageChannels silentChannels() => PageChannels(
   serverAddresses: silentChannel(),
   sessions: silentChannel(),
   settings: silentChannel(),
+  usage: silentChannel(),
+  usageLimits: silentChannel(),
   worktrees: silentChannel(),
 );
 
@@ -175,20 +177,17 @@ ScreenUpdate unpairedScreen() =>
 ScreenUpdate listScreen() =>
     const ScreenUpdate(screen: ScreenViewSessionList(), canGoBack: false);
 
-/// The usage page, still a screen of Rust's.
-ScreenUpdate usageScreen({bool canGoBack = true}) => ScreenUpdate(
-  screen: const ScreenViewUsage(
-    span: UsageSpanView.week,
-    grouping: UsageGroupingView.session,
-    total: UsageRowView(
-      label: 'Total',
-      archived: false,
-      costLabel: r'$0',
-      tokensLabel: '',
-      turnsLabel: '',
-    ),
+/// The storage page, still a screen of Rust's, before any report.
+ScreenUpdate storageScreen({bool canGoBack = true}) => ScreenUpdate(
+  screen: const ScreenViewStorage(
+    grouping: StorageGroupingView.sessions,
+    totals: [],
     rows: [],
-    note: '',
+    serverKinds: [],
+    serverReclaiming: false,
+    deviceTotals: [],
+    deviceKinds: [],
+    deviceReclaiming: false,
   ),
   canGoBack: canGoBack,
 );
