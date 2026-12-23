@@ -2754,7 +2754,24 @@ fn a_message_on_its_way_is_taken_back_into_the_composer_after_what_was_typed() {
 fn a_message_rows_text_is_kept_as_a_snippet_and_no_other_rows() {
     let mut f = Fixture::new();
     f.on_screen();
-    f.asks("run the tests");
+    // The server logs every message with its command id; one without shows no row.
+    let message = Event {
+        session_id: f.session,
+        at: chrono::Utc::now(),
+        command_id: Some(CommandId::new()),
+        context: ContextId::first_of(f.session),
+        kind: EventKind::UserMessage {
+            device_id: f.me,
+            text: "run the tests".into(),
+            attachments: Vec::new(),
+        },
+    };
+    f.seam
+        .apply_events(&EventBatch {
+            from: Seq(f.seam.cursor().unwrap().0 + 1),
+            events: vec![message],
+        })
+        .unwrap();
     f.says("done");
     let rows = f.open().rows;
     let key = |kind: RowKind| match rows.iter().find(|row| row.kind == kind).unwrap().key {
