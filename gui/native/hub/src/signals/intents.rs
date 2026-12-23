@@ -320,19 +320,6 @@ pub enum ActionIntent {
     EditQueued {
         command_id: String,
     },
-    /// Answer an approval; `rule` grants that suggestion (by index) with an
-    /// approval.
-    ResolveApproval {
-        approval_id: String,
-        decision: DecisionView,
-        rule: Option<u32>,
-    },
-    /// Answer a question, one answer per question in order; the core
-    /// drops answers that do not fit.
-    AnswerQuestion {
-        approval_id: String,
-        answers: Vec<QuestionAnswerView>,
-    },
     /// Clear the session's agent context: a fresh conversation in the same
     /// workdir, in a new context.
     ClearContext {
@@ -411,15 +398,6 @@ pub enum ActionIntent {
     CoverSession {
         session_id: Option<String>,
     },
-}
-
-/// One question's answer: the options picked, by index, and text of the
-/// user's own (`None`, or not blank). Not `other`: the generated Dart
-/// `==` names its argument so.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, SignalPiece)]
-pub struct QuestionAnswerView {
-    pub picked: Vec<u32>,
-    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]

@@ -375,3 +375,219 @@ fn seq(item: &TimelineItem) -> Option<Seq> {
         TimelineItem::Pending { .. } | TimelineItem::Change { .. } => None,
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use skywave_present::sections::INPUT_LOST;
+    use skywave_replica::{
+        BlobId, BlobState, BodyView, CallId, ContextId, FullView, QuestionOption, RuleScope,
+        RuleSuggestion, ToolApproval, ToolKind, ToolOutcome,
+    };
+
+    use super::*;
+
+    fn asks(tool: &str, summary: &str) -> ApprovalPrompt {
+        ApprovalPrompt {
+            id: ApprovalId::new(),
+            call: None,
+            from: None,
+            tool: tool.into(),
+            summary: summary.into(),
+            input: None,
+            suggestions: Vec::new(),
+            shell: None,
+            answer: None,
+        }
+    }
+
+    /// An input the server kept, 2 KiB of it.
+    fn kept() -> FullView {
+        FullView::Blob(BlobView {
+            id: BlobId::new(),
+            state: BlobState::NotDownloaded { size: 2048 },
+            change: None,
+            pending: None,
+        })
+    }
+
+    /// The running call `prompt` waits on.
+    fn call_of(prompt: &ApprovalPrompt, kind: ToolKind) -> ToolView {
+        ToolView {
+            call: CallId::new(),
+            name: prompt.tool.clone(),
+            kind,
+            title: prompt.summary.clone(),
+            detail: None,
+            body: None,
+            input: None,
+            approval: None,
+            safety_check: None,
+            safety_feedback: None,
+            shell: None,
+            outcome: ToolOutcome::Running {
+                since: chrono::Utc::now(),
+            },
+            subagent: None,
+        }
+    }
+
+    fn logged(call: ToolView) -> TimelineItem {
+        TimelineItem::Logged {
+            parent: None,
+            seq: Seq(1),
+            at: chrono::Utc::now(),
+            context: ContextId::new(),
+            entry: Entry::Tool(Box::new(call)),
+        }
+    }
+
+    #[test]
+    fn an_approval_whose_input_was_lost_says_so_up_front() {
+        let mut prompt = asks("write", "a.txt");
+        prompt.input = Some(FullView::Lost);
+        let ask = approval(&prompt, None);
+        assert_eq!(ask.lost, Some(INPUT_LOST));
+        assert_eq!(ask.input_label, None, "no blob to offer");
+
+        // Control: a kept input is offered and nothing is said.
+        prompt.input = Some(kept());
+        let ask = approval(&prompt, None);
+        assert_eq!(ask.lost, None);
+        assert_eq!(ask.input_label.as_deref(), Some("full input 2.0 KiB"));
+    }
+
+    #[test]
+    fn approving_always_names_the_one_rule_or_that_there_are_several() {
+        let rule = |label: &str, scope| RuleSuggestion {
+            label: label.into(),
+            scope,
+        };
+        let label = |suggestions| {
+            let mut prompt = asks("Bash", "git push");
+            prompt.suggestions = suggestions;
+            approval(&prompt, None).always_label
+        };
+        let one = label(vec![rule("Bash(git push:*)", RuleScope::Project)]).unwrap();
+        assert!(one.starts_with("Always allow Bash(git push:*) ("), "{one}");
+        let several = label(vec![
+            rule("Bash(git push:*)", RuleScope::Project),
+            rule("Bash(*)", RuleScope::Session),
+        ]);
+        assert_eq!(several.as_deref(), Some("Always allow…"));
+        assert_eq!(label(Vec::new()), None);
+    }
+
+    /// The call shows, but the request's own input (other than the call's) is
+    /// what was lost; and a call whose body was kept but whose input was lost
+    /// warns too.
+    #[test]
+    fn an_approval_of_a_call_warns_of_its_own_lost_input() {
+        let lost = |call_input: FullView, asked: Option<FullView>| {
+            let mut prompt = asks("Edit", "src/lib.rs");
+            let mut call = call_of(&prompt, ToolKind::FileEdit);
+            call.body = Some(BodyView {
+                format: BodyFormat::Diff,
+                preview: "-a\n+b".into(),
+                lines: 400,
+                full: Some(kept()),
+            });
+            call.input = Some(call_input);
+            prompt.call = Some(call.call);
+            prompt.input = asked;
+            let ask = approval(&prompt, Some(&logged(call)));
+            assert_eq!(ask.call, Some(Seq(1)));
+            assert!(ask.preview.is_some(), "the call shows");
+            ask.lost
+        };
+        assert_eq!(lost(kept(), Some(FullView::Lost)), Some(INPUT_LOST));
+        assert_eq!(lost(FullView::Lost, None), Some(INPUT_LOST));
+        // Control: all kept, nothing said.
+        assert_eq!(lost(kept(), Some(kept())), None);
+    }
+
+    #[test]
+    fn an_approval_names_its_own_input_when_it_differs_from_the_calls() {
+        let ask = |asked: Option<FullView>| {
+            let mut prompt = asks("Bash", "$ make");
+            let mut call = call_of(&prompt, ToolKind::Shell);
+            call.approval = Some(ToolApproval {
+                id: prompt.id,
+                question: false,
+                status: ApprovalStatus::Pending,
+                answer: None,
+                input: asked.clone(),
+            });
+            prompt.call = Some(call.call);
+            prompt.input = asked;
+            approval(&prompt, Some(&logged(call)))
+        };
+        let differs = ask(Some(kept()));
+        assert_eq!(
+            differs.asked_label.as_deref(),
+            Some("approval input: differs from the call's · 2.0 KiB")
+        );
+        assert_eq!(differs.input_label, None, "not the call's own whole input");
+        // Control: nothing asked beyond the call, nothing named.
+        assert_eq!(ask(None).asked_label, None);
+    }
+
+    #[test]
+    fn a_subagents_approval_says_whose_it_is_and_offers_its_commands() {
+        let mut prompt = asks("Bash", "$ git status");
+        prompt.from = Some("Explore sync".into());
+        prompt.shell = Some("git status".into());
+        let ask = approval(&prompt, None);
+        assert_eq!(
+            ask.from.as_deref(),
+            Some("from subagent: Explore sync · open it to see the call")
+        );
+        assert_eq!(ask.commands, [["git", "status"]]);
+
+        // In the subagent's own view the call shows.
+        let call = call_of(&prompt, ToolKind::Shell);
+        let ask = approval(&prompt, Some(&logged(call)));
+        assert_eq!(ask.from.as_deref(), Some("from subagent: Explore sync"));
+
+        // Control: an approval of no shell command offers none.
+        prompt.shell = None;
+        assert_eq!(approval(&prompt, None).commands, Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_question_shows_its_options_as_asked() {
+        let option = |label: &str, preview: Option<&str>| QuestionOption {
+            label: label.into(),
+            description: format!("{label} bread"),
+            preview: preview.map(str::to_owned),
+        };
+        let prompt = QuestionPrompt {
+            id: ApprovalId::new(),
+            call: None,
+            from: Some("Explore".into()),
+            questions: vec![Question {
+                header: "Bread".into(),
+                text: "Which bread?".into(),
+                options: vec![option("Rye", None), option("Spelt", Some("| LOAF |"))],
+                multi_select: false,
+            }],
+            answer: None,
+            answers: Vec::new(),
+        };
+        let ask = question(&prompt, None, None);
+        assert_eq!(ask.from.as_deref(), Some("from subagent: Explore"));
+        assert_eq!((ask.call, ask.answer), (None, None));
+        let part = &ask.parts[0];
+        assert_eq!((&*part.header, &*part.text), ("Bread", "Which bread?"));
+        let choice = |label: &str, preview: Option<&str>| QuestionChoice {
+            label: label.into(),
+            description: format!("{label} bread"),
+            preview: preview.map(str::to_owned),
+            picked: false,
+        };
+        assert_eq!(
+            part.options,
+            [choice("Rye", None), choice("Spelt", Some("| LOAF |"))]
+        );
+    }
+}

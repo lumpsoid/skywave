@@ -1,12 +1,11 @@
 //! Plain intents as core [`Action`]s: ids parsed from the strings Dart
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
-use skywave_replica::{Action, Decision, Effort, PermissionMode, QuestionAnswer, SafetyJudgment};
+use skywave_replica::{Action, Decision, Effort, PermissionMode, SafetyJudgment};
 use uuid::Uuid;
 
 use crate::signals::{
-    ActionIntent, DecisionView, EffortView, PermissionModeView, QuestionAnswerView,
-    SafetyJudgmentView,
+    ActionIntent, DecisionView, EffortView, PermissionModeView, SafetyJudgmentView,
 };
 
 /// `intent` as a core action, or why it is not one.
@@ -14,35 +13,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
     Ok(match intent {
         ActionIntent::Discard { command_id } => Action::Discard(id("command", &command_id)?),
         ActionIntent::EditQueued { command_id } => Action::EditQueued(id("command", &command_id)?),
-        ActionIntent::ResolveApproval {
-            approval_id,
-            decision,
-            rule,
-        } => Action::ResolveApproval {
-            id: id("approval", &approval_id)?,
-            decision: self::decision(decision),
-            rule: self::rule(rule)?,
-        },
-        ActionIntent::AnswerQuestion {
-            approval_id,
-            answers,
-        } => Action::AnswerQuestion {
-            id: id("approval", &approval_id)?,
-            answers: answers
-                .into_iter()
-                .map(|answer: QuestionAnswerView| {
-                    let picked = answer
-                        .picked
-                        .into_iter()
-                        .map(|i| u8::try_from(i).map_err(|_| format!("no option {i}")))
-                        .collect::<Result<_, _>>()?;
-                    Ok(QuestionAnswer {
-                        picked,
-                        other: answer.text,
-                    })
-                })
-                .collect::<Result<_, String>>()?,
-        },
         ActionIntent::ClearContext { session_id } => Action::ClearContext {
             session_id: id("session", &session_id)?,
         },
@@ -303,39 +273,8 @@ mod tests {
             })
             .is_err()
         );
-        assert!(
-            action(ActionIntent::ResolveApproval {
-                approval_id: uuid::Uuid::now_v7().to_string(),
-                decision: DecisionView::Approve,
-                rule: Some(300),
-            })
-            .is_err()
-        );
-        let question = uuid::Uuid::now_v7();
-        let answer = |picked: Vec<u32>, text: Option<&str>| QuestionAnswerView {
-            picked,
-            text: text.map(str::to_owned),
-        };
-        assert_eq!(
-            action(ActionIntent::AnswerQuestion {
-                approval_id: question.to_string(),
-                answers: vec![answer(vec![0, 2], Some("salt"))],
-            }),
-            Ok(Action::AnswerQuestion {
-                id: skywave_replica::ApprovalId(question),
-                answers: vec![QuestionAnswer {
-                    picked: vec![0, 2],
-                    other: Some("salt".into()),
-                }],
-            })
-        );
-        assert!(
-            action(ActionIntent::AnswerQuestion {
-                approval_id: question.to_string(),
-                answers: vec![answer(vec![300], None)],
-            })
-            .is_err()
-        );
+        assert_eq!(rule(Some(2)), Ok(Some(2)));
+        assert_eq!(rule(Some(300)), Err("no rule 300".to_owned()));
     }
 
     #[test]

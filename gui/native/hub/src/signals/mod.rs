@@ -86,7 +86,7 @@ pub use crop::{
     CropWindow, LineSpanView,
 };
 pub use effects::{NotifyKind, PlatformEffect};
-pub use intents::{ActionIntent, CopyWhat, DecisionView, GuiIntent, QuestionAnswerView};
+pub use intents::{ActionIntent, CopyWhat, DecisionView, GuiIntent};
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
@@ -96,19 +96,19 @@ pub use pairing::{
     PairingProblemsView, PairingShown,
 };
 pub use screen::{
-    AgentState, ApprovalPanel, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerTranscription, ComposerView, ContextRow, HistoryRowView, HistorySearchView,
-    QuestionOptionView, QuestionPanel, QuestionView, RuleOption, ScreenUpdate, ScreenView,
-    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, SubagentHeaderView, ViewTab,
+    AgentState, ComposerFile, ComposerImage, ComposerModeView, ComposerTranscription, ComposerView,
+    ContextRow, HistoryRowView, HistorySearchView, ScreenUpdate, ScreenView, SessionScreen,
+    SessionViewKind, ShellPromptView, SnippetView, SubagentHeaderView, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
-    AgentSettingsView, BackgroundWorkView, EffortOption, EffortView, LoopRow, ModeOption,
-    ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView,
-    SafetyCheckView, SessionFrameView, SessionIntent, SessionShown, StopHeadings, StopTarget,
-    TaskRow,
+    AgentSettingsView, AskView, BackgroundWorkView, EffortOption, EffortView, GivenAnswerView,
+    LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
+    OwnAnswerView, PermissionModeView, QuestionChoiceView, QuestionPartView, SafetyCheckView,
+    SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView, SessionShown,
+    StopHeadings, StopTarget, TaskRow,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,

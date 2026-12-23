@@ -1,9 +1,11 @@
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
+use super::intents::DecisionView;
 use super::screen::AgentState;
 use super::session_info::InfoFieldView;
 use super::session_list::NoteView;
+use super::timeline::{OutgoingView, SectionView};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
 /// page is open and its session is on this device. The rest of the page still
@@ -76,6 +78,44 @@ pub enum SessionIntent {
     RetryLink {
         session_id: String,
     },
+    /// Answer the approval `approval_id`; `rule` grants the offered rule of that
+    /// index with it. A denial declines a question.
+    Resolve {
+        session_id: String,
+        approval_id: String,
+        decision: DecisionView,
+        rule: Option<u32>,
+    },
+    /// Trust each of `rules`, the first words of a command the approval offers,
+    /// then approve it.
+    TrustAndApprove {
+        session_id: String,
+        approval_id: String,
+        rules: Vec<Vec<String>>,
+    },
+    /// Pick `option` of the question's part `part`, or take the pick back, as
+    /// `on` says. Where `one_tap` is set, the pick is the answer.
+    Pick {
+        session_id: String,
+        question_id: String,
+        part: u32,
+        option: u32,
+        on: bool,
+    },
+    /// The user's own words for part `part`, on each edit; `rev` is that of the
+    /// `OwnAnswerView` the field was filled from.
+    WriteAnswer {
+        session_id: String,
+        question_id: String,
+        part: u32,
+        rev: u32,
+        text: String,
+    },
+    /// Send what is picked and written, once `can_send`.
+    SendAnswers {
+        session_id: String,
+        question_id: String,
+    },
 }
 
 /// What the session page shows, or why an intent failed.
@@ -88,6 +128,8 @@ pub enum SessionShown {
         frame: Box<SessionFrameView>,
         /// The strip above the composer: what the agent does right now.
         now: Box<NowStrip>,
+        /// What the agent waits on the user for: the strip shows it instead.
+        ask: Option<AskView>,
         /// What the agent runs outside a turn.
         work: Box<BackgroundWorkView>,
         /// The agent's mode, model and effort, and what switches them.
@@ -222,6 +264,105 @@ pub enum StopTarget {
     /// `SessionIntent::StopTask`, after the confirmation
     /// `StopHeadings::stop_task` heads.
     Task { task_id: String },
+}
+
+/// What the agent waits on the user for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum AskView {
+    Approval { approval: Box<SessionApprovalView> },
+    Question { question: Box<SessionQuestionView> },
+}
+
+/// A tool call to approve or deny.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct SessionApprovalView {
+    pub approval_id: String,
+    /// `from subagent: Explore`, with `· open it to see the call` where the
+    /// view does not show the call; `None` for the main agent's.
+    pub from: Option<String>,
+    /// The timeline row of the call (to reveal and expand it).
+    pub call_key: Option<String>,
+    pub tool: String,
+    pub title: String,
+    pub detail: Option<String>,
+    /// What the call will do, a few lines of it; its note says what is left
+    /// out.
+    pub preview: Option<SectionView>,
+    /// The whole input's name, when there is no preview: `full input 4.0 KiB`.
+    pub input_label: Option<String>,
+    /// `approval input: differs from the call's · 4.0 KiB`: the call, once
+    /// revealed, shows that input.
+    pub asked_label: Option<String>,
+    /// The server could not keep some of what the user decides on.
+    pub lost: Option<String>,
+    /// This device may answer (again).
+    pub can_answer: bool,
+    /// The lasting rules to approve with, by index; empty unless `can_answer`.
+    pub rules: Vec<String>,
+    /// What approves always: `Always allow <rule> (<scope>)`, or `Always
+    /// allow…` with several to pick from; `None` without `rules`.
+    pub always_label: Option<String>,
+    /// The simple commands of a shell call, each to trust from its first word
+    /// on (D61); empty unless `can_answer`.
+    pub commands: Vec<Vec<String>>,
+    pub answer: Option<GivenAnswerView>,
+}
+
+/// Questions to answer together, or to decline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct SessionQuestionView {
+    pub question_id: String,
+    /// `from subagent: Explore`; `None` for the main agent's.
+    pub from: Option<String>,
+    /// The timeline row of the call that asks (to reveal it).
+    pub call_key: Option<String>,
+    /// At least one.
+    pub parts: Vec<QuestionPartView>,
+    /// One question that takes one option: picking it answers.
+    pub one_tap: bool,
+    /// This device may answer (again).
+    pub can_answer: bool,
+    /// Every part has an answer: `SendAnswers` sends them.
+    pub can_send: bool,
+    pub answer: Option<GivenAnswerView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct QuestionPartView {
+    /// Short, one line; may be empty.
+    pub header: String,
+    pub text: String,
+    pub options: Vec<QuestionChoiceView>,
+    /// Any number of options, and words of the user's own besides; otherwise
+    /// one of either.
+    pub multi_select: bool,
+    pub own: OwnAnswerView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct QuestionChoiceView {
+    pub label: String,
+    /// May be empty.
+    pub description: String,
+    /// Several lines shown as written (monospace), such as a mockup.
+    pub preview: Option<String>,
+    pub picked: bool,
+}
+
+/// The field for an answer in the user's own words. It is the user's while
+/// typing, and takes `text` only when `rev` changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct OwnAnswerView {
+    pub text: String,
+    pub rev: u32,
+}
+
+/// This device's answer: `you approved · queued 14:02:11`, `you answered: Rye
+/// · sent`, and how it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct GivenAnswerView {
+    pub label: String,
+    pub outgoing: OutgoingView,
 }
 
 /// What the agent runs outside a turn, and what stopping it does to that.

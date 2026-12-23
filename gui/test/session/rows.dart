@@ -240,6 +240,7 @@ class FakeSession {
   FakeSession({
     SessionFrameView? frame,
     NowStrip? now,
+    this.ask,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     this.safetyCheck = safetyCheckOff,
@@ -250,6 +251,9 @@ class FakeSession {
 
   SessionFrameView frame;
   NowStrip now;
+
+  /// Set, then [show], to change what the agent waits on.
+  AskView? ask;
   BackgroundWorkView work;
   AgentSettingsView agent;
   SafetyCheckView safetyCheck;
@@ -301,6 +305,7 @@ class FakeSession {
       sessionId: sessionId,
       frame: frame,
       now: now,
+      ask: ask,
       work: work,
       agent: agent,
       safetyCheck: safetyCheck,
@@ -316,14 +321,49 @@ const _badges = {
   AgentState.stopped: 'stopped',
 };
 
+/// A page whose agent waits on [approval].
+FakeSession asking(SessionApprovalView approval) =>
+    FakeSession(ask: AskViewApproval(approval: approval));
+
+SessionApprovalView approvalWith({
+  String? from,
+  String? callKey,
+  String tool = 'Bash',
+  String title = r'$ rm -rf build',
+  String? detail,
+  SectionView? preview,
+  String? askedLabel,
+  String? lost,
+  List<String> rules = const [],
+  List<List<String>> commands = const [],
+  GivenAnswerView? answer,
+}) => SessionApprovalView(
+  approvalId: 'a1',
+  from: from,
+  callKey: callKey,
+  tool: tool,
+  title: title,
+  detail: detail,
+  preview: preview,
+  askedLabel: askedLabel,
+  lost: lost,
+  canAnswer: answer == null,
+  rules: rules,
+  alwaysLabel: switch (rules) {
+    [] => null,
+    [final rule] => 'Always allow $rule',
+    _ => 'Always allow…',
+  },
+  commands: commands,
+  answer: answer,
+);
+
 /// A session screen. Its view is the composer's mode's unless [view] says
 /// (the hub's rule), and its tabs follow [shellEnabled] and [screenEnabled];
 /// none in a subagent's view.
 SessionScreen screenWith({
   ComposerView composer = composerAt1,
   List<SnippetView> snippets = const [],
-  ApprovalPanel? approval,
-  QuestionPanel? question,
   CreatePrompt? create,
   bool canClear = false,
   bool shellEnabled = false,
@@ -349,8 +389,6 @@ SessionScreen screenWith({
   switchLabel: switchLabel,
   composer: composer,
   snippets: snippets,
-  approval: approval,
-  question: question,
   subagent: subagent,
   create: create,
   view: subagent != null

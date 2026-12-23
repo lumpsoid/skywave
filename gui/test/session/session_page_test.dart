@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
-import 'package:skywave_gui/session/ask_strip.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -1176,31 +1175,97 @@ void main() {
   });
 
   group('question', () {
-    QuestionView question(String text, {bool multi = false}) => QuestionView(
+    QuestionPartView part(
+      String text, {
+      bool multi = false,
+      Set<int> picked = const {},
+      String own = '',
+      int rev = 0,
+    }) => QuestionPartView(
       header: 'Bread',
       text: text,
       multiSelect: multi,
-      options: const [
-        QuestionOptionView(label: 'Rye', description: 'dense'),
-        QuestionOptionView(
+      options: [
+        QuestionChoiceView(
+          label: 'Rye',
+          description: 'dense',
+          picked: picked.contains(0),
+        ),
+        QuestionChoiceView(
           label: 'Spelt',
           description: '',
           preview: '+------+\n| LOAF |\n+------+',
+          picked: picked.contains(1),
         ),
       ],
+      own: OwnAnswerView(text: own, rev: rev),
     );
 
-    QuestionPanel panel(List<QuestionView> questions, {String? answer}) =>
-        QuestionPanel(
-          approvalId: 'q1',
-          questions: questions,
-          canAnswer: answer == null,
-          answerLabel: answer,
+    AskView asks(
+      List<QuestionPartView> parts, {
+      bool oneTap = false,
+      bool canSend = false,
+      GivenAnswerView? answer,
+    }) => AskViewQuestion(
+      question: SessionQuestionView(
+        questionId: 'q1',
+        parts: parts,
+        oneTap: oneTap,
+        canAnswer: answer == null,
+        canSend: canSend,
+        answer: answer,
+      ),
+    );
+
+    AskView oneTap({bool canSend = false}) =>
+        asks([part('Which bread?')], oneTap: true, canSend: canSend);
+
+    SessionIntent pick(int part, int option, {bool on = true}) =>
+        SessionIntentPick(
+          sessionId: 's1',
+          questionId: 'q1',
+          part: part,
+          option: option,
+          on: on,
         );
 
-    GuiIntent answered(List<QuestionAnswerView> answers) => GuiIntentAct(
-      action: ActionIntentAnswerQuestion(approvalId: 'q1', answers: answers),
+    SessionIntent write(int part, String text, {int rev = 0}) =>
+        SessionIntentWriteAnswer(
+          sessionId: 's1',
+          questionId: 'q1',
+          part: part,
+          rev: rev,
+          text: text,
+        );
+
+    const send = SessionIntentSendAnswers(sessionId: 's1', questionId: 'q1');
+    const decline = SessionIntentResolve(
+      sessionId: 's1',
+      approvalId: 'q1',
+      decision: DecisionView.deny,
     );
+
+    Future<FakeSession> pumpAsk(WidgetTester tester, AskView ask) async {
+      final session = FakeSession(ask: ask);
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        session: session,
+        timeline: holding([]),
+        sent: [],
+      );
+      return session;
+    }
+
+    Future<void> showAsk(
+      WidgetTester tester,
+      FakeSession session,
+      AskView ask,
+    ) async {
+      session.ask = ask;
+      session.show();
+      await tester.pump();
+    }
 
     // The panel scrolls: what a tap aims at is brought into view first.
     Future<void> tapIn(WidgetTester tester, Finder finder) async {
@@ -1210,141 +1275,86 @@ void main() {
       await tester.pump();
     }
 
-    FilledButton send(WidgetTester tester) =>
+    FilledButton sendButton(WidgetTester tester) =>
         tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Send'));
 
-    testWidgets(
-      'in the Now strip, one question that takes one option is answered by '
-      'a tap; descriptions and previews show',
-      (tester) async {
-        final sent = <GuiIntent>[];
-        await pumpSession(
-          tester,
-          screen: screenWith(question: panel([question('Which bread?')])),
-          timeline: holding([]),
-          sent: sent,
-        );
-        final strip = find.byKey(const Key('now-strip'));
-        expect(
-          find.descendant(of: strip, matching: find.text('Which bread?')),
-          findsOneWidget,
-        );
-        expect(find.text('dense'), findsOneWidget);
-        expect(find.textContaining('| LOAF |'), findsOneWidget);
-        expect(find.text('Send'), findsNothing, reason: 'a tap sends');
-        sent.clear();
-        await tapIn(tester, find.text('Spelt'));
-        expect(sent, [
-          answered(const [
-            QuestionAnswerView(picked: [1]),
-          ]),
-        ]);
-      },
-    );
+    final ownField = find.widgetWithText(TextField, 'Or your own answer');
+
+    testWidgets('in the Now strip, a question a tap answers has no Send; '
+        'descriptions and previews show', (tester) async {
+      final session = await pumpAsk(tester, oneTap());
+      final strip = find.byKey(const Key('now-strip'));
+      expect(
+        find.descendant(of: strip, matching: find.text('Which bread?')),
+        findsOneWidget,
+      );
+      expect(find.text('dense'), findsOneWidget);
+      expect(find.textContaining('| LOAF |'), findsOneWidget);
+      expect(find.text('Send'), findsNothing, reason: 'a tap sends');
+      await tapIn(tester, find.text('Spelt'));
+      expect(session.asked, [pick(0, 1)]);
+    });
 
     testWidgets('Other… opens a field for an answer of the user\'s own', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
-      await pumpSession(
-        tester,
-        screen: screenWith(question: panel([question('Which bread?')])),
-        timeline: holding([]),
-        sent: sent,
-      );
-      expect(
-        find.widgetWithText(TextField, 'Or your own answer'),
-        findsNothing,
-      );
+      final session = await pumpAsk(tester, oneTap());
+      expect(ownField, findsNothing);
       await tapIn(tester, find.text('Other…'));
-      expect(send(tester).onPressed, isNull, reason: 'nothing written yet');
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Or your own answer'),
-        'Barley',
-      );
-      await tester.pump();
-      sent.clear();
+      expect(sendButton(tester).onPressed, isNull, reason: 'Rust says when');
+      await tester.enterText(ownField, 'Barley');
+      await showAsk(tester, session, oneTap(canSend: true));
+      expect(find.text('Barley'), findsOneWidget, reason: 'same rev: kept');
       await tapIn(tester, find.text('Send'));
-      expect(sent, [
-        answered(const [QuestionAnswerView(picked: [], text: 'Barley')]),
-      ]);
+      expect(session.asked, [write(0, 'Barley'), send]);
     });
 
-    testWidgets(
-      'several picked and words of the user\'s own, on every question',
-      (tester) async {
-        final sent = <GuiIntent>[];
-        await pumpSession(
-          tester,
-          screen: screenWith(
-            question: panel([
-              question('Which bread?'),
-              question('Which toppings?', multi: true),
-            ]),
-          ),
-          timeline: holding([]),
-          sent: sent,
-        );
-        expect(send(tester).onPressed, isNull, reason: 'nothing picked yet');
-        // The single-select one: text replaces the option picked.
-        await tapIn(tester, find.text('Rye').first);
-        await tapIn(tester, find.text('Other…').first);
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Or your own answer'),
-          'Barley',
-        );
-        await tester.pump();
-        expect(send(tester).onPressed, isNull, reason: 'one still unanswered');
-        await tapIn(tester, find.text('Spelt').last);
-        await tapIn(tester, find.text('Rye').last);
-        await tapIn(tester, find.text('Other…'));
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Also, in your own words'),
-          'seeds',
-        );
-        await tester.pump();
-        sent.clear();
-        await tapIn(tester, find.text('Send'));
-        expect(sent, [
-          answered(const [
-            QuestionAnswerView(picked: [], text: 'Barley'),
-            QuestionAnswerView(picked: [0, 1], text: 'seeds'),
-          ]),
-        ]);
-      },
-    );
+    testWidgets('a pick asks for the other state; the field is emptied by a '
+        'newer rev alone', (tester) async {
+      final session = await pumpAsk(
+        tester,
+        asks([
+          part('Which bread?', own: 'Barley', rev: 1),
+          part('Which toppings?', multi: true, picked: {1}),
+        ]),
+      );
+      expect(find.text('Barley'), findsOneWidget, reason: 'as Rust kept it');
+      await tapIn(tester, find.text('Spelt').last);
+      await tapIn(tester, find.text('Rye').last);
+      expect(session.asked, [pick(1, 1, on: false), pick(1, 0)]);
+
+      // A restarted hub counts from 0 and has no words: these stay.
+      final toppings = part('Which toppings?', multi: true);
+      await showAsk(tester, session, asks([part('Which bread?'), toppings]));
+      expect(find.text('Barley'), findsOneWidget);
+      session.sent.clear();
+      await tester.enterText(ownField, 'Barley!');
+      expect(session.asked, [write(0, 'Barley!')]);
+
+      final emptied = part('Which bread?', picked: {0}, rev: 1);
+      await showAsk(tester, session, asks([emptied, toppings]));
+      expect(find.text('Barley!'), findsNothing);
+      session.sent.clear();
+      await tester.enterText(ownField, 'Oat');
+      expect(session.asked, [write(0, 'Oat', rev: 1)]);
+    });
 
     testWidgets(
       'declined with a denial; once answered, only the answer shows',
       (tester) async {
-        final sent = <GuiIntent>[];
-        await pumpSession(
-          tester,
-          screen: screenWith(question: panel([question('Which bread?')])),
-          timeline: holding([]),
-          sent: sent,
-        );
-        sent.clear();
+        final session = await pumpAsk(tester, oneTap());
         await tapIn(tester, find.text('Decline'));
-        expect(sent, [
-          const GuiIntentAct(
-            action: ActionIntentResolveApproval(
-              approvalId: 'q1',
-              decision: DecisionView.deny,
-            ),
-          ),
-        ]);
-        await pumpSession(
-          tester,
-          screen: screenWith(
-            question: panel([
-              question('Which bread?'),
-            ], answer: 'you answered: Spelt · queued'),
-          ),
-          timeline: holding([]),
-          sent: sent,
+        expect(session.asked, [decline]);
+        const answer = GivenAnswerView(
+          label: 'you answered: Spelt · queued 14:02:11',
+          outgoing: OutgoingView(state: OutgoingState.queued, label: 'queued'),
         );
-        expect(find.text('you answered: Spelt · queued'), findsOneWidget);
+        await showAsk(
+          tester,
+          session,
+          asks([part('Which bread?')], oneTap: true, answer: answer),
+        );
+        expect(find.text(answer.label), findsOneWidget);
         expect(find.text('Send'), findsNothing);
         expect(find.text('Decline'), findsNothing);
       },
@@ -1353,13 +1363,7 @@ void main() {
     testWidgets(
       'Ctrl+Shift+D declines the question; Ctrl+Shift+A sends nothing',
       (tester) async {
-        final sent = <GuiIntent>[];
-        await pumpSession(
-          tester,
-          screen: screenWith(question: panel([question('Which bread?')])),
-          timeline: holding([]),
-          sent: sent,
-        );
+        final session = await pumpAsk(tester, oneTap());
         // The composer has focus: the keys come from there, as in use.
         await tester.tap(
           find.descendant(
@@ -1369,65 +1373,35 @@ void main() {
         );
         await tester.pump();
         expect(find.byTooltip('Decline (Ctrl+Shift+D)'), findsOneWidget);
-        sent.clear();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-        expect(sent, isEmpty);
+        expect(session.asked, isEmpty);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        expect(sent, [
-          const GuiIntentAct(
-            action: ActionIntentResolveApproval(
-              approvalId: 'q1',
-              decision: DecisionView.deny,
-            ),
-          ),
-        ]);
+        expect(session.asked, [decline]);
       },
     );
   });
 
   group('approval', () {
-    ApprovalPanel panel(
-      List<RuleOption> suggestions, {
-      List<List<String>> ruleCandidates = const [],
-    }) => ApprovalPanel(
-      approvalId: 'a1',
-      gatedKey: 's:1',
-      kind: ToolKindView.shell,
-      tool: 'Bash',
-      title: r'$ rm -rf build',
-      canAnswer: true,
-      suggestions: suggestions,
-      ruleCandidates: ruleCandidates,
-      alwaysPicks: suggestions.length > 1,
-      alwaysLabel: suggestions.isEmpty ? null : 'always allow · …',
-      alwaysLink: switch (suggestions) {
-        [] => null,
-        [final rule] => 'Always allow ${rule.label}',
-        _ => 'Always allow…',
-      },
-    );
-
-    GuiIntent resolve(DecisionView decision, [int? rule]) => GuiIntentAct(
-      action: ActionIntentResolveApproval(
-        approvalId: 'a1',
-        decision: decision,
-        rule: rule,
-      ),
-    );
+    SessionIntent resolve(DecisionView decision, [int? rule]) =>
+        SessionIntentResolve(
+          sessionId: 's1',
+          approvalId: 'a1',
+          decision: decision,
+          rule: rule,
+        );
 
     testWidgets('approve, deny, and always allow its one rule', (tester) async {
-      final sent = <GuiIntent>[];
+      final session = asking(approvalWith(rules: const ['Bash(rm:*)']));
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: panel([const RuleOption(index: 0, label: 'Bash(rm:*)')]),
-        ),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       final strip = find.byKey(const Key('now-strip'));
       expect(
@@ -1435,24 +1409,25 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.text('Approve'));
-      expect(sent.last, resolve(DecisionView.approve));
+      expect(session.asked.last, resolve(DecisionView.approve));
       await tester.tap(find.text('Deny'));
-      expect(sent.last, resolve(DecisionView.deny));
+      expect(session.asked.last, resolve(DecisionView.deny));
       await tester.tap(find.text('Always allow Bash(rm:*)'));
       await tester.pumpAndSettle();
       expect(find.byType(SimpleDialog), findsNothing);
-      expect(sent.last, resolve(DecisionView.approve, 0));
+      expect(session.asked.last, resolve(DecisionView.approve, 0));
     });
 
     testWidgets(
       'Ctrl+Shift+A approves and Ctrl+Shift+D denies, once per press',
       (tester) async {
-        final sent = <GuiIntent>[];
+        final session = asking(approvalWith(callKey: 's:1'));
         await pumpSession(
           tester,
-          screen: screenWith(approval: panel([])),
+          screen: screenWith(),
+          session: session,
           timeline: holding([]),
-          sent: sent,
+          sent: [],
         );
         // The composer has focus: the keys come from there, as in use.
         await tester.tap(
@@ -1467,105 +1442,105 @@ void main() {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-        expect(sent.last, resolve(DecisionView.approve));
-        final before = sent.length;
+        expect(session.asked.last, resolve(DecisionView.approve));
+        final before = session.asked.length;
         await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
         await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyD);
         await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyD);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        expect(sent.sublist(before), [resolve(DecisionView.deny)]);
+        expect(session.asked.sublist(before), [resolve(DecisionView.deny)]);
       },
     );
 
     testWidgets('several rules: a picker chooses which', (tester) async {
-      final sent = <GuiIntent>[];
+      final session = asking(
+        approvalWith(
+          rules: const ['Bash(rm:*) (project)', 'Bash(*) (session)'],
+        ),
+      );
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: panel(const [
-            RuleOption(index: 0, label: 'Bash(rm:*) (project)'),
-            RuleOption(index: 1, label: 'Bash(*) (session)'),
-          ]),
-        ),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
-      sent.clear();
+      session.sent.clear();
       await tester.tap(find.text('Always allow…'));
       await tester.pumpAndSettle();
       expect(find.byType(SimpleDialog), findsOneWidget);
-      expect(sent, isEmpty);
+      expect(session.asked, isEmpty);
       await tester.tap(find.text('Bash(*) (session)'));
       await tester.pumpAndSettle();
-      expect(sent, [resolve(DecisionView.approve, 1)]);
+      expect(session.asked, [resolve(DecisionView.approve, 1)]);
     });
 
     testWidgets('a shell approval trusts its command and approves', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
+      final session = asking(
+        approvalWith(
+          commands: const [
+            ['git', 'status'],
+          ],
+        ),
+      );
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: panel(
-            const [],
-            ruleCandidates: const [
-              ['git', 'status'],
-            ],
-          ),
-        ),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
-      sent.clear();
+      session.sent.clear();
       await tester.tap(find.byKey(const Key('approval-trust')));
       await tester.pumpAndSettle();
       expect(find.text('Trust and approve'), findsOneWidget);
       await tester.tap(find.byKey(const Key('trust-confirm')));
       await tester.pumpAndSettle();
-      expect(sent, [
-        const GuiIntentAct(
-          action: ActionIntentSetSafetyRule(
-            sessionId: 's1',
-            words: ['git', 'status'],
-            on: true,
-          ),
+      expect(session.asked, [
+        const SessionIntentTrustAndApprove(
+          sessionId: 's1',
+          approvalId: 'a1',
+          rules: [
+            ['git', 'status'],
+          ],
         ),
-        resolve(DecisionView.approve),
       ]);
     });
 
     testWidgets('cancelling trust sends nothing', (tester) async {
-      final sent = <GuiIntent>[];
+      final session = asking(
+        approvalWith(
+          commands: const [
+            ['git', 'status'],
+          ],
+        ),
+      );
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: panel(
-            const [],
-            ruleCandidates: const [
-              ['git', 'status'],
-            ],
-          ),
-        ),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
-      sent.clear();
+      session.sent.clear();
       await tester.tap(find.byKey(const Key('approval-trust')));
       await tester.pumpAndSettle();
       expect(find.text('Trust command'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.text('Trust command'), findsNothing);
-      expect(sent, isEmpty);
+      expect(session.asked, isEmpty);
     });
 
     testWidgets('no trust without a shell command', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(approval: panel(const [])),
+        screen: screenWith(),
+        session: asking(approvalWith(callKey: 's:1')),
         timeline: holding([]),
         sent: [],
       );
@@ -1580,11 +1555,11 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: panel(const [
-            RuleOption(index: 0, label: 'Bash(rm:*) (project)'),
-            RuleOption(index: 1, label: 'Bash(*) (session)'),
-          ]),
+        screen: screenWith(),
+        session: asking(
+          approvalWith(
+            rules: const ['Bash(rm:*) (project)', 'Bash(*) (session)'],
+          ),
         ),
         timeline: holding([]),
         sent: [],
@@ -1607,20 +1582,11 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: ApprovalPanel(
-            approvalId: 'a1',
-            kind: ToolKindView.shell,
-            tool: 'Bash',
-            title: r'$ rm -rf build',
+        screen: screenWith(),
+        session: asking(
+          approvalWith(
             detail: List.filled(12, 'a long line of what it does').join('\n'),
-            canAnswer: true,
-            suggestions: const [
-              RuleOption(index: 0, label: 'Bash(rm:*) (project)'),
-              RuleOption(index: 1, label: 'Bash(*) (session)'),
-            ],
-            ruleCandidates: const [],
-            alwaysPicks: true,
+            rules: const ['Bash(rm:*) (project)', 'Bash(*) (session)'],
           ),
         ),
         timeline: holding([]),
@@ -1631,19 +1597,12 @@ void main() {
       expect(tester.getCenter(find.text('Deny')).dy, row);
     });
 
-    ApprovalPanel withPreview(int count) => ApprovalPanel(
-      approvalId: 'a1',
-      kind: ToolKindView.shell,
-      tool: 'Bash',
+    SessionApprovalView withPreview(int count) => approvalWith(
       title: r'$ ./deploy.sh',
       preview: lines([for (var i = 1; i <= count; i++) 'line $i']),
-      canAnswer: true,
-      suggestions: const [],
-      ruleCandidates: const [],
-      alwaysPicks: false,
     );
 
-    testWidgets('expanded on a phone with the keyboard up: the title and the '
+    testWidgets('a preview on a phone with the keyboard up: the title and the '
         'buttons stay on screen, the preview scrolls between them', (
       tester,
     ) async {
@@ -1653,13 +1612,11 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(approval: withPreview(60)),
+        screen: screenWith(),
+        session: asking(withPreview(60)),
         timeline: holding([]),
         sent: [],
       );
-      await tester.ensureVisible(find.text('Show 52 more lines'));
-      await tester.tap(find.text('Show 52 more lines'));
-      await tester.pump();
       expect(tester.takeException(), isNull);
       final strip = tester.getRect(find.byKey(const Key('now-strip')));
       for (final fixed in [
@@ -1687,7 +1644,8 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(approval: withPreview(60)),
+        screen: screenWith(),
+        session: asking(withPreview(60)),
         timeline: holding([]),
         sent: [],
       );
@@ -1701,43 +1659,13 @@ void main() {
       expect(heard, isEmpty);
     });
 
-    testWidgets('a long preview shows its first lines until expanded', (
-      tester,
-    ) async {
-      await pumpSession(
-        tester,
-        screen: screenWith(approval: withPreview(20)),
-        timeline: holding([]),
-        sent: [],
-      );
-      expect(find.text('line 8'), findsOneWidget);
-      expect(find.text('line 9'), findsNothing);
-      await tester.ensureVisible(find.text('Show 12 more lines'));
-      await tester.tap(find.text('Show 12 more lines'));
-      await tester.pump();
-      expect(find.text('line 20'), findsOneWidget);
-      await tester.ensureVisible(find.text('Show less'));
-      await tester.tap(find.text('Show less'));
-      await tester.pump();
-      expect(find.text('line 9'), findsNothing);
-
-      // Control: a short preview has nothing to expand.
-      await pumpSession(
-        tester,
-        screen: screenWith(approval: withPreview(approvalPreviewLines)),
-        timeline: holding([]),
-        sent: [],
-      );
-      expect(find.text('line 8'), findsOneWidget);
-      expect(find.textContaining('more line'), findsNothing);
-    });
-
     testWidgets('the ask takes the strip\'s place of the step and Stop, with '
         'the waiting icon, over the composer', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(approval: withPreview(1)),
+        screen: screenWith(),
         session: FakeSession(
+          ask: AskViewApproval(approval: withPreview(1)),
           now: nowWith(
             state: AgentState.awaitingApproval,
             step: const NowStep(tool: 'Bash', text: 'cargo test'),
@@ -1779,9 +1707,11 @@ void main() {
         for (var i = 0; i < 40; i++)
           anyRow('m:$i', RowKind.agentMessage, 'm$i'),
       ]);
+      final session = asking(approvalWith(callKey: 's:1'));
       await pumpSession(
         tester,
-        screen: screenWith(approval: panel(const [])),
+        screen: screenWith(),
+        session: session,
         timeline: timeline,
         sent: sent,
       );
@@ -1809,30 +1739,26 @@ void main() {
       expect(highlight.hitTestable(), findsOneWidget, reason: 'in view');
 
       // Answered and gone: the highlight goes with it.
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: timeline,
-        sent: sent,
-      );
+      session.ask = null;
+      session.show();
+      await tester.pump();
       expect(highlight, findsNothing);
     });
 
     testWidgets('while it waits, the composer says a message waits for the '
         'turn', (tester) async {
+      final session = asking(approvalWith(callKey: 's:1'));
       await pumpSession(
         tester,
-        screen: screenWith(approval: panel(const [])),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
         sent: [],
       );
       expect(find.text('Message for after this turn'), findsOneWidget);
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: holding([]),
-        sent: [],
-      );
+      session.ask = null;
+      session.show();
+      await tester.pump();
       expect(find.text('Message for after this turn'), findsNothing);
       expect(find.text('Message the agent'), findsOneWidget);
     });
@@ -1845,7 +1771,8 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(approval: withPreview(1)),
+        screen: screenWith(),
+        session: asking(withPreview(1)),
         timeline: holding([]),
         sent: [],
       );
@@ -1857,17 +1784,16 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: const ApprovalPanel(
-            approvalId: 'a1',
-            kind: ToolKindView.shell,
-            tool: 'Bash',
-            title: 'ls',
-            canAnswer: false,
-            suggestions: [],
-            ruleCandidates: [],
-            alwaysPicks: false,
-            answerLabel: 'you approved · queued 14:02:11',
+        screen: screenWith(),
+        session: asking(
+          approvalWith(
+            answer: const GivenAnswerView(
+              label: 'you approved · queued 14:02:11',
+              outgoing: OutgoingView(
+                state: OutgoingState.queued,
+                label: 'queued',
+              ),
+            ),
           ),
         ),
         timeline: holding([]),
@@ -1882,20 +1808,13 @@ void main() {
     testWidgets('an input the server lost is said up front', (tester) async {
       const lost =
           'the server could not store the full input: you are seeing a summary';
-      ApprovalPanel withLost(String? said) => ApprovalPanel(
-        approvalId: 'a1',
-        kind: ToolKindView.other,
-        tool: 'write',
-        title: 'a.txt',
-        lost: said,
-        canAnswer: true,
-        suggestions: const [],
-        ruleCandidates: const [],
-        alwaysPicks: false,
-      );
+      SessionApprovalView withLost(String? said) =>
+          approvalWith(title: 'a.txt', lost: said);
+      final session = asking(withLost(lost));
       await pumpSession(
         tester,
-        screen: screenWith(approval: withLost(lost)),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
         sent: [],
       );
@@ -1903,12 +1822,9 @@ void main() {
       expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
 
       // Control: nothing lost, nothing said.
-      await pumpSession(
-        tester,
-        screen: screenWith(approval: withLost(null)),
-        timeline: holding([]),
-        sent: [],
-      );
+      session.ask = AskViewApproval(approval: withLost(null));
+      session.show();
+      await tester.pump();
       expect(find.text(lost), findsNothing);
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     });
@@ -1917,32 +1833,22 @@ void main() {
       tester,
     ) async {
       const asked = "approval input: differs from the call's · 2.0 KiB";
-      ApprovalPanel withAsked(String? said) => ApprovalPanel(
-        approvalId: 'a1',
-        kind: ToolKindView.shell,
-        tool: 'Bash',
-        title: r'$ make',
-        askedLabel: said,
-        canAnswer: true,
-        suggestions: const [],
-        ruleCandidates: const [],
-        alwaysPicks: false,
-      );
+      SessionApprovalView withAsked(String? said) =>
+          approvalWith(title: r'$ make', askedLabel: said);
+      final session = asking(withAsked(asked));
       await pumpSession(
         tester,
-        screen: screenWith(approval: withAsked(asked)),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
         sent: [],
       );
       expect(find.text(asked), findsOneWidget);
 
       // Control: nothing asked beyond the call, nothing named.
-      await pumpSession(
-        tester,
-        screen: screenWith(approval: withAsked(null)),
-        timeline: holding([]),
-        sent: [],
-      );
+      session.ask = AskViewApproval(approval: withAsked(null));
+      session.show();
+      await tester.pump();
       expect(find.text(asked), findsNothing);
     });
   });
@@ -4975,17 +4881,10 @@ void main() {
     testWidgets('its approval says which subagent asks', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: const ApprovalPanel(
-            approvalId: 'a1',
+        screen: screenWith(),
+        session: asking(
+          approvalWith(
             from: 'from subagent: Explore sync · open it to see the call',
-            kind: ToolKindView.fileWrite,
-            tool: 'Write',
-            title: 'src/sync.rs',
-            canAnswer: true,
-            suggestions: [],
-            ruleCandidates: [],
-            alwaysPicks: false,
           ),
         ),
         timeline: holding([]),
@@ -5001,18 +4900,8 @@ void main() {
     testWidgets('the main agent\'s approval names no subagent', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: const ApprovalPanel(
-            approvalId: 'a1',
-            kind: ToolKindView.shell,
-            tool: 'Bash',
-            title: 'ls',
-            canAnswer: true,
-            suggestions: [],
-            ruleCandidates: [],
-            alwaysPicks: false,
-          ),
-        ),
+        screen: screenWith(),
+        session: asking(approvalWith()),
         timeline: holding([]),
         sent: [],
       );
@@ -5430,20 +5319,11 @@ void main() {
     testWidgets('an approval wins over offline', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(
-          approval: const ApprovalPanel(
-            approvalId: 'a1',
-            gatedKey: 's:1',
-            kind: ToolKindView.shell,
-            tool: 'Bash',
-            title: r'$ ls',
-            canAnswer: true,
-            suggestions: [],
-            ruleCandidates: [],
-            alwaysPicks: false,
-          ),
+        screen: screenWith(),
+        session: FakeSession(
+          now: nowWith(offline: offlineWith(queued: 1)),
+          ask: AskViewApproval(approval: approvalWith()),
         ),
-        session: FakeSession(now: nowWith(offline: offlineWith(queued: 1))),
         timeline: holding([]),
         sent: [],
       );

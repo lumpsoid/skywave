@@ -90,10 +90,6 @@ impl Clock {
 
 /// Something a step asks for, in the order it must happen.
 #[derive(Debug, Clone, PartialEq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a step's few outputs are sent at once and dropped"
-)]
 pub enum Out {
     Screen(ScreenUpdate),
     Timeline(TimelineUpdate),

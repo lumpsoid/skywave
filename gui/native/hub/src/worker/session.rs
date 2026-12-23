@@ -2,20 +2,25 @@
 //! screen to [`SessionShown`].
 
 use skywave_pages::pages::session::{
-    AgentSettings, BackgroundWork, Frame, Now, NowState, SafetyCheck, SessionModules, SessionPage,
-    SessionScreen, StopTarget as PageStopTarget,
+    AgentSettings, ApprovalAsk, Ask, BackgroundWork, Frame, GivenAnswer, Now, NowState, Preview,
+    QuestionAsk, QuestionPart, SafetyCheck, SessionModules, SessionPage, SessionScreen,
+    StopTarget as PageStopTarget,
 };
-use skywave_replica::TaskId;
+use skywave_present::sections::ItemKey;
+use skywave_replica::{Seq, TaskId};
 
 use super::forward::PageIntent;
 use super::session_info::info_field;
 use super::{Out, Shared};
 use crate::intents;
+use crate::item_row::{blob_facts, format_view, key_string, line_style_view, outgoing_view};
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
-    AgentSettingsView, AgentState, BackgroundWorkView, EffortOption, LoopRow, ModeOption,
-    ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, SafetyCheckView,
-    SessionFrameView, SessionIntent, SessionShown, StopHeadings, StopTarget, TaskRow, count,
+    AgentSettingsView, AgentState, AskView, BackgroundWorkView, EffortOption, GivenAnswerView,
+    LoopRow, ModeOption, ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop,
+    NowStrip, OwnAnswerView, QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine,
+    SectionView, SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView,
+    SessionShown, StopHeadings, StopTarget, TaskRow, count,
 };
 
 impl PageIntent for SessionIntent {
@@ -33,7 +38,12 @@ impl PageIntent for SessionIntent {
             | SessionIntent::StopAgent { .. }
             | SessionIntent::StopTask { .. }
             | SessionIntent::Interrupt { .. }
-            | SessionIntent::RetryLink { .. } => None,
+            | SessionIntent::RetryLink { .. }
+            | SessionIntent::Resolve { .. }
+            | SessionIntent::TrustAndApprove { .. }
+            | SessionIntent::Pick { .. }
+            | SessionIntent::WriteAnswer { .. }
+            | SessionIntent::SendAnswers { .. } => None,
         }
     }
 }
@@ -55,6 +65,7 @@ fn screen(
 ) -> Result<Option<SessionScreen>, String> {
     let modules = modules(shared);
     let session = |id: &str| intents::id("session", id);
+    let asked = |id: &str| intents::id("approval", id);
     let answer = match intent {
         SessionIntent::Open {
             epoch: _,
@@ -96,8 +107,62 @@ fn screen(
         } => page.stop_task(session(&session_id)?, &TaskId(task_id), modules),
         SessionIntent::Interrupt { session_id } => page.interrupt(session(&session_id)?, modules),
         SessionIntent::RetryLink { session_id } => page.retry_link(session(&session_id)?, modules),
+        SessionIntent::Resolve {
+            session_id,
+            approval_id,
+            decision,
+            rule,
+        } => page.resolve(
+            session(&session_id)?,
+            asked(&approval_id)?,
+            intents::decision(decision),
+            intents::rule(rule)?,
+            modules,
+        ),
+        SessionIntent::TrustAndApprove {
+            session_id,
+            approval_id,
+            rules,
+        } => page.trust_and_approve(session(&session_id)?, asked(&approval_id)?, rules, modules),
+        SessionIntent::Pick {
+            session_id,
+            question_id,
+            part,
+            option,
+            on,
+        } => page.pick(
+            session(&session_id)?,
+            asked(&question_id)?,
+            position(part),
+            position(option),
+            on,
+            modules,
+        ),
+        SessionIntent::WriteAnswer {
+            session_id,
+            question_id,
+            part,
+            rev,
+            text,
+        } => page.write_answer(
+            session(&session_id)?,
+            asked(&question_id)?,
+            position(part),
+            rev,
+            &text,
+            modules,
+        ),
+        SessionIntent::SendAnswers {
+            session_id,
+            question_id,
+        } => page.send_answers(session(&session_id)?, asked(&question_id)?, modules),
     };
     answer.map_err(|error| error.to_string())
+}
+
+/// A position in a list, as Dart names it.
+fn position(at: u32) -> usize {
+    usize::try_from(at).unwrap_or(usize::MAX)
 }
 
 /// The page if the replica's change changed it, for a follow; `None` while
@@ -115,6 +180,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
         session_id: screen.session.0.to_string(),
         frame: Box::new(frame_view(screen.frame)),
         now: Box::new(now_strip(screen.now)),
+        ask: screen.ask.map(ask_view),
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
@@ -184,6 +250,107 @@ impl From<NowState> for AgentState {
             NowState::Errored => AgentState::Errored,
             NowState::Stopped => AgentState::Stopped,
         }
+    }
+}
+
+fn ask_view(ask: Ask) -> AskView {
+    match ask {
+        Ask::Approval(approval) => AskView::Approval {
+            approval: Box::new(approval_view(*approval)),
+        },
+        Ask::Question(question) => AskView::Question {
+            question: Box::new(question_view(*question)),
+        },
+    }
+}
+
+fn approval_view(ask: ApprovalAsk) -> SessionApprovalView {
+    SessionApprovalView {
+        approval_id: ask.approval.0.to_string(),
+        from: ask.from,
+        call_key: ask.call.map(call_key),
+        tool: ask.tool,
+        title: ask.title,
+        detail: ask.detail,
+        preview: ask.preview.map(preview_view),
+        input_label: ask.input_label,
+        asked_label: ask.asked_label,
+        lost: ask.lost.map(str::to_owned),
+        can_answer: ask.can_answer,
+        rules: ask.rules,
+        always_label: ask.always_label,
+        commands: ask.commands,
+        answer: ask.answer.map(answer_view),
+    }
+}
+
+fn question_view(ask: QuestionAsk) -> SessionQuestionView {
+    SessionQuestionView {
+        question_id: ask.question.0.to_string(),
+        from: ask.from,
+        call_key: ask.call.map(call_key),
+        parts: ask.parts.into_iter().map(part_view).collect(),
+        one_tap: ask.one_tap,
+        can_answer: ask.can_answer,
+        can_send: ask.can_send,
+        answer: ask.answer.map(answer_view),
+    }
+}
+
+fn part_view(part: QuestionPart) -> QuestionPartView {
+    QuestionPartView {
+        header: part.header,
+        text: part.text,
+        options: part
+            .options
+            .into_iter()
+            .map(|choice| QuestionChoiceView {
+                label: choice.label,
+                description: choice.description,
+                preview: choice.preview,
+                picked: choice.picked,
+            })
+            .collect(),
+        multi_select: part.multi_select,
+        own: OwnAnswerView {
+            text: part.own.text,
+            rev: part.own.rev,
+        },
+    }
+}
+
+/// The timeline row of the call logged at `seq`.
+fn call_key(seq: Seq) -> String {
+    key_string(ItemKey::Logged(seq))
+}
+
+fn answer_view(answer: GivenAnswer) -> GivenAnswerView {
+    GivenAnswerView {
+        label: answer.label,
+        outgoing: outgoing_view(&answer.outgoing),
+    }
+}
+
+/// A preview as the timeline's sections are shown.
+fn preview_view(preview: Preview) -> SectionView {
+    SectionView {
+        format: format_view(preview.format),
+        numbered: preview.numbered,
+        first_line: 1,
+        input: false,
+        label: None,
+        lines: preview
+            .lines
+            .into_iter()
+            .map(|line| SectionLine {
+                text: line.text,
+                style: line_style_view(line.style),
+            })
+            .collect(),
+        markdown: Vec::new(),
+        note: preview.note,
+        blob: preview.blob.as_ref().map(blob_facts),
+        cut_short: false,
     }
 }
 
@@ -288,17 +455,20 @@ fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{
-        CommandKind, Effort, Event, EventBatch, EventKind, PermissionMode, SessionState,
+        CommandKind, Effort, Event, EventBatch, EventKind, PermissionMode, RuleScope,
+        RuleSuggestion, SessionState,
     };
     use skywave_replica::{
-        Action, BackgroundTask, ContextId, LinkReport, PairedLink, Seq, SessionId, TaskKind,
+        Action, ApprovalId, BackgroundTask, ContextId, Decision, LinkReport, PairedLink, Question,
+        QuestionAnswer, QuestionOption, SessionId, TaskKind,
     };
 
     use super::super::Request;
     use super::super::tests::{Synced, hello, linked};
     use super::*;
     use crate::signals::{
-        EffortView, LinkIntent, ListKindView, PermissionModeView, SessionInfoIntent, SessionsIntent,
+        ApprovalsIntent, DecisionView, EffortView, LinkIntent, ListKindView, PermissionModeView,
+        SessionInfoIntent, SessionsIntent,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -598,6 +768,218 @@ mod tests {
             out,
             Out::Session(SessionShown::Page { frame, .. }) if frame.title == "better"
         )));
+    }
+
+    /// [`synced`] with `kind` logged, the core's screen on the session and the
+    /// session, link and approvals pages open. Online, the link page has no word
+    /// of what is queued, so it catches up.
+    fn asked(kind: EventKind) -> (Synced, SessionId, Vec<Out>) {
+        let (mut synced, session) = synced();
+        synced.report(logged(session, 2, kind));
+        synced.report(LinkReport::Shown(PairedLink::CatchingUp {
+            have: Seq(2),
+            server: Seq(9),
+        }));
+        let open_session = Action::OpenSession(session);
+        synced.replica.core.dispatch(open_session).unwrap();
+        for request in [
+            Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }),
+            Request::Approvals(ApprovalsIntent::Open { epoch: 0, visit: 1 }),
+        ] {
+            synced.worker.answer(request);
+        }
+        let outs = answer(&mut synced, open(session));
+        (synced, session, outs)
+    }
+
+    /// What the agent asks, of a page that is the first of `outs`.
+    fn ask(outs: &[Out]) -> &AskView {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { ask: Some(ask), .. })) => ask,
+            _ => panic!("expected an ask, got {outs:?}"),
+        }
+    }
+
+    fn approval(outs: &[Out]) -> &SessionApprovalView {
+        match ask(outs) {
+            AskView::Approval { approval } => approval,
+            AskView::Question { .. } => panic!("expected an approval, got {outs:?}"),
+        }
+    }
+
+    fn question(outs: &[Out]) -> &SessionQuestionView {
+        match ask(outs) {
+            AskView::Question { question } => question,
+            AskView::Approval { .. } => panic!("expected a question, got {outs:?}"),
+        }
+    }
+
+    /// The agent waits on `git status`, with one rule offered.
+    fn asks_to_run(id: ApprovalId) -> EventKind {
+        EventKind::ApprovalRequested {
+            id,
+            call: None,
+            tool: "Bash".into(),
+            summary: "$ git status".into(),
+            input: None,
+            suggestions: vec![RuleSuggestion {
+                label: "Bash(git:*)".into(),
+                scope: RuleScope::Project,
+            }],
+            shell: Some("git status".into()),
+        }
+    }
+
+    /// The agent asks one question per entry of `multi`, whether it takes
+    /// several of its two options.
+    fn asks_about(id: ApprovalId, multi: &[bool]) -> EventKind {
+        let option = |label: &str| QuestionOption {
+            label: label.into(),
+            description: String::new(),
+            preview: None,
+        };
+        let question = |multi_select: &bool| Question {
+            header: "Bread".into(),
+            text: "Which bread?".into(),
+            options: vec![option("Rye"), option("Spelt")],
+            multi_select: *multi_select,
+        };
+        EventKind::QuestionAsked {
+            id,
+            call: None,
+            questions: multi.iter().map(question).collect(),
+        }
+    }
+
+    #[test]
+    fn an_approval_is_answered_with_its_rule_and_leaves_the_approvals_page() {
+        let id = ApprovalId::new();
+        let (mut synced, session, outs) = asked(asks_to_run(id));
+        let shown = approval(&outs);
+        assert_eq!(shown.approval_id, id.0.to_string());
+        assert_eq!(shown.call_key.as_deref(), Some("s:2"));
+        assert_eq!((shown.can_answer, shown.rules.len()), (true, 1));
+        assert_eq!(shown.commands, [["git", "status"]]);
+
+        let resolve = |rule| SessionIntent::Resolve {
+            session_id: session.0.to_string(),
+            approval_id: id.0.to_string(),
+            decision: DecisionView::Approve,
+            rule: Some(rule),
+        };
+        let failed = Out::Session(SessionShown::Failed {
+            message: "no rule 300".into(),
+        });
+        assert_eq!(answer(&mut synced, resolve(300)), [failed]);
+        let outs = answer(&mut synced, resolve(0));
+        let shown = approval(&outs);
+        assert!(!shown.can_answer);
+        let given = shown.answer.as_ref().unwrap();
+        assert!(given.label.starts_with("you approved"), "{given:?}");
+        assert!(
+            matches!(&outs[1..], [Out::Approvals(_), Out::Link(_)]),
+            "{outs:?}"
+        );
+        assert_eq!(
+            queued(&synced),
+            [CommandKind::ResolveApproval {
+                id,
+                decision: Decision::Approve,
+                rule: Some(0),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_answer_on_the_approvals_page_shows_on_the_session_page() {
+        let id = ApprovalId::new();
+        let (mut synced, _, _) = asked(asks_to_run(id));
+        let deny = ApprovalsIntent::Resolve {
+            approval_id: id.0.to_string(),
+            decision: DecisionView::Deny,
+            rule: None,
+        };
+        let outs = synced.worker.answer(Request::Approvals(deny));
+        assert!(outs.iter().any(|out| matches!(
+            out,
+            Out::Session(SessionShown::Page {
+                ask: Some(AskView::Approval { approval }),
+                ..
+            }) if !approval.can_answer
+        )));
+    }
+
+    #[test]
+    fn trusting_a_command_queues_the_rule_then_the_approval() {
+        let id = ApprovalId::new();
+        let (mut synced, session, _) = asked(asks_to_run(id));
+        let trust = SessionIntent::TrustAndApprove {
+            session_id: session.0.to_string(),
+            approval_id: id.0.to_string(),
+            rules: vec![vec!["git".into()]],
+        };
+        assert!(!approval(&answer(&mut synced, trust)).can_answer);
+        assert!(matches!(
+            &queued(&synced)[..],
+            [
+                CommandKind::SetSafetyRule { on: true, .. },
+                CommandKind::ResolveApproval { .. },
+            ]
+        ));
+    }
+
+    #[test]
+    fn picks_and_words_wait_for_send_and_words_move_no_other_page() {
+        let id = ApprovalId::new();
+        let (mut synced, session, outs) = asked(asks_about(id, &[false, true]));
+        let shown = question(&outs);
+        assert!(shown.can_answer && !shown.can_send && !shown.one_tap);
+
+        let session_id = session.0.to_string();
+        let question_id = id.0.to_string();
+        let pick = SessionIntent::Pick {
+            session_id: session_id.clone(),
+            question_id: question_id.clone(),
+            part: 1,
+            option: 1,
+            on: true,
+        };
+        let outs = answer(&mut synced, pick);
+        let options = &question(&outs).parts[1].options;
+        assert_eq!((options[0].picked, options[1].picked), (false, true));
+
+        let write = SessionIntent::WriteAnswer {
+            session_id: session_id.clone(),
+            question_id: question_id.clone(),
+            part: 0,
+            rev: 0,
+            text: "Barley".into(),
+        };
+        let outs = answer(&mut synced, write);
+        assert_eq!(outs.len(), 1, "{outs:?}");
+        let shown = question(&outs);
+        assert_eq!(shown.parts[0].own.text, "Barley");
+        assert!(shown.can_send);
+
+        let send = SessionIntent::SendAnswers {
+            session_id,
+            question_id,
+        };
+        assert!(!question(&answer(&mut synced, send)).can_answer);
+        let answers = vec![
+            QuestionAnswer {
+                picked: Vec::new(),
+                other: Some("Barley".into()),
+            },
+            QuestionAnswer {
+                picked: vec![1],
+                other: None,
+            },
+        ];
+        assert_eq!(
+            queued(&synced),
+            [CommandKind::AnswerQuestion { id, answers }]
+        );
     }
 
     #[test]

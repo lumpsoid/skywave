@@ -1011,6 +1011,14 @@ fn section_view(section: &Section, expanded: bool, heads: &mut BlobHeads) -> Opt
     Some(view)
 }
 
+/// How a section's lines read, for Dart.
+pub fn format_view(format: BodyFormat) -> SectionFormat {
+    match format {
+        BodyFormat::Text => SectionFormat::Text,
+        BodyFormat::Diff => SectionFormat::Diff,
+    }
+}
+
 /// A line's colour, for Dart.
 pub fn line_style_view(style: PresentLineStyle) -> LineStyle {
     match style {
@@ -1023,15 +1031,6 @@ pub fn line_style_view(style: PresentLineStyle) -> LineStyle {
     }
 }
 
-/// A section's head as the approval panel shows it: at most `max` lines of
-/// its preview, then what was left out.
-pub fn preview_view(section: &Section, max: usize) -> SectionView {
-    let preview = content_lines(section.text);
-    let shown: Vec<String> = preview.iter().take(max).map(|l| clean_line(l)).collect();
-    let note = more_note(section, preview.len(), shown.len());
-    view_of(section, shown, note, false)
-}
-
 fn view_of(
     section: &Section,
     lines: Vec<String>,
@@ -1039,10 +1038,7 @@ fn view_of(
     cut_short: bool,
 ) -> SectionView {
     SectionView {
-        format: match section.format {
-            BodyFormat::Text => SectionFormat::Text,
-            BodyFormat::Diff => SectionFormat::Diff,
-        },
+        format: format_view(section.format),
         numbered: section.numbered,
         first_line: 1,
         input: section.input,

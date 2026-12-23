@@ -16,6 +16,7 @@ import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/context_picker.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/now_strip.dart';
+import 'package:skywave_gui/session/pick_rule.dart';
 import 'package:skywave_gui/sessions/create_dialog.dart';
 import 'package:skywave_gui/sessions/rename_dialog.dart';
 import 'package:skywave_gui/session/search_bar.dart';
@@ -25,6 +26,7 @@ import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_view.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
+import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
 
@@ -43,9 +45,9 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// count opens the background work alone, in a sheet on every width.
 ///
 /// The session's name and place, what the panel says of it and does to it,
-/// its background work, the Now strip and how its agent is set come and go by
-/// [channel]; the contexts, a subagent's header, the asks, the composer and
-/// the views still by [screen] and [send]. A session and its subagents'
+/// its background work, the Now strip with what the agent asks, and how the
+/// agent is set come and go by [channel]; the contexts, a subagent's header,
+/// the composer and the views still by [screen] and [send]. A session and its subagents'
 /// views, each a page of its own, share the channel: the one [onTop] opens it.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
@@ -491,15 +493,15 @@ class _SessionPageState extends State<SessionPage> {
 
   /// The ask the agent waits on, one at a time: its id, and the timeline
   /// row of its call when the timeline has it. An approval and a question
-  /// never wait together (`SessionScreen.question`).
-  static ({String id, String? callKey})? _asked(SessionScreen screen) =>
-      switch ((screen.approval, screen.question)) {
-        (final approval?, _) => (
+  /// never wait together.
+  static ({String id, String? callKey})? _asked(SessionShownPage? page) =>
+      switch (page?.ask) {
+        AskViewApproval(:final approval) => (
           id: approval.approvalId,
-          callKey: approval.gatedKey,
+          callKey: approval.callKey,
         ),
-        (_, final question?) => (
-          id: question.approvalId,
+        AskViewQuestion(:final question) => (
+          id: question.questionId,
           callKey: question.callKey,
         ),
         _ => null,
@@ -510,29 +512,98 @@ class _SessionPageState extends State<SessionPage> {
   String? _shownAsk;
 
   /// The row Show in chat revealed, while its ask waits.
-  String? get _highlight => switch (_asked(_screen)) {
+  String? get _highlight => switch (_asked(_page)) {
     (:final id, :final callKey) when id == _shownAsk => callKey,
     _ => null,
   };
 
   /// The ask the Now strip shows, if the agent waits on one.
-  Widget? _ask(SessionScreen screen) {
-    final asked = _asked(screen);
-    if (asked == null) return null;
+  Widget? _ask(SessionShownPage? page) {
+    final asked = _asked(page);
+    if (page == null || asked == null) return null;
     final key = asked.callKey;
     final onShowCall = key == null ? null : () => _showAsked(asked.id, key);
-    if (screen.approval case final approval?) {
-      return ApprovalAskView(
+    final sessionId = page.sessionId;
+    return switch (page.ask) {
+      AskViewApproval(:final approval) => ApprovalAskView(
         approval: approval,
-        sessionId: screen.sessionId,
-        send: widget.send,
+        onResolve: (decision) => _resolve(sessionId, asked.id, decision),
+        onAlways: () => _approveAlways(sessionId, approval),
+        onTrust: () => _trust(sessionId, approval),
+        onDownload: (blob) =>
+            widget.send.act(ActionIntentDownloadBlob(blobId: blob)),
+        onOpenFull: (blob) => widget.send(GuiIntentOpenFull(blobId: blob)),
         onShowCall: onShowCall,
-      );
-    }
-    return QuestionAskView(
-      question: screen.question!,
-      send: widget.send,
-      onShowCall: onShowCall,
+      ),
+      AskViewQuestion(:final question) => QuestionAskView(
+        question: question,
+        onPick: (part, option, {required on}) => _send(
+          SessionIntentPick(
+            sessionId: sessionId,
+            questionId: asked.id,
+            part: part,
+            option: option,
+            on: on,
+          ),
+        ),
+        onWrite: (part, text) => _send(
+          SessionIntentWriteAnswer(
+            sessionId: sessionId,
+            questionId: asked.id,
+            part: part,
+            rev: question.parts[part].own.rev,
+            text: text,
+          ),
+        ),
+        onSend: () => _send(
+          SessionIntentSendAnswers(sessionId: sessionId, questionId: asked.id),
+        ),
+        onDecline: () => _resolve(sessionId, asked.id, DecisionView.deny),
+        onShowCall: onShowCall,
+      ),
+      _ => null,
+    };
+  }
+
+  void _resolve(
+    String sessionId,
+    String approvalId,
+    DecisionView decision, {
+    int? rule,
+  }) => _send(
+    SessionIntentResolve(
+      sessionId: sessionId,
+      approvalId: approvalId,
+      decision: decision,
+      rule: rule,
+    ),
+  );
+
+  /// Approves with the one rule offered, or with the one picked from several.
+  Future<void> _approveAlways(
+    String sessionId,
+    SessionApprovalView approval,
+  ) async {
+    final rules = approval.rules;
+    final rule = rules.length == 1 ? 0 : await pickRule(context, rules);
+    if (rule == null) return;
+    _resolve(sessionId, approval.approvalId, DecisionView.approve, rule: rule);
+  }
+
+  /// Trusts the prefixes the user keeps, and approves.
+  Future<void> _trust(String sessionId, SessionApprovalView approval) async {
+    final rules = await askTrustCommand(
+      context,
+      approval.commands,
+      confirmLabel: 'Trust and approve',
+    );
+    if (rules == null || rules.isEmpty) return;
+    _send(
+      SessionIntentTrustAndApprove(
+        sessionId: sessionId,
+        approvalId: approval.approvalId,
+        rules: rules,
+      ),
     );
   }
 
@@ -615,27 +686,21 @@ class _SessionPageState extends State<SessionPage> {
   }
 
   /// Ctrl+Shift+A approves and Ctrl+Shift+D denies the approval in the
-  /// Now strip; with none, Ctrl+Shift+D declines the question. Core drops
-  /// a second answer to the same approval.
+  /// Now strip; with none, Ctrl+Shift+D declines the question. Rust drops a
+  /// second answer.
   void _answer({required bool approve}) {
-    final screen = _screen;
-    if (screen.approval case final approval? when approval.canAnswer) {
-      widget.send.act(
-        ActionIntentResolveApproval(
-          approvalId: approval.approvalId,
-          decision: approve ? DecisionView.approve : DecisionView.deny,
-        ),
-      );
-      return;
-    }
-    if (approve) return;
-    if (screen.question case final question? when question.canAnswer) {
-      widget.send.act(
-        ActionIntentResolveApproval(
-          approvalId: question.approvalId,
-          decision: DecisionView.deny,
-        ),
-      );
+    final page = _page;
+    if (page == null) return;
+    switch (page.ask) {
+      case AskViewApproval(:final approval) when approval.canAnswer:
+        _resolve(
+          page.sessionId,
+          approval.approvalId,
+          approve ? DecisionView.approve : DecisionView.deny,
+        );
+      case AskViewQuestion(:final question) when question.canAnswer && !approve:
+        _resolve(page.sessionId, question.questionId, DecisionView.deny);
+      case _:
     }
   }
 
@@ -816,7 +881,7 @@ class _SessionPageState extends State<SessionPage> {
                         onRetry: () => _send(
                           SessionIntentRetryLink(sessionId: screen.sessionId),
                         ),
-                        ask: _ask(screen),
+                        ask: _ask(shown),
                       ),
                     ),
                   ),
@@ -837,7 +902,7 @@ class _SessionPageState extends State<SessionPage> {
                 focusNode: _composerFocus,
                 // What is typed now waits for the turn, which waits on
                 // the answer: it does not answer the ask.
-                hint: _asked(screen) == null
+                hint: _asked(shown) == null
                     ? null
                     : 'Message for after this turn',
                 settings: switch (shown) {

@@ -86,6 +86,9 @@ pub(crate) struct Followers {
 ///   that is gone. An answer given there leaves the link page's bell and joins
 ///   its queue, and can bring a trusted command to the settings page. The
 ///   session list counts what waits in the log, which only sync changes.
+/// - The session page shows what its session waits on, so an answer on it or on
+///   the approvals page moves the other, and what an answer moves as above. A
+///   pick can be the answer; what is written waits to be sent.
 /// - The search page says how long ago each hit was, and names the one session
 ///   it searches; once that is gone it searches every session. Its hits stay
 ///   those of its last search.
@@ -180,6 +183,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             ApprovalsIntent::Resolve { .. } | ApprovalsIntent::TrustAndApprove { .. },
         ) => Followers {
             link: true,
+            session: true,
             settings: true,
             ..Followers::default()
         },
@@ -223,6 +227,17 @@ pub(crate) fn followers(request: &Request) -> Followers {
                 ..Followers::default()
             }
         }
+        Request::Session(
+            SessionIntent::Resolve { .. }
+            | SessionIntent::TrustAndApprove { .. }
+            | SessionIntent::Pick { .. }
+            | SessionIntent::SendAnswers { .. },
+        ) => Followers {
+            approvals: true,
+            link: true,
+            settings: true,
+            ..Followers::default()
+        },
         Request::Session(SessionIntent::CreateLike { .. }) => Followers {
             link: true,
             sessions: true,
@@ -330,7 +345,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
         | Request::Session(
             SessionIntent::Open { .. }
             | SessionIntent::Close { .. }
-            | SessionIntent::RetryLink { .. },
+            | SessionIntent::RetryLink { .. }
+            | SessionIntent::WriteAnswer { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(

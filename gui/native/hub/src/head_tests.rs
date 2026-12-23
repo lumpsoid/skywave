@@ -2713,11 +2713,14 @@ fn show_in_chat_unfolds_the_run_that_holds_the_asked_call() {
             shell: Some("git push".into()),
         },
     ]);
-    let key = rig
-        .open_session()
-        .approval
-        .and_then(|panel| panel.gated_key)
-        .expect("the ask names its call");
+    let asked = rig.core.session_ask(rig.session);
+    let Some(skywave_replica::SessionAskView::Approval {
+        item: Some(call), ..
+    }) = asked
+    else {
+        panic!("the ask names its call: {asked:?}");
+    };
+    let key = crate::item_row::key_string(skywave_present::sections::ItemKey::of(&call));
     assert!(
         !rig.rows().iter().any(|row| row.key == key),
         "the call is folded"
@@ -2990,7 +2993,7 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
 }
 
 #[test]
-fn a_background_subagent_says_where_its_approval_is_and_has_a_task_to_stop() {
+fn a_background_subagent_runs_on_after_its_launch_and_has_a_task_to_stop() {
     use skywave_proto::{ApprovalId, CallId, TaskId, TaskKind, ToolKind, ToolResult};
     let mut rig = Rig::new();
     let (agent, step) = (CallId::new(), CallId::new());
@@ -3041,7 +3044,6 @@ fn a_background_subagent_says_where_its_approval_is_and_has_a_task_to_stop() {
             shell: None,
         },
     ]);
-    let session = rig.open_session();
     // The launch is done; the subagent still runs.
     let launch = rig.tool_row("Agent");
     assert_eq!(launch.state, crate::signals::ToolState::Running);
@@ -3049,19 +3051,9 @@ fn a_background_subagent_says_where_its_approval_is_and_has_a_task_to_stop() {
         launch.status.as_deref(),
         Some("running · 1 step · src/sync.rs")
     );
-    let approval = session.approval.expect("the subagent's approval");
-    assert_eq!(
-        approval.from.as_deref(),
-        Some("from subagent: Explore sync · open it to see the call")
-    );
-
     rig.view_subagent(Some(agent));
     let session = rig.open_session();
     assert_eq!(session.subagent.unwrap().task_id.as_deref(), Some("t1"));
-    assert_eq!(
-        session.approval.unwrap().from.as_deref(),
-        Some("from subagent: Explore sync")
-    );
 }
 
 #[test]
@@ -3121,57 +3113,6 @@ fn offline_the_link_asks_for_no_wake_up() {
             "the retry {retry_in}s off"
         );
     }
-}
-
-#[test]
-fn a_subagents_shell_approval_offers_its_commands_to_trust() {
-    use skywave_proto::{ApprovalId, CallId, ToolKind};
-    let mut rig = Rig::new();
-    let (agent, step) = (CallId::new(), CallId::new());
-    rig.log(vec![
-        a_call(None, agent, "Agent", ToolKind::Subagent, "Explore sync"),
-        a_call(Some(agent), step, "Bash", ToolKind::Shell, "git status"),
-        EventKind::ApprovalRequested {
-            id: ApprovalId::new(),
-            call: Some(step),
-            tool: "Bash".into(),
-            summary: "git status".into(),
-            input: None,
-            suggestions: Vec::new(),
-            shell: Some("git status".into()),
-        },
-    ]);
-    // The foreground subagent's row is not in the main timeline, yet its
-    // approval carries the command to trust.
-    let approval = rig
-        .open_session()
-        .approval
-        .expect("the subagent's approval");
-    assert_eq!(
-        approval.rule_candidates,
-        vec![vec!["git".to_owned(), "status".to_owned()]]
-    );
-    assert!(
-        approval
-            .from
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("from subagent")
-    );
-
-    // Control: an approval that names no shell command offers nothing.
-    let mut rig = Rig::new();
-    rig.log(vec![EventKind::ApprovalRequested {
-        id: ApprovalId::new(),
-        call: None,
-        tool: "Write".into(),
-        summary: "src/lib.rs".into(),
-        input: None,
-        suggestions: Vec::new(),
-        shell: None,
-    }]);
-    let approval = rig.open_session().approval.expect("the approval");
-    assert_eq!(approval.rule_candidates, Vec::<Vec<String>>::new());
 }
 
 #[test]

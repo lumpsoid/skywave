@@ -1,14 +1,8 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
-import 'package:skywave_gui/session/pick_rule.dart';
 import 'package:skywave_gui/session/section_block.dart';
-import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
-
-/// Preview lines shown until the user expands the preview.
-const approvalPreviewLines = 8;
 
 /// The approval the agent waits on, as the Now strip shows it: the state
 /// icon and the call (tool, then its argument), Show in chat, what the
@@ -18,50 +12,42 @@ const approvalPreviewLines = 8;
 ///
 /// The head and the buttons stay put; only what lies between scrolls when
 /// the strip has less height than it needs.
-class ApprovalAskView extends StatefulWidget {
+class ApprovalAskView extends StatelessWidget {
   const ApprovalAskView({
     required this.approval,
-    required this.sessionId,
-    required this.send,
+    required this.onResolve,
+    required this.onAlways,
+    required this.onTrust,
+    required this.onDownload,
+    required this.onOpenFull,
     this.onShowCall,
     super.key,
   });
 
-  final ApprovalPanel approval;
-  final String sessionId;
-  final SendIntent send;
+  final SessionApprovalView approval;
+  final ValueChanged<DecisionView> onResolve;
+
+  /// Approves with one of the lasting rules offered.
+  final VoidCallback onAlways;
+
+  /// Trusts the call's commands, then approves.
+  final VoidCallback onTrust;
+
+  /// Downloads the preview's blob, or opens the whole of it.
+  final ValueChanged<String> onDownload;
+  final ValueChanged<String> onOpenFull;
 
   /// Reveals the gated call in the timeline; null when it is not there.
   final VoidCallback? onShowCall;
 
   @override
-  State<ApprovalAskView> createState() => _ApprovalAskViewState();
-}
-
-class _ApprovalAskViewState extends State<ApprovalAskView> {
-  /// The preview shows all its lines.
-  bool _expanded = false;
-
-  @override
-  void didUpdateWidget(ApprovalAskView old) {
-    super.didUpdateWidget(old);
-    if (old.approval.approvalId != widget.approval.approvalId) {
-      _expanded = false;
-    }
-  }
-
-  void _resolve(DecisionView decision) =>
-      resolveApproval(widget.send, widget.approval, decision);
-
-  @override
   Widget build(BuildContext context) {
-    final approval = widget.approval;
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
     final small = theme.textTheme.bodySmall?.copyWith(color: colors.muted);
 
     final head = _AskHead(
-      onShowCall: widget.onShowCall,
+      onShowCall: onShowCall,
       child: Text.rich(
         TextSpan(
           children: [
@@ -124,11 +110,16 @@ class _ApprovalAskViewState extends State<ApprovalAskView> {
             ),
           ),
         if (approval.preview case final preview?)
-          ApprovalPreview(
-            preview: preview,
-            expanded: _expanded,
-            onToggle: () => setState(() => _expanded = !_expanded),
-            send: widget.send,
+          SectionBlock(
+            section: preview,
+            onDownload: switch (preview.blob) {
+              final blob? => () => onDownload(blob.blobId),
+              null => null,
+            },
+            onOpenFull: switch (preview.blob) {
+              final blob? => () => onOpenFull(blob.blobId),
+              null => null,
+            },
           ),
         if (approval.inputLabel case final input?)
           Padding(
@@ -146,27 +137,24 @@ class _ApprovalAskViewState extends State<ApprovalAskView> {
     );
 
     final links = [
-      if (approval.canAnswer && approval.suggestions.isNotEmpty)
-        if (approval.alwaysLink case final always?)
-          _LinkButton(
-            key: const Key('approval-always'),
-            label: always,
-            onPressed: () => approveAlways(context, widget.send, approval),
-          ),
-      if (approval.canAnswer && approval.ruleCandidates.isNotEmpty)
+      if (approval.alwaysLabel case final always?)
+        _LinkButton(
+          key: const Key('approval-always'),
+          label: always,
+          onPressed: onAlways,
+        ),
+      if (approval.commands.isNotEmpty)
         _LinkButton(
           key: const Key('approval-trust'),
           label: 'Trust…',
-          onPressed: () =>
-              trustAndApprove(context, widget.send, approval, widget.sessionId),
+          onPressed: onTrust,
         ),
     ];
 
     final foot = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (approval.answerLabel case final answer?)
-          _Answered(label: answer, outgoing: approval.answer),
+        if (approval.answer case final answer?) _Answered(answer: answer),
         if (approval.canAnswer)
           Row(
             spacing: 8,
@@ -178,7 +166,7 @@ class _ApprovalAskViewState extends State<ApprovalAskView> {
                   icon: Icons.close,
                   keyHint: 'Ctrl+Shift+D',
                   danger: true,
-                  onPressed: () => _resolve(DecisionView.deny),
+                  onPressed: () => onResolve(DecisionView.deny),
                 ),
               ),
               Expanded(
@@ -187,7 +175,7 @@ class _ApprovalAskViewState extends State<ApprovalAskView> {
                   label: 'Approve',
                   icon: Icons.check,
                   keyHint: 'Ctrl+Shift+A',
-                  onPressed: () => _resolve(DecisionView.approve),
+                  onPressed: () => onResolve(DecisionView.approve),
                 ),
               ),
             ],
@@ -199,154 +187,33 @@ class _ApprovalAskViewState extends State<ApprovalAskView> {
   }
 }
 
-/// Answers [approval] with [decision], granting the lasting rule [rule]
-/// with an approval.
-void resolveApproval(
-  SendIntent send,
-  ApprovalPanel approval,
-  DecisionView decision, {
-  int? rule,
-}) => send.act(
-  ActionIntentResolveApproval(
-    approvalId: approval.approvalId,
-    decision: decision,
-    rule: rule,
-  ),
-);
-
-/// Approves [approval] always: with its one rule at once, or with the rule
-/// picked from several.
-Future<void> approveAlways(
-  BuildContext context,
-  SendIntent send,
-  ApprovalPanel approval,
-) async {
-  final suggestions = approval.suggestions;
-  if (!approval.alwaysPicks) {
-    resolveApproval(
-      send,
-      approval,
-      DecisionView.approve,
-      rule: suggestions.first.index,
-    );
-    return;
-  }
-  final picked = await pickRule(context, [
-    for (final option in suggestions) option.label,
-  ]);
-  if (picked != null) {
-    resolveApproval(
-      send,
-      approval,
-      DecisionView.approve,
-      rule: suggestions[picked].index,
-    );
-  }
-}
-
-/// Trusts the prefixes the person keeps, then approves: rules do not
-/// re-check an approval already pending, so trusting alone would leave
-/// this one waiting.
-Future<void> trustAndApprove(
-  BuildContext context,
-  SendIntent send,
-  ApprovalPanel approval,
-  String sessionId,
-) async {
-  final rules = await askTrustCommand(
-    context,
-    approval.ruleCandidates,
-    confirmLabel: 'Trust and approve',
-  );
-  if (!context.mounted || rules == null || rules.isEmpty) return;
-  for (final words in rules) {
-    send.act(
-      ActionIntentSetSafetyRule(sessionId: sessionId, words: words, on: true),
-    );
-  }
-  resolveApproval(send, approval, DecisionView.approve);
-}
-
-/// The approval's preview, cut to [approvalPreviewLines] until expanded.
-class ApprovalPreview extends StatelessWidget {
-  const ApprovalPreview({
-    super.key,
-    required this.preview,
-    required this.expanded,
-    required this.onToggle,
-    required this.send,
-  });
-
-  final SectionView preview;
-  final bool expanded;
-  final VoidCallback onToggle;
-  final SendIntent send;
-
-  @override
-  Widget build(BuildContext context) {
-    final hidden = preview.lines.length - approvalPreviewLines;
-    final cut = hidden > 0 && !expanded;
-    final blob = preview.blob;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionBlock(
-          section: cut
-              ? preview.copyWith(
-                  lines: preview.lines.take(approvalPreviewLines).toList(),
-                )
-              : preview,
-          onDownload: blob == null
-              ? null
-              : () => send.act(ActionIntentDownloadBlob(blobId: blob.blobId)),
-          onOpenFull: blob == null
-              ? null
-              : () => send(GuiIntentOpenFull(blobId: blob.blobId)),
-        ),
-        if (hidden > 0)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              onPressed: onToggle,
-              icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
-              label: Text(
-                expanded
-                    ? 'Show less'
-                    : 'Show $hidden more line${hidden == 1 ? '' : 's'}',
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 /// The question the agent waits on, as the Now strip shows it: the state
 /// icon and the question, Show in chat, its options, Other… for an answer
 /// of the user's own, and Decline, while this device may answer; this
 /// device's answer once it did.
 ///
-/// One question that takes one option is answered by a tap on it. With
-/// several questions, or one that takes several options, the picks stay
-/// here until Send, which goes once every question has an answer: a
-/// single-select question takes one option or the user's own text, the one
-/// replacing the other; a multi-select one takes any number of options and
-/// text besides. The core drops answers that do not fit.
+/// Rust keeps the picks and words and says whether a tap answers and whether
+/// they can be sent. Held here are the text fields, and which are open.
 class QuestionAskView extends StatefulWidget {
   const QuestionAskView({
     required this.question,
-    required this.send,
+    required this.onPick,
+    required this.onWrite,
+    required this.onSend,
+    required this.onDecline,
     this.onShowCall,
     super.key,
   });
 
-  final QuestionPanel question;
-  final SendIntent send;
+  final SessionQuestionView question;
+
+  /// Picks an option of a part, or takes the pick back.
+  final void Function(int part, int option, {required bool on}) onPick;
+
+  /// The user's own words for a part, as edited.
+  final void Function(int part, String text) onWrite;
+  final VoidCallback onSend;
+  final VoidCallback onDecline;
 
   /// Reveals the call that asks in the timeline; null when it is not there.
   final VoidCallback? onShowCall;
@@ -356,13 +223,10 @@ class QuestionAskView extends StatefulWidget {
 }
 
 class _QuestionAskViewState extends State<QuestionAskView> {
-  /// The options picked, by question.
-  late List<Set<int>> _picked;
-
-  /// The user's own answer, by question.
+  /// The user's own answer, by part.
   late List<TextEditingController> _own;
 
-  /// The questions whose own answer field is open (Other…).
+  /// The parts whose own answer field was opened (Other…).
   late List<bool> _other;
 
   @override
@@ -374,9 +238,17 @@ class _QuestionAskViewState extends State<QuestionAskView> {
   @override
   void didUpdateWidget(QuestionAskView old) {
     super.didUpdateWidget(old);
-    if (old.question.approvalId != widget.question.approvalId) {
+    if (old.question.questionId != widget.question.questionId) {
       _dispose();
       _reset();
+      return;
+    }
+    for (final (i, part) in widget.question.parts.indexed) {
+      // It only grows, but for a hub that restarted and has no words: what was
+      // typed stays then.
+      if (part.own.rev > old.question.parts[i].own.rev) {
+        _own[i].text = part.own.text;
+      }
     }
   }
 
@@ -387,10 +259,11 @@ class _QuestionAskViewState extends State<QuestionAskView> {
   }
 
   void _reset() {
-    final count = widget.question.questions.length;
-    _picked = List.generate(count, (_) => <int>{});
-    _own = List.generate(count, (_) => TextEditingController());
-    _other = List.filled(count, false);
+    final parts = widget.question.parts;
+    _own = [
+      for (final part in parts) TextEditingController(text: part.own.text),
+    ];
+    _other = List.filled(parts.length, false);
   }
 
   void _dispose() {
@@ -399,90 +272,28 @@ class _QuestionAskViewState extends State<QuestionAskView> {
     }
   }
 
-  /// One question that takes one option: a tap on an option answers it.
-  bool get _oneTap {
-    final questions = widget.question.questions;
-    return questions.length == 1 && !questions.single.multiSelect;
+  /// The field for the user's own answer to [part] shows.
+  bool _writes(int part) => _other[part] || _own[part].text.isNotEmpty;
+
+  void _write(int part, String text) {
+    // Emptied, the field stays.
+    setState(() => _other[part] = true);
+    widget.onWrite(part, text);
   }
-
-  String? _ownText(int index) {
-    final text = _own[index].text;
-    return text.trim().isEmpty ? null : text;
-  }
-
-  bool _answered(int index) {
-    final given = _picked[index].length + (_ownText(index) == null ? 0 : 1);
-    return widget.question.questions[index].multiSelect
-        ? given >= 1
-        : given == 1;
-  }
-
-  bool get _complete =>
-      [for (var i = 0; i < _picked.length; i++) _answered(i)]
-          .every((answered) => answered);
-
-  void _pick(int index, int option) {
-    if (_oneTap) {
-      _sendAnswers([
-        QuestionAnswerView(picked: [option]),
-      ]);
-      return;
-    }
-    setState(() {
-      final picked = _picked[index];
-      if (widget.question.questions[index].multiSelect) {
-        if (!picked.remove(option)) picked.add(option);
-        return;
-      }
-      picked
-        ..clear()
-        ..add(option);
-      _own[index].clear();
-    });
-  }
-
-  void _write(int index) => setState(() {
-    if (!widget.question.questions[index].multiSelect &&
-        _ownText(index) != null) {
-      _picked[index].clear();
-    }
-  });
-
-  void _sendAnswers(List<QuestionAnswerView> answers) => widget.send.act(
-    ActionIntentAnswerQuestion(
-      approvalId: widget.question.approvalId,
-      answers: answers,
-    ),
-  );
-
-  void _send() => _sendAnswers([
-    for (var i = 0; i < _picked.length; i++)
-      QuestionAnswerView(
-        picked: _picked[i].toList()..sort(),
-        text: _ownText(i),
-      ),
-  ]);
-
-  void _decline() => widget.send.act(
-    ActionIntentResolveApproval(
-      approvalId: widget.question.approvalId,
-      decision: DecisionView.deny,
-    ),
-  );
 
   @override
   Widget build(BuildContext context) {
     final question = widget.question;
-    final questions = question.questions;
+    final parts = question.parts;
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final one = questions.length == 1;
+    final one = parts.length == 1;
     final enabled = question.canAnswer;
 
     final head = _AskHead(
       onShowCall: widget.onShowCall,
       child: Text(
-        one ? questions.single.text : 'Questions',
+        one ? parts.single.text : 'Questions',
         style: theme.textTheme.bodyMedium?.copyWith(
           fontWeight: FontWeight.bold,
         ),
@@ -504,30 +315,29 @@ class _QuestionAskViewState extends State<QuestionAskView> {
               ),
             ),
           ),
-        for (var i = 0; i < questions.length; i++)
+        for (var i = 0; i < parts.length; i++)
           _Question(
-            question: questions[i],
+            part: parts[i],
             // The head says the one question already.
             showText: !one,
-            oneTap: _oneTap,
-            picked: _picked[i],
+            oneTap: question.oneTap,
             own: _own[i],
-            other: _other[i],
+            writes: _writes(i),
+            autofocus: _other[i],
             enabled: enabled,
-            onPick: (option) => _pick(i, option),
+            onPick: (option, {required on}) => widget.onPick(i, option, on: on),
             onOther: () => setState(() => _other[i] = true),
-            onWrite: () => _write(i),
+            onWrite: (text) => _write(i, text),
           ),
       ],
     );
 
     // Send for what a tap does not send: picks, or the user's own words.
-    final sends = !_oneTap || _other.single;
+    final sends = !question.oneTap || _writes(0);
     final foot = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (question.answerLabel case final answer?)
-          _Answered(label: answer, outgoing: question.answer),
+        if (question.answer case final answer?) _Answered(answer: answer),
         if (enabled)
           Row(
             spacing: 8,
@@ -538,7 +348,7 @@ class _QuestionAskViewState extends State<QuestionAskView> {
                   label: 'Decline',
                   keyHint: 'Ctrl+Shift+D',
                   danger: true,
-                  onPressed: _decline,
+                  onPressed: widget.onDecline,
                 ),
               ),
               if (sends)
@@ -546,7 +356,7 @@ class _QuestionAskViewState extends State<QuestionAskView> {
                   child: _BigButton(
                     key: const Key('question-send'),
                     label: 'Send',
-                    onPressed: _complete ? _send : null,
+                    onPressed: question.canSend ? widget.onSend : null,
                   ),
                 ),
             ],
@@ -783,10 +593,9 @@ class _LinkButton extends StatelessWidget {
 
 /// This device's answer: how far it got, then what it was.
 class _Answered extends StatelessWidget {
-  const _Answered({required this.label, this.outgoing});
+  const _Answered({required this.answer});
 
-  final String label;
-  final OutgoingView? outgoing;
+  final GivenAnswerView answer;
 
   @override
   Widget build(BuildContext context) {
@@ -796,14 +605,14 @@ class _Answered extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
-          if (outgoing case final outgoing?) ...[
-            StateBadge(
-              label: outgoing.label,
-              color: colors.outgoing(outgoing.state),
-            ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
+          StateBadge(
+            label: answer.outgoing.label,
+            color: colors.outgoing(answer.outgoing.state),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(answer.label, style: theme.textTheme.bodyMedium),
+          ),
         ],
       ),
     );
@@ -814,75 +623,74 @@ class _Answered extends StatelessWidget {
 /// tiles; and Other…, which opens a field for the user's own answer.
 class _Question extends StatelessWidget {
   const _Question({
-    required this.question,
+    required this.part,
     required this.showText,
     required this.oneTap,
-    required this.picked,
     required this.own,
-    required this.other,
+    required this.writes,
+    required this.autofocus,
     required this.enabled,
     required this.onPick,
     required this.onOther,
     required this.onWrite,
   });
 
-  final QuestionView question;
+  final QuestionPartView part;
   final bool showText;
 
   /// A tap on an option answers: no mark of what is picked.
   final bool oneTap;
-  final Set<int> picked;
   final TextEditingController own;
 
-  /// The own answer's field is open.
-  final bool other;
+  /// The own answer's field shows, and takes the keyboard as it opens.
+  final bool writes;
+  final bool autofocus;
   final bool enabled;
-  final ValueChanged<int> onPick;
+  final void Function(int option, {required bool on}) onPick;
   final VoidCallback onOther;
-  final VoidCallback onWrite;
+  final ValueChanged<String> onWrite;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
     final small = theme.textTheme.bodySmall?.copyWith(color: colors.muted);
-    final multi = question.multiSelect;
+    final multi = part.multiSelect;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (question.header.isNotEmpty)
+          if (part.header.isNotEmpty)
             Text(
-              question.header,
+              part.header,
               style: theme.textTheme.labelMedium?.copyWith(color: colors.muted),
             ),
-          if (showText) Text(question.text, style: theme.textTheme.bodyLarge),
+          if (showText) Text(part.text, style: theme.textTheme.bodyLarge),
           if (!oneTap)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(multi ? 'Pick any' : 'Pick one', style: small),
             ),
-          for (var o = 0; o < question.options.length; o++)
+          for (final (o, option) in part.options.indexed)
             _OptionTile(
-              option: question.options[o],
+              option: option,
               mark: oneTap
                   ? null
-                  : switch ((multi, picked.contains(o))) {
+                  : switch ((multi, option.picked)) {
                       (true, true) => Icons.check_box,
                       (true, false) => Icons.check_box_outline_blank,
                       (false, true) => Icons.radio_button_checked,
                       (false, false) => Icons.radio_button_unchecked,
                     },
-              picked: picked.contains(o),
-              onTap: enabled ? () => onPick(o) : null,
+              onTap: enabled ? () => onPick(o, on: !option.picked) : null,
             ),
-          if (other || own.text.isNotEmpty)
+          if (writes)
             TextField(
               controller: own,
               enabled: enabled,
-              autofocus: other,
-              onChanged: (_) => onWrite(),
+              autofocus: autofocus,
+              onChanged: onWrite,
               decoration: InputDecoration(
                 isDense: true,
                 labelText: multi
@@ -911,13 +719,11 @@ class _OptionTile extends StatelessWidget {
   const _OptionTile({
     required this.option,
     required this.mark,
-    required this.picked,
     required this.onTap,
   });
 
-  final QuestionOptionView option;
+  final QuestionChoiceView option;
   final IconData? mark;
-  final bool picked;
   final VoidCallback? onTap;
 
   @override
@@ -932,7 +738,9 @@ class _OptionTile extends StatelessWidget {
     );
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(10),
-      side: BorderSide(color: picked ? scheme.primary : scheme.outlineVariant),
+      side: BorderSide(
+        color: option.picked ? scheme.primary : scheme.outlineVariant,
+      ),
     );
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),

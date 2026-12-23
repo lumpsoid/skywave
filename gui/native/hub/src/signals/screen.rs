@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 
 use super::search::Utf16Range;
 use super::session_list::CreatePrompt;
-use super::timeline::{OutgoingView, SectionView, ToolKindView};
 
 /// The screen to show, with everything on it but the timeline (its own
 /// signal) and the banner. Sent whole whenever it changes; Dart replaces
@@ -50,11 +49,6 @@ pub struct SessionScreen {
     /// `Viewing start — messages go to velvet walrus`; `None` while the
     /// whole session or the current context shows.
     pub viewing_hint: Option<String>,
-    /// The approval the agent is blocked on.
-    pub approval: Option<ApprovalPanel>,
-    /// The question the agent is blocked on; at most one of it and
-    /// `approval` is set.
-    pub question: Option<QuestionPanel>,
     /// The subagent whose own steps the timeline shows; `None` in the main
     /// view.
     pub subagent: Option<SubagentHeaderView>,
@@ -146,102 +140,6 @@ pub struct SnippetView {
     /// Its name and whole text as saved, for the editor.
     pub name: Option<String>,
     pub text: String,
-}
-
-/// The pending approval's panel.
-#[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
-pub struct ApprovalPanel {
-    pub approval_id: String,
-    /// `from subagent: Explore`, with `· open it to see the call` where the
-    /// view does not show the call; `None` for the main agent's.
-    pub from: Option<String>,
-    /// The timeline row of the call it gates (to reveal and expand it).
-    pub gated_key: Option<String>,
-    pub kind: ToolKindView,
-    pub tool: String,
-    pub title: String,
-    pub detail: Option<String>,
-    /// What the call will do, capped to a few lines; its note says what
-    /// is left out.
-    pub preview: Option<SectionView>,
-    /// Where the whole input is when nothing else shows: `full input
-    /// 4.0 KiB`.
-    pub input_label: Option<String>,
-    /// The approval asked about an input other than the call's: `approval
-    /// input: differs from the call's · 4.0 KiB`. Revealing the call
-    /// shows it, labelled so.
-    pub asked_label: Option<String>,
-    /// The server could not keep some of what the call will do, so what
-    /// shows is only a summary or a start: said up front, since the user
-    /// decides on it. `None` when everything was kept.
-    pub lost: Option<String>,
-    /// This device may answer (again).
-    pub can_answer: bool,
-    /// The lasting rules offered with an approval, by index.
-    pub suggestions: Vec<RuleOption>,
-    /// The simple commands of a shell approval, each a rule the person can
-    /// trust (D61); empty when it is not a shell call.
-    pub rule_candidates: Vec<Vec<String>>,
-    /// `always allow · <rule> (<scope>)`, `always allow · choose one of 3
-    /// rules`; `None` when none is offered or it was answered.
-    pub always_label: Option<String>,
-    /// The Now strip's link that approves always: `Always allow <rule>
-    /// (<scope>)`, or `Always allow…` when there are rules to pick from;
-    /// `None` when `always_label` is.
-    pub always_link: Option<String>,
-    /// Several rules: pick one before approving always.
-    pub always_picks: bool,
-    /// This device's answer: `you approved · queued 14:02:11`.
-    pub answer_label: Option<String>,
-    pub answer: Option<OutgoingView>,
-}
-
-/// The pending question's panel: the agent asks the user to pick from
-/// options, or to write their own answer. The picks stay in the GUI until
-/// it sends them all with `ActionIntent::AnswerQuestion`; a denial
-/// (`ResolveApproval`) declines.
-#[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
-pub struct QuestionPanel {
-    pub approval_id: String,
-    /// `from subagent: Explore`; `None` for the main agent's.
-    pub from: Option<String>,
-    /// The timeline row of the call that asks (to reveal it).
-    pub call_key: Option<String>,
-    /// At least one.
-    pub questions: Vec<QuestionView>,
-    /// This device may answer (again).
-    pub can_answer: bool,
-    /// This device's answer: `you answered: Rye · queued 14:02:11`, `you
-    /// declined · sent`.
-    pub answer_label: Option<String>,
-    pub answer: Option<OutgoingView>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct QuestionView {
-    /// Short, one line; may be empty.
-    pub header: String,
-    pub text: String,
-    pub options: Vec<QuestionOptionView>,
-    /// Any number of options may be picked, and text besides; otherwise
-    /// exactly one of an option or text.
-    pub multi_select: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct QuestionOptionView {
-    pub label: String,
-    /// May be empty.
-    pub description: String,
-    /// Several lines shown as written (monospace), e.g. a mockup.
-    pub preview: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct RuleOption {
-    pub index: u32,
-    /// `<label> (<scope>)`.
-    pub label: String,
 }
 
 /// The composer. Dart's text field is the user's while typing (reported
