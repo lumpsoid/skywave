@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use skywave_pages::pages::session::{
     AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen,
-    ContextRow as PageContextRow, Contexts, DraftEdit, Frame, GivenAnswer, HistorySearch, Now,
-    NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck, SessionModules, SessionPage,
-    SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
+    ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, GivenAnswer,
+    HistorySearch, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck, SessionModules,
+    SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
 };
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
@@ -25,12 +25,12 @@ use crate::screen::{effort_view, mode_view};
 use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
     ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow,
-    ContextsView, EffortOption, GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow,
-    ModeOption, ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
-    OwnAnswerView, PastedImage, QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine,
-    SectionView, SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView,
-    SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings,
-    StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
+    ContextsView, CopyWhat, EffortOption, GivenAnswerView, HistoryRowView, HistorySearchView,
+    LoopRow, ModeOption, ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop,
+    NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView, QuestionPartView, SafetyCheckView,
+    SectionLine, SectionView, SessionApprovalView, SessionFrameView, SessionIntent,
+    SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
+    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
 
 impl PageIntent for SessionIntent {
@@ -92,7 +92,10 @@ impl PageIntent for SessionIntent {
             | SessionIntent::SafetyCheckFeedback { .. }
             | SessionIntent::TrustCommand { .. }
             | SessionIntent::EditQueued { .. }
-            | SessionIntent::SaveSnippet { .. } => None,
+            | SessionIntent::SaveSnippet { .. }
+            | SessionIntent::Copy { .. }
+            | SessionIntent::OpenFull { .. }
+            | SessionIntent::ShowCall { .. } => None,
         }
     }
 }
@@ -395,6 +398,27 @@ fn screen(
             key,
             name,
         } => page.save_snippet(session(&session_id)?, rows::item(&key)?, name, modules),
+        SessionIntent::Copy {
+            session_id,
+            key,
+            what,
+        } => page.copy(
+            session(&session_id)?,
+            rows::item(&key)?,
+            what.into(),
+            modules,
+        ),
+        SessionIntent::OpenFull {
+            session_id,
+            blob_id,
+        } => page.open_full(session(&session_id)?, blob(&blob_id)?, modules),
+        SessionIntent::ShowCall { session_id, key } => {
+            let session = session(&session_id)?;
+            match rows::logged_item(&key)? {
+                Some(seq) => page.show_call(session, seq, modules),
+                None => return Ok(None),
+            }
+        }
     };
     answer.map_err(|error| error.to_string())
 }
@@ -456,6 +480,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
         safety_check: safety_check_view(screen.safety_check),
         rows: screen.rows.into_iter().map(Into::into).collect(),
         search: screen.search.map(|search| Box::new(search.into())),
+        row_effect: screen.row_effect.map(|effect| Box::new(effect.into())),
     }
 }
 
@@ -589,6 +614,15 @@ fn shown_view(shown: Shown) -> ShownView {
                 task_id: subagent.task.map(|task| task.0),
             },
         },
+    }
+}
+
+impl From<CopyWhat> for CopyTarget {
+    fn from(what: CopyWhat) -> CopyTarget {
+        match what {
+            CopyWhat::Main => CopyTarget::Main,
+            CopyWhat::Call => CopyTarget::Call,
+        }
     }
 }
 
@@ -926,8 +960,8 @@ mod tests {
     use super::*;
     use crate::signals::{
         ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent, ListKindView,
-        PermissionModeView, RowKind, SearchHit, SessionInfoIntent, SessionsIntent, SettingsIntent,
-        TimelineRow, TimelineSearchView,
+        PermissionModeView, RowEffectKind, RowEffectView, RowKind, SearchHit, SessionInfoIntent,
+        SessionsIntent, SettingsIntent, TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -2421,5 +2455,101 @@ mod tests {
             [Out::Session(SessionShown::Failed { message })]
         );
         assert_eq!(queued(&synced).len(), 1, "still on its way");
+    }
+
+    fn row_effect(outs: &[Out]) -> Option<&RowEffectView> {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { row_effect, .. })) => row_effect.as_deref(),
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    #[test]
+    fn copy_open_and_show_in_chat_reach_their_operations_and_move_no_other_page() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let blob = BlobId::new();
+        ran(&mut synced, session, 2, "cargo test", Some(blob));
+        ran(&mut synced, session, 4, "cargo doc", None);
+        let open_session = Action::OpenSession(session);
+        synced.replica.core.dispatch(open_session).unwrap();
+        answer(&mut synced, open(session));
+        let unfold = SessionIntent::UnfoldSteps {
+            session_id: session_id.clone(),
+            key: "g:2".into(),
+            unfold: true,
+        };
+        answer(&mut synced, unfold);
+
+        let copy = |key: &str| SessionIntent::Copy {
+            session_id: session_id.clone(),
+            key: key.into(),
+            what: CopyWhat::Call,
+        };
+        let outs = answer(&mut synced, copy("s:4"));
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        let copied = RowEffectView {
+            number: 1,
+            key: "s:4".into(),
+            kind: RowEffectKind::Copy {
+                text: "cargo doc".into(),
+                note: "copied 9 B".into(),
+            },
+        };
+        assert_eq!(row_effect(&outs), Some(&copied));
+
+        let open_full = |blob_id: &str| SessionIntent::OpenFull {
+            session_id: session_id.clone(),
+            blob_id: blob_id.into(),
+        };
+        let outs = answer(&mut synced, open_full(&blob.0.to_string()));
+        let note = RowEffectKind::Note {
+            note: "not downloaded yet".into(),
+        };
+        assert_eq!(
+            row_effect(&outs).map(|e| (&*e.key, &e.kind)),
+            Some(("s:2", &note))
+        );
+        let path = synced.replica.core.data_dir().join("blob-58");
+        std::fs::write(&path, "line 1\n").unwrap();
+        let here = skywave_replica::BlobStatus::Available { path: path.clone() };
+        synced.replica.core.seam().blob_status(blob, here).unwrap();
+        let outs = answer(&mut synced, open_full(&blob.0.to_string()));
+        let opened = RowEffectKind::Open {
+            path: path.display().to_string(),
+        };
+        assert_eq!(
+            row_effect(&outs).map(|e| (e.number, &e.kind)),
+            Some((3, &opened))
+        );
+
+        let failed = |message: &str| {
+            [Out::Session(SessionShown::Failed {
+                message: message.into(),
+            })]
+        };
+        assert_eq!(
+            answer(&mut synced, copy("g:2")),
+            failed("not a timeline key: \"g:2\"")
+        );
+        assert_eq!(
+            answer(&mut synced, open_full("b1")),
+            failed("not a blob id: \"b1\"")
+        );
+    }
+
+    #[test]
+    fn show_in_chat_names_the_row_to_scroll_to() {
+        let (mut synced, session, _) = asked(asks_to_run(ApprovalId::new()));
+        let show = |key: &str| SessionIntent::ShowCall {
+            session_id: session.0.to_string(),
+            key: key.into(),
+        };
+        let outs = answer(&mut synced, show("s:2"));
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        let shown = row_effect(&outs).unwrap();
+        assert_eq!((&*shown.key, &shown.kind), ("s:2", &RowEffectKind::Reveal));
+        let outs = answer(&mut synced, show("s:9"));
+        assert_eq!(row_effect(&outs), None, "not the call asked about");
     }
 }

@@ -104,10 +104,10 @@ pub use session::{
     ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow, ContextsView,
     EffortOption, EffortView, GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow,
     ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView,
-    PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView, SafetyCheckView,
-    SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView, SessionShown,
-    SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings, StopTarget,
-    SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
+    PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView, RowEffectKind,
+    RowEffectView, SafetyCheckView, SessionApprovalView, SessionFrameView, SessionIntent,
+    SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
+    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,

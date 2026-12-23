@@ -125,7 +125,10 @@ pub(crate) struct Followers {
 ///   A resend and safety feedback join the queue; a trusted command too, and
 ///   the settings page lists it. A message taken back to edit leaves the queue
 ///   for the draft, as a send the other way. A row's text kept as a snippet
-///   shows in the session page's composer alone, as the composer's own.
+///   shows in the session page's composer alone, as the composer's own. What a
+///   copy, an open or a show in chat asks of Dart is the session page's, and so
+///   are the download a copy asks for and what a show in chat unfolds and
+///   expands.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -453,7 +456,10 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::StepSearch { .. }
             | SessionIntent::CloseSearch { .. }
             | SessionIntent::DownloadItem { .. }
-            | SessionIntent::DownloadBlob { .. },
+            | SessionIntent::DownloadBlob { .. }
+            | SessionIntent::Copy { .. }
+            | SessionIntent::OpenFull { .. }
+            | SessionIntent::ShowCall { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(

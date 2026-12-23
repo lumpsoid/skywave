@@ -3,7 +3,7 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::intents::DecisionView;
+use super::intents::{CopyWhat, DecisionView};
 use super::screen::AgentState;
 use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
@@ -351,6 +351,27 @@ pub enum SessionIntent {
         key: String,
         name: String,
     },
+    /// Copy the content of the row `key` names (one that is `selectable`):
+    /// the answer's `row_effect` says what to put on the clipboard, or why
+    /// nothing was copied.
+    Copy {
+        session_id: String,
+        key: String,
+        what: CopyWhat,
+    },
+    /// Open the whole file of `blob_id`, a row's section's or image's: the
+    /// answer's `row_effect` names the file, or says it is not downloaded yet.
+    OpenFull {
+        session_id: String,
+        blob_id: String,
+    },
+    /// Show in chat the call the ask waits on (its `call_key`): its run of
+    /// steps unfolds and it expands, and the answer's `row_effect` names the
+    /// row to scroll to.
+    ShowCall {
+        session_id: String,
+        key: String,
+    },
 }
 
 /// An image as pasted. `Debug` prints its size: a picture can be megabytes.
@@ -396,10 +417,36 @@ pub enum SessionShown {
         rows: Vec<TimelineRow>,
         /// The search through the rows, while one is open.
         search: Option<Box<TimelineSearchView>>,
+        /// What the user's last `Copy`, `OpenFull` or `ShowCall` came to, until
+        /// their next intent on the page.
+        row_effect: Option<Box<RowEffectView>>,
     },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },
+}
+
+/// What a row action asks of Dart once. Dart carries out each `number` once and
+/// counts anew after each `Open`: a screen sent again carries the same number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct RowEffectView {
+    pub number: u32,
+    /// The row it was asked on: where its note shows, or where to scroll.
+    pub key: String,
+    pub kind: RowEffectKind,
+}
+
+/// What Dart does for a [`RowEffectView`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum RowEffectKind {
+    /// Put `text` on the clipboard, and say `note` (`copied 4.0 KiB`).
+    Copy { text: String, note: String },
+    /// Open the file at `path` with the system's handler.
+    Open { path: String },
+    /// Scroll to the row, which now shows.
+    Reveal,
+    /// Nothing to do but say `note`: not downloaded yet, too large to copy.
+    Note { note: String },
 }
 
 /// The search through the timeline, while one is open: how it stands and where

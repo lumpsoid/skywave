@@ -2254,7 +2254,11 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   screen's rows offer it, and the two that write what the composer owns:
   `EditQueued` (the page saves what is typed first, then the field takes
   the message back under a new `rev`) and `SaveSnippet` (the text read by
-  the page from the row's message); Dart still sends them to `Head` until
+  the page from the row's message), and the three that end in something
+  Dart does: `Copy`, `OpenFull` and `ShowCall`, answered with the
+  screen's `row_effect` (text to copy, a file to open, a row to scroll to,
+  or why nothing was done), numbered so Dart does each once and counts anew
+  after each `Open`; Dart still sends them to `Head` until
   corehead-55. And the search through them (`search`,
   marks named by row key), with `StepSearch` and `CloseSearch`; a jump
   expands and unfolds through the page's own rows. Dart still draws the

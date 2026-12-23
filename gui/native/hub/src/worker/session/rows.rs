@@ -11,10 +11,10 @@ use crate::item_row::{key_string, parse_key};
 use crate::search::utf16_range;
 use crate::signals::{
     BlobFacts, BlobStateKind, BlobTargetView, LineHit, LineStyle, MarkdownAlign, MarkdownBlock,
-    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SearchHit, SectionFormat,
-    SectionLine, SectionView, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView, ToolState,
-    Utf16Range, count,
+    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView,
+    RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, SafetyFeedbackFacts,
+    SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView, TimelineRow,
+    TimelineSearchView, ToolFacts, ToolKindView, ToolState, Utf16Range, count,
 };
 
 /// The key a creating session's first row goes by.
@@ -79,6 +79,23 @@ impl From<page::TimelineRow> for TimelineRow {
             can_resend_replacing: row.can_resend_replacing,
             steps_label: row.steps_label,
             steps_state: row.steps_state.map(Into::into),
+        }
+    }
+}
+
+impl From<page::RowEffect> for RowEffectView {
+    fn from(effect: page::RowEffect) -> Self {
+        Self {
+            number: effect.number,
+            key: key_view(effect.key),
+            kind: match effect.kind {
+                page::RowEffectKind::Copy { text, note } => RowEffectKind::Copy { text, note },
+                page::RowEffectKind::Open { path } => RowEffectKind::Open {
+                    path: path.display().to_string(),
+                },
+                page::RowEffectKind::Reveal => RowEffectKind::Reveal,
+                page::RowEffectKind::Note(note) => RowEffectKind::Note { note },
+            },
         }
     }
 }
