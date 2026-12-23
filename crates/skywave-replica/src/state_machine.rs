@@ -3657,15 +3657,8 @@ impl Model {
                 reason: reason.clone(),
             },
             (Some(_), LineCount::Unasked | LineCount::Asked(_)) => CropContent::Counting,
-            (None, _) => match self.blobs.get(&page.blob) {
-                Some(record) => CropContent::NotHere(
-                    self.blob_view(&BlobRef {
-                        id: record.id,
-                        size: record.size,
-                        sha256: record.sha256,
-                    })
-                    .state,
-                ),
+            (None, _) => match self.blob_state(page.blob) {
+                Some(state) => CropContent::NotHere(state),
                 None => CropContent::Gone,
             },
         };
@@ -5929,7 +5922,7 @@ impl Model {
     /// This device's latest delete or crop of `blob` until its effect is in
     /// the replica, as [`Model::title`] treats a rename. Accepted but not
     /// yet pulled still shows; a refusal shows until it is discarded.
-    fn blob_pending(&self, blob: BlobId) -> Option<BlobPending> {
+    pub(crate) fn blob_pending(&self, blob: BlobId) -> Option<BlobPending> {
         self.outbox
             .iter()
             .rev()
@@ -5948,6 +5941,21 @@ impl Model {
         }
         latest.retain(|_, pending| !self.in_replica(pending.outgoing));
         latest
+    }
+
+    /// Where the content of blob `id` stands on this device; `None` once a fate
+    /// arrived for it, or it left the replica.
+    pub(crate) fn blob_state(&self, id: BlobId) -> Option<BlobState> {
+        if self.fates.contains_key(&id) {
+            return None;
+        }
+        let record = self.blobs.get(&id)?;
+        let blob = BlobRef {
+            id,
+            size: record.size,
+            sha256: record.sha256,
+        };
+        Some(self.blob_view(&blob).state)
     }
 
     fn blob_view(&self, blob: &BlobRef) -> BlobView {

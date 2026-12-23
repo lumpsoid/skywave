@@ -120,7 +120,7 @@ pub fn screen(view: &CropView) -> ScreenView {
         ),
     };
     let ready = content == CropContentKind::Ready;
-    let can_crop = crop_enabled(view);
+    let can_crop = crop_enabled(&view.content, &view.keep, view.pending.as_ref());
     let kept_lines = kept(&view.keep);
     ScreenView::Crop {
         crop: CropScreen {

@@ -29,8 +29,9 @@ use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
-    BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionInfoView,
-    SessionListView, StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane, WorkdirView,
+    BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind, PairingView,
+    SessionId, SessionInfoView, SessionListView, StorageView, UsageLimitsView, UsageView,
+    ViewState, WorkdirPane, WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -402,6 +403,18 @@ impl Core {
     /// is here, asked for, failed or stopped by the user.
     pub fn want_workdir_content(&self, id: SessionId, pane: &WorkdirPane) {
         self.ask(|model| model.want_workdir_content(id, pane));
+    }
+
+    /// Where the content of blob `id` stands on this device; `None` once it was
+    /// deleted or cropped, by any device, or left the replica.
+    pub fn blob_state(&self, id: BlobId) -> Option<BlobState> {
+        lock(&self.shared.state).model.blob_state(id)
+    }
+
+    /// This device's own delete or crop of blob `id` on its way, or refused, as
+    /// [`BlobView::pending`](crate::BlobView::pending) shows it.
+    pub fn blob_pending(&self, id: BlobId) -> Option<BlobPending> {
+        lock(&self.shared.state).model.blob_pending(id)
     }
 
     /// The device's pairing, and how the last attempt to pair went.

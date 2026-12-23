@@ -127,7 +127,7 @@ impl App {
                     return Some(Action::SetCropKeep(toggle(&view.keep, first, last)));
                 }
             },
-            KeyCode::Enter if crop_enabled(view) => {
+            KeyCode::Enter if crop_enabled(&view.content, &view.keep, view.pending.as_ref()) => {
                 self.ui.confirm = Some(BlobConfirm::Crop {
                     blob: view.blob,
                     keep: view.keep.clone(),
