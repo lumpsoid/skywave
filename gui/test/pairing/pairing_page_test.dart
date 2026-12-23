@@ -214,6 +214,30 @@ void main() {
     expect(backs, 1);
   });
 
+  testWidgets('only a paired device is told, beside Pair, what another server '
+      'drops', (tester) async {
+    final drops = find.byKey(const Key('pair-drops'));
+    const old = PairedWithView(device: 'dev-1', server: 'srv:7443');
+    await pump(tester, form: _form(paired: old));
+    final said = tester.widget<Text>(drops).data!;
+    expect(
+      said,
+      allOf(
+        contains(
+          "another server drops this device's sessions, drafts and "
+          'unsent messages',
+        ),
+        contains('the same server keeps them'),
+      ),
+    );
+    final pair = find.widgetWithText(FilledButton, 'Pair');
+    final gap = tester.getTopLeft(pair).dy - tester.getBottomLeft(drops).dy;
+    expect(gap, inInclusiveRange(0, 24));
+
+    await show(tester, _form());
+    expect(drops, findsNothing);
+  });
+
   testWidgets('a first pairing has no back; paired, it says so once', (
     tester,
   ) async {

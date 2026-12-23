@@ -1701,7 +1701,8 @@ no longer decodes rather than failing.
   its turns with it, and the screen says so. The TUI opens it with `u` from
   the session list; the GUI from Settings. Back from it, as from the
   storage screen, returns to where it was opened: Settings or the session
-  list.
+  list. In the GUI the core goes back to its session list, on which Dart keeps
+  Settings open.
 - **Context fill and subagent figures** (D46): two separate numbers, never
   added. The session's `SessionUsage::context` is the newest `TurnUsage`'s
   `context_tokens` of the context's limit, set at each turn's end; a turn
@@ -1831,14 +1832,18 @@ no longer decodes rather than failing.
   changes. A `Submit` names that `rev`, so a form the user has not seen is
   not paired with. A scan belongs to no field: a bad one is
   `PairingShown::Failed`. Once the device paired the page answers `Paired` and
-  is closed, and Dart takes it out of the stack.
+  is closed, and Dart takes it out of the stack. Settings' Re-pair opens the
+  form without asking: that loses nothing. The form of a device already paired
+  says beside Pair what pairing with another server drops.
 - **Server addresses page** (`Route::ServerAddresses`,
   `Screen::ServerAddresses(ServerAddressesView)`): the address in use and
   the server's other addresses (see Pairing), from the replica's settings.
   `SetServerAddress` connects to a typed or listed one and
-  `ForgetServerAddress` drops one (the GUI asks first). Back returns to the
-  settings. The GUI opens it from the settings' server tile; the TUI changes
-  the address from its settings (`a`) and never opens it.
+  `ForgetServerAddress` drops one (the GUI asks first). The GUI opens it
+  from the settings' server tile, over Dart's Settings page, which is not a
+  place of the core: so the core's Back goes to the session list, and Dart
+  shows Settings again. The TUI changes the address from its settings (`a`)
+  and never opens it.
 - **Usage limits page** (`Route::UsageLimits`): the replica keeps the
   latest answer (`usage_limits`, one row, cleared with the replica), so
   the page reads offline with the time the agent reported it. Opening it
@@ -1904,28 +1909,26 @@ no longer decodes rather than failing.
   is logged out its `logged_out_label` (`login::logged_out_warning`:
   `agent not logged in · log in from settings`, or `… on the server`)
   shows the same way, in place of `login_label` and with no close (no expiry warning for a
-  logged-out agent). The GUI's settings carry
-  the login from a device as `login` (`AgentLoginView`: `can_log_in`
-  whenever offered, so a login can be renewed early, the flow's state,
+  logged-out agent). The GUI's settings page carries
+  the login from a device as `login` (`LoginPanelView`: `offered`, so a login can be renewed early, the flow's state,
   its URL, `login::flow_lines` and what each login intent would do).
-  The `agent_login` tile shows a button whenever `can_log_in`, worded by
+  The `agent_login` tile shows a button whenever `offered`, worded by
   `login::start_label` as `start_label`: `Renew` while the login is good,
   so a logged-in agent never reads as logged out, `Log in` once it is out
   or expired, `Start again` once a login ended other than logged in.
   Below it the
-  GUI's `AgentLoginPanel` shows the flow on the Settings screen itself,
-  the only place the GUI sends the login
-  intents: the lines as Rust words them, the URL with copy and open in
-  the browser, a field for the code with `Send code` while open,
+  GUI's `AgentLoginPanel` shows the flow on the settings page itself, with
+  the login intents of its `SettingsIntent`: the lines as Rust words them, the URL with copy and open in
+  the browser (one that does not open is said on the page), a field for the code with `Send code` while open,
   `Retry` for a code that got no answer, and `Close`
-  (`DismissAgentLogin`). The pasted code lives in that widget's state
+  (`DismissLogin`). The pasted code lives in that widget's state
   only (no restoration id, no draft, no keyboard suggestions or IME
   learning). It is cleared once the login takes no code (sent, started
   again, ended) or shows another URL, but stays after a local refusal
   (blank, too long), and goes with the widget when Settings is left; leaving
   does not dismiss the login, so back on Settings it is still open. The
   TUI has no login UI yet.
-  `FinishAgentLogin`'s pasted code travels in a `PastedCode` whose
+  `FinishLogin`'s pasted code travels in a `PastedCode` whose
   `Debug` is redacted, as core's `LoginCode` is, since the hub logs
   intents and actions with `Debug`.
 - **Logging the agent in from a device** (`SettingsView::login`, a
@@ -2356,8 +2359,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   as they leave `Head`: one plain thread, `skywave-hub-worker`, that owns
   every moved page and answers one `Request` at a time (`Worker::answer`),
   then re-sends the screens of the pages the request changes
-  (`worker/follow.rs`). The link, pairing, session list and worktrees
-  pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
+  (`worker/follow.rs`). The link, pairing, session list, worktrees,
+  notifications and settings pages have moved. The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
   `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
   Its queue is made before the core opens, so early reports wait in it; the
@@ -2434,6 +2437,12 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   takes down only its kind. A notice of kind K posts only if `all && K` in
   the preferences' `NotificationSwitches` (all on by default); dismissals,
   the watchers and the hub-stopped notice go on regardless.
+- **Settings** (GUI, `gui/lib/settings/settings_page.dart`): a page on the
+  worker, over `SettingsIntent` and `SettingsShown`
+  (`skywave_pages::pages::settings`, mapped in `worker/settings.rs`), and
+  `SettingsRoute` in the `RouteStack`, opened over the session list. Usage,
+  storage and the server's addresses are still screens of Rust's, which go
+  over it. The TUI has its own `Screen::Settings`.
 - **Settings → Notifications** (`gui/lib/settings/notifications_page.dart`):
   four switches, Notifications, Approvals, Agent idle and Long shell runs; the
   three kinds are disabled while the first is off. A page on the worker, over
@@ -2444,11 +2453,11 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   permission mode the device's new sessions start in (a dialog listing the
   agent's own first, then the modes the server offers, bypass confirmed
   first) and the safety check switch. They send `SetDefaultMode` and
-  `SetDefaultSafetyCheck`; the core keeps them in its `settings` table and
-  shows them back on the settings view (D67). The TUI has no UI for them yet.
+  `SetSafetyCheck` of `SettingsIntent`; the core keeps them in its `settings`
+  table and the page shows them back (D67). The TUI has no UI for them yet.
 - **Escape** (GUI): Escape is system back (`Back`, or closing the
-  notifications, worktrees or pairing page) wherever a page can go back; it never leaves the app,
-  and the session page's own Esc (closing the timeline's search bar, leaving
+  settings, notifications, worktrees or pairing page) wherever a page can go
+  back; it never leaves the app, and the session page's own Esc (closing the timeline's search bar, leaving
   the composer) comes first.
 - **Approve and deny** (GUI): on the session page Ctrl+Shift+A approves and
   Ctrl+Shift+D denies the approval on screen (with none, Ctrl+Shift+D

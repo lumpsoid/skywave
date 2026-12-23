@@ -92,13 +92,7 @@ class ScreenNavigator extends StatelessWidget {
                   )
                 else
                   for (final (at, route) in routes.indexed)
-                    ..._pages(
-                      link,
-                      at,
-                      route,
-                      under: at == 0 ? null : routes[at - 1],
-                      top: at == routes.length - 1,
-                    ),
+                    ..._pages(link, at, route, top: at == routes.length - 1),
               ],
               onDidRemovePage: (_) {},
             ),
@@ -119,12 +113,11 @@ class ScreenNavigator extends StatelessWidget {
     onDismiss: () => repair.onDismiss(notice.title),
   );
 
-  /// The pages of [route], the entry [at] of the stack, over [under].
+  /// The pages of [route], the entry [at] of the stack.
   List<Page<void>> _pages(
     AppBarLink link,
     int at,
     AppRoute route, {
-    required AppRoute? under,
     required bool top,
   }) {
     void close() => holders.routes.close(route);
@@ -146,18 +139,14 @@ class ScreenNavigator extends StatelessWidget {
             ),
         ];
       case NotificationsRoute():
-        // Opened from Settings only, which stays under it.
         return [
-          if (under case CoreRoute(
-            update: ScreenUpdate(screen: ScreenViewSettings()),
-          ))
-            MaterialPage(
-              key: ValueKey((at, NotificationsRoute)),
-              child: NotificationsPage(
-                channel: channels.notifications,
-                onBack: close,
-              ),
+          MaterialPage(
+            key: ValueKey((at, NotificationsRoute)),
+            child: NotificationsPage(
+              channel: channels.notifications,
+              onBack: close,
             ),
+          ),
         ];
       case PairingRoute():
         return [
@@ -169,6 +158,24 @@ class ScreenNavigator extends StatelessWidget {
               onBack: close,
               onPaired: () => holders.routes.drop(route),
               scan: platformScanQr,
+            ),
+          ),
+        ];
+      case SettingsRoute():
+        return [
+          MaterialPage(
+            key: ValueKey((at, SettingsRoute)),
+            child: SettingsPage(
+              channel: channels.settings,
+              link: link,
+              // Rust still opens usage, storage and the server's addresses:
+              // their screens go over this page.
+              send: send,
+              onBack: close,
+              onNotifications: () =>
+                  holders.routes.open(const NotificationsRoute(), from: route),
+              onRepair: () =>
+                  holders.routes.open(const PairingRoute(), from: route),
             ),
           ),
         ];
@@ -225,6 +232,8 @@ class ScreenNavigator extends StatelessWidget {
         onList: (list) => holders.routes.sessions = list,
         onTop: top,
         send: send,
+        onSettings: () =>
+            holders.routes.open(const SettingsRoute(), from: route),
         onWorktrees: () =>
             holders.routes.open(const WorktreesRoute(), from: route),
       ),
@@ -236,15 +245,6 @@ class ScreenNavigator extends StatelessWidget {
         appScreen: holders.appScreen,
         search: holders.search,
         send: send,
-      ),
-      final ScreenViewSettings screen => SettingsPage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
-        send: send,
-        onNotifications: () =>
-            holders.routes.open(const NotificationsRoute(), from: route),
-        onRepair: () => holders.routes.open(const PairingRoute(), from: route),
       ),
       final ScreenViewServerAddresses screen => ServerAddressesPage(
         link: link,

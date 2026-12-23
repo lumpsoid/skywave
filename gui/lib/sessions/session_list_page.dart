@@ -31,6 +31,7 @@ class SessionListPage extends StatefulWidget {
     required this.list,
     required this.onList,
     required this.send,
+    required this.onSettings,
     required this.onWorktrees,
     this.onTop = true,
     super.key,
@@ -50,6 +51,9 @@ class SessionListPage extends StatefulWidget {
 
   /// For what Rust still does itself: opening its screens.
   final SendIntent send;
+
+  /// Opens the settings page.
+  final VoidCallback onSettings;
 
   /// Opens the worktrees page.
   final VoidCallback onWorktrees;
@@ -137,7 +141,6 @@ class _SessionListPageState extends State<SessionListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final send = widget.send;
     final newSession = widget.onTop ? _shown?.newSession : null;
     final picker = newSession?.conversations;
     return Stack(
@@ -171,9 +174,7 @@ class _SessionListPageState extends State<SessionListPage> {
                 IconButton(
                   tooltip: 'Settings',
                   icon: const Icon(Icons.settings),
-                  onPressed: () => send.act(
-                    const ActionIntentNavigate(route: RouteView.settings),
-                  ),
+                  onPressed: widget.onSettings,
                 ),
               ],
             ),

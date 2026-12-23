@@ -186,10 +186,7 @@ class _PairingPageState extends State<PairingPage> {
                       child: ListTile(
                         leading: const Icon(Icons.info_outline),
                         title: Text('Currently paired as ${paired.device}'),
-                        subtitle: Text(
-                          '${paired.server}\n'
-                          'Pairing again replaces this identity.',
-                        ),
+                        subtitle: Text(paired.server),
                       ),
                     ),
                   ],
@@ -243,6 +240,16 @@ class _PairingPageState extends State<PairingPage> {
                   const SizedBox(height: 16),
                   ..._attemptChildren(theme, attempt),
                   const SizedBox(height: 16),
+                  if (form?.paired != null) ...[
+                    Text(
+                      "Pairing with another server drops this device's "
+                      'sessions, drafts and unsent messages. Pairing with '
+                      'the same server keeps them.',
+                      key: const Key('pair-drops'),
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Align(
                     alignment: Alignment.centerRight,
                     child: FilledButton.icon(

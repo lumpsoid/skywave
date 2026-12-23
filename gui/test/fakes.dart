@@ -60,6 +60,7 @@ PageChannels silentChannels() => PageChannels(
   notifications: silentChannel(),
   pairing: silentChannel(),
   sessions: silentChannel(),
+  settings: silentChannel(),
   worktrees: silentChannel(),
 );
 
@@ -172,6 +173,57 @@ ScreenUpdate unpairedScreen() =>
 
 ScreenUpdate listScreen() =>
     const ScreenUpdate(screen: ScreenViewSessionList(), canGoBack: false);
+
+/// The usage page, still a screen of Rust's.
+ScreenUpdate usageScreen({bool canGoBack = true}) => ScreenUpdate(
+  screen: const ScreenViewUsage(
+    span: UsageSpanView.week,
+    grouping: UsageGroupingView.session,
+    total: UsageRowView(
+      label: 'Total',
+      archived: false,
+      costLabel: r'$0',
+      tokensLabel: '',
+      turnsLabel: '',
+    ),
+    rows: [],
+    note: '',
+  ),
+  canGoBack: canGoBack,
+);
+
+/// What the settings page shows, unpaired and with nothing changed but what
+/// is given.
+SettingsShownSettings settingsShown({
+  List<DefaultModeView> modes = const [],
+  PermissionModeView? defaultMode,
+  String defaultModeLabel = "the agent's own",
+  List<TrustedCommandView> rules = const [],
+  String notificationsLabel = 'On',
+  bool? stayConnected,
+  String server = 'not paired',
+  String? serverAddresses,
+  String? fingerprint,
+  String? loginExpiry,
+  LoginPanelView? login,
+}) => SettingsShownSettings(
+  modes: modes,
+  defaultMode: defaultMode,
+  defaultModeLabel: defaultModeLabel,
+  safetyCheck: false,
+  rules: rules,
+  notificationsLabel: notificationsLabel,
+  stayConnected: stayConnected,
+  blobPolicy: BlobPolicyView.onDemand,
+  blobPolicyLabel: "A tool's blob downloads when you expand it.",
+  server: server,
+  serverAddresses: serverAddresses,
+  device: 'dev-1',
+  fingerprint: fingerprint,
+  loginExpiry: loginExpiry,
+  login: login,
+  version: '0.1.0 (abc1234)',
+);
 
 /// The main view's one tab while the server runs no shell nor screens.
 const _chatTab = ViewTab(kind: SessionViewKind.chat, label: 'Chat');

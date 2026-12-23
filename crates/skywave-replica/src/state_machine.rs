@@ -1732,10 +1732,10 @@ impl Model {
             | Place::Pairing
             | Place::Usage(Up::SessionList)
             | Place::Storage(Up::SessionList)
-            | Place::Approvals => Route::SessionList,
-            Place::ServerAddresses | Place::Usage(Up::Settings) | Place::Storage(Up::Settings) => {
-                Route::Settings
-            }
+            | Place::Approvals
+            // Only the GUI opens it, whose settings page is not a `Place`.
+            | Place::ServerAddresses => Route::SessionList,
+            Place::Usage(Up::Settings) | Place::Storage(Up::Settings) => Route::Settings,
             Place::UsageLimits(from) => {
                 return Some(match from.filter(|id| self.summary(*id).is_some()) {
                     Some(id) => Action::OpenSession(id),
@@ -16228,7 +16228,7 @@ mod tests {
             &mut f,
             nav(Route::ServerAddresses),
             "server addresses",
-            "settings",
+            "active list",
         );
         // Usage and storage opened from Settings go back to Settings, so they
         // are opened from the session list here (see the test below).

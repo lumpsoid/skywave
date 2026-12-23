@@ -97,6 +97,7 @@ void main() {
   late List<GuiIntent> sent;
   late List<SessionsIntent> asked;
   late List<ListKindView> picked;
+  late int settingsOpened;
   late int worktreesOpened;
 
   setUp(() {
@@ -105,6 +106,7 @@ void main() {
     sent = [];
     asked = [];
     picked = [];
+    settingsOpened = 0;
     worktreesOpened = 0;
   });
   tearDown(() {
@@ -130,6 +132,7 @@ void main() {
         onList: picked.add,
         onTop: onTop,
         send: sent.add,
+        onSettings: () => settingsOpened++,
         onWorktrees: () => worktreesOpened++,
       ),
     ),
@@ -743,11 +746,8 @@ void main() {
     expect(renameField, findsOneWidget);
     expect(picked, [ListKindView.archived]);
     expect(asked, [const SessionsIntentCreateOpen()]);
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.settings),
-      ),
-    ]);
+    expect(settingsOpened, 1);
+    expect(sent, isEmpty);
   });
 
   testWidgets('the creating section dismisses only the dismissable one', (

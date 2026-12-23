@@ -2,6 +2,7 @@ import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
+import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// Every page's channel with Rust, one field each, built once in `main`.
@@ -12,6 +13,7 @@ class PageChannels {
     required this.notifications,
     required this.pairing,
     required this.sessions,
+    required this.settings,
     required this.worktrees,
   });
 
@@ -19,5 +21,6 @@ class PageChannels {
   final NotificationsChannel notifications;
   final PairingChannel pairing;
   final SessionsChannel sessions;
+  final SettingsChannel settings;
   final WorktreesChannel worktrees;
 }

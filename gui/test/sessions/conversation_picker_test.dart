@@ -82,6 +82,7 @@ void main() {
           list: ListKindView.active,
           onList: (_) {},
           send: sent.add,
+          onSettings: () {},
           onWorktrees: () {},
         ),
       ),

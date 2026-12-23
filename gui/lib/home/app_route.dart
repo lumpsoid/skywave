@@ -28,7 +28,7 @@ final class CoreRoute extends AppRoute {
   bool get isList => update.screen is ScreenViewSessionList;
 }
 
-/// Settings' notification switches, over Settings, whose data it shows.
+/// Settings' notification switches, over Settings.
 final class NotificationsRoute extends AppRoute {
   const NotificationsRoute();
 }
@@ -37,6 +37,11 @@ final class NotificationsRoute extends AppRoute {
 /// device never paired shows it as Rust's `ScreenViewUnpaired` instead.
 final class PairingRoute extends AppRoute {
   const PairingRoute();
+}
+
+/// Settings, over the session list.
+final class SettingsRoute extends AppRoute {
+  const SettingsRoute();
 }
 
 /// The worktrees page, over the session list.

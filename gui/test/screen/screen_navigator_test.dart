@@ -16,31 +16,10 @@ import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 import '../fakes.dart';
-
-/// Settings with every notification kind on.
-ScreenUpdate settingsScreen({bool canGoBack = true}) => ScreenUpdate(
-  screen: const ScreenViewSettings(
-    blobPolicy: BlobPolicyView.onDemand,
-    blobPolicyLabel: '',
-    server: 'srv:7443',
-    device: 'dev-1',
-    notifications: NotificationsView(
-      all: true,
-      approvals: true,
-      idle: true,
-      shell: true,
-    ),
-    safetyRules: [],
-    defaultModes: [],
-    defaultModeLabel: "the agent's own",
-    defaultSafetyCheck: false,
-    version: '0.1.0 (abc1234)',
-  ),
-  canGoBack: canGoBack,
-);
 
 const _revoked = RepairNoticeView(
   title: 'This device was revoked.',
@@ -67,6 +46,7 @@ void main() {
               send: (_) {},
               epoch: ValueNotifier(0),
             ),
+            settings: silentChannel(),
             worktrees: silentChannel(),
           ),
           send: sent.add,
@@ -156,6 +136,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               sessions: silentChannel(),
+              settings: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: (_) {},
@@ -222,6 +203,7 @@ void main() {
             notifications: silentChannel(),
             pairing: silentChannel(),
             sessions: silentChannel(),
+            settings: silentChannel(),
             worktrees: silentChannel(),
           ),
           send: sent.add,
@@ -291,133 +273,6 @@ void main() {
     expect(sent, [const GuiIntentFollowingChanged(following: true)]);
   });
 
-  testWidgets('notifications open over settings; back closes them, not Back', (
-    tester,
-  ) async {
-    final holders = fakeHolders();
-    final sent = <GuiIntent>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ScreenNavigator(
-          holders: holders,
-          channels: silentChannels(),
-          send: sent.add,
-        ),
-      ),
-    );
-    holders.screen.apply(settingsScreen());
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsNothing);
-
-    await tester.tap(find.byKey(const Key('notifications')));
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsOneWidget);
-    expect(
-      find.byType(SettingsPage, skipOffstage: false),
-      findsOneWidget,
-      reason: 'settings stays under it',
-    );
-
-    // System back closes the page: Settings stays, and Back is not sent.
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsNothing);
-    expect(find.byType(SettingsPage), findsOneWidget);
-    expect(sent, isEmpty);
-
-    // With the page closed, system back is Back again.
-    await tester.binding.handlePopRoute();
-    await tester.pump();
-    expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
-  });
-
-  testWidgets('the back button of the notifications page closes it', (
-    tester,
-  ) async {
-    final holders = fakeHolders();
-    final sent = <GuiIntent>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ScreenNavigator(
-          holders: holders,
-          channels: silentChannels(),
-          send: sent.add,
-        ),
-      ),
-    );
-    holders.screen.apply(settingsScreen());
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('notifications')));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsNothing);
-    expect(find.byType(SettingsPage), findsOneWidget);
-    expect(sent, isEmpty);
-  });
-
-  testWidgets(
-    'system back closes the notifications page where Settings cannot go back',
-    (tester) async {
-      final holders = fakeHolders();
-      final sent = <GuiIntent>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ScreenNavigator(
-            holders: holders,
-            channels: silentChannels(),
-            send: sent.add,
-          ),
-        ),
-      );
-      holders.screen.apply(settingsScreen(canGoBack: false));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('notifications')));
-      await tester.pumpAndSettle();
-      expect(find.byType(NotificationsPage), findsOneWidget);
-
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(NotificationsPage), findsNothing);
-      expect(find.byType(SettingsPage), findsOneWidget);
-      expect(sent, isEmpty);
-    },
-  );
-
-  testWidgets('leaving settings closes the notifications page', (tester) async {
-    final holders = fakeHolders();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ScreenNavigator(
-          holders: holders,
-          channels: silentChannels(),
-          send: (_) {},
-        ),
-      ),
-    );
-    holders.screen.apply(settingsScreen());
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('notifications')));
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsOneWidget);
-
-    // Settings sent again, as after a switch changes, keeps the page open.
-    holders.screen.apply(settingsScreen());
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsOneWidget);
-
-    holders.screen.apply(listScreen());
-    await tester.pumpAndSettle();
-    expect(find.byType(SessionListPage), findsOneWidget);
-
-    // Reopening Settings shows Settings itself.
-    holders.screen.apply(settingsScreen());
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsNothing);
-    expect(find.byType(SettingsPage), findsOneWidget);
-  });
-
   testWidgets('Escape is Back where Rust says it goes somewhere', (
     tester,
   ) async {
@@ -432,7 +287,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(settingsScreen(canGoBack: true));
+    holders.screen.apply(usageScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -453,7 +308,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(settingsScreen(canGoBack: true));
+    holders.screen.apply(usageScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -479,41 +334,13 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(settingsScreen(canGoBack: false));
+    holders.screen.apply(usageScreen(canGoBack: false));
     await tester.pumpAndSettle();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(sent, isEmpty);
-    expect(find.byType(SettingsPage), findsOneWidget);
-  });
-
-  testWidgets('Escape closes the notifications page and sends nothing', (
-    tester,
-  ) async {
-    final holders = fakeHolders();
-    final sent = <GuiIntent>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ScreenNavigator(
-          holders: holders,
-          channels: silentChannels(),
-          send: sent.add,
-        ),
-      ),
-    );
-    holders.screen.apply(settingsScreen());
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('notifications')));
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsOneWidget);
-
-    sent.clear();
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(find.byType(NotificationsPage), findsNothing);
-    expect(find.byType(SettingsPage), findsOneWidget);
-    expect(sent, isEmpty);
+    expect(find.byType(UsagePage), findsOneWidget);
   });
 
   group('the pairing page', () {
@@ -548,6 +375,7 @@ void main() {
                 epoch: ValueNotifier(0),
               ),
               sessions: silentChannel(),
+              settings: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: sent.add,
@@ -603,25 +431,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PairingPage, skipOffstage: false), findsOneWidget);
     });
-
-    testWidgets('opens over Settings, and Escape closes it', (tester) async {
-      tester.view
-        ..physicalSize = const Size(800, 2000)
-        ..devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await pump(tester, settingsScreen());
-      await tester.tap(find.byKey(const Key('re-pair')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('confirm-ok')));
-      await tester.pumpAndSettle();
-      expect(find.byType(PairingPage), findsOneWidget);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.byType(PairingPage), findsNothing);
-      expect(find.byType(SettingsPage), findsOneWidget);
-      expect(sent, isEmpty);
-    });
   });
 
   group('the session list', () {
@@ -650,6 +459,7 @@ void main() {
                 send: asked.add,
                 epoch: ValueNotifier(0),
               ),
+              settings: silentChannel(),
               worktrees: silentChannel(),
             ),
             send: sent.add,
@@ -746,6 +556,161 @@ void main() {
     });
   });
 
+  group('the settings page', () {
+    late Holders holders;
+    late StreamController<SettingsShown> shown;
+    late List<GuiIntent> sent;
+    late List<SettingsIntent> asked;
+
+    /// The session list, with Settings opened from its app bar.
+    Future<void> open(WidgetTester tester) async {
+      // Tall enough that every tile is built.
+      tester.view
+        ..physicalSize = const Size(800, 2000)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      holders = fakeHolders();
+      shown = StreamController.broadcast(sync: true);
+      addTearDown(shown.close);
+      sent = [];
+      asked = [];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ScreenNavigator(
+            holders: holders,
+            channels: PageChannels(
+              link: silentChannel(),
+              notifications: silentChannel(),
+              pairing: silentChannel(),
+              sessions: silentChannel(),
+              settings: SettingsChannel(
+                shown: shown.stream,
+                send: asked.add,
+                epoch: ValueNotifier(0),
+              ),
+              worktrees: silentChannel(),
+            ),
+            send: sent.add,
+          ),
+        ),
+      );
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(asked.single, isA<SettingsIntentOpen>());
+      shown.add(settingsShown());
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openNotifications(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('notifications')));
+      await tester.pumpAndSettle();
+      expect(find.byType(NotificationsPage), findsOneWidget);
+      expect(
+        find.byType(SettingsPage, skipOffstage: false),
+        findsOneWidget,
+        reason: 'settings stays under it',
+      );
+    }
+
+    void expectBackOnSettings() {
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(asked, hasLength(1), reason: 'it was never closed');
+      expect(sent, isEmpty, reason: 'no Back');
+    }
+
+    final closers = <String, Future<void> Function(WidgetTester)>{
+      'system back': (tester) => tester.binding.handlePopRoute(),
+      'its back button': (tester) => tester.tap(find.byType(BackButton)),
+      'Escape': (tester) => tester.sendKeyEvent(LogicalKeyboardKey.escape),
+    };
+    for (final MapEntry(key: name, value: close) in closers.entries) {
+      testWidgets('closes on $name, without Rust', (tester) async {
+        await open(tester);
+        await close(tester);
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingsPage), findsNothing);
+        expect(find.byType(SessionListPage), findsOneWidget);
+        expect(asked.last, isA<SettingsIntentClose>());
+        expect(sent, isEmpty);
+      });
+
+      testWidgets('shows again once $name closes the notifications page over '
+          'it', (tester) async {
+        await open(tester);
+        await openNotifications(tester);
+        await close(tester);
+        await tester.pumpAndSettle();
+        expect(find.byType(NotificationsPage), findsNothing);
+        expectBackOnSettings();
+      });
+    }
+
+    testWidgets('sent again keeps the notifications page over it; opened '
+        'again, it shows itself', (tester) async {
+      await open(tester);
+      await openNotifications(tester);
+      // As after a switch changes, and as the list is after a sync.
+      shown.add(settingsShown(notificationsLabel: 'Some off'));
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(NotificationsPage), findsOneWidget);
+
+      for (final page in [NotificationsPage, SettingsPage]) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.byType(page), findsNothing);
+      }
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NotificationsPage), findsNothing);
+      expect(find.byType(SettingsPage), findsOneWidget);
+    });
+
+    testWidgets('opens the pairing page over it, asking nothing, and Escape '
+        'closes that', (tester) async {
+      await open(tester);
+      await tester.tap(find.byKey(const Key('re-pair')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsNothing);
+      expectBackOnSettings();
+    });
+
+    testWidgets('stays under usage opened from it, and back returns to it as '
+        'it was', (tester) async {
+      await open(tester);
+      final page = tester.state(find.byType(SettingsPage));
+      await tester.tap(find.byKey(const Key('usage')));
+      expect(sent, [
+        const GuiIntentAct(
+          action: ActionIntentNavigate(route: RouteView.usage),
+        ),
+      ]);
+      holders.screen.apply(usageScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(UsagePage), findsOneWidget);
+      expect(find.byType(SettingsPage), findsNothing);
+
+      sent.clear();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
+      // Rust goes back to its list, on which Settings is open.
+      holders.screen.apply(listScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(UsagePage), findsNothing);
+      expect(tester.state(find.byType(SettingsPage)), same(page));
+      sent.clear();
+      expectBackOnSettings();
+    });
+  });
+
   group('the worktrees page', () {
     late Holders holders;
     late StreamController<LinkShown> links;
@@ -765,6 +730,7 @@ void main() {
           notifications: silentChannel(),
           pairing: silentChannel(),
           sessions: silentChannel(),
+          settings: silentChannel(),
           worktrees: WorktreesChannel(
             shown: shown.stream,
             send: asked.add,
