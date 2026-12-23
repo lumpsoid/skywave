@@ -105,6 +105,19 @@ mod tests {
     }
 
     #[test]
+    fn a_login_still_good_can_be_renewed() {
+        let login = LoginView {
+            offered: true,
+            logged_out: false,
+            expires: None,
+            flow: LoginFlowView::Idle,
+        };
+        let shown = panel(&login, DateTime::from_timestamp(1_794_000_000, 0).unwrap());
+        assert!(shown.can_start);
+        assert_eq!(shown.start_label, "Renew");
+    }
+
+    #[test]
     fn each_state_offers_its_steps() {
         let url = || "https://example.test/login".to_owned();
         let failed = LoginOutcome::Failed("refused\nsecond line".into());
@@ -116,6 +129,12 @@ mod tests {
             url: url(),
             refused: None,
         };
+        // A URL shows from the open login to its unanswered code.
+        let with_url = [
+            LoginState::Open,
+            LoginState::Finishing,
+            LoginState::NoAnswer,
+        ];
         // The state, then start, finish, retry, dismiss.
         for (flow, state, steps) in [
             (
@@ -148,6 +167,7 @@ mod tests {
         ] {
             let p = shown(true, flow);
             assert_eq!(p.state, state);
+            assert_eq!(p.url, with_url.contains(&state).then(url), "{state:?}");
             assert_eq!(
                 [p.can_start, p.can_finish, p.can_retry, p.can_dismiss],
                 steps,

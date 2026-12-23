@@ -482,7 +482,8 @@ async fn run(
             }
             // Closed only with the worker, whose panic arrives below.
             Some(preferences) = hub.preferences_changed.recv() => {
-                head.on_preferences(preferences, Clock::read())
+                head.on_preferences(preferences);
+                Vec::new()
             }
             // The channel closes only when the dispatch thread ends, which
             // while the hub runs means it panicked: then no action is
@@ -623,7 +624,6 @@ fn perform(
                 tracing::info!("app foregrounded: resuming the engine");
                 hub.engine.resume();
             }
-            Out::SetStayConnected(on) => hub.worker.send(Request::SetStayConnected(on)),
         }
     }
 }
@@ -633,7 +633,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
         ScreenView::Unpaired => "unpaired",
         ScreenView::SessionList => "session list",
         ScreenView::Session { .. } => "session",
-        ScreenView::Settings { .. } => "settings",
         ScreenView::ServerAddresses { .. } => "server addresses",
         ScreenView::Usage { .. } => "usage",
         ScreenView::Storage { .. } => "storage",

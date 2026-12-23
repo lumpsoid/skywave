@@ -98,7 +98,6 @@ mod tests {
                 kinds_enabled: switches.all,
             }),
             Out::Head(HeadPreferences {
-                stay_connected: None,
                 notifications: switches,
             }),
         ]

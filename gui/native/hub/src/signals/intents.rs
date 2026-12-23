@@ -1,5 +1,3 @@
-use std::fmt;
-
 use rinf::{DartSignal, SignalPiece};
 use serde::Deserialize;
 
@@ -350,11 +348,6 @@ pub enum GuiIntent {
     BackgroundService {
         running: bool,
     },
-    /// The user switched Settings → Stay connected. Only offered on
-    /// Android (`ScreenView::Settings::stay_connected`); ignored elsewhere.
-    SetStayConnected {
-        on: bool,
-    },
     /// Dart got `HubFailed` with this `epoch`: every intent sent before
     /// this one was for the head that failed. Sent once per `HubFailed`,
     /// before anything else; never reaches a head.
@@ -574,17 +567,6 @@ pub enum ActionIntent {
     SetCropKeep {
         keep: Vec<LineSpanView>,
     },
-    SetBlobPolicy {
-        policy: BlobPolicyChoice,
-    },
-    /// The permission mode this device's new sessions start in; `None`: the agent's own.
-    SetDefaultMode {
-        mode: Option<PermissionModeView>,
-    },
-    /// Whether this device's new sessions start with the safety check on.
-    SetDefaultSafetyCheck {
-        on: bool,
-    },
     RetryNow,
     /// Ask the server for its storage report again (the storage screen).
     RefreshStorage,
@@ -609,36 +591,11 @@ pub enum ActionIntent {
     },
     Back,
     // New variants go last: Dart encodes a variant by its index.
-    /// Log the server's agent in from this device (the settings screen's
-    /// login, while it `can_start`).
-    StartAgentLogin,
-    /// Send the code the login page showed, as pasted; the core trims and
-    /// checks it.
-    FinishAgentLogin {
-        code: PastedCode,
-    },
-    /// Send the unanswered code again (`can_retry`).
-    RetryAgentLogin,
-    /// Forget this device's login, the code included.
-    DismissAgentLogin,
     /// Send again a message refused because a file it writes is already in
     /// the workdir, replacing that file; the GUI asks the user first.
     ResendReplacing {
         command_id: String,
     },
-}
-
-/// A login code as pasted. A secret: `Debug` prints `<redacted>`, so an
-/// intent logged whole (`run.rs` logs a dropped one) does not leak it.
-#[derive(Clone, PartialEq, Eq, Deserialize, SignalPiece)]
-pub struct PastedCode {
-    pub text: String,
-}
-
-impl fmt::Debug for PastedCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("PastedCode(<redacted>)")
-    }
 }
 
 /// One question's answer: the options picked, by index, and text of the
@@ -657,15 +614,8 @@ pub enum DecisionView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
-pub enum BlobPolicyChoice {
-    Eager,
-    OnDemand,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
 pub enum RouteView {
     SessionList,
-    Settings,
     ServerAddresses,
     Usage,
     Storage,

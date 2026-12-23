@@ -57,9 +57,6 @@ pub(crate) enum Request {
     Booted,
     /// The app came on screen, or left it.
     OnScreen(bool),
-    /// The user switched Stay connected on Settings. Goes with the head, once
-    /// Settings has a channel of its own.
-    SetStayConnected(bool),
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
     /// The replica changed, by sync or by what the head dispatched. Goes with
@@ -199,7 +196,6 @@ impl Worker {
                 }
             }
             Request::Booted => stay_connected::ask(shared),
-            Request::SetStayConnected(on) => stay_connected::set(shared, on),
             // Kept nowhere, so each goes to its page and not to the inbox.
             Request::Sync(SyncReport::Answer {
                 req,

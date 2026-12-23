@@ -30,59 +30,6 @@ pub enum ScreenView {
     Session {
         session: SessionScreen,
     },
-    Settings {
-        blob_policy: BlobPolicyView,
-        /// The selected policy and what it costs, under the tile that picks
-        /// it: `When opened · saves data and space; …`.
-        blob_policy_label: String,
-        /// The server address, or `not paired`.
-        server: String,
-        /// Under the address, on the tile that opens the server addresses
-        /// page, e.g. `2 other addresses`; `None` while unpaired, when
-        /// there is no server to move.
-        server_addresses: Option<String>,
-        /// This device's id, or `not paired`.
-        device: String,
-        /// The pinned server CA fingerprint, to compare with what
-        /// `skywaved` prints.
-        fingerprint: Option<String>,
-        /// When the agent's login on the server expires, however far off:
-        /// `expires in 12 days · 2026-11-21`, `expired · 2026-11-08`, `no
-        /// expiry reported`; `None` while unpaired.
-        agent_login: Option<String>,
-        /// Logging the server's agent in from this device; `None` while
-        /// unpaired.
-        login: Option<AgentLoginView>,
-        /// Whether the link stays open with the app in the background, a
-        /// preference of this device; `None` where it is not offered:
-        /// everywhere but Android.
-        stay_connected: Option<bool>,
-        /// This device's notification switches, for the tile that opens their
-        /// page.
-        notifications: NotificationsView,
-        /// The safety rules: the ones the server's log holds, and the ones
-        /// with a change of this device still on its way; in the core's
-        /// order.
-        safety_rules: Vec<SafetyRuleRow>,
-        /// The modes a new session can start in, as the session's mode picker
-        /// offers them (bypass only where the server allows it); `current` marks
-        /// this device's default, `pending` is always false. The agent's own mode
-        /// (no default) is not in the list: it is `default_mode: None`.
-        default_modes: Vec<ModeOption>,
-        /// This device's default, `None`: the agent's own.
-        default_mode: Option<PermissionModeView>,
-        /// The default and what it lets the agent do: "the agent's own ·
-        /// whatever mode the agent starts in", "auto · the agent decides
-        /// what to ask about". A bypass default the
-        /// server disallows reads "bypass (not allowed by this server: the
-        /// agent's own)", since new sessions start in the agent's own mode;
-        /// `default_mode` still says bypass.
-        default_mode_label: String,
-        /// Whether new sessions start with the safety check on.
-        default_safety_check: bool,
-        /// This build's version and commit, `0.1.0 (2391c1d)`.
-        version: String,
-    },
     /// Cost and tokens across sessions, from the replica alone.
     Usage {
         /// The days counted; `UsageShow` picks them.
@@ -206,56 +153,6 @@ pub struct ApprovalsItem {
     /// What to say instead of a panel, e.g. "a question · answer it in its
     /// session".
     pub note: Option<String>,
-}
-
-/// Logging the server's agent in from this device, on the settings screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct AgentLoginView {
-    /// The server offers a login from a device: the tile shows `Log in`
-    /// (`StartAgentLogin`), always, so the login can be renewed early.
-    pub can_log_in: bool,
-    /// What that button says: `Renew` while the login is good, `Log in`
-    /// once it is out or expired, `Start again` after one that failed
-    /// (`skywave_present::login::start_label`).
-    pub start_label: String,
-    /// The server says its agent is logged out.
-    pub logged_out: bool,
-    pub state: LoginFlowState,
-    /// The page to log in at, to open or copy, while a login is open, its
-    /// code on its way, or unanswered; `None` otherwise.
-    pub url: Option<String>,
-    /// Where the login stands, in lines: the steps, why a code was not
-    /// sent, why it got no answer, how the login ended. Empty when there is
-    /// nothing to say.
-    pub lines: Vec<String>,
-    /// `StartAgentLogin` would start one: offered, and none is under way
-    /// (idle, ended, or open, which a new start joins).
-    pub can_start: bool,
-    /// `FinishAgentLogin` takes a pasted code: a login is open.
-    pub can_finish: bool,
-    /// `RetryAgentLogin` sends the unanswered code again.
-    pub can_retry: bool,
-    /// `DismissAgentLogin` forgets the login: one is started or ended.
-    pub can_dismiss: bool,
-}
-
-/// Where this device's login of the server's agent stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
-pub enum LoginFlowState {
-    /// None started, or the last one dismissed.
-    Idle,
-    /// Asked the server to start one.
-    Starting,
-    /// Open at `url`: waiting for the pasted code.
-    Open,
-    /// The pasted code is on its way.
-    Finishing,
-    /// The pasted code got no answer; `RetryAgentLogin` sends it again.
-    NoAnswer,
-    /// The agent is logged in.
-    LoggedIn,
-    /// The login ended without logging in; `lines` say why.
-    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
@@ -802,40 +699,6 @@ pub struct SafetyCheckView {
     pub refusal: Option<String>,
 }
 
-/// The notification switches as Settings sums them up. Their page has its own
-/// channel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct NotificationsView {
-    /// Every notification; off stops all of them.
-    pub all: bool,
-    /// A session needs an approval.
-    pub approvals: bool,
-    /// A session's agent went from working to idle.
-    pub idle: bool,
-    /// A long shell run of this device's finished.
-    pub shell: bool,
-}
-
-/// A safety rule as Settings lists it: a shell command prefix the safety
-/// check trusts, with this device's change to it while on its way.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct SafetyRuleRow {
-    /// The session a removal is sent in.
-    pub session_id: String,
-    /// The program, then the literal leading words it must start with.
-    pub words: Vec<String>,
-    /// The words joined by single spaces.
-    pub label: String,
-    /// Whether the server's log holds the rule on.
-    pub on: bool,
-    /// `adding`, `removing` while this device's change waits; `could not
-    /// add: <why>` or `could not remove: <why>` when the server refused it.
-    pub pending: Option<String>,
-    /// The failed change's command id, to dismiss it with
-    /// `ActionIntent::Discard`; `None` otherwise.
-    pub discard: Option<String>,
-}
-
 /// A mode the picker lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct ModeOption {
@@ -1114,10 +977,4 @@ pub enum AgentState {
     AwaitingApproval,
     Errored,
     Stopped,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
-pub enum BlobPolicyView {
-    Eager,
-    OnDemand,
 }

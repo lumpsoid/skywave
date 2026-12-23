@@ -2426,7 +2426,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   own. The worker owns them; they are `preferences.*` rows of the replica's
   `settings` table, which every reset keeps. The file an older build kept them
   in, `<app support>/skywave-gui.json`, is moved in at the first boot and
-  removed. `Head` still reads the first two, for Settings and the alerts: the
+  removed. `Head` still reads the notification switches, for the alerts: the
   worker hands it a copy (`HeadPreferences`) at boot and after each change.
 - **Notifications** (D64). The hub's `PlatformEffect::Notify` carries a
   `NotifyKind` (`Approval`, `Shell`, `Idle`, `Stopped`), and Dart picks its

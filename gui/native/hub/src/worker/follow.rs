@@ -15,8 +15,8 @@ use crate::head::HeadPreferences;
 /// The pages a request changes besides its own, one field each.
 #[derive(Debug, Default)]
 pub(crate) struct Followers {
-    /// The head, as long as it reads the preferences: Settings shows them, and
-    /// they say which alerts it posts.
+    /// The head, as long as it reads the preferences: they say which alerts it
+    /// posts.
     head: bool,
     link: bool,
     pairing: bool,
@@ -43,8 +43,8 @@ pub(crate) struct Followers {
 ///   sync's to bring.
 /// - What the session list and the worktrees page queue, the link page counts.
 ///   Each of the two can remove a worktree the other shows.
-/// - Stay connected and the notification switches are the head's to know. The
-///   list's layout is the session list's alone.
+/// - The notification switches are the head's to know. The list's layout is
+///   the session list's alone.
 /// - The settings page shows the trusted commands, the login and its expiry in
 ///   days, and sums up the notification switches. The changes to a trusted
 ///   command it queues, the link page counts.
@@ -57,13 +57,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
             settings: true,
             ..Followers::default()
         },
-        Request::SetStayConnected(_) | Request::Notifications(NotificationsIntent::Turn { .. }) => {
-            Followers {
-                head: true,
-                settings: true,
-                ..Followers::default()
-            }
-        }
+        Request::Notifications(NotificationsIntent::Turn { .. }) => Followers {
+            head: true,
+            settings: true,
+            ..Followers::default()
+        },
         Request::Tick => Followers {
             sessions: true,
             settings: true,

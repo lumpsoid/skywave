@@ -59,10 +59,7 @@ pub use crop::{
     CropScreen, LineSpanView,
 };
 pub use effects::{NotifyKind, PlatformEffect};
-pub use intents::{
-    ActionIntent, BlobPolicyChoice, CopyWhat, DecisionView, GuiIntent, PastedCode,
-    QuestionAnswerView, RouteView,
-};
+pub use intents::{ActionIntent, CopyWhat, DecisionView, GuiIntent, QuestionAnswerView, RouteView};
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
@@ -72,16 +69,16 @@ pub use pairing::{
     PairingProblemsView, PairingShown,
 };
 pub use screen::{
-    AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
-    ComposerFile, ComposerImage, ComposerModeView, ComposerTranscription, ComposerView, ContextRow,
-    ConversationIdView, EffortOption, EffortView, HistoryRowView, HistorySearchView, InfoFieldView,
-    InfoSectionView, LimitRowView, LimitsView, LoginFlowState, ModeOption, ModelOption,
-    NotificationsView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView,
-    QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView,
-    SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView, SessionScreen,
-    SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
-    StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
-    SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
+    AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, ComposerFile, ComposerImage,
+    ComposerModeView, ComposerTranscription, ComposerView, ContextRow, ConversationIdView,
+    EffortOption, EffortView, HistoryRowView, HistorySearchView, InfoFieldView, InfoSectionView,
+    LimitRowView, LimitsView, ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop,
+    NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt,
+    RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView,
+    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
+    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
+    SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
+    ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use session_list::{
@@ -90,7 +87,8 @@ pub use session_list::{
     SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
 };
 pub use settings::{
-    DefaultModeView, LoginPanelView, SettingsIntent, SettingsShown, TrustedCommandView,
+    BlobPolicyView, DefaultModeView, LoginFlowState, LoginPanelView, PastedCode, SettingsIntent,
+    SettingsShown, TrustedCommandView,
 };
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
 pub use timeline::{

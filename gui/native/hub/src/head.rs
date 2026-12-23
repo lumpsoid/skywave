@@ -131,9 +131,6 @@ pub enum Out {
     Suspend,
     /// Start them again (`Core::resume`).
     Resume,
-    /// Switch Stay connected: the worker owns the preferences and asks for the
-    /// service.
-    SetStayConnected(bool),
 }
 
 /// What a dispatched action was for, so its result reaches its owner.
@@ -357,13 +354,10 @@ struct Sent {
     workdir_text: Option<String>,
 }
 
-/// The preferences the head reads, as the worker last told it. Goes with what
-/// reads them here: Settings, and the alerts it posts.
+/// The preferences the head reads, as the worker last told it. Goes with the
+/// alerts it posts, which read them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadPreferences {
-    /// `None` where it is not offered. Never holds the link: that is Kotlin's
-    /// report that the service runs ([`Awake::service`]).
-    pub stay_connected: Option<bool>,
     /// Which alerts become system notifications.
     pub notifications: NotificationSwitches,
 }
@@ -371,7 +365,6 @@ pub struct HeadPreferences {
 impl HeadPreferences {
     pub fn of(preferences: &Preferences) -> HeadPreferences {
         HeadPreferences {
-            stay_connected: preferences.stay_connected(),
             notifications: preferences.notifications(),
         }
     }
@@ -380,7 +373,6 @@ impl HeadPreferences {
 impl Default for HeadPreferences {
     fn default() -> HeadPreferences {
         HeadPreferences {
-            stay_connected: None,
             notifications: NotificationSwitches::ON,
         }
     }
@@ -466,11 +458,8 @@ impl Head {
     }
 
     /// The worker stored a preference.
-    pub fn on_preferences(&mut self, preferences: HeadPreferences, clock: Clock) -> Vec<Out> {
-        let mut out = Vec::new();
+    pub fn on_preferences(&mut self, preferences: HeadPreferences) {
         self.preferences = preferences;
-        self.after(clock, &mut out);
-        out
     }
 
     /// A snapshot from the core.
@@ -1445,9 +1434,6 @@ impl Head {
                 let calls = self.awake.service(running);
                 self.call(calls, clock, out);
             }
-            // Holders stay as they are: switched off, the service holds
-            // the link until Kotlin reports it stopped.
-            GuiIntent::SetStayConnected { on } => out.push(Out::SetStayConnected(on)),
             // The hub task's, which keeps it from every head.
             GuiIntent::HubFailedSeen { .. } => {}
         }
@@ -1721,8 +1707,6 @@ impl Head {
             storage: self.storage,
             wall_ms: clock.wall_ms,
             workdir_text,
-            stay_connected: self.preferences.stay_connected,
-            notifications: self.preferences.notifications,
             app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
             search: &self.global_search,
         };

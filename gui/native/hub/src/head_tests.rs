@@ -15,8 +15,7 @@ use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
     ActionIntent, AgentState, ComposerFile, ComposerTranscription, ConversationIdView,
-    CreatePrompt, CreatePromptIntent, LoginFlowState, NotificationsView, PastedCode, RouteView,
-    RowKind, ScreenView, ShellPromptView, ToolState,
+    CreatePrompt, CreatePromptIntent, RouteView, RowKind, ScreenView, ShellPromptView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -732,93 +731,21 @@ fn a_desktop_never_suspends_whatever_the_reports() {
 }
 
 impl Rig {
-    /// The worker tells the head of a stored preference.
-    fn preferences(&mut self, preferences: HeadPreferences) -> Vec<Out> {
-        let outs = self.head.on_preferences(preferences, self.clock);
-        self.apply(outs)
-    }
-
     /// The worker tells the head that the notification switches changed.
-    fn switches(&mut self, notifications: NotificationSwitches) -> Vec<Out> {
-        self.preferences(HeadPreferences {
-            notifications,
-            ..HeadPreferences::default()
-        })
-    }
-
-    /// Opens the settings screen.
-    fn settings(&mut self) {
-        self.intent(GuiIntent::Act {
-            action: ActionIntent::Navigate {
-                route: RouteView::Settings,
-            },
-        });
-        self.results();
-        self.view();
+    fn switches(&mut self, notifications: NotificationSwitches) {
+        self.head.on_preferences(HeadPreferences { notifications });
     }
 }
 
 #[test]
-fn switching_stay_connected_is_the_workers_and_moves_no_holder() {
+fn a_service_holds_the_link_until_kotlin_reports_it_stopped() {
     let mut rig = Rig::mobile();
     rig.intent(GuiIntent::BackgroundService { running: true });
     let outs = rig.intent(GuiIntent::AppBackgrounded);
     assert_eq!(core_calls(&outs), Vec::<String>::new());
-    let outs = rig.intent(GuiIntent::SetStayConnected { on: false });
-    assert!(
-        matches!(outs[..], [Out::SetStayConnected(false)]),
-        "{outs:?}"
-    );
-    // The service holds the link until Kotlin reports it stopped.
     assert!(rig.head.awake().holds(Holder::Service));
     let outs = rig.intent(GuiIntent::BackgroundService { running: false });
     assert_eq!(core_calls(&outs), ["Suspend"]);
-}
-
-/// The preference is not a holder: until Kotlin reports the service
-/// running, going away suspends.
-#[test]
-fn stay_connected_on_without_a_running_report_suspends_when_backgrounded() {
-    let mut rig = Rig::mobile();
-    rig.preferences(HeadPreferences {
-        stay_connected: Some(true),
-        ..HeadPreferences::default()
-    });
-    let outs = rig.intent(GuiIntent::AppBackgrounded);
-    assert_eq!(core_calls(&outs), ["Suspend"]);
-}
-
-#[test]
-fn settings_is_sent_again_when_a_preference_changes() {
-    let mut rig = Rig::mobile();
-    rig.settings();
-    // No snapshot in between: the change alone sends the screen.
-    let outs = rig.preferences(HeadPreferences {
-        stay_connected: Some(true),
-        notifications: NotificationSwitches {
-            idle: false,
-            ..NotificationSwitches::ON
-        },
-    });
-    let sent = outs.iter().find_map(|out| match out {
-        Out::Screen(ScreenUpdate {
-            screen:
-                ScreenView::Settings {
-                    stay_connected,
-                    notifications,
-                    ..
-                },
-            ..
-        }) => Some((*stay_connected, *notifications)),
-        _ => None,
-    });
-    let notifications = NotificationsView {
-        all: true,
-        approvals: true,
-        idle: false,
-        shell: true,
-    };
-    assert_eq!(sent, Some((Some(true), notifications)));
 }
 
 #[test]
@@ -1978,92 +1905,6 @@ fn the_usage_limits_page_shows_each_limit_with_its_bar() {
         action: ActionIntent::RefreshUsageLimits,
     });
     assert_eq!(rig.actions.last(), Some(&Action::RefreshUsageLimits));
-}
-
-#[test]
-fn the_login_intents_reach_the_core() {
-    let mut rig = Rig::new();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::Settings,
-        },
-    });
-    rig.results();
-    let act = |rig: &mut Rig, action| {
-        rig.intent(GuiIntent::Act { action });
-        rig.results();
-        rig.view();
-        rig.actions.last().cloned()
-    };
-    assert_eq!(
-        act(&mut rig, ActionIntent::StartAgentLogin),
-        Some(Action::StartAgentLogin)
-    );
-    // The core asked the server, and the tile Dart got says so.
-    let tile = match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::Settings { login, .. } => login.clone().unwrap(),
-        other => panic!("not settings: {other:?}"),
-    };
-    assert_eq!(tile.state, LoginFlowState::Starting);
-    assert_eq!(tile.lines, ["starting the login…"]);
-    assert_eq!(
-        act(
-            &mut rig,
-            ActionIntent::FinishAgentLogin {
-                code: PastedCode {
-                    text: " the-code ".into()
-                }
-            }
-        ),
-        Some(Action::FinishAgentLogin {
-            code: skywave_replica::LoginCode::new(" the-code ")
-        })
-    );
-    assert_eq!(
-        act(&mut rig, ActionIntent::RetryAgentLogin),
-        Some(Action::RetryAgentLogin)
-    );
-    assert_eq!(
-        act(&mut rig, ActionIntent::DismissAgentLogin),
-        Some(Action::DismissAgentLogin)
-    );
-}
-
-/// The hub logs a dropped intent and every dispatched action with their
-/// `Debug`: neither may print a pasted login code.
-#[test]
-fn a_pasted_login_code_never_shows_in_a_debug() {
-    let secret = "sk-secret-code-4711";
-    let intent = GuiIntent::Act {
-        action: ActionIntent::FinishAgentLogin {
-            code: PastedCode {
-                text: secret.into(),
-            },
-        },
-    };
-    assert!(!format!("{intent:?}").contains(secret), "{intent:?}");
-    assert!(format!("{intent:?}").contains("FinishAgentLogin"));
-    let GuiIntent::Act { action } = intent else {
-        unreachable!()
-    };
-    let action = crate::intents::action(action).unwrap();
-    // The code itself reaches the core whole.
-    let Action::FinishAgentLogin { code } = &action else {
-        panic!("not a finish: {action:?}")
-    };
-    assert_eq!(code.as_str(), secret);
-    assert!(!format!("{action:?}").contains(secret), "{action:?}");
-
-    let mut rig = Rig::new();
-    let outs = rig.intent(GuiIntent::Act {
-        action: ActionIntent::FinishAgentLogin {
-            code: PastedCode {
-                text: secret.into(),
-            },
-        },
-    });
-    assert!(rig.actions.contains(&action), "dispatched");
-    assert!(!format!("{outs:?}").contains(secret));
 }
 
 #[test]
@@ -7902,11 +7743,10 @@ mod blob_actions {
             sha256: skywave_proto::ContentHash::of(b""),
         };
         rig.finished_run("make", "a\nb", 90, Some(output));
-        rig.intent(GuiIntent::Act {
-            action: ActionIntent::SetBlobPolicy {
-                policy: crate::signals::BlobPolicyChoice::OnDemand,
-            },
-        });
+        rig.core
+            .dispatch(Action::SetBlobPolicy(skywave_replica::BlobPolicy::OnDemand))
+            .unwrap();
+        rig.view();
         let target = rig.runs()[0].target.clone().unwrap();
         act(
             &mut rig,

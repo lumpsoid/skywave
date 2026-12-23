@@ -1,8 +1,9 @@
+use std::fmt;
+
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::intents::PastedCode;
-use super::screen::{BlobPolicyView, LoginFlowState, PermissionModeView};
+use super::screen::PermissionModeView;
 
 /// A settings-page intent from Dart, answered with a [`SettingsShown`] while
 /// the page is open.
@@ -53,6 +54,28 @@ pub enum SettingsIntent {
     RetryLogin,
     /// Forget the login, its code included.
     DismissLogin,
+}
+
+/// A login code as pasted. A secret: `Debug` prints `<redacted>`, so an
+/// intent logged whole does not leak it.
+#[derive(Clone, PartialEq, Eq, Deserialize, SignalPiece)]
+pub struct PastedCode {
+    pub text: String,
+}
+
+impl fmt::Debug for PastedCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PastedCode(<redacted>)")
+    }
+}
+
+/// When tool details download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
+pub enum BlobPolicyView {
+    /// With the session.
+    Eager,
+    /// Once opened.
+    OnDemand,
 }
 
 /// What the settings page shows, or why an intent failed.
@@ -136,4 +159,23 @@ pub struct LoginPanelView {
     pub can_finish: bool,
     pub can_retry: bool,
     pub can_dismiss: bool,
+}
+
+/// Where this device's login of the server's agent stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum LoginFlowState {
+    /// None started, or the last one dismissed.
+    Idle,
+    /// Asked the server to start one.
+    Starting,
+    /// Open at `url`: waiting for the pasted code.
+    Open,
+    /// The pasted code is on its way.
+    Finishing,
+    /// The pasted code got no answer; `RetryLogin` sends it again.
+    NoAnswer,
+    /// The agent is logged in.
+    LoggedIn,
+    /// The login ended without logging in; `lines` say why.
+    Failed,
 }

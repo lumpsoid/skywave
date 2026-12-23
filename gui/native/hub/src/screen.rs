@@ -2,9 +2,8 @@
 //! state (the open prompts, the composer), every label
 //! worded here as the TUI words it without its key hints.
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local};
 use skywave_pages::link::{can_retry, offline_label};
-use skywave_pages::preferences::NotificationSwitches;
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
     StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_effort_level, agent_mode_label,
@@ -16,7 +15,6 @@ use skywave_present::format::{
     work_summary,
 };
 use skywave_present::limits;
-use skywave_present::login;
 use skywave_present::now::{current_step, resting_usage};
 use skywave_present::policy::{question_unanswered, unanswered};
 use skywave_present::question::reply_text;
@@ -27,21 +25,19 @@ use skywave_present::session_info;
 use skywave_present::storage::{self, Grouping as StorageGrouping};
 use skywave_present::usage::{Grouping, NO_TURNS, Report, Span, Totals};
 use skywave_replica::{
-    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, ComposerMode,
-    Effort, Entry, Link, LoginFlowView, LoginOutcome, LoginView, Outgoing, PermissionMode,
-    QuestionPrompt, RuleSuggestion, SafetyRuleView, Screen, SessionId, SessionInfoView,
-    SessionState, SessionView, SettingsView, Snippet, StorageStatus, StorageView, SubagentHeader,
-    TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
+    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, Effort, Entry,
+    Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen, SessionId,
+    SessionInfoView, SessionState, SessionView, Snippet, StorageStatus, StorageView,
+    SubagentHeader, TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
 use crate::signals::{
-    AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
-    ComposerModeView, ComposerView, ContextRow, ConversationIdView, CreatePrompt, EffortOption,
-    EffortView, InfoFieldView, InfoSectionView, LimitRowView, LimitsView, LoginFlowState,
-    ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop,
-    NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt,
-    RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView,
+    AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, ComposerModeView, ComposerView,
+    ContextRow, ConversationIdView, CreatePrompt, EffortOption, EffortView, InfoFieldView,
+    InfoSectionView, LimitRowView, LimitsView, ModeOption, ModelOption, NowBackground, NowOffline,
+    NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel,
+    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
     SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
     StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
     SubagentRowView, TaskRow, ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView,
@@ -70,10 +66,6 @@ pub struct Ui<'a> {
     pub wall_ms: i64,
     /// The text of the workdir blob shown ([`workdir::WorkdirText::of`]).
     pub workdir_text: Option<&'a Result<workdir::Text, String>>,
-    /// The Stay connected preference; `None` where it is not offered.
-    pub stay_connected: Option<bool>,
-    /// The notification switches.
-    pub notifications: NotificationSwitches,
     /// The open session's app screen is open (`ShowView`).
     pub app_screen: bool,
     /// The search page's query and hits.
@@ -102,13 +94,9 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         Screen::Session(session) => ScreenView::Session {
             session: session_view(session, view, ui),
         },
-        Screen::Settings(settings) => settings_view(
-            settings,
-            view,
-            ui.stay_connected,
-            ui.notifications,
-            ui.wall_ms,
-        ),
+        // The TUI's. The GUI never sends the core there: its Settings is a page
+        // of Dart's over the session list.
+        Screen::Settings(_) => ScreenView::SessionList,
         Screen::ServerAddresses(view) => ScreenView::ServerAddresses {
             current: view
                 .current
@@ -945,148 +933,6 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
     }
 }
 
-fn settings_view(
-    settings: &SettingsView,
-    view: &ViewState,
-    stay_connected: Option<bool>,
-    notifications: NotificationSwitches,
-    wall_ms: i64,
-) -> ScreenView {
-    let now = DateTime::from_timestamp_millis(wall_ms).unwrap_or_default();
-    let default_modes: Vec<ModeOption> = offered_modes(settings.bypass_allowed)
-        .into_iter()
-        .map(|mode| ModeOption {
-            mode: mode_view(mode),
-            label: mode_label(mode).to_owned(),
-            detail: mode_detail(mode).to_owned(),
-            needs_confirmation: mode_needs_confirmation(mode),
-            current: settings.default_mode == Some(mode),
-            pending: false,
-        })
-        .collect();
-    let (blob_policy, blob_policy_label) = match settings.blob_policy {
-        BlobPolicy::Eager => (
-            BlobPolicyView::Eager,
-            "Right away · ready offline; uses more data and disk",
-        ),
-        BlobPolicy::OnDemand => (
-            BlobPolicyView::OnDemand,
-            "When opened · saves data and space; opening one needs a connection the first time",
-        ),
-    };
-    ScreenView::Settings {
-        blob_policy,
-        blob_policy_label: blob_policy_label.to_owned(),
-        server: settings
-            .server_address
-            .as_ref()
-            .map_or_else(|| "not paired".to_owned(), ToString::to_string),
-        server_addresses: settings
-            .device_id
-            .map(|_| server_addresses_label(settings.other_addresses.len())),
-        device: settings
-            .device_id
-            .map_or_else(|| "not paired".to_owned(), |id| id.0.to_string()),
-        fingerprint: settings.server_fingerprint.map(|f| f.to_string()),
-        agent_login: settings
-            .device_id
-            .map(|_| login::expiry_label(view.login_expires, now)),
-        login: settings
-            .device_id
-            .map(|_| agent_login_view(&settings.login, now)),
-        stay_connected,
-        notifications: NotificationsView {
-            all: notifications.all,
-            approvals: notifications.approvals,
-            idle: notifications.idle,
-            shell: notifications.shell,
-        },
-        safety_rules: settings.safety_rules.iter().map(safety_rule_row).collect(),
-        default_modes,
-        default_mode: settings.default_mode.map(mode_view),
-        default_mode_label: match settings.default_mode {
-            None => "the agent's own · whatever mode the agent starts in".to_owned(),
-            // The stored default stays bypass, but a new session starts in
-            // the agent's own mode while the server disallows it.
-            Some(PermissionMode::Bypass) if !settings.bypass_allowed => format!(
-                "{} (not allowed by this server: the agent's own)",
-                mode_label(PermissionMode::Bypass)
-            ),
-            Some(mode) => format!("{} · {}", mode_label(mode), mode_detail(mode)),
-        },
-        default_safety_check: settings.default_safety_check,
-        version: skywave_version::VERSION.to_owned(),
-    }
-}
-
-/// A safety rule as Settings lists it, with this device's change to it while
-/// it is on its way or was refused.
-fn safety_rule_row(rule: &SafetyRuleView) -> SafetyRuleRow {
-    let pending = rule.pending.as_ref().map(|change| match &change.outgoing {
-        Outgoing::Failed(reason) => {
-            let verb = if change.on { "add" } else { "remove" };
-            format!("could not {verb}: {}", fail_reason(*reason))
-        }
-        _ if change.on => "adding".to_owned(),
-        _ => "removing".to_owned(),
-    });
-    let discard = rule
-        .pending
-        .as_ref()
-        .filter(|change| matches!(change.outgoing, Outgoing::Failed(_)))
-        .map(|change| change.command.0.to_string());
-    SafetyRuleRow {
-        session_id: rule.session_id.0.to_string(),
-        words: rule.words.clone(),
-        label: rule.words.join(" "),
-        on: rule.on,
-        pending,
-        discard,
-    }
-}
-
-/// Logging the agent in from this device, for the settings screen.
-fn agent_login_view(login: &LoginView, now: DateTime<Utc>) -> AgentLoginView {
-    let (state, url) = match &login.flow {
-        LoginFlowView::Idle => (LoginFlowState::Idle, None),
-        LoginFlowView::Starting => (LoginFlowState::Starting, None),
-        LoginFlowView::Open { url, .. } => (LoginFlowState::Open, Some(url)),
-        LoginFlowView::Finishing { url } => (LoginFlowState::Finishing, Some(url)),
-        LoginFlowView::NoAnswer { url, .. } => (LoginFlowState::NoAnswer, Some(url)),
-        LoginFlowView::Done(LoginOutcome::LoggedIn) => (LoginFlowState::LoggedIn, None),
-        LoginFlowView::Done(_) => (LoginFlowState::Failed, None),
-    };
-    AgentLoginView {
-        can_log_in: login.offered,
-        start_label: login::start_label(login, now).to_owned(),
-        logged_out: login.logged_out,
-        state,
-        url: url.map(|url| clean_line(url)),
-        // Server text among them (a failure's words): its breaks become
-        // spaces, so each stays one line and keeps its advice at the end.
-        lines: login::flow_lines(login, now)
-            .iter()
-            .map(|line| clean(&line.replace(['\r', '\n'], " ")))
-            .collect(),
-        // A start while one is on its way, or while a code is, would only
-        // drop that answer.
-        can_start: login.offered
-            && !matches!(state, LoginFlowState::Starting | LoginFlowState::Finishing),
-        can_finish: state == LoginFlowState::Open,
-        can_retry: state == LoginFlowState::NoAnswer,
-        can_dismiss: state != LoginFlowState::Idle,
-    }
-}
-
-/// What the settings' server tile says of the other addresses it leads to.
-fn server_addresses_label(others: usize) -> String {
-    match others {
-        0 => "Switch or add an address".to_owned(),
-        1 => "1 other address".to_owned(),
-        n => format!("{n} other addresses"),
-    }
-}
-
 fn usage_view(view: &UsageView, (span, grouping): (Span, Grouping), wall_ms: i64) -> ScreenView {
     let now = DateTime::from_timestamp_millis(wall_ms)
         .unwrap_or_default()
@@ -1360,501 +1206,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn the_server_tile_counts_the_other_addresses() {
-        assert_eq!(server_addresses_label(0), "Switch or add an address");
-        assert_eq!(server_addresses_label(1), "1 other address");
-        assert_eq!(server_addresses_label(3), "3 other addresses");
-    }
-
-    /// Settings say when the agent's login expires however far off, once
-    /// paired.
-    #[test]
-    fn settings_show_the_agent_login_expiry_once_paired() {
-        let now = DateTime::from_timestamp(1_794_000_000, 0).unwrap();
-        let settings = |device_id, login_expires| {
-            let settings = SettingsView {
-                blob_policy: BlobPolicy::OnDemand,
-                default_mode: None,
-                default_safety_check: false,
-                bypass_allowed: false,
-                blobs_disk_full: false,
-                server_address: None,
-                other_addresses: Vec::new(),
-                device_id,
-                server_fingerprint: None,
-                login: skywave_replica::LoginView {
-                    offered: false,
-                    logged_out: false,
-                    expires: login_expires,
-                    flow: skywave_replica::LoginFlowView::Idle,
-                },
-                safety_rules: Vec::new(),
-            };
-            let view = ViewState {
-                link: Link::Online { latency_ms: 1 },
-                queued: 0,
-                attention: Attention::default(),
-                screen: Screen::Settings(settings.clone()),
-                can_go_back: true,
-                snippets: Vec::new(),
-                shell_history: Default::default(),
-                login_expires,
-                agent_login_offered: false,
-                agent_logged_out: false,
-            };
-            match settings_view(
-                &settings,
-                &view,
-                None,
-                NotificationSwitches::ON,
-                now.timestamp_millis(),
-            ) {
-                ScreenView::Settings { agent_login, .. } => agent_login,
-                other => panic!("not settings: {other:?}"),
-            }
-        };
-        let paired = Some(skywave_replica::DeviceId::new());
-        let expires = now + chrono::TimeDelta::days(40);
-        assert_eq!(
-            settings(paired, Some(expires)).as_deref(),
-            Some("expires in 40 days · 2026-12-16")
-        );
-        assert_eq!(
-            settings(paired, None).as_deref(),
-            Some("no expiry reported")
-        );
-        assert_eq!(settings(None, None), None, "unpaired: no server to ask");
-    }
-
-    /// Settings list each safety rule in the order the core gives, with its
-    /// logged state and this device's change to it while on its way or
-    /// refused.
-    #[test]
-    fn settings_list_the_safety_rules_as_they_stand() {
-        use skywave_replica::{CommandId, FailReason, PendingSafetyRule, SafetyRuleView};
-        let session_id = SessionId::new();
-        let failed = CommandId::new();
-        let rule = |words: &[&str], on: bool, pending: Option<PendingSafetyRule>| SafetyRuleView {
-            words: words.iter().map(|word| word.to_string()).collect(),
-            session_id,
-            on,
-            pending,
-        };
-        let settings = SettingsView {
-            blob_policy: BlobPolicy::OnDemand,
-            default_mode: None,
-            default_safety_check: false,
-            bypass_allowed: false,
-            blobs_disk_full: false,
-            server_address: None,
-            other_addresses: Vec::new(),
-            device_id: None,
-            server_fingerprint: None,
-            login: idle(false),
-            safety_rules: vec![
-                rule(&["git", "commit"], true, None),
-                rule(
-                    &["cargo", "test"],
-                    true,
-                    Some(PendingSafetyRule {
-                        command: CommandId::new(),
-                        on: false,
-                        outgoing: Outgoing::Queued,
-                    }),
-                ),
-                rule(
-                    &["ls"],
-                    false,
-                    Some(PendingSafetyRule {
-                        command: failed,
-                        on: true,
-                        outgoing: Outgoing::Failed(FailReason::Undeliverable),
-                    }),
-                ),
-            ],
-        };
-        let view = ViewState {
-            link: Link::Online { latency_ms: 1 },
-            queued: 0,
-            attention: Attention::default(),
-            screen: Screen::Settings(settings.clone()),
-            can_go_back: true,
-            snippets: Vec::new(),
-            shell_history: Default::default(),
-            login_expires: None,
-            agent_login_offered: false,
-            agent_logged_out: false,
-        };
-        let now = DateTime::from_timestamp(1_794_000_000, 0).unwrap();
-        let row = |words: &[&str], on: bool, pending: Option<&str>, discard: Option<String>| {
-            SafetyRuleRow {
-                session_id: session_id.0.to_string(),
-                words: words.iter().map(|word| word.to_string()).collect(),
-                label: words.join(" "),
-                on,
-                pending: pending.map(str::to_owned),
-                discard,
-            }
-        };
-        match settings_view(
-            &settings,
-            &view,
-            None,
-            NotificationSwitches::ON,
-            now.timestamp_millis(),
-        ) {
-            ScreenView::Settings { safety_rules, .. } => assert_eq!(
-                safety_rules,
-                vec![
-                    row(&["git", "commit"], true, None, None),
-                    row(&["cargo", "test"], true, Some("removing"), None),
-                    row(
-                        &["ls"],
-                        false,
-                        Some("could not add: the server could not take it"),
-                        Some(failed.0.to_string()),
-                    ),
-                ]
-            ),
-            other => panic!("not settings: {other:?}"),
-        }
-    }
-
-    /// Settings show this device's new-session defaults, and the modes a new
-    /// session can start in: bypass only where the server allows it.
-    #[test]
-    fn settings_offer_the_new_session_defaults() {
-        let now = DateTime::from_timestamp(1_794_000_000, 0).unwrap();
-        let show = |settings: &SettingsView| {
-            let view = ViewState {
-                link: Link::Online { latency_ms: 1 },
-                queued: 0,
-                attention: Attention::default(),
-                screen: Screen::Settings(settings.clone()),
-                can_go_back: true,
-                snippets: Vec::new(),
-                shell_history: Default::default(),
-                login_expires: None,
-                agent_login_offered: false,
-                agent_logged_out: false,
-            };
-            settings_view(
-                settings,
-                &view,
-                None,
-                NotificationSwitches::ON,
-                now.timestamp_millis(),
-            )
-        };
-        let mut settings = SettingsView {
-            blob_policy: BlobPolicy::OnDemand,
-            default_mode: Some(PermissionMode::Plan),
-            default_safety_check: true,
-            bypass_allowed: false,
-            blobs_disk_full: false,
-            server_address: None,
-            other_addresses: Vec::new(),
-            device_id: None,
-            server_fingerprint: None,
-            login: idle(false),
-            safety_rules: Vec::new(),
-        };
-        match show(&settings) {
-            ScreenView::Settings {
-                default_modes,
-                default_mode,
-                default_mode_label,
-                default_safety_check,
-                ..
-            } => {
-                assert_eq!(default_mode, Some(PermissionModeView::Plan));
-                assert_eq!(
-                    default_mode_label,
-                    "plan · plans only, asks to leave with the plan"
-                );
-                assert!(default_safety_check);
-                assert!(
-                    default_modes
-                        .iter()
-                        .all(|option| option.mode != PermissionModeView::Bypass)
-                );
-                let current: Vec<PermissionModeView> = default_modes
-                    .iter()
-                    .filter(|option| option.current)
-                    .map(|option| option.mode)
-                    .collect();
-                assert_eq!(current, vec![PermissionModeView::Plan]);
-            }
-            other => panic!("not settings: {other:?}"),
-        }
-        settings.default_mode = None;
-        settings.bypass_allowed = true;
-        match show(&settings) {
-            ScreenView::Settings {
-                default_modes,
-                default_mode,
-                default_mode_label,
-                ..
-            } => {
-                assert_eq!(default_mode, None);
-                assert_eq!(
-                    default_mode_label,
-                    "the agent's own · whatever mode the agent starts in"
-                );
-                assert!(default_modes.iter().all(|option| !option.current));
-                assert!(
-                    default_modes
-                        .iter()
-                        .any(|option| option.mode == PermissionModeView::Bypass)
-                );
-            }
-            other => panic!("not settings: {other:?}"),
-        }
-    }
-
-    /// A bypass default the server disallows is said so, since new sessions
-    /// start in the agent's own mode; the default itself stays bypass.
-    #[test]
-    fn a_bypass_default_the_server_disallows_says_so() {
-        let now = DateTime::from_timestamp(1_794_000_000, 0).unwrap();
-        let show = |settings: &SettingsView| {
-            let view = ViewState {
-                link: Link::Online { latency_ms: 1 },
-                queued: 0,
-                attention: Attention::default(),
-                screen: Screen::Settings(settings.clone()),
-                can_go_back: true,
-                snippets: Vec::new(),
-                shell_history: Default::default(),
-                login_expires: None,
-                agent_login_offered: false,
-                agent_logged_out: false,
-            };
-            settings_view(
-                settings,
-                &view,
-                None,
-                NotificationSwitches::ON,
-                now.timestamp_millis(),
-            )
-        };
-        let mut settings = SettingsView {
-            blob_policy: BlobPolicy::OnDemand,
-            default_mode: Some(PermissionMode::Bypass),
-            default_safety_check: false,
-            bypass_allowed: false,
-            blobs_disk_full: false,
-            server_address: None,
-            other_addresses: Vec::new(),
-            device_id: None,
-            server_fingerprint: None,
-            login: idle(false),
-            safety_rules: Vec::new(),
-        };
-        match show(&settings) {
-            ScreenView::Settings {
-                default_modes,
-                default_mode,
-                default_mode_label,
-                ..
-            } => {
-                assert_eq!(default_mode, Some(PermissionModeView::Bypass));
-                assert_eq!(
-                    default_mode_label,
-                    format!(
-                        "{} (not allowed by this server: the agent's own)",
-                        mode_label(PermissionMode::Bypass)
-                    )
-                );
-                assert!(default_modes.iter().all(|option| !option.current));
-            }
-            other => panic!("not settings: {other:?}"),
-        }
-        settings.bypass_allowed = true;
-        match show(&settings) {
-            ScreenView::Settings {
-                default_modes,
-                default_mode_label,
-                ..
-            } => {
-                assert_eq!(default_mode_label, "bypass · never asks; everything runs");
-                let current: Vec<PermissionModeView> = default_modes
-                    .iter()
-                    .filter(|option| option.current)
-                    .map(|option| option.mode)
-                    .collect();
-                assert_eq!(current, vec![PermissionModeView::Bypass]);
-            }
-            other => panic!("not settings: {other:?}"),
-        }
-    }
-
-    /// The settings' login tile, for `login`, paired or not.
-    fn login_tile(login: LoginView, paired: bool) -> Option<AgentLoginView> {
-        let settings = SettingsView {
-            blob_policy: BlobPolicy::OnDemand,
-            default_mode: None,
-            default_safety_check: false,
-            bypass_allowed: false,
-            blobs_disk_full: false,
-            server_address: None,
-            other_addresses: Vec::new(),
-            device_id: paired.then(skywave_replica::DeviceId::new),
-            server_fingerprint: None,
-            login,
-            safety_rules: Vec::new(),
-        };
-        let view = ViewState {
-            link: Link::Online { latency_ms: 1 },
-            queued: 0,
-            attention: Attention::default(),
-            screen: Screen::Settings(settings.clone()),
-            can_go_back: true,
-            snippets: Vec::new(),
-            shell_history: Default::default(),
-            login_expires: settings.login.expires,
-            agent_login_offered: settings.login.offered,
-            agent_logged_out: settings.login.logged_out,
-        };
-        let now = DateTime::from_timestamp(1_794_000_000, 0).unwrap();
-        match settings_view(
-            &settings,
-            &view,
-            None,
-            NotificationSwitches::ON,
-            now.timestamp_millis(),
-        ) {
-            ScreenView::Settings { login, .. } => login,
-            other => panic!("not settings: {other:?}"),
-        }
-    }
-
-    fn idle(offered: bool) -> LoginView {
-        LoginView {
-            offered,
-            logged_out: true,
-            expires: None,
-            flow: LoginFlowView::Idle,
-        }
-    }
-
-    #[test]
-    fn the_settings_offer_log_in_only_where_the_server_does() {
-        let offered = login_tile(idle(true), true).unwrap();
-        assert!(offered.can_log_in && offered.can_start);
-        assert!(offered.logged_out);
-        assert_eq!(offered.lines, ["agent not logged in"]);
-        let not = login_tile(idle(false), true).unwrap();
-        assert!(!not.can_log_in && !not.can_start);
-        // Offered whatever the login: a user may renew early.
-        let logged_in = LoginView {
-            logged_out: false,
-            ..idle(true)
-        };
-        let logged_in = login_tile(logged_in, true).unwrap();
-        assert!(logged_in.can_log_in);
-        assert_eq!(logged_in.start_label, "Renew");
-        assert_eq!(offered.start_label, "Log in");
-        assert_eq!(login_tile(idle(true), false), None, "unpaired");
-    }
-
-    #[test]
-    fn every_login_flow_state_maps_to_the_tile() {
-        let url = "https://example.test/login";
-        let flow = |flow| login_tile(LoginView { flow, ..idle(true) }, true).unwrap();
-        // (view, state, url, [start, finish, retry, dismiss], first line)
-        let cases = [
-            (
-                LoginFlowView::Idle,
-                LoginFlowState::Idle,
-                None,
-                [true, false, false, false],
-                "agent not logged in",
-            ),
-            (
-                LoginFlowView::Starting,
-                LoginFlowState::Starting,
-                None,
-                [false, false, false, true],
-                "starting the login…",
-            ),
-            (
-                LoginFlowView::Open {
-                    url: url.into(),
-                    refused: Some(skywave_replica::LoginCodeRefused::Blank),
-                },
-                LoginFlowState::Open,
-                Some(url),
-                [true, true, false, true],
-                "open this URL, sign in, paste the code shown",
-            ),
-            (
-                LoginFlowView::Finishing { url: url.into() },
-                LoginFlowState::Finishing,
-                Some(url),
-                [false, false, false, true],
-                "sending the code…",
-            ),
-            (
-                LoginFlowView::NoAnswer {
-                    url: url.into(),
-                    why: skywave_replica::LoginNoAnswer::Offline,
-                },
-                LoginFlowState::NoAnswer,
-                Some(url),
-                [true, false, true, true],
-                "offline · the code was not sent · retry once connected",
-            ),
-            (
-                LoginFlowView::Done(LoginOutcome::LoggedIn),
-                LoginFlowState::LoggedIn,
-                None,
-                [true, false, false, true],
-                "agent logged in",
-            ),
-            (
-                LoginFlowView::Done(LoginOutcome::Failed("refused\nsecond line".into())),
-                LoginFlowState::Failed,
-                None,
-                [true, false, false, true],
-                "login failed: refused second line · start again",
-            ),
-            (
-                LoginFlowView::Done(LoginOutcome::Busy),
-                LoginFlowState::Failed,
-                None,
-                [true, false, false, true],
-                "another login is under way on the server · start again",
-            ),
-        ];
-        for (view, state, want_url, [start, finish, retry, dismiss], first) in cases {
-            let tile = flow(view.clone());
-            assert_eq!(tile.state, state, "{view:?}");
-            assert_eq!(tile.url.as_deref(), want_url, "{view:?}");
-            assert_eq!(
-                [
-                    tile.can_start,
-                    tile.can_finish,
-                    tile.can_retry,
-                    tile.can_dismiss
-                ],
-                [start, finish, retry, dismiss],
-                "{view:?}"
-            );
-            assert_eq!(
-                tile.lines.first().map(String::as_str),
-                Some(first),
-                "{view:?}"
-            );
-        }
-        let refused = flow(LoginFlowView::Open {
-            url: url.into(),
-            refused: Some(skywave_replica::LoginCodeRefused::Blank),
-        });
-        assert_eq!(refused.lines[1], "no code pasted · paste the code shown");
-    }
-
     fn task(id: &str, parent: Option<&str>, ambient: bool) -> BackgroundTask {
         BackgroundTask {
             call: None,
@@ -1893,8 +1244,6 @@ mod tests {
             storage: Default::default(),
             wall_ms: 0,
             workdir_text: None,
-            stay_connected: None,
-            notifications: NotificationSwitches::ON,
             app_screen: false,
             search: &search,
         };

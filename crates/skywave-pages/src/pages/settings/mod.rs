@@ -392,7 +392,10 @@ fn trusted(rule: &SafetyRuleView) -> TrustedCommand {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{LoginFlowId, LoginStartResult};
-    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Request, Seam, SessionId};
+    use skywave_replica::{
+        DeviceId, FailReason, PairedCredentials, PairedLink, PendingSafetyRule, Request, Seam,
+        SessionId, TransportError,
+    };
 
     use super::*;
 
@@ -506,6 +509,67 @@ mod tests {
     }
 
     #[test]
+    fn an_unpaired_device_has_no_server_to_show() {
+        let f = Fixture::new();
+        let mut settings = f.core.settings();
+        settings.device_id = None;
+        settings.server_address = None;
+        let now = DateTime::from_timestamp(NOW, 0).unwrap();
+        let shown = screen(&settings, &f.preferences, now);
+        assert_eq!(shown.server, "not paired");
+        assert_eq!(shown.device, "not paired");
+        assert_eq!(shown.server_addresses, None);
+        assert_eq!(shown.login_expiry, None);
+        assert_eq!(shown.login, None);
+    }
+
+    /// The default itself stays bypass, for a server that allows it.
+    #[test]
+    fn bypass_is_offered_only_where_the_server_allows_it() {
+        let f = Fixture::new();
+        let bypass = Some(PermissionMode::Bypass);
+        let mut settings = f.core.settings();
+        settings.default_mode = bypass;
+        let now = DateTime::from_timestamp(NOW, 0).unwrap();
+        for allowed in [false, true] {
+            settings.bypass_allowed = allowed;
+            let shown = screen(&settings, &f.preferences, now);
+            assert_eq!(shown.default_mode, bypass);
+            let current = shown.modes.iter().find(|choice| choice.current);
+            assert_eq!(current.map(|c| c.mode), bypass.filter(|_| allowed));
+        }
+    }
+
+    #[test]
+    fn a_trusted_command_says_where_a_change_to_it_stands() {
+        let command = CommandId::new();
+        let shown = |on, change: Option<(bool, Outgoing)>| {
+            trusted(&SafetyRuleView {
+                words: vec!["git".into(), "commit".into()],
+                session_id: SessionId::new(),
+                on,
+                pending: change.map(|(on, outgoing)| PendingSafetyRule {
+                    command,
+                    on,
+                    outgoing,
+                }),
+            })
+        };
+        let logged = shown(true, None);
+        assert_eq!(logged.label, "git commit");
+        assert!(logged.can_remove);
+        assert_eq!((logged.pending, logged.refused), (None, None));
+
+        let removing = shown(true, Some((false, Outgoing::Queued)));
+        assert!(!removing.can_remove, "asked for already");
+        assert_eq!(removing.pending.as_deref(), Some("removing"));
+        assert_eq!(removing.refused, None);
+
+        let failed = Outgoing::Failed(FailReason::Undeliverable);
+        assert_eq!(shown(false, Some((true, failed))).refused, Some(command));
+    }
+
+    #[test]
     fn a_rule_only_on_its_way_cannot_be_removed() {
         let mut f = Fixture::new();
         f.trust_ls();
@@ -553,10 +617,19 @@ mod tests {
         let code = LoginCode::new("a#b");
         let screen = f.call(|page, modules| page.finish_login(code, modules, NOW));
         assert_eq!(screen.login.unwrap().state, LoginState::Finishing);
-        assert!(matches!(
-            f.seam.next_request(),
-            Some(Request::LoginFinish { .. })
-        ));
+        let Some(Request::LoginFinish { req, finish }) = f.seam.next_request() else {
+            panic!("no code sent");
+        };
+        assert_eq!(finish.code, "a#b");
+        f.seam
+            .login_finished(req, Err(TransportError::Unreachable("cut".into())))
+            .unwrap();
+        let screen = f.call(|page, modules| page.retry_login(modules, NOW));
+        assert_eq!(screen.login.unwrap().state, LoginState::Finishing);
+        let Some(Request::LoginFinish { finish: again, .. }) = f.seam.next_request() else {
+            panic!("the code was not sent again");
+        };
+        assert_eq!(again, finish);
         let screen = f.call(|page, modules| page.dismiss_login(modules, NOW));
         assert_eq!(screen.login.unwrap().state, LoginState::Idle);
     }

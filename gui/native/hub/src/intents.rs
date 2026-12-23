@@ -5,15 +5,14 @@ use std::path::PathBuf;
 
 use skywave_present::crop::normalise;
 use skywave_replica::{
-    Action, BlobPolicy, BlobUse, ContentHash, Decision, Effort, LineSpan, LoginCode,
-    PermissionMode, QuestionAnswer, Route, SafetyJudgment, ServerAddress, TaskId, WorkdirPane,
+    Action, BlobUse, ContentHash, Decision, Effort, LineSpan, PermissionMode, QuestionAnswer,
+    Route, SafetyJudgment, ServerAddress, TaskId, WorkdirPane,
 };
 use uuid::Uuid;
 
 use crate::signals::{
-    ActionIntent, BlobPolicyChoice, BlobUseView, DecisionView, EffortView, LineSpanView,
-    PastedCode, PermissionModeView, QuestionAnswerView, RouteView, SafetyJudgmentView,
-    WorkdirPaneKind,
+    ActionIntent, BlobUseView, DecisionView, EffortView, LineSpanView, PermissionModeView,
+    QuestionAnswerView, RouteView, SafetyJudgmentView, WorkdirPaneKind,
 };
 
 /// `intent` as a core action, or why it is not one.
@@ -242,12 +241,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             title,
         },
         ActionIntent::SetCropKeep { keep } => Action::SetCropKeep(normalise(&spans(&keep))),
-        ActionIntent::SetBlobPolicy { policy } => Action::SetBlobPolicy(match policy {
-            BlobPolicyChoice::Eager => BlobPolicy::Eager,
-            BlobPolicyChoice::OnDemand => BlobPolicy::OnDemand,
-        }),
-        ActionIntent::SetDefaultMode { mode } => Action::SetDefaultMode(mode.map(permission_mode)),
-        ActionIntent::SetDefaultSafetyCheck { on } => Action::SetDefaultSafetyCheck(on),
         ActionIntent::RetryNow => Action::RetryNow,
         ActionIntent::RefreshStorage => Action::RefreshStorage,
         ActionIntent::ReclaimServerSpace => Action::ReclaimServerSpace,
@@ -261,7 +254,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::ForgetServerAddress { address } => Action::ForgetServerAddress { address },
         ActionIntent::Navigate { route } => Action::Navigate(match route {
             RouteView::SessionList => Route::SessionList,
-            RouteView::Settings => Route::Settings,
             RouteView::ServerAddresses => Route::ServerAddresses,
             RouteView::Usage => Route::Usage,
             RouteView::Storage => Route::Storage,
@@ -269,14 +261,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             RouteView::Approvals => Route::Approvals,
         }),
         ActionIntent::Back => Action::Back,
-        ActionIntent::StartAgentLogin => Action::StartAgentLogin,
-        ActionIntent::FinishAgentLogin {
-            code: PastedCode { text },
-        } => Action::FinishAgentLogin {
-            code: LoginCode::new(text),
-        },
-        ActionIntent::RetryAgentLogin => Action::RetryAgentLogin,
-        ActionIntent::DismissAgentLogin => Action::DismissAgentLogin,
         ActionIntent::ResendReplacing { command_id } => {
             Action::ResendReplacing(id("command", &command_id)?)
         }
@@ -399,24 +383,6 @@ mod tests {
                 on: false,
             }),
             Err("not a session id: \"nope\"".to_owned())
-        );
-    }
-
-    #[test]
-    fn set_default_mode_and_safety_check_map() {
-        assert_eq!(
-            action(ActionIntent::SetDefaultMode {
-                mode: Some(PermissionModeView::AcceptEdits),
-            }),
-            Ok(Action::SetDefaultMode(Some(PermissionMode::AcceptEdits)))
-        );
-        assert_eq!(
-            action(ActionIntent::SetDefaultMode { mode: None }),
-            Ok(Action::SetDefaultMode(None))
-        );
-        assert_eq!(
-            action(ActionIntent::SetDefaultSafetyCheck { on: true }),
-            Ok(Action::SetDefaultSafetyCheck(true))
         );
     }
 
