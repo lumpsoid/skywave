@@ -129,6 +129,11 @@ pub(crate) struct Followers {
 ///   copy, an open or a show in chat asks of Dart is the session page's, and so
 ///   are the download a copy asks for and what a show in chat unfolds and
 ///   expands.
+/// - A shell run's own stop, and the shell's stop key, join the link page's
+///   queue, or take this device's run back out of it. Which runs show whole,
+///   the download that asks for, a copy of a run's output and a run's command
+///   kept as a saved one show on the session page alone, as a row's. A run's
+///   download, delete, take-back and edit go by the row intents above.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -307,7 +312,9 @@ pub(crate) fn followers(request: &Request) -> Followers {
             SessionIntent::StopAgent { .. }
             | SessionIntent::StopTask { .. }
             | SessionIntent::ShowView { .. }
-            | SessionIntent::Interrupt { .. },
+            | SessionIntent::Interrupt { .. }
+            | SessionIntent::StopShell { .. }
+            | SessionIntent::StopShellRun { .. },
         ) => Followers {
             link: true,
             ..Followers::default()
@@ -459,7 +466,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::DownloadBlob { .. }
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
-            | SessionIntent::ShowCall { .. },
+            | SessionIntent::ShowCall { .. }
+            | SessionIntent::ExpandShellRun { .. }
+            | SessionIntent::CollapseShellRun { .. }
+            | SessionIntent::CopyShellOutput { .. }
+            | SessionIntent::SaveShellCommand { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(

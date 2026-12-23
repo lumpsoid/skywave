@@ -459,6 +459,7 @@ class FakeSession {
     safetyCheck: safetyCheck,
     rows: rows,
     search: search,
+    shell: const [],
     rowEffect: rowEffect,
   );
 }

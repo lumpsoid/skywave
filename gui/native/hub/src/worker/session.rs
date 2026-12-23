@@ -96,7 +96,13 @@ impl PageIntent for SessionIntent {
             | SessionIntent::SaveSnippet { .. }
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
-            | SessionIntent::ShowCall { .. } => None,
+            | SessionIntent::ShowCall { .. }
+            | SessionIntent::StopShell { .. }
+            | SessionIntent::StopShellRun { .. }
+            | SessionIntent::ExpandShellRun { .. }
+            | SessionIntent::CollapseShellRun { .. }
+            | SessionIntent::CopyShellOutput { .. }
+            | SessionIntent::SaveShellCommand { .. } => None,
         }
     }
 }
@@ -132,6 +138,7 @@ fn screen(
     let context = |id: &str| intents::id("context", id);
     let blob = |id: &str| intents::id::<BlobId>("blob", id);
     let command = |id: &str| intents::id::<CommandId>("command", id);
+    let run = |id: &str| intents::id::<CommandId>("run", id);
     let answer = match intent {
         SessionIntent::Open {
             epoch: _,
@@ -431,6 +438,24 @@ fn screen(
                 None => return Ok(None),
             }
         }
+        SessionIntent::StopShell { session_id } => page.stop_shell(session(&session_id)?, modules),
+        SessionIntent::StopShellRun { session_id, run_id } => {
+            page.stop_shell_run(session(&session_id)?, run(&run_id)?, modules)
+        }
+        SessionIntent::ExpandShellRun { session_id, run_id } => {
+            page.expand_shell_run(session(&session_id)?, run(&run_id)?, modules)
+        }
+        SessionIntent::CollapseShellRun { session_id, run_id } => {
+            page.collapse_shell_run(session(&session_id)?, run(&run_id)?, modules)
+        }
+        SessionIntent::CopyShellOutput { session_id, run_id } => {
+            page.copy_shell_output(session(&session_id)?, run(&run_id)?, modules)
+        }
+        SessionIntent::SaveShellCommand {
+            session_id,
+            run_id,
+            name,
+        } => page.save_shell_command(session(&session_id)?, run(&run_id)?, name, modules),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -492,6 +517,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
         safety_check: safety_check_view(screen.safety_check),
         rows: screen.rows.into_iter().map(Into::into).collect(),
         search: screen.search.map(|search| Box::new(search.into())),
+        shell: screen.shell.into_iter().map(Into::into).collect(),
         row_effect: screen.row_effect.map(|effect| Box::new(effect.into())),
     }
 }
@@ -973,7 +999,8 @@ mod tests {
     use crate::signals::{
         ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent, ListKindView,
         PermissionModeView, RowEffectKind, RowEffectView, RowKind, SearchHit, SessionHit,
-        SessionInfoIntent, SessionsIntent, SettingsIntent, TimelineRow, TimelineSearchView,
+        SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind, ShellRunView, TimelineRow,
+        TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -2603,5 +2630,175 @@ mod tests {
         assert_eq!((&*shown.key, &shown.kind), ("s:2", &RowEffectKind::Reveal));
         let outs = answer(&mut synced, show("s:9"));
         assert_eq!(row_effect(&outs), None, "not the call asked about");
+    }
+
+    /// The shell runs, of a page that is the first of `outs`.
+    fn shell(outs: &[Out]) -> &[ShellRunView] {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { shell, .. })) => shell,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    /// [`synced`] with a shell, the session open on the Shell tab and the link
+    /// page open, catching up so it counts what is queued; and the composer's
+    /// `rev`.
+    fn in_shell() -> (Synced, SessionId, u32) {
+        let (mut synced, session) = synced();
+        synced.report(LinkReport::Hello(HelloResponse {
+            head: Seq(1),
+            shell: true,
+            ..hello()
+        }));
+        synced.report(LinkReport::Shown(PairedLink::CatchingUp {
+            have: Seq(1),
+            server: Seq(9),
+        }));
+        let open_session = Action::OpenSession(session);
+        synced.replica.core.dispatch(open_session).unwrap();
+        synced
+            .worker
+            .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
+        answer(&mut synced, open(session));
+        let show = SessionIntent::ShowView {
+            session_id: session.0.to_string(),
+            view: SessionViewKind::Shell,
+        };
+        let rev = composer(&answer(&mut synced, show)).rev;
+        (synced, session, rev)
+    }
+
+    /// Runs `command` from the composer filled at `rev`; the answer.
+    fn run_in_shell(synced: &mut Synced, session: SessionId, rev: u32, command: &str) -> Vec<Out> {
+        answer(synced, edited(session, rev, command));
+        let send = SessionIntent::Send {
+            session_id: session.0.to_string(),
+            rev,
+        };
+        answer(synced, send)
+    }
+
+    #[test]
+    fn the_runs_go_out_named_by_their_command_id() {
+        let (mut synced, session, rev) = in_shell();
+        let outs = run_in_shell(&mut synced, session, rev, "sleep 9");
+        let id = queued_runs(&synced)[0].0.0.to_string();
+        let [run] = shell(&outs) else {
+            panic!("one run: {outs:?}");
+        };
+        assert_eq!(
+            (&*run.key, &*run.command, run.state),
+            (&*id, "sleep 9", ShellRunKind::Pending)
+        );
+        assert!(run.can_stop && run.discardable, "{run:?}");
+        assert!(rows(&outs).is_empty(), "the Chat tab's rows stay apart");
+    }
+
+    /// This device's queued shell runs, oldest first: their ids and commands.
+    fn queued_runs(synced: &Synced) -> Vec<(skywave_replica::CommandId, String)> {
+        let pending = synced.replica.core.seam().pending_outbox().unwrap();
+        pending
+            .into_iter()
+            .filter_map(|entry| match entry.command.kind {
+                CommandKind::RunShell { command, .. } => Some((entry.command.id, command)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_run_action_reaches_its_operation_and_moves_no_other_page() {
+        let (mut synced, session, rev) = in_shell();
+        let outs = run_in_shell(&mut synced, session, rev, "sleep 9");
+        let id = shell(&outs)[0].key.clone();
+        let session_id = || session.0.to_string();
+
+        let expand = SessionIntent::ExpandShellRun {
+            session_id: session_id(),
+            run_id: id.clone(),
+        };
+        let outs = answer(&mut synced, expand);
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        assert!(shell(&outs)[0].expanded);
+        let collapse = SessionIntent::CollapseShellRun {
+            session_id: session_id(),
+            run_id: id.clone(),
+        };
+        let outs = answer(&mut synced, collapse);
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        assert!(!shell(&outs)[0].expanded);
+
+        let copy = SessionIntent::CopyShellOutput {
+            session_id: session_id(),
+            run_id: id.clone(),
+        };
+        let outs = answer(&mut synced, copy);
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        let key = format!("r:{id}");
+        assert_eq!(row_effect(&outs).map(|e| &*e.key), Some(&*key));
+
+        let save = SessionIntent::SaveShellCommand {
+            session_id: session_id(),
+            run_id: id.clone(),
+            name: String::new(),
+        };
+        let outs = answer(&mut synced, save);
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        let snippets: Vec<_> = composer(&outs)
+            .snippets
+            .iter()
+            .map(|snippet| snippet.text.as_str())
+            .collect();
+        assert_eq!(snippets, ["sleep 9"]);
+
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a run id: \"r1\"".into(),
+        });
+        let expand = SessionIntent::ExpandShellRun {
+            session_id: session_id(),
+            run_id: "r1".into(),
+        };
+        assert_eq!(answer(&mut synced, expand), [failed]);
+    }
+
+    #[test]
+    fn a_runs_stop_and_the_stop_key_take_runs_back_and_move_the_link_page() {
+        let (mut synced, session, rev) = in_shell();
+        let outs = run_in_shell(&mut synced, session, rev, "sleep 9");
+        let first = shell(&outs)[0].key.clone();
+        let rev = composer(&outs).rev;
+        run_in_shell(&mut synced, session, rev, "make");
+        let commands = |synced: &Synced| -> Vec<String> {
+            queued_runs(synced).into_iter().map(|(_, c)| c).collect()
+        };
+        assert_eq!(commands(&synced), ["sleep 9", "make"]);
+        let stop_run = || SessionIntent::StopShellRun {
+            session_id: session.0.to_string(),
+            run_id: first.clone(),
+        };
+
+        let outs = answer(&mut synced, stop_run());
+        assert_eq!(commands(&synced), ["make"], "never sent, so taken back");
+        assert!(matches!(&outs[1..], [Out::Link(_)]), "{outs:?}");
+        answer(&mut synced, stop_run());
+        assert_eq!(commands(&synced), ["make"], "a second tap changes nothing");
+
+        let stop_key = || SessionIntent::StopShell {
+            session_id: session.0.to_string(),
+        };
+        let outs = answer(&mut synced, stop_key());
+        assert_eq!(commands(&synced), Vec::<String>::new());
+        assert!(shell(&outs).is_empty(), "{outs:?}");
+        assert!(matches!(&outs[1..], [Out::Link(_)]), "{outs:?}");
+
+        let rev = composer(&outs).rev;
+        run_in_shell(&mut synced, session, rev, "ls");
+        synced.replica.core.db().refuse_writes().unwrap();
+        let message = SessionPageError::RunNotStopped.to_string();
+        assert_eq!(
+            answer(&mut synced, stop_key()),
+            [Out::Session(SessionShown::Failed { message })]
+        );
+        assert_eq!(commands(&synced), ["ls"]);
     }
 }

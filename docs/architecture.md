@@ -2265,7 +2265,14 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   marks named by row key), with `StepSearch` and `CloseSearch`; a jump
   expands and unfolds through the page's own rows. Dart still draws the
   head's timeline and search until corehead-55, and a search page hit still
-  opens through `Head` until corehead-45 calls the page's `open_hit`. The page decides whether a pick switches anything: one
+  opens through `Head` until corehead-45 calls the page's `open_hit`.
+  `SessionShown` carries the Shell tab's runs too (`shell`, whole, each
+  named by its command id, the tail cut and no label ticking), with
+  `StopShell`, `StopShellRun`, `ExpandShellRun`, `CollapseShellRun`,
+  `CopyShellOutput` (its `row_effect` keyed `r:<command id>`) and
+  `SaveShellCommand`; a run's download, delete, take-back and edit are the
+  row intents. Dart still draws `ShellUpdate` and sends these to `Head`
+  until corehead-62. The page decides whether a pick switches anything: one
   that asks for what the agent already is, or will be once a waiting switch
   lands, queues nothing, so the current option takes a waiting switch back
   and Dart sends every pick. A switch, or any other change on this channel,

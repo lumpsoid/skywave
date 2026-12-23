@@ -1,6 +1,6 @@
-//! The Chat tab's rows of the session page's screen and the search through
-//! them, mapped to their signal twins, and a row key Dart sends back read into
-//! what the page names.
+//! The Chat tab's rows of the session page's screen, the search through them
+//! and the Shell tab's runs, mapped to their signal twins, and a row key Dart
+//! sends back read into what the page names.
 
 use skywave_pages::pages::session as page;
 use skywave_present::sections::ItemKey;
@@ -10,8 +10,9 @@ use crate::signals::{
     BlobFacts, BlobStateKind, BlobTargetView, LineHit, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView,
     RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, SafetyFeedbackFacts,
-    SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView, TimelineRow,
-    TimelineSearchView, ToolFacts, ToolKindView, ToolState, Utf16Range, count,
+    SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView, ShellRunKind,
+    ShellRunView, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView, ToolState, Utf16Range,
+    count,
 };
 
 /// The key a creating session's first row goes by.
@@ -455,6 +456,44 @@ impl From<page::BlobTargetView> for BlobTargetView {
             pending_note: target.pending_note,
             discard_id: target.discard_id.map(|id| id.0.to_string()),
             title: target.title,
+        }
+    }
+}
+
+impl From<page::ShellRunRow> for ShellRunView {
+    fn from(run: page::ShellRunRow) -> Self {
+        Self {
+            key: run.key.0.to_string(),
+            command: run.command,
+            when_label: run.when_label,
+            state: run.state.into(),
+            state_label: run.state_label,
+            by_label: run.by_label,
+            tail: run.tail,
+            tail_note: run.tail_note,
+            output: run.output.map(Into::into),
+            output_note: run.output_note,
+            target: run.target.map(Into::into),
+            expanded: run.expanded,
+            whole: run.whole,
+            whole_note: run.whole_note,
+            discardable: run.discardable,
+            can_stop: run.can_stop,
+        }
+    }
+}
+
+impl From<page::ShellRunKind> for ShellRunKind {
+    fn from(kind: page::ShellRunKind) -> Self {
+        match kind {
+            page::ShellRunKind::Pending => Self::Pending,
+            page::ShellRunKind::Refused => Self::Refused,
+            page::ShellRunKind::Queued => Self::Queued,
+            page::ShellRunKind::Running => Self::Running,
+            page::ShellRunKind::Succeeded => Self::Succeeded,
+            page::ShellRunKind::Failed => Self::Failed,
+            page::ShellRunKind::Stopped => Self::Stopped,
+            page::ShellRunKind::Skipped => Self::Skipped,
         }
     }
 }

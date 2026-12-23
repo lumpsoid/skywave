@@ -107,7 +107,7 @@ pub use session::{
     OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView,
     RowEffectKind, RowEffectView, SafetyCheckView, SessionApprovalView, SessionFrameView,
     SessionHit, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
-    ShownView, SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow,
+    ShellRunView, ShownView, SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow,
     TimelineSearchView, ViewTab,
 };
 pub use session_info::{

@@ -3,12 +3,14 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
+use super::crop::BlobTargetView;
 use super::intents::DecisionView;
 use super::screen::AgentState;
 use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
 use super::session_list::NoteView;
-use super::timeline::{OutgoingView, SectionView, TimelineRow};
+use super::shell::ShellRunKind;
+use super::timeline::{BlobFacts, OutgoingView, SectionView, TimelineRow};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
 /// page is open and its session is on this device. The rest of the page still
@@ -375,6 +377,42 @@ pub enum SessionIntent {
         session_id: String,
         key: String,
     },
+    /// The shell's stop key: stops the running run, else takes back or stops
+    /// the newest waiting one; nothing when nothing runs or waits.
+    StopShell {
+        session_id: String,
+    },
+    /// A run's own stop (`run_id`, a `ShellRunView`'s `key`, while `can_stop`):
+    /// this device's run the server never saw is taken back, any other stopped.
+    StopShellRun {
+        session_id: String,
+        run_id: String,
+    },
+    /// Show a run's whole output in its row (`whole`), downloading it first;
+    /// again retries a failed download.
+    ExpandShellRun {
+        session_id: String,
+        run_id: String,
+    },
+    /// Show a run with its tail only again.
+    CollapseShellRun {
+        session_id: String,
+        run_id: String,
+    },
+    /// Copy a run's whole output: the answer's `row_effect`, keyed
+    /// `r:<run_id>`, says what to put on the clipboard, or why nothing was
+    /// copied (an output not downloaded yet is asked for).
+    CopyShellOutput {
+        session_id: String,
+        run_id: String,
+    },
+    /// Keep a run's command as a saved shell command named `name`, blank for
+    /// none.
+    SaveShellCommand {
+        session_id: String,
+        run_id: String,
+        name: String,
+    },
 }
 
 /// A search page hit to open a session at.
@@ -429,13 +467,65 @@ pub enum SessionShown {
         rows: Vec<TimelineRow>,
         /// The search through the rows, while one is open.
         search: Option<Box<TimelineSearchView>>,
-        /// What the user's last `Copy`, `OpenFull` or `ShowCall` came to, until
-        /// their next intent on the page.
+        /// The Shell tab's runs, oldest first, whichever view shows. A run is
+        /// named by its `key`.
+        shell: Vec<ShellRunView>,
+        /// What the user's last `Copy`, `OpenFull`, `ShowCall` or
+        /// `CopyShellOutput` came to, until their next intent on the page.
         row_effect: Option<Box<RowEffectView>>,
     },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },
+}
+
+/// One shell run as the Shell tab shows it; every label is final, and the tail
+/// is cut already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ShellRunView {
+    /// The run's id: what its intents name it by (`run_id`), and what
+    /// `Discard` and `EditQueued` take as their `command_id`.
+    pub key: String,
+    /// As written, with its line breaks; tabs as spaces, other control
+    /// characters dropped.
+    pub command: String,
+    /// The condition it runs on: `if ok ✓`, `if failed ✗`; `None` for one
+    /// that always runs.
+    pub when_label: Option<String>,
+    pub state: ShellRunKind,
+    /// How it stands: `queued 14:02:11`, `failed: …`, `running since
+    /// 14:02:11`, `exit 1 · 3.2s`, `skipped: previous failed`, with ` ·
+    /// stopping` once a stop is on its way. Never ticks.
+    pub state_label: String,
+    /// `by <device>` for another device's run; `None` for this device's.
+    pub by_label: Option<String>,
+    /// The last lines of the output's tail (running) or preview (finished),
+    /// ANSI stripped; empty before any output.
+    pub tail: String,
+    /// What `tail` leaves out: `… 12 earlier lines`; `None` when it shows all.
+    pub tail_note: Option<String>,
+    /// The whole output, once finished, when the preview does not hold it:
+    /// `DownloadBlob` fetches it.
+    pub output: Option<BlobFacts>,
+    /// What became of a whole output the server no longer keeps: `Deleted by
+    /// laptop`; the preview is then all there is.
+    pub output_note: Option<String>,
+    /// The output blob and what may be done to it: delete (`DeleteBlob`),
+    /// crop, or this device's own pending delete or crop of it (`Discard`).
+    pub target: Option<BlobTargetView>,
+    /// Its whole output shows, until `CollapseShellRun`.
+    pub expanded: bool,
+    /// While `expanded`: the whole output, ANSI stripped; of a huge one, its
+    /// newest 512 KiB. `None` until it is here, or when it can't be read
+    /// (`whole_note` says why).
+    pub whole: Option<String>,
+    /// What `whole` leaves out and why, e.g. `… 1200 earlier lines not shown`.
+    pub whole_note: Option<String>,
+    /// `Discard` and `EditQueued` take it back.
+    pub discardable: bool,
+    /// `StopShellRun` does something: it is waiting or running, no stop is on
+    /// its way, and it was not refused.
+    pub can_stop: bool,
 }
 
 /// What a row action asks of Dart once. Dart carries out each `number` once and
