@@ -104,10 +104,14 @@ const composerAt1 = ComposerView(
   cursorUtf16: 0,
   rev: 1,
   mode: ComposerModeView.agent,
+  microphone: false,
+);
+
+const noAttachments = AttachmentsView(
   images: [],
   files: [],
   preparing: 0,
-  microphone: false,
+  refusals: [],
 );
 
 ModeOption _mode(
@@ -291,6 +295,7 @@ class FakeSession {
     ContextsView? contexts,
     NowStrip? now,
     this.ask,
+    this.attachments = noAttachments,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     this.safetyCheck = safetyCheckOff,
@@ -308,6 +313,7 @@ class FakeSession {
 
   /// Set, then [show], to change what the agent waits on.
   AskView? ask;
+  AttachmentsView attachments;
   BackgroundWorkView work;
   AgentSettingsView agent;
   SafetyCheckView safetyCheck;
@@ -345,6 +351,7 @@ class FakeSession {
     ShownView? shown,
     ContextsView? contexts,
     NowStrip? now,
+    AttachmentsView? attachments,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     SafetyCheckView? safetyCheck,
@@ -354,6 +361,7 @@ class FakeSession {
     this.shown = shown ?? this.shown;
     this.contexts = contexts ?? this.contexts;
     this.now = now ?? this.now;
+    this.attachments = attachments ?? this.attachments;
     this.work = work ?? this.work;
     this.agent = agent ?? this.agent;
     this.safetyCheck = safetyCheck ?? this.safetyCheck;
@@ -370,6 +378,7 @@ class FakeSession {
       contexts: contexts,
       now: now,
       ask: ask,
+      attachments: attachments,
       work: work,
       agent: agent,
       safetyCheck: safetyCheck,

@@ -931,7 +931,6 @@ name = "hub"
 version = "0.6.0"
 dependencies = [
  "chrono",
- "image",
  "rinf",
  "serde",
  "serde_json",

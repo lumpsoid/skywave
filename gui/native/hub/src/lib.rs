@@ -16,7 +16,6 @@
 //!   the core, per platform.
 
 mod app_screen;
-mod attach;
 mod boot;
 mod chat;
 mod clip;

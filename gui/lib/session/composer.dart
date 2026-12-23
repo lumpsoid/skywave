@@ -11,6 +11,7 @@ import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/snippets.dart';
 import 'package:skywave_gui/session/voice.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
 
 /// Whether Enter sends (a hardware keyboard is the norm) or makes a new
 /// line (a soft keyboard, with the send button).
@@ -39,7 +40,9 @@ class Composer extends StatefulWidget {
   const Composer({
     required this.sessionId,
     required this.composer,
+    required this.attachments,
     required this.send,
+    required this.sendPage,
     this.snippets = const [],
     this.focusNode,
     this.settings,
@@ -49,7 +52,13 @@ class Composer extends StatefulWidget {
 
   final String sessionId;
   final ComposerView composer;
+
+  /// What the message carries besides its text; null before Rust answers.
+  final AttachmentsView? attachments;
   final SendIntent send;
+
+  /// Sends on the session page's channel: what attaches and detaches.
+  final void Function(SessionIntent intent) sendPage;
 
   /// Under the field, beside the input menu: how the agent treats the
   /// message (the settings pill). Hidden in shell mode, where it does not
@@ -237,14 +246,19 @@ class ComposerState extends State<Composer> {
 
   bool get _shell => widget.composer.mode == ComposerModeView.shell;
 
+  /// None in shell mode, whose commands carry none: the mode can be here before
+  /// the page's answer to it.
+  AttachmentsView? get _attachments => _shell ? null : widget.attachments;
+
   /// Nothing to send: no text, no image and no file. The hub refuses it, so
   /// the button is off and Enter does nothing.
   bool get _nothingToSend =>
-      _blank && widget.composer.images.isEmpty && widget.composer.files.isEmpty;
+      _blank &&
+      (_attachments?.images.isEmpty ?? true) &&
+      (_attachments?.files.isEmpty ?? true);
 
-  /// An image is still being prepared (agent mode): the hub refuses Send
-  /// until it is ready.
-  bool get _preparing => !_shell && widget.composer.preparing > 0;
+  /// An attachment is still being prepared: the message would go without it.
+  bool get _preparing => (_attachments?.preparing ?? 0) > 0;
 
   /// Sends the draft, unless there is nothing to send or it must wait.
   void submit() {
@@ -259,14 +273,22 @@ class ComposerState extends State<Composer> {
     _attachFiles(paths);
   }
 
-  /// Attaches each file to the draft, in order. An image is attached as an
+  /// Attaches the files to the draft, in order. An image is attached as an
   /// image; any other file is attached as a file, written into the workdir
   /// when the message is sent.
   void _attachFiles(List<String> paths) {
-    for (final path in paths) {
-      widget.send(GuiIntentAttachFile(sessionId: widget.sessionId, path: path));
-    }
+    if (paths.isEmpty) return;
+    widget.sendPage(
+      SessionIntentAttachFiles(sessionId: widget.sessionId, paths: paths),
+    );
   }
+
+  void _attachImage(Uint8List bytes) => widget.sendPage(
+    SessionIntentAttachImageBytes(
+      sessionId: widget.sessionId,
+      image: PastedImage(bytes: bytes),
+    ),
+  );
 
   /// Ctrl+V (Cmd+V on macOS): an image on the clipboard is attached, and
   /// anything else is pasted as text, as the field would paste it.
@@ -274,13 +296,7 @@ class ComposerState extends State<Composer> {
     final image = await readClipboardImage();
     if (!mounted) return;
     if (image != null) {
-      widget.send(
-        GuiIntentAttachImageBytes(
-          sessionId: widget.sessionId,
-          bytes: image,
-          mime: 'image/png',
-        ),
-      );
+      _attachImage(image);
       return;
     }
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
@@ -296,14 +312,7 @@ class ComposerState extends State<Composer> {
   /// are limited to images by the configuration.
   void _contentInserted(KeyboardInsertedContent content) {
     final data = content.data;
-    if (data == null) return;
-    widget.send(
-      GuiIntentAttachImageBytes(
-        sessionId: widget.sessionId,
-        bytes: data,
-        mime: content.mimeType,
-      ),
-    );
+    if (data != null) _attachImage(data);
   }
 
   /// Opens the snippets (in shell mode the saved commands); one put in
@@ -412,6 +421,7 @@ class ComposerState extends State<Composer> {
     final colors = SkyColors.of(context);
     final composer = widget.composer;
     final shell = _shell;
+    final attachments = _attachments;
     final notes = [?composer.toLabel, ?composer.historyLabel];
     final settings = shell ? null : widget.settings;
     // One line height in both modes, whatever the font's own metrics: mono
@@ -478,20 +488,23 @@ class ComposerState extends State<Composer> {
                     ],
                   ),
                 ),
-              if (!shell &&
-                  (composer.images.isNotEmpty || composer.preparing > 0))
-                _ImageChips(
-                  sessionId: widget.sessionId,
-                  images: composer.images,
-                  preparing: composer.preparing,
-                  send: widget.send,
-                ),
-              if (!shell && composer.files.isNotEmpty)
-                _FileChips(
-                  sessionId: widget.sessionId,
-                  files: composer.files,
-                  send: widget.send,
-                ),
+              if (attachments != null) ...[
+                if (attachments.refusals.isNotEmpty)
+                  _Refusals(refusals: attachments.refusals),
+                if (attachments.images.isNotEmpty || attachments.preparing > 0)
+                  _ImageChips(
+                    sessionId: widget.sessionId,
+                    images: attachments.images,
+                    preparing: attachments.preparing,
+                    send: widget.sendPage,
+                  ),
+                if (attachments.files.isNotEmpty)
+                  _FileChips(
+                    sessionId: widget.sessionId,
+                    files: attachments.files,
+                    send: widget.sendPage,
+                  ),
+              ],
               if (_recording)
                 RecordingBar(onCancel: _cancelRecording)
               else if (composer.transcription case final transcription?)
@@ -669,6 +682,35 @@ class ComposerState extends State<Composer> {
   }
 }
 
+/// Above the field: why what was picked or pasted last was not attached. Many
+/// scroll, so they never push the field away.
+class _Refusals extends StatelessWidget {
+  const _Refusals({required this.refusals});
+
+  final List<String> refusals;
+
+  @override
+  Widget build(BuildContext context) {
+    // Its scrolling must not tint the app bar, as the field's.
+    return NotificationListener<ScrollNotification>(
+      onNotification: (_) => true,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (_) => true,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 120),
+          child: SingleChildScrollView(
+            child: Column(
+              children: [
+                for (final refusal in refusals) FailureNote(message: refusal),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Above the field: the draft's images, each with a ✕, and a spinner for
 /// each one still being prepared.
 class _ImageChips extends StatelessWidget {
@@ -682,7 +724,7 @@ class _ImageChips extends StatelessWidget {
   final String sessionId;
   final List<ComposerImage> images;
   final int preparing;
-  final SendIntent send;
+  final void Function(SessionIntent intent) send;
 
   @override
   Widget build(BuildContext context) {
@@ -699,7 +741,7 @@ class _ImageChips extends StatelessWidget {
               child: _ImageChip(
                 image: image,
                 onDetach: () => send(
-                  GuiIntentDetachImage(
+                  SessionIntentDetachImage(
                     sessionId: sessionId,
                     sha256: image.sha256,
                   ),
@@ -735,7 +777,7 @@ class _FileChips extends StatelessWidget {
 
   final String sessionId;
   final List<ComposerFile> files;
-  final SendIntent send;
+  final void Function(SessionIntent intent) send;
 
   @override
   Widget build(BuildContext context) {
@@ -756,7 +798,7 @@ class _FileChips extends StatelessWidget {
               deleteIcon: const Icon(Icons.close),
               deleteButtonTooltipMessage: 'Remove file',
               onDeleted: () => send(
-                GuiIntentDetachFile(sessionId: sessionId, name: file.name),
+                SessionIntentDetachFile(sessionId: sessionId, name: file.name),
               ),
             ),
         ],

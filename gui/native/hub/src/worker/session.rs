@@ -2,11 +2,12 @@
 //! screen to [`SessionShown`].
 
 use skywave_pages::pages::session::{
-    AgentSettings, ApprovalAsk, Ask, BackgroundWork, ContextRow as PageContextRow, Contexts, Frame,
-    GivenAnswer, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck, SessionModules,
-    SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
+    AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ContextRow as PageContextRow,
+    Contexts, Frame, GivenAnswer, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck,
+    SessionModules, SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
 };
 use skywave_present::sections::ItemKey;
+use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{Seq, TaskId};
 
 use super::forward::PageIntent;
@@ -16,12 +17,13 @@ use crate::intents;
 use crate::item_row::{blob_facts, format_view, key_string, line_style_view, outgoing_view};
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
-    AgentSettingsView, AgentState, AskView, BackgroundWorkView, ContextRow, ContextsView,
-    EffortOption, GivenAnswerView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
-    NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, QuestionChoiceView, QuestionPartView,
-    SafetyCheckView, SectionLine, SectionView, SessionApprovalView, SessionFrameView,
-    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShownView, StopHeadings,
-    StopTarget, SubagentHeaderView, TaskRow, ViewTab, count,
+    AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
+    ComposerImage, ContextRow, ContextsView, EffortOption, GivenAnswerView, LoopRow, ModeOption,
+    ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView,
+    PastedImage, QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine, SectionView,
+    SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView, SessionShown,
+    SessionViewKind, ShownView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow, ViewTab,
+    count,
 };
 
 impl PageIntent for SessionIntent {
@@ -51,7 +53,11 @@ impl PageIntent for SessionIntent {
             | SessionIntent::TrustAndApprove { .. }
             | SessionIntent::Pick { .. }
             | SessionIntent::WriteAnswer { .. }
-            | SessionIntent::SendAnswers { .. } => None,
+            | SessionIntent::SendAnswers { .. }
+            | SessionIntent::AttachFiles { .. }
+            | SessionIntent::AttachImageBytes { .. }
+            | SessionIntent::DetachImage { .. }
+            | SessionIntent::DetachFile { .. } => None,
         }
     }
 }
@@ -194,6 +200,28 @@ fn screen(
             session_id,
             question_id,
         } => page.send_answers(session(&session_id)?, asked(&question_id)?, modules),
+        SessionIntent::AttachFiles { session_id, paths } => {
+            let sources = paths
+                .into_iter()
+                .map(|path| AttachSource::File(path.into()));
+            page.attach(session(&session_id)?, sources.collect(), modules)
+        }
+        SessionIntent::AttachImageBytes {
+            session_id,
+            image: PastedImage { bytes },
+        } => page.attach(
+            session(&session_id)?,
+            vec![AttachSource::Bytes(bytes)],
+            modules,
+        ),
+        SessionIntent::DetachImage { session_id, sha256 } => page.detach_image(
+            session(&session_id)?,
+            sha256.parse().map_err(|_| "bad image hash".to_owned())?,
+            modules,
+        ),
+        SessionIntent::DetachFile { session_id, name } => {
+            page.detach_file(session(&session_id)?, name, modules)
+        }
     };
     answer.map_err(|error| error.to_string())
 }
@@ -201,6 +229,19 @@ fn screen(
 /// A position in a list, as Dart names it.
 fn position(at: u32) -> usize {
     usize::try_from(at).unwrap_or(usize::MAX)
+}
+
+/// Hands the page what preparation `req` made, whether or not it is open on the
+/// session it was for; the page if that changed it.
+pub(crate) fn attachment_prepared(
+    shared: &Shared,
+    page: &mut SessionPage,
+    req: u64,
+    prepared: Result<Attached, String>,
+) -> Option<Out> {
+    page.attachment_prepared(req, prepared, modules(shared))
+        .map(shown)
+        .map(Out::Session)
 }
 
 /// The page if the replica's change changed it, for a follow; `None` while
@@ -221,9 +262,35 @@ fn shown(screen: SessionScreen) -> SessionShown {
         contexts: Box::new(contexts_view(screen.contexts)),
         now: Box::new(now_strip(screen.now)),
         ask: screen.ask.map(ask_view),
+        attachments: attachments_view(screen.attachments),
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
+    }
+}
+
+fn attachments_view(attachments: Attachments) -> AttachmentsView {
+    AttachmentsView {
+        images: attachments
+            .images
+            .into_iter()
+            .map(|image| ComposerImage {
+                sha256: image.sha256.to_string(),
+                path: image.path.display().to_string(),
+                size_label: image.size_label,
+            })
+            .collect(),
+        files: attachments
+            .files
+            .into_iter()
+            .map(|file| ComposerFile {
+                name: file.name,
+                size_label: file.size_label,
+                replaces: file.replaces,
+            })
+            .collect(),
+        preparing: count(attachments.preparing),
+        refusals: attachments.refusals,
     }
 }
 
@@ -571,9 +638,11 @@ mod tests {
         CallId, CommandKind, DeviceId, Effort, Event, EventBatch, EventKind, HelloResponse,
         PermissionMode, RuleScope, RuleSuggestion, SessionState, ToolCall, ToolDisplay, ToolKind,
     };
+    use skywave_replica::model::{AttachedFile, AttachedImage};
     use skywave_replica::{
-        Action, ApprovalId, BackgroundTask, ContextId, Decision, LinkReport, PairedLink, Question,
-        QuestionAnswer, QuestionOption, SessionId, TaskKind,
+        Action, ApprovalId, BackgroundTask, ContentHash, ContextId, Decision, ImageType,
+        LinkReport, PageAnswer, PairedLink, Question, QuestionAnswer, QuestionOption,
+        Request as CoreRequest, SessionId, SyncReport, TaskKind,
     };
 
     use super::super::Request;
@@ -1257,6 +1326,143 @@ mod tests {
             queued(&synced),
             [CommandKind::AnswerQuestion { id, answers }]
         );
+    }
+
+    fn attachments(outs: &[Out]) -> &AttachmentsView {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { attachments, .. })) => attachments,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    /// What the page asked the engine to prepare, by number.
+    fn to_prepare(synced: &Synced) -> Vec<(u64, AttachSource)> {
+        let requests = synced.requests.try_iter();
+        requests
+            .filter_map(|request| match request {
+                CoreRequest::PrepareAttachment { req, source } => Some((req, source)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn prepared(synced: &mut Synced, req: u64, prepared: Result<Attached, String>) -> Vec<Out> {
+        let answer = PageAnswer::AttachmentPrepared(prepared);
+        let report = SyncReport::Answer { req, answer };
+        synced.worker.answer(Request::Sync(report))
+    }
+
+    #[test]
+    fn what_is_attached_once_prepared_and_what_is_detached_move_the_session_list() {
+        let (mut synced, session) = synced();
+        synced
+            .worker
+            .answer(Request::Sessions(SessionsIntent::Open {
+                epoch: 0,
+                visit: 1,
+                list: ListKindView::Active,
+            }));
+        answer(&mut synced, open(session));
+        let session_id = session.0.to_string();
+
+        let files = SessionIntent::AttachFiles {
+            session_id: session_id.clone(),
+            paths: vec!["/tmp/a.png".into(), "/tmp/notes.pdf".into()],
+        };
+        let outs = answer(&mut synced, files);
+        assert_eq!((outs.len(), attachments(&outs).preparing), (1, 2));
+        let paste = SessionIntent::AttachImageBytes {
+            session_id: session_id.clone(),
+            image: PastedImage { bytes: vec![7] },
+        };
+        assert_eq!(attachments(&answer(&mut synced, paste)).preparing, 3);
+        let asked = to_prepare(&synced);
+        let sources: Vec<_> = asked.iter().map(|(_, source)| source.clone()).collect();
+        assert_eq!(
+            sources,
+            [
+                AttachSource::File("/tmp/a.png".into()),
+                AttachSource::File("/tmp/notes.pdf".into()),
+                AttachSource::Bytes(vec![7]),
+            ]
+        );
+
+        let sha256 = ContentHash::of(b"a");
+        let image = Attached::Image(AttachedImage {
+            sha256,
+            media_type: ImageType::Png,
+            size: 1024,
+            width: 1,
+            height: 1,
+        });
+        let outs = prepared(&mut synced, asked[0].0, Ok(image));
+        assert!(matches!(&outs[1..], [Out::Sessions(_)]), "{outs:?}");
+        let shown = attachments(&outs);
+        assert_eq!(shown.images[0].sha256, sha256.to_string());
+        assert!(shown.images[0].path.ends_with(&sha256.to_string()));
+        let notes = Attached::File(AttachedFile {
+            sha256,
+            name: "notes.pdf".into(),
+            size: 2048,
+            replace: None,
+        });
+        let outs = prepared(&mut synced, asked[1].0, Ok(notes));
+        assert_eq!(attachments(&outs).files[0].name, "notes.pdf");
+        let outs = prepared(&mut synced, asked[2].0, Err("not an image".into()));
+        let shown = attachments(&outs);
+        assert_eq!((shown.preparing, shown.refusals.len()), (0, 1));
+
+        let detach = |sha256: String| SessionIntent::DetachImage {
+            session_id: session_id.clone(),
+            sha256,
+        };
+        let outs = answer(&mut synced, detach("nope".into()));
+        let message = "bad image hash".into();
+        assert_eq!(outs[0], Out::Session(SessionShown::Failed { message }));
+        answer(&mut synced, detach(sha256.to_string()));
+        let file = SessionIntent::DetachFile {
+            session_id: session_id.clone(),
+            name: "notes.pdf".into(),
+        };
+        let outs = answer(&mut synced, file);
+        assert!(matches!(&outs[1..], [Out::Sessions(_)]), "{outs:?}");
+        let shown = attachments(&outs);
+        assert!(shown.images.is_empty() && shown.files.is_empty());
+    }
+
+    #[test]
+    fn an_attachment_prepared_after_the_page_closed_is_attached() {
+        let (mut synced, session) = synced();
+        answer(&mut synced, open(session));
+        let files = SessionIntent::AttachFiles {
+            session_id: session.0.to_string(),
+            paths: vec!["/tmp/notes.pdf".into()],
+        };
+        answer(&mut synced, files);
+        answer(&mut synced, SessionIntent::Close { visit: 1 });
+        let notes = Attached::File(AttachedFile {
+            sha256: ContentHash::of(b"notes"),
+            name: "notes.pdf".into(),
+            size: 2048,
+            replace: None,
+        });
+        let asked = to_prepare(&synced);
+        assert_eq!(prepared(&mut synced, asked[0].0, Ok(notes)), []);
+        let outs = answer(&mut synced, open(session));
+        assert_eq!(attachments(&outs).files.len(), 1);
+    }
+
+    #[test]
+    fn a_pasted_image_prints_its_size_not_its_bytes() {
+        let paste = SessionIntent::AttachImageBytes {
+            session_id: "s".into(),
+            image: PastedImage {
+                bytes: vec![7; 1_000_000],
+            },
+        };
+        let printed = format!("{paste:?}");
+        assert!(printed.contains("1000000 bytes"), "{printed}");
+        assert!(printed.len() < 200, "{printed}");
     }
 
     #[test]

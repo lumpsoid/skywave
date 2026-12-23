@@ -24,9 +24,6 @@ ComposerView shellComposer({
   prompt: mode == ComposerModeView.shell
       ? ShellPromptView(cwd: cwd, whenLabel: whenLabel, sigil: r'$')
       : null,
-  images: const [],
-  files: const [],
-  preparing: 0,
   microphone: false,
 );
 

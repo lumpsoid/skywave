@@ -25,12 +25,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
-use skywave_replica::SessionId;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use tokio::time::{Instant as TokioInstant, sleep, sleep_until};
 
-use crate::attach::{Prepared, prepare_attachment};
 use crate::boot::{self, Running};
 use crate::dispatcher::Report;
 use crate::head::{Clock, Head, Out};
@@ -458,22 +456,6 @@ async fn serve(
     }
 }
 
-/// An intent as the log says it. Image bytes stand as a count: a paste's
-/// megabytes do not go into the log.
-fn intent_summary(intent: &GuiIntent) -> String {
-    match intent {
-        GuiIntent::AttachImageBytes {
-            session_id,
-            bytes,
-            mime,
-        } => format!(
-            "AttachImageBytes {{ session_id: {session_id:?}, bytes: {} bytes, mime: {mime:?} }}",
-            bytes.len()
-        ),
-        other => format!("{other:?}"),
-    }
-}
-
 /// The loop. `Err`: the dispatch thread, the worker or the core's own
 /// threads failed, with this message.
 async fn run(
@@ -491,8 +473,6 @@ async fn run(
     let mut on_screen = true;
     tell_worker(hub, &mut on_screen, head.awake());
     let mut shown = None;
-    // Attachments prepared off this task answer here, in the order they finish.
-    let (prepared_tx, mut prepared) = unbounded_channel();
     loop {
         // Read afresh each turn: what is due changes with every step.
         let wake = head.next_wake(Clock::read()).map(TokioInstant::from_std);
@@ -507,7 +487,7 @@ async fn run(
             Some(pack) = intents.recv() => {
                 if !gate.admit(&pack.message) {
                     tracing::debug!(
-                        intent = %intent_summary(&pack.message),
+                        intent = ?pack.message,
                         "intent for a failed hub dropped"
                     );
                     continue;
@@ -544,22 +524,19 @@ async fn run(
             // The worker panicked: no page of its answers any more. Its
             // thread ends otherwise only once the loop has.
             Ok(message) = &mut hub.worker_failed => return Err(message),
-            Some((session_id, result)) = prepared.recv() => {
-                head.on_prepared(session_id, result, Clock::read())
-            }
             () = sleep_until(wake.unwrap_or_else(TokioInstant::now)), if wake.is_some() => {
                 head.on_wake(Clock::read())
             }
         };
         #[cfg(test)]
         tests::panic_if_asked();
-        perform(outs, hub, &mut shown, &prepared_tx);
+        perform(outs, hub, &mut shown);
         recovery.stepped(*head.awake());
         tell_worker(hub, &mut on_screen, head.awake());
     }
     // The one way out of the loop: the unsaved draft and read mark are
     // queued now, and closing applies everything queued before shutdown.
-    perform(head.on_stop(Clock::read()), hub, &mut shown, &prepared_tx);
+    perform(head.on_stop(Clock::read()), hub, &mut shown);
     Ok(())
 }
 
@@ -590,14 +567,8 @@ async fn catching<T>(work: impl Future<Output = T>) -> Result<T, String> {
 
 /// Carries out a step's outputs in order: signals to Dart, actions to the
 /// dispatcher, suspend and resume to the core (neither blocks: each only
-/// flips the engine's flag), Stay connected to the worker, images to prepare
-/// (on a blocking thread, the result sent to `prepared`).
-fn perform(
-    outs: Vec<Out>,
-    hub: &Running,
-    shown: &mut Option<&'static str>,
-    prepared: &UnboundedSender<(SessionId, Result<Prepared, String>)>,
-) {
+/// flips the engine's flag), Stay connected to the worker.
+fn perform(outs: Vec<Out>, hub: &Running, shown: &mut Option<&'static str>) {
     for out in outs {
         match out {
             Out::Screen(update) => {
@@ -616,19 +587,6 @@ fn perform(
             Out::Dispatch(tag, action) => {
                 tracing::debug!(tag, ?action, "dispatch");
                 hub.dispatcher.send(tag, action);
-            }
-            Out::Prepare { session_id, source } => {
-                let (data_dir, done) = (hub.data_dir.clone(), prepared.clone());
-                tokio::spawn(async move {
-                    let result =
-                        tokio::task::spawn_blocking(move || prepare_attachment(&data_dir, source))
-                            .await
-                            .unwrap_or_else(|err| {
-                                Err(format!("the attachment could not be prepared: {err}"))
-                            });
-                    // Nothing waits for the answer once the loop has ended.
-                    let _ = done.send((session_id, result));
-                });
             }
             Out::Suspend => {
                 tracing::info!("app backgrounded: suspending the engine");
@@ -657,6 +615,7 @@ mod tests {
     use std::path::Path;
 
     use skywave_replica::Action;
+    use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
     use crate::dispatcher::Dispatcher;
@@ -1133,22 +1092,5 @@ mod tests {
         let caught = catching(async { panic!("index {} out of range", 3) }).await;
         assert_eq!(caught.err().unwrap(), "index 3 out of range");
         assert_eq!(catching(async { 7 }).await.unwrap(), 7);
-    }
-
-    #[test]
-    fn a_dropped_image_intent_logs_its_size_not_its_bytes() {
-        let paste = GuiIntent::AttachImageBytes {
-            session_id: "s".into(),
-            bytes: vec![7; 1_000_000],
-            mime: "image/png".into(),
-        };
-        let summary = intent_summary(&paste);
-        assert!(summary.len() < 200, "{summary}");
-        assert!(summary.contains("1000000 bytes"), "{summary}");
-        // Control: any other intent is logged as it always was.
-        assert_eq!(
-            intent_summary(&GuiIntent::AppReady),
-            format!("{:?}", GuiIntent::AppReady)
-        );
     }
 }

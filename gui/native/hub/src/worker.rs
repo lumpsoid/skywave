@@ -306,6 +306,12 @@ impl Worker {
             }) => search::searched(shared, &mut pages.search, req, result, self.clock)
                 .into_iter()
                 .collect(),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::AttachmentPrepared(result),
+            }) => session::attachment_prepared(shared, &mut pages.session, req, result)
+                .into_iter()
+                .collect(),
             Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
                 storage::reclaim_step(shared, &mut pages.storage, req)
             }

@@ -81,15 +81,6 @@ pub struct ComposerView {
     pub mode: ComposerModeView,
     /// In shell mode, the prompt at the start of the field.
     pub prompt: Option<ShellPromptView>,
-    /// The images of the agent draft, in the order they were attached; none
-    /// in shell mode.
-    pub images: Vec<ComposerImage>,
-    /// The non-image files of the agent draft, in the order attached; none
-    /// in shell mode.
-    pub files: Vec<ComposerFile>,
-    /// Images and files picked or pasted and still being prepared: a message
-    /// waits for them.
-    pub preparing: u32,
     /// The microphone may show (D69): agent mode, and the server transcribes
     /// recordings. Dart adds its own platform check.
     pub microphone: bool,
@@ -126,30 +117,6 @@ pub struct HistoryRowView {
     pub command: String,
     /// The chars the query matched, in UTF-16 code units.
     pub matched: Vec<Utf16Range>,
-}
-
-/// An image of the composer's draft.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct ComposerImage {
-    /// The image's sha256, 64 hex digits; it names the image to detach.
-    pub sha256: String,
-    /// The prepared image's file on this device, for a thumbnail.
-    pub path: String,
-    /// `812 B`, `1.2 MiB`.
-    pub size_label: String,
-}
-
-/// A non-image file of the composer's draft.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct ComposerFile {
-    /// The name it is written as in the workdir root; it names the file to
-    /// detach.
-    pub name: String,
-    /// `812 B`, `1.2 MiB`.
-    pub size_label: String,
-    /// The file carries a replacement: the user agreed to write over a file
-    /// of this name in the workdir.
-    pub replaces: bool,
 }
 
 /// The shell prompt in its parts, shown in order: `work [if ok ✓] $`.

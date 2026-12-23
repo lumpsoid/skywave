@@ -159,9 +159,6 @@ const _composer = ComposerView(
   cursorUtf16: 0,
   rev: 1,
   mode: ComposerModeView.agent,
-  images: [],
-  files: [],
-  preparing: 0,
   microphone: false,
 );
 

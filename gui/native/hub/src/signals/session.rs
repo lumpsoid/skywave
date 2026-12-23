@@ -1,3 +1,5 @@
+use std::fmt;
+
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
@@ -155,6 +157,40 @@ pub enum SessionIntent {
         session_id: String,
         question_id: String,
     },
+    /// Attach the files at `paths` (the picker's or a drop's) to the next message.
+    /// An image, by its content, goes as one; any other file is written into the
+    /// workdir under its name when the message is sent. Each is prepared first.
+    AttachFiles {
+        session_id: String,
+        paths: Vec<String>,
+    },
+    /// Attach the image a paste or a keyboard insert carried.
+    AttachImageBytes {
+        session_id: String,
+        image: PastedImage,
+    },
+    /// Take the image `sha256` (a `ComposerImage`'s) off the next message.
+    DetachImage {
+        session_id: String,
+        sha256: String,
+    },
+    /// Take the file called `name` off the next message.
+    DetachFile {
+        session_id: String,
+        name: String,
+    },
+}
+
+/// An image as pasted. `Debug` prints its size: a picture can be megabytes.
+#[derive(Clone, PartialEq, Eq, Deserialize, SignalPiece)]
+pub struct PastedImage {
+    pub bytes: Vec<u8>,
+}
+
+impl fmt::Debug for PastedImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PastedImage({} bytes)", self.bytes.len())
+    }
 }
 
 /// What the session page shows, or why an intent failed.
@@ -173,6 +209,8 @@ pub enum SessionShown {
         now: Box<NowStrip>,
         /// What the agent waits on the user for: the strip shows it instead.
         ask: Option<AskView>,
+        /// What the next message carries besides its text.
+        attachments: AttachmentsView,
         /// What the agent runs outside a turn.
         work: Box<BackgroundWorkView>,
         /// The agent's mode, model and effort, and what switches them.
@@ -183,6 +221,41 @@ pub enum SessionShown {
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },
+}
+
+/// The attachments of the message being written; none in shell mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct AttachmentsView {
+    /// In the order they were attached.
+    pub images: Vec<ComposerImage>,
+    /// Likewise.
+    pub files: Vec<ComposerFile>,
+    /// Images and files still being prepared: a message waits for them.
+    pub preparing: u32,
+    /// Why what was picked or pasted last was not attached, a sentence each.
+    pub refusals: Vec<String>,
+}
+
+/// An image of the message being written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ComposerImage {
+    /// 64 hex digits; it names the image to detach.
+    pub sha256: String,
+    /// The prepared image's file on this device, for a thumbnail.
+    pub path: String,
+    /// `812 B`, `1.2 MiB`.
+    pub size_label: String,
+}
+
+/// A file of the message being written that is no image.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ComposerFile {
+    /// What it is written as in the workdir root; it names the file to detach.
+    pub name: String,
+    /// `812 B`, `1.2 MiB`.
+    pub size_label: String,
+    /// It is written over a file of this name in the workdir, as the user agreed.
+    pub replaces: bool,
 }
 
 /// What the page's body is of.

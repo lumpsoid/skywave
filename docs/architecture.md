@@ -2340,23 +2340,26 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `g:<first seq>`) switch a run; the head keeps the unfolded runs in memory, as it does the
   expanded items. A search jump onto a folded step unfolds its run. This
   replaced the GUI's Conversation only switch; the TUI keeps its `t`.
-- **Images are prepared off the hub task.** An attach intent makes the head
-  emit `Out::Prepare`; `run` prepares the picked or pasted image on a
-  blocking thread (`attach::prepare_image`: read, `attachment::prepare`,
-  `attachment::store`). Its result returns to the loop as
-  `Head::on_prepared`, which dispatches `Action::Attach` with the metadata
-  only. The head counts each session's preparations in flight: a send waits
-  for them, and the image cap counts the draft's images and those still
-  being prepared.
+- **Attachments are prepared off the worker.** What the next message carries
+  besides its text is the session page's (`SessionScreen::attachments`, in
+  `skywave_pages::pages::session`). Attaching asks the engine
+  (`Request::PrepareAttachment`), which runs `attachment::attach` on a blocking
+  thread: an image, told by its first bytes, is shrunk and re-encoded, any other
+  file is copied as it is, and either is stored under the data dir. It needs no
+  server. The worker hands the answer (`PageAnswer::AttachmentPrepared`) to the
+  page, which attaches it to the draft it was asked for, whether or not the page
+  is still open on it. The page counts what is being prepared, against the image
+  cap too, and Dart's send button waits for it. What could not be attached is in
+  the screen, a sentence each over the field, until the next attach or detach, or
+  until the page closes.
 - **Attachments** (D50, D57). The composer's "Attach file" menu entry picks
   any file: `file_selector`'s open dialog on desktop, and on Android and iOS
   a sheet with the `image_picker` gallery, the camera, or the phone's `File`
-  option. Each picked path is sent as `GuiIntent::AttachFile`, and the hub
-  sniffs its first bytes: an image goes through the preparation above; any
-  other file is copied as it is and attached under its name. A second file of
-  a name the draft holds is refused with a notice ("a file named … is already
-  attached"), since the core keeps one per name. Desktop drop (`desktop_drop`)
-  sends one `AttachFile` per dropped path, of any kind. Desktop paste
+  option. The paths of one pick are one intent
+  (`SessionIntent::AttachFiles`), so what was refused of them shows together.
+  A second file of a name the draft holds is refused, since the core keeps one
+  per name. Desktop drop (`desktop_drop`) sends the dropped paths, of any kind,
+  the same way. Desktop paste
   (Ctrl/Cmd+V) reads a clipboard image with `pasteboard`, which wins over text
   (text alone is a normal paste), and mobile keyboard insertion (the
   TextField's `contentInsertionConfiguration`) sends bytes

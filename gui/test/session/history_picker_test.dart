@@ -24,9 +24,6 @@ ComposerView _draft({
   prompt: mode == ComposerModeView.shell
       ? const ShellPromptView(cwd: 'work', sigil: r'$')
       : null,
-  images: const [],
-  files: const [],
-  preparing: 0,
   microphone: false,
   historySearch: search,
 );

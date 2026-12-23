@@ -1,7 +1,7 @@
 //! The one list of cross-page links (`ARCH-CORE-HEAD.md` C8): when a request
 //! on one page changes what another shows, it is here and nowhere else.
 
-use skywave_replica::SyncReport;
+use skywave_replica::{PageAnswer, SyncReport};
 
 use crate::signals::{
     ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, SearchIntent,
@@ -103,6 +103,8 @@ pub(crate) struct Followers {
 ///   the session list and the storage page change. Changed on the page, they
 ///   move the list, and what the list's own change of them moves. A session
 ///   made there joins the list and the queue.
+/// - The session list marks a session whose next message carries something: what
+///   is taken off there moves it, and what is attached once it is prepared.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -241,6 +243,12 @@ pub(crate) fn followers(request: &Request) -> Followers {
             settings: true,
             ..Followers::default()
         },
+        Request::Session(SessionIntent::DetachImage { .. } | SessionIntent::DetachFile { .. }) => {
+            Followers {
+                sessions: true,
+                ..Followers::default()
+            }
+        }
         Request::Session(SessionIntent::CreateLike { .. }) => Followers {
             link: true,
             sessions: true,
@@ -356,7 +364,9 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::RetryLink { .. }
             | SessionIntent::ViewContext { .. }
             | SessionIntent::ViewSubagent { .. }
-            | SessionIntent::WriteAnswer { .. },
+            | SessionIntent::WriteAnswer { .. }
+            | SessionIntent::AttachFiles { .. }
+            | SessionIntent::AttachImageBytes { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(
@@ -454,6 +464,14 @@ fn synced(report: &SyncReport) -> Followers {
             usage_limits: true,
             workdir: true,
             worktrees: true,
+            ..Followers::default()
+        },
+        // Into a draft, which the session list marks.
+        SyncReport::Answer {
+            answer: PageAnswer::AttachmentPrepared(_),
+            ..
+        } => Followers {
+            sessions: true,
             ..Followers::default()
         },
         // Otherwise an answer goes to the page that asked.

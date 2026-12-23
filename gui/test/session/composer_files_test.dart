@@ -14,19 +14,26 @@ TimelineHolder _holding() =>
 ComposerFile _file(String name, String size, {bool replaces = false}) =>
     ComposerFile(name: name, sizeLabel: size, replaces: replaces);
 
-ComposerView _draft({
-  String text = '',
-  int rev = 1,
-  List<ComposerFile> files = const [],
-  ComposerModeView mode = ComposerModeView.agent,
-}) => ComposerView(
-  text: text,
-  cursorUtf16: text.length,
-  rev: rev,
-  mode: mode,
+FakeSession _carrying(
+  List<ComposerFile> files, {
+  SessionViewKind view = SessionViewKind.chat,
+}) => FakeSession(
+  shown: tabsWith(view: view),
+  attachments: _attached(files),
+);
+
+AttachmentsView _attached(List<ComposerFile> files) => AttachmentsView(
   images: const [],
   files: files,
   preparing: 0,
+  refusals: const [],
+);
+
+const _shellDraft = ComposerView(
+  text: '',
+  cursorUtf16: 0,
+  rev: 1,
+  mode: ComposerModeView.shell,
   microphone: false,
 );
 
@@ -45,16 +52,13 @@ void main() {
   testWidgets('file chips show the draft\'s files and ✕ detaches', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
+    final session = _carrying([_file('a.pdf', '2 KB'), _file('b.txt', '1 KB')]);
     await pumpSession(
       tester,
-      screen: screenWith(
-        composer: _draft(
-          files: [_file('a.pdf', '2 KB'), _file('b.txt', '1 KB')],
-        ),
-      ),
+      screen: screenWith(),
       timeline: _holding(),
-      sent: sent,
+      sent: [],
+      session: session,
     );
     expect(find.byKey(const Key('file-chip-a.pdf')), findsOneWidget);
     expect(find.text('a.pdf · 2 KB'), findsOneWidget);
@@ -67,24 +71,21 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(sent.whereType<GuiIntentDetachFile>(), [
-      const GuiIntentDetachFile(sessionId: 's1', name: 'a.pdf'),
+    expect(session.asked, [
+      const SessionIntentDetachFile(sessionId: 's1', name: 'a.pdf'),
     ]);
   });
 
   testWidgets('a file that replaces says so', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(
-        composer: _draft(
-          files: [
-            _file('a.pdf', '2 KB', replaces: true),
-            _file('b.txt', '1 KB'),
-          ],
-        ),
-      ),
+      screen: screenWith(),
       timeline: _holding(),
-      sent: <GuiIntent>[],
+      sent: [],
+      session: _carrying([
+        _file('a.pdf', '2 KB', replaces: true),
+        _file('b.txt', '1 KB'),
+      ]),
     );
     expect(find.text('a.pdf · 2 KB · replaces'), findsOneWidget);
     // Control: a file that replaces nothing does not say so.
@@ -94,11 +95,13 @@ void main() {
 
   testWidgets('a files-only draft can be sent', (tester) async {
     final sent = <GuiIntent>[];
+    final session = _carrying([_file('a.pdf', '2 KB')]);
     await pumpSession(
       tester,
-      screen: screenWith(composer: _draft(files: [_file('a.pdf', '2 KB')])),
+      screen: screenWith(),
       timeline: _holding(),
       sent: sent,
+      session: session,
     );
     expect(_sendButton(tester).onPressed, isNotNull);
     await tester.tap(find.byTooltip('Send'));
@@ -107,59 +110,53 @@ void main() {
     ]);
 
     // Control: with no text, no image and no file, the button is off.
-    sent.clear();
-    await pumpSession(
-      tester,
-      screen: screenWith(composer: _draft(rev: 2)),
-      timeline: _holding(),
-      sent: sent,
-    );
+    session.show(attachments: noAttachments);
+    await tester.pumpAndSettle();
     expect(_sendButton(tester).onPressed, isNull);
   });
 
-  testWidgets('the attach button sends a file intent per picked file', (
+  testWidgets('the attach button sends one intent with every picked file', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
+    final session = FakeSession();
     await pumpSession(
       tester,
       screen: screenWith(),
       timeline: _holding(),
-      sent: sent,
+      sent: [],
+      session: session,
     );
     pickAttachments = (_) async => ['/notes.pdf', '/a.png'];
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attach-file')));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentAttachFile>(), [
-      const GuiIntentAttachFile(sessionId: 's1', path: '/notes.pdf'),
-      const GuiIntentAttachFile(sessionId: 's1', path: '/a.png'),
+    expect(session.asked, [
+      const SessionIntentAttachFiles(
+        sessionId: 's1',
+        paths: ['/notes.pdf', '/a.png'],
+      ),
     ]);
   });
 
   testWidgets('shell mode shows no file chips', (tester) async {
+    final files = [_file('a.pdf', '2 KB')];
+    // The mode can switch before the page's answer drops them.
     await pumpSession(
       tester,
-      screen: screenWith(
-        composer: _draft(
-          mode: ComposerModeView.shell,
-          files: [_file('a.pdf', '2 KB')],
-        ),
-      ),
+      screen: screenWith(composer: _shellDraft),
       timeline: _holding(),
-      sent: <GuiIntent>[],
+      sent: [],
+      session: _carrying(files, view: SessionViewKind.shell),
     );
     expect(find.byKey(const Key('file-chip-a.pdf')), findsNothing);
 
     // Control: the agent composer shows the same file as a chip.
     await pumpSession(
       tester,
-      screen: screenWith(
-        composer: _draft(rev: 2, files: [_file('a.pdf', '2 KB')]),
-      ),
+      screen: screenWith(),
       timeline: _holding(),
-      sent: <GuiIntent>[],
+      sent: [],
     );
     expect(find.byKey(const Key('file-chip-a.pdf')), findsOneWidget);
   });

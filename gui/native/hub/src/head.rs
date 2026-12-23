@@ -11,7 +11,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use skywave_pages::preferences::{NotificationSwitches, Preferences};
 use skywave_present::app_screen::{self as present, Input};
-use skywave_present::format;
 use skywave_present::policy::{
     AlertWatcher, DraftSaver, ExpandFetch, IdleWatcher, Jump, PromptHistory, ReadMarker, Recall,
     ShellAlertWatcher, TimelineSearch, message_refusal, search_history, shell_stop,
@@ -19,17 +18,12 @@ use skywave_present::policy::{
 use skywave_present::sections::{ItemKey, call_content, find, main_content, sections, wanted_blob};
 use skywave_present::steps;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
-use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
-use skywave_replica::attachment;
-use skywave_replica::model::{AttachedFile, AttachedImage};
 use skywave_replica::searched_text;
 use skywave_replica::{
-    Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,
-    RunWhen, Screen, Seq, SessionId, SessionView, SnippetId, TimelineItem, TranscriptionState,
-    ViewState,
+    Action, BlobState, BlobView, CallId, CommandId, ComposerMode, Entry, Outgoing, RunWhen, Screen,
+    Seq, SessionId, SessionView, SnippetId, TimelineItem, TranscriptionState, ViewState,
 };
 
-use crate::attach::{AttachSource, Prepared};
 use crate::chat::parse_steps_key;
 use crate::clip::{COPY_MAX, Copied, copy, copy_output};
 use crate::dispatcher::{Dispatched, Tag};
@@ -40,10 +34,10 @@ use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
 use crate::screen::{RecreateUi, Ui};
 use crate::signals::{
-    AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, GuiIntent, HistoryRowView,
-    HistorySearchView, NotifyKind, PlatformEffect, ScreenUpdate, SearchUpdate, ShellRunRow,
-    ShellUpdate, TimelineRow, TimelineUpdate, Utf16Range,
+    AppScreenTextResult, AppScreenUpdate, ComposerModeView, ComposerTranscription, ComposerView,
+    CopyWhat, CreatePromptIntent, GuiIntent, HistoryRowView, HistorySearchView, NotifyKind,
+    PlatformEffect, ScreenUpdate, SearchUpdate, ShellRunRow, ShellUpdate, TimelineRow,
+    TimelineUpdate, Utf16Range,
 };
 
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -90,6 +84,10 @@ impl Clock {
 
 /// Something a step asks for, in the order it must happen.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a few at a time, each sent at once; boxing gains nothing"
+)]
 pub enum Out {
     Screen(ScreenUpdate),
     Timeline(TimelineUpdate),
@@ -100,12 +98,6 @@ pub enum Out {
     Effect(PlatformEffect),
     /// Hand `action` to the dispatcher with `tag`.
     Dispatch(Tag, Action),
-    /// Prepare `source` (an image or a file) for `session_id`'s draft, off
-    /// the hub task; the result comes back to [`Head::on_prepared`].
-    Prepare {
-        session_id: SessionId,
-        source: AttachSource,
-    },
     /// Pause the engine's network loops (`SyncEngine::suspend`).
     Suspend,
     /// Start them again (`Core::resume`).
@@ -164,9 +156,6 @@ impl Composer {
                 // published.
                 mode: ComposerModeView::Agent,
                 prompt: None,
-                images: Vec::new(),
-                files: Vec::new(),
-                preparing: 0,
                 microphone: false,
                 transcription: None,
             },
@@ -388,9 +377,6 @@ pub struct Head {
     /// The core's data dir, where the attachments are stored; set by `run`
     /// once the core is open.
     data_dir: PathBuf,
-    /// Images and files being prepared for each session's draft, not yet
-    /// answered by [`Head::on_prepared`].
-    preparing: HashMap<SessionId, u32>,
     sent: Sent,
     /// Who holds the link: whether the core runs.
     awake: Awake,
@@ -644,31 +630,6 @@ impl Head {
         out
     }
 
-    /// The result of the preparation [`Out::Prepare`] asked for: the image
-    /// or file is attached to `session_id`'s draft, or the words for why not
-    /// are shown. The session need not be open: the draft belongs to it.
-    pub fn on_prepared(
-        &mut self,
-        session_id: SessionId,
-        result: Result<Prepared, String>,
-        clock: Clock,
-    ) -> Vec<Out> {
-        let mut out = Vec::new();
-        let count = self.preparing.entry(session_id).or_insert(0);
-        *count = count.saturating_sub(1);
-        match result {
-            Err(text) => out.push(Out::Effect(PlatformEffect::Notice { text })),
-            Ok(Prepared::Image(image)) => {
-                self.attach_prepared(session_id, image, clock, &mut out);
-            }
-            Ok(Prepared::File(file)) => {
-                self.attach_file_prepared(session_id, file, clock, &mut out);
-            }
-        }
-        self.after(clock, &mut out);
-        out
-    }
-
     /// The wake-up [`Head::next_wake`] asked for (or any other).
     pub fn on_wake(&mut self, clock: Clock) -> Vec<Out> {
         let mut out = Vec::new();
@@ -767,12 +728,6 @@ impl Head {
                         command: text,
                         when: session.when,
                     }
-                } else if self.preparing_of(id) > 0 {
-                    // The message would go without the attachment being prepared.
-                    out.push(Out::Effect(PlatformEffect::Notice {
-                        text: "an attachment is still being prepared".to_owned(),
-                    }));
-                    return Ok(());
                 } else if let Some(text) = message_refusal(&text) {
                     // Refused here, not by the server, so it stays in the
                     // composer to cut down.
@@ -1051,17 +1006,6 @@ impl Head {
                 // Saving the draft first keeps the inserted text too.
                 self.dispatch_user(Action::UseSnippet(id), Purpose::Plain, clock, out);
             }
-            GuiIntent::AttachFile { session_id, path } => {
-                self.prepare_attach(&session_id, AttachSource::File(PathBuf::from(path)), out);
-            }
-            GuiIntent::AttachImageBytes {
-                session_id,
-                bytes,
-                mime,
-            } => {
-                tracing::debug!(%mime, bytes = bytes.len(), "image bytes to attach");
-                self.prepare_attach(&session_id, AttachSource::Bytes(bytes), out);
-            }
             GuiIntent::Transcribe { session_id, path } => {
                 let path = PathBuf::from(path);
                 match self.open_head(&session_id).map(|s| s.id) {
@@ -1088,28 +1032,6 @@ impl Head {
             GuiIntent::EndTranscription { session_id } => {
                 if let Some(id) = self.open_head(&session_id).map(|s| s.id) {
                     let action = Action::EndTranscription { session_id: id };
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::DetachImage { session_id, sha256 } => {
-                let sha256: ContentHash =
-                    sha256.parse().map_err(|_| "bad image hash".to_owned())?;
-                if let Some(session) = self.open_head(&session_id) {
-                    let id = session.id;
-                    let action = Action::Detach {
-                        session_id: id,
-                        sha256,
-                    };
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::DetachFile { session_id, name } => {
-                if let Some(session) = self.open_head(&session_id) {
-                    let id = session.id;
-                    let action = Action::DetachFile {
-                        session_id: id,
-                        name,
-                    };
                     self.dispatch_user(action, Purpose::Plain, clock, out);
                 }
             }
@@ -1503,33 +1425,6 @@ impl Head {
                     ComposerMode::Shell => ComposerModeView::Shell,
                 },
                 prompt: shell.map(|view| shell::prompt(view, s.when)),
-                images: match open.filter(|view| view.id == s.id) {
-                    Some(view) if !s.shell() => view
-                        .draft_images
-                        .iter()
-                        .map(|image| ComposerImage {
-                            sha256: image.sha256.to_string(),
-                            path: attachment::attachment_path(&self.data_dir, image.sha256)
-                                .display()
-                                .to_string(),
-                            size_label: format::bytes(image.size),
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                },
-                files: match open.filter(|view| view.id == s.id) {
-                    Some(view) if !s.shell() => view
-                        .draft_files
-                        .iter()
-                        .map(|file| ComposerFile {
-                            name: file.name.clone(),
-                            size_label: format::bytes(file.size),
-                            replaces: file.replace.is_some(),
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                },
-                preparing: self.preparing_of(s.id),
                 microphone: !s.shell()
                     && open.is_some_and(|view| view.id == s.id && view.transcribe_offered),
                 transcription: open.filter(|view| view.id == s.id).and_then(|view| {
@@ -1716,104 +1611,6 @@ impl Head {
         }
     }
 
-    /// The open session's view, when it is `id`'s.
-    fn view_of(&self, id: SessionId) -> Option<&SessionView> {
-        open_session(&self.view).filter(|view| view.id == id)
-    }
-
-    /// The images being prepared for `id`'s draft.
-    fn preparing_of(&self, id: SessionId) -> u32 {
-        self.preparing.get(&id).copied().unwrap_or(0)
-    }
-
-    /// Asks for `source` to be prepared for the open session's draft. Bytes
-    /// are always an image, so when the draft and the preparations in flight
-    /// fill the image cap, the cap is said and nothing is prepared. A file
-    /// may turn out to be an image: `attach_prepared` enforces the cap then.
-    fn prepare_attach(&mut self, session_id: &str, source: AttachSource, out: &mut Vec<Out>) {
-        let Some(id) = self.open_head(session_id).map(|session| session.id) else {
-            return;
-        };
-        if matches!(source, AttachSource::Bytes(_)) {
-            let held = self.view_of(id).map_or(0, |view| view.draft_images.len());
-            let preparing = usize::try_from(self.preparing_of(id)).unwrap_or(usize::MAX);
-            if held.saturating_add(preparing) >= ATTACHMENTS_MAX {
-                out.push(images_full());
-                return;
-            }
-        }
-        *self.preparing.entry(id).or_insert(0) += 1;
-        out.push(Out::Prepare {
-            session_id: id,
-            source,
-        });
-    }
-
-    /// Attaches a prepared non-image `file` to `id`'s draft, unless the draft
-    /// holds a file of that name already: a note says so, as the core would
-    /// keep the one held and drop this one without a word.
-    fn attach_file_prepared(
-        &mut self,
-        id: SessionId,
-        file: AttachedFile,
-        clock: Clock,
-        out: &mut Vec<Out>,
-    ) {
-        if let Some(view) = self.view_of(id)
-            && view.draft_files.iter().any(|held| held.name == file.name)
-        {
-            out.push(Out::Effect(PlatformEffect::Notice {
-                text: format!("a file named {} is already attached", file.name),
-            }));
-            return;
-        }
-        let action = Action::AttachFile {
-            session_id: id,
-            file,
-        };
-        self.dispatch_user(action, Purpose::Plain, clock, out);
-    }
-
-    /// Attaches a prepared `image` to `id`'s draft, unless the draft holds
-    /// it already or it would pass a cap. The caps are checked where the
-    /// view of `id` is at hand; the core refuses anything else silently.
-    fn attach_prepared(
-        &mut self,
-        id: SessionId,
-        image: AttachedImage,
-        clock: Clock,
-        out: &mut Vec<Out>,
-    ) {
-        if let Some(view) = self.view_of(id) {
-            if view
-                .draft_images
-                .iter()
-                .any(|held| held.sha256 == image.sha256)
-            {
-                return;
-            }
-            if view.draft_images.len() + 1 > ATTACHMENTS_MAX {
-                out.push(images_full());
-                return;
-            }
-            let total: u64 = view.draft_images.iter().map(|held| held.size).sum();
-            if total + image.size > ATTACHMENTS_MAX_TOTAL_BYTES {
-                out.push(Out::Effect(PlatformEffect::Notice {
-                    text: format!(
-                        "images over {} in total",
-                        format::bytes(ATTACHMENTS_MAX_TOTAL_BYTES)
-                    ),
-                }));
-                return;
-            }
-        }
-        let action = Action::Attach {
-            session_id: id,
-            image,
-        };
-        self.dispatch_user(action, Purpose::Plain, clock, out);
-    }
-
     /// Shows the next older (`older`) or newer earlier prompt; newer than
     /// the newest is the text that was being written. The shown text is
     /// the draft: it is saved like typed text.
@@ -1953,13 +1750,6 @@ impl Head {
             CreatePromptIntent::Cancel => self.recreate = None,
         }
     }
-}
-
-/// The notice for a draft at its image cap.
-fn images_full() -> Out {
-    Out::Effect(PlatformEffect::Notice {
-        text: format!("at most {ATTACHMENTS_MAX} images per message"),
-    })
 }
 
 /// The blobs of a logged user message's images; none for any other entry.

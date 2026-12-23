@@ -915,7 +915,9 @@ class _SessionPageState extends State<SessionPage> {
               child: Composer(
                 sessionId: screen.sessionId,
                 composer: screen.composer,
+                attachments: shown?.attachments,
                 send: widget.send,
+                sendPage: _send,
                 snippets: screen.snippets,
                 focusNode: _composerFocus,
                 // What is typed now waits for the turn, which waits on

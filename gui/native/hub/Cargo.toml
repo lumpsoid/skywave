@@ -47,7 +47,6 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 # `Db::refuse_writes`.
 skywave-replica = { workspace = true, features = ["fakes"] }
-image.workspace = true
 tempfile.workspace = true
 # `test-util`: a paused clock, for what comes each minute.
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

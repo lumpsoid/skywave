@@ -168,23 +168,6 @@ pub enum GuiIntent {
         session_id: String,
         snippet_id: String,
     },
-    /// Attach the file at `path` (the picker's or a drop's) to the session's
-    /// agent draft. An image (by content) is prepared as one; any other file
-    /// is copied and written into the workdir root as its file name when the
-    /// message is sent. The hub prepares it off the dispatch path and answers
-    /// a refusal as a notice; a session not open is ignored.
-    AttachFile {
-        session_id: String,
-        path: String,
-    },
-    /// Attach image bytes (a paste's or a keyboard insert's), as
-    /// `AttachFile`. `mime` is what the platform said; the hub sniffs
-    /// the bytes itself.
-    AttachImageBytes {
-        session_id: String,
-        bytes: Vec<u8>,
-        mime: String,
-    },
     /// Transcribe the recording at `path`, a file Dart recorded and hands
     /// over: the core removes it once its transcription ends (D69). The
     /// words go into the composer at the cursor when they come. For a
@@ -201,17 +184,6 @@ pub enum GuiIntent {
     /// recording goes.
     EndTranscription {
         session_id: String,
-    },
-    /// Take the image with `sha256` (64 hex digits) off the session's agent
-    /// draft.
-    DetachImage {
-        session_id: String,
-        sha256: String,
-    },
-    /// Take the file called `name` off the session's agent draft.
-    DetachFile {
-        session_id: String,
-        name: String,
     },
     /// Show the finished steps a `Steps` row folds, each as its own row
     /// under it; or fold them into it again.

@@ -5,7 +5,6 @@ use skywave_present::policy::DRAFT_SAVE_AFTER;
 use skywave_proto::{
     CommandId, CommandKind, CommandResult, Event, EventBatch, EventKind, RejectReason,
 };
-use skywave_replica::attachment;
 use skywave_replica::{
     CaptureFormat, ContentHash, Core, CoreError, DeviceId, PairedCredentials, ScreenAction,
     ScreenDevice, ScreenImage, ScreenOutcome, ScreenShot, Seam,
@@ -14,8 +13,8 @@ use skywave_replica::{
 use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
-    ActionIntent, ComposerFile, ComposerTranscription, CreatePrompt, CreatePromptIntent, RowKind,
-    ScreenView, ShellPromptView, ToolState,
+    ActionIntent, ComposerTranscription, CreatePrompt, CreatePromptIntent, RowKind, ScreenView,
+    ShellPromptView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -383,24 +382,6 @@ impl Rig {
                     self.actions.push(action.clone());
                     let result = self.core.dispatch(action);
                     self.done.push(Dispatched { tag, result });
-                }
-                other => rest.push(other),
-            }
-        }
-        rest
-    }
-
-    /// Carries out the preparations in `outs` as `run` does, here and now,
-    /// handing each result to the head. What that adds is applied; the rest
-    /// of `outs` is returned.
-    fn prepare(&mut self, outs: Vec<Out>) -> Vec<Out> {
-        let mut rest = Vec::new();
-        for out in outs {
-            match out {
-                Out::Prepare { session_id, source } => {
-                    let result = crate::attach::prepare_attachment(self._dir.path(), source);
-                    let outs = self.head.on_prepared(session_id, result, self.clock);
-                    rest.extend(self.apply(outs));
                 }
                 other => rest.push(other),
             }
@@ -801,235 +782,6 @@ fn a_message_over_the_cap_is_refused_here_and_kept() {
     rig.edit(&longest);
     rig.submit();
     assert_eq!(rig.kinds(), ["send"]);
-}
-
-/// A PNG of a 4x4 image whose colour is `shade` in red: each shade is other
-/// content, so other bytes and another hash.
-fn png(shade: u8) -> Vec<u8> {
-    let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([shade, 0, 0, 255]));
-    let mut out = Vec::new();
-    image::DynamicImage::ImageRgba8(image)
-        .write_with_encoder(image::codecs::png::PngEncoder::new(&mut out))
-        .unwrap();
-    out
-}
-
-/// The intent to attach `bytes` to the open session's draft.
-fn attach_intent(rig: &mut Rig, bytes: &[u8]) -> Vec<Out> {
-    rig.intent(GuiIntent::AttachImageBytes {
-        session_id: rig.session.0.to_string(),
-        bytes: bytes.to_vec(),
-        mime: "image/png".into(),
-    })
-}
-
-/// How many of `outs` ask for a preparation.
-fn prepares(outs: &[Out]) -> usize {
-    outs.iter()
-        .filter(|out| matches!(out, Out::Prepare { .. }))
-        .count()
-}
-
-/// Attaches `bytes` as the composer does: the intent, the preparation, then
-/// the core's answer and its snapshot. Returns the image's hash.
-fn attach(rig: &mut Rig, bytes: &[u8]) -> ContentHash {
-    let outs = attach_intent(rig, bytes);
-    rig.prepare(outs);
-    rig.results();
-    rig.view();
-    attachment::prepare(bytes).unwrap().sha256
-}
-
-#[test]
-fn an_image_is_prepared_before_it_is_attached() {
-    let mut rig = Rig::new();
-    let bytes = png(1);
-    let sha = attachment::prepare(&bytes).unwrap().sha256;
-    let stored = attachment::attachment_path(rig._dir.path(), sha);
-    let outs = attach_intent(&mut rig, &bytes);
-    assert_eq!(prepares(&outs), 1);
-    assert!(rig.actions.is_empty(), "{:?}", rig.kinds());
-    assert_eq!(rig.composer().preparing, 1);
-    assert!(!stored.exists(), "stored before it is prepared");
-
-    rig.prepare(outs);
-    assert!(stored.is_file(), "the image is stored");
-    assert_eq!(rig.kinds().last(), Some(&"attach"));
-    rig.results();
-    rig.view();
-    let composer = rig.composer();
-    assert_eq!(composer.images.len(), 1);
-    assert_eq!(composer.images[0].sha256, sha.to_string());
-    assert_eq!(composer.images[0].path, stored.display().to_string());
-    assert_eq!(composer.preparing, 0);
-}
-
-#[test]
-fn sending_waits_for_an_attachment_being_prepared() {
-    let mut rig = Rig::new();
-    rig.edit("look at this");
-    let attaching = attach_intent(&mut rig, &png(2));
-    let outs = rig.submit();
-    assert!(rig.actions.is_empty(), "{:?}", rig.kinds());
-    assert_eq!(
-        notices(&outs),
-        ["an attachment is still being prepared"],
-        "the message waits"
-    );
-    assert_eq!(rig.text(), "look at this", "the text stays");
-
-    rig.prepare(attaching);
-    rig.submit();
-    assert_eq!(rig.kinds().last(), Some(&"send"));
-}
-
-/// The intent to attach the file `name`, written with `bytes` into the rig's
-/// directory, as the picker or a drop names it.
-fn file_intent(rig: &mut Rig, name: &str, bytes: &[u8]) -> Vec<Out> {
-    let path = rig._dir.path().join(name);
-    std::fs::write(&path, bytes).unwrap();
-    rig.intent(GuiIntent::AttachFile {
-        session_id: rig.session.0.to_string(),
-        path: path.display().to_string(),
-    })
-}
-
-#[test]
-fn a_non_image_file_is_attached_as_a_file() {
-    let mut rig = Rig::new();
-    let bytes = b"%PDF-1.4 not a picture";
-    let outs = file_intent(&mut rig, "notes.pdf", bytes);
-    assert_eq!(rig.composer().preparing, 1);
-    let outs = rig.prepare(outs);
-    assert!(notices(&outs).is_empty(), "{:?}", notices(&outs));
-    assert_eq!(rig.kinds().last(), Some(&"attach file"));
-    assert_eq!(rig.composer().preparing, 0);
-
-    rig.results();
-    rig.view();
-    let composer = rig.composer();
-    assert!(composer.images.is_empty(), "{:?}", composer.images);
-    assert_eq!(
-        composer.files,
-        [ComposerFile {
-            name: "notes.pdf".into(),
-            size_label: format::bytes(u64::try_from(bytes.len()).unwrap()),
-            replaces: false,
-        }]
-    );
-    let stored = attachment::attachment_path(rig._dir.path(), ContentHash::of(bytes));
-    assert_eq!(std::fs::read(stored).unwrap(), bytes);
-}
-
-#[test]
-fn pasted_bytes_that_are_not_an_image_are_still_refused() {
-    let mut rig = Rig::new();
-    let outs = attach_intent(&mut rig, b"%PDF-1.4 not a picture");
-    let outs = rig.prepare(outs);
-    assert_eq!(notices(&outs), ["not an image"]);
-    assert!(!rig.kinds().contains(&"attach"), "{:?}", rig.kinds());
-    assert_eq!(rig.composer().preparing, 0);
-}
-
-#[test]
-fn an_image_file_is_still_attached_as_an_image() {
-    let mut rig = Rig::new();
-    let bytes = png(5);
-    let sha = attachment::prepare(&bytes).unwrap().sha256;
-    let outs = file_intent(&mut rig, "photo.png", &bytes);
-    rig.prepare(outs);
-    assert_eq!(rig.kinds().last(), Some(&"attach"));
-    rig.results();
-    rig.view();
-    let composer = rig.composer();
-    assert_eq!(composer.images.len(), 1);
-    assert_eq!(composer.images[0].sha256, sha.to_string());
-    assert!(composer.files.is_empty(), "{:?}", composer.files);
-}
-
-#[test]
-fn a_second_file_with_the_same_name_is_refused_with_a_note() {
-    let mut rig = Rig::new();
-    let outs = file_intent(&mut rig, "notes.pdf", b"%PDF-1.4 first");
-    rig.prepare(outs);
-    rig.results();
-    rig.view();
-    assert_eq!(rig.composer().files.len(), 1);
-
-    rig.actions.clear();
-    let outs = file_intent(&mut rig, "notes.pdf", b"%PDF-1.4 second");
-    let outs = rig.prepare(outs);
-    assert_eq!(
-        notices(&outs),
-        ["a file named notes.pdf is already attached"]
-    );
-    assert!(!rig.kinds().contains(&"attach file"), "{:?}", rig.kinds());
-    rig.results();
-    rig.view();
-    assert_eq!(rig.composer().files.len(), 1);
-}
-
-#[test]
-fn detaching_a_file_removes_it() {
-    let mut rig = Rig::new();
-    let outs = file_intent(&mut rig, "notes.pdf", b"%PDF-1.4 a file");
-    rig.prepare(outs);
-    rig.results();
-    rig.view();
-    assert_eq!(rig.composer().files.len(), 1);
-
-    rig.actions.clear();
-    rig.intent(GuiIntent::DetachFile {
-        session_id: rig.session.0.to_string(),
-        name: "notes.pdf".into(),
-    });
-    assert_eq!(rig.kinds().last(), Some(&"detach file"));
-    rig.results();
-    rig.view();
-    assert!(rig.composer().files.is_empty());
-}
-
-#[test]
-fn detaching_an_image_removes_it() {
-    let mut rig = Rig::new();
-    let sha = attach(&mut rig, &png(3));
-    assert_eq!(rig.composer().images.len(), 1);
-
-    let outs = rig.intent(GuiIntent::DetachImage {
-        session_id: rig.session.0.to_string(),
-        sha256: "nope".into(),
-    });
-    assert_eq!(errors(&outs), ["bad image hash"]);
-
-    rig.actions.clear();
-    rig.intent(GuiIntent::DetachImage {
-        session_id: rig.session.0.to_string(),
-        sha256: sha.to_string(),
-    });
-    assert_eq!(rig.kinds().last(), Some(&"detach"));
-    rig.results();
-    rig.view();
-    assert!(rig.composer().images.is_empty());
-}
-
-#[test]
-fn a_ninth_image_is_refused_here() {
-    let mut rig = Rig::new();
-    for shade in 0..7 {
-        attach(&mut rig, &png(shade));
-    }
-    // Positive control: the eighth is taken, and is being prepared.
-    let eighth = attach_intent(&mut rig, &png(7));
-    assert_eq!(prepares(&eighth), 1);
-    // The one being prepared counts: the ninth is refused here, unprepared.
-    let outs = attach_intent(&mut rig, &png(8));
-    assert_eq!(prepares(&outs), 0);
-    assert_eq!(notices(&outs), ["at most 8 images per message"]);
-
-    rig.prepare(eighth);
-    rig.results();
-    rig.view();
-    assert_eq!(rig.composer().images.len(), 8);
 }
 
 #[test]
