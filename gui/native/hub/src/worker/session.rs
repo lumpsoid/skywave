@@ -28,7 +28,7 @@ use crate::signals::{
     ContextsView, CopyWhat, EffortOption, GivenAnswerView, HistoryRowView, HistorySearchView,
     LoopRow, ModeOption, ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop,
     NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView, QuestionPartView, SafetyCheckView,
-    SectionLine, SectionView, SessionApprovalView, SessionFrameView, SessionIntent,
+    SectionLine, SectionView, SessionApprovalView, SessionFrameView, SessionHit, SessionIntent,
     SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
     StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
@@ -136,7 +136,18 @@ fn screen(
             epoch: _,
             visit,
             session_id,
-        } => return Ok(page.open(visit, session(&session_id)?, now, modules)),
+            hit,
+        } => {
+            let session = session(&session_id)?;
+            let hit = match hit {
+                Some(SessionHit { at, query }) => rows::logged_item(&at)?.map(|at| (query, at)),
+                None => None,
+            };
+            return Ok(match hit {
+                Some((query, at)) => page.open_at_hit(visit, session, query, at, now, modules),
+                None => page.open(visit, session, now, modules),
+            });
+        }
         SessionIntent::Close { visit } => {
             page.close(visit, now, modules);
             return Ok(None);
@@ -960,8 +971,8 @@ mod tests {
     use super::*;
     use crate::signals::{
         ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent, ListKindView,
-        PermissionModeView, RowEffectKind, RowEffectView, RowKind, SearchHit, SessionInfoIntent,
-        SessionsIntent, SettingsIntent, TimelineRow, TimelineSearchView,
+        PermissionModeView, RowEffectKind, RowEffectView, RowKind, SearchHit, SessionHit,
+        SessionInfoIntent, SessionsIntent, SettingsIntent, TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -973,6 +984,7 @@ mod tests {
             epoch: 0,
             visit: 1,
             session_id: session.0.to_string(),
+            hit: None,
         }
     }
 
@@ -1949,6 +1961,40 @@ mod tests {
             message: "not a session id: \"s1\"".into(),
         });
         assert_eq!(answer(&mut synced, step("s1")), [failed]);
+    }
+
+    #[test]
+    fn an_open_with_a_hit_answers_with_the_search_open_on_it() {
+        let (mut synced, session) = synced();
+        let said = |text: &str| EventKind::AgentMessage {
+            parent: None,
+            text: text.into(),
+            full: None,
+        };
+        synced.report(logged(session, 2, said("a needle")));
+        synced.report(logged(session, 3, said("another needle")));
+        let open_at = |at: &str| SessionIntent::Open {
+            epoch: 0,
+            visit: 1,
+            session_id: session.0.to_string(),
+            hit: Some(SessionHit {
+                at: at.into(),
+                query: "needle".into(),
+            }),
+        };
+
+        let outs = answer(&mut synced, open_at("s:2"));
+        let search = search(&outs).expect("the search is open");
+        assert_eq!(
+            (search.count_label.as_str(), search.current_key.as_deref()),
+            ("1 of 2", Some("s:2"))
+        );
+
+        let outs = answer(&mut synced, open_at("not a key"));
+        assert!(
+            matches!(&outs[..], [Out::Session(SessionShown::Failed { .. })]),
+            "{outs:?}"
+        );
     }
 
     #[test]

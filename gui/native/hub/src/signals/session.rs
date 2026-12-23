@@ -22,11 +22,14 @@ pub enum SessionIntent {
     /// The page is on top, on `session_id`, in place of any other session it
     /// was open on. `epoch` is the last `HubFailed::epoch` Dart saw (0 before
     /// any). `visit` tells this opening from every other of this run of the
-    /// app.
+    /// app. With a `hit`, a search page hit opens in its timeline: the
+    /// matches of its query marked, and its item current and shown once the
+    /// timeline holds it.
     Open {
         epoch: u32,
         visit: u32,
         session_id: String,
+        hit: Option<SessionHit>,
     },
     /// The page of `visit` is gone. One that comes after the next `Open`
     /// changes nothing.
@@ -372,6 +375,15 @@ pub enum SessionIntent {
         session_id: String,
         key: String,
     },
+}
+
+/// A search page hit to open a session at.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, SignalPiece)]
+pub struct SessionHit {
+    /// The item's key on the timeline (`SearchHitRow::at`).
+    pub at: String,
+    /// The query whose matches are marked.
+    pub query: String,
 }
 
 /// An image as pasted. `Debug` prints its size: a picture can be megabytes.

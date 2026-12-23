@@ -2469,6 +2469,26 @@ fn a_hit_marks_its_matches_and_steps_go_round_the_ends() {
 }
 
 #[test]
+fn an_open_at_a_hit_answers_with_the_search_open_on_it() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.says("needle one");
+    f.says("a needle two");
+    let rows = f.rows();
+    let one = key_of(&rows, "needle one");
+    let at = seq_of(rows.iter().find(|r| r.key == one).unwrap());
+
+    let session = f.session;
+    let screen = f
+        .call(|page, modules| {
+            page.open_at_hit(2, session, "needle".into(), at, Instant::now(), modules)
+        })
+        .unwrap();
+
+    assert_eq!(standing(&screen), ("1 of 2", false, Some(one)));
+}
+
+#[test]
 fn a_hit_waits_for_its_item_and_its_jump_unfolds_and_expands_what_hides_the_match() {
     let mut f = Fixture::new();
     f.on_screen();

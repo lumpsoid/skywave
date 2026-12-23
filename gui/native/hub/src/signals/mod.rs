@@ -105,9 +105,10 @@ pub use session::{
     EffortOption, EffortView, GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow,
     ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView,
     PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView, RowEffectKind,
-    RowEffectView, SafetyCheckView, SessionApprovalView, SessionFrameView, SessionIntent,
-    SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
-    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
+    RowEffectView, SafetyCheckView, SessionApprovalView, SessionFrameView, SessionHit,
+    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView,
+    SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow, TimelineSearchView,
+    ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,

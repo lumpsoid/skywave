@@ -231,6 +231,34 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
+        self.open_with(visit, session, None, now, modules)
+    }
+
+    /// Opens the page for `visit` on `session` as [`SessionPage::open`] does,
+    /// with a search page hit opened in its timeline as
+    /// [`SessionPage::open_hit`] opens it: the matches of `query` marked, and
+    /// the one at logged item `at` current and shown once the timeline holds
+    /// `at`.
+    pub fn open_at_hit(
+        &mut self,
+        visit: u32,
+        session: SessionId,
+        query: String,
+        at: Seq,
+        now: Instant,
+        modules: SessionModules<'_>,
+    ) -> Option<SessionScreen> {
+        self.open_with(visit, session, Some((query, at)), now, modules)
+    }
+
+    fn open_with(
+        &mut self,
+        visit: u32,
+        session: SessionId,
+        hit: Option<(String, Seq)>,
+        now: Instant,
+        modules: SessionModules<'_>,
+    ) -> Option<SessionScreen> {
         let app_screen = matches!(
             &self.state,
             State::Open { session: open, app_screen: true, .. } if *open == session
@@ -244,6 +272,9 @@ impl SessionPage {
         self.effects = Effects::default();
         self.follow_composer(now, modules);
         self.refill_composer(session);
+        if let Some((query, at)) = hit {
+            self.timeline_of(session).open_hit(query, at);
+        }
         let shown = self.look(session, app_screen, modules);
         self.show(shown.clone());
         shown
