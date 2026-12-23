@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use skywave_present::policy::ExpandFetch;
-use skywave_present::sections::{sections, starts_turn};
+use skywave_present::sections::{sections, starts_turn, wanted_blob};
 use skywave_present::steps;
 use skywave_replica::{Action, Entry, Seq, SessionId, SessionTimelineView, TimelineItem};
 
@@ -29,6 +29,7 @@ pub use model::{
     SectionLine, SectionView, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView,
     ToolState,
 };
+pub(super) use row::can_download;
 use row::{BlobHeads, RuleCandidates, creating_row, is_expanded, logged_at, row};
 use search::{Searching, Showing};
 
@@ -169,6 +170,14 @@ impl Timeline {
     ) -> Option<TimelineSearchScreen> {
         self.searching.screen(&view.timeline, rows)
     }
+}
+
+/// The download one tap on logged item `seq` of `view` asks for, as an expand
+/// asks for it: the first blob of its content nobody asked for yet, else the
+/// first whose download failed. `None` when it has none of either.
+pub(super) fn item_download(view: &SessionTimelineView, seq: Seq) -> Option<Action> {
+    let blob = wanted_blob(logged(view, seq)?)?;
+    Some(Action::DownloadBlob(blob.id))
 }
 
 /// The entry of logged item `seq` in `view`.

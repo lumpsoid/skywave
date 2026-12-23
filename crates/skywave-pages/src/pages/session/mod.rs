@@ -10,6 +10,7 @@ mod composer;
 mod contexts;
 mod frame;
 mod now;
+mod offers;
 mod settings;
 mod timeline;
 mod views;
@@ -21,9 +22,9 @@ use skywave_present::policy::question_unanswered;
 use skywave_present::text::clean_line;
 use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{
-    Action, AgentView, ApprovalId, CallId, ComposerMode, ContentHash, ContextId, Core, Decision,
-    Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, Seq, SessionAskView,
-    SessionContextsView, SessionFrameView, SessionId, TaskId,
+    Action, AgentView, ApprovalId, BlobId, CallId, CommandId, ComposerMode, ContentHash, ContextId,
+    Core, Decision, Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, Seq,
+    SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
 pub use ask::{
@@ -140,6 +141,19 @@ pub enum SessionPageError {
     NotTranscribed,
     #[error("The download was not asked for: this device could not save the request. Try again.")]
     NotDownloaded,
+    #[error("Nothing was deleted: this device could not save the delete. Delete it again.")]
+    NotDeleted,
+    #[error("Nothing was taken back: this device could not save that. Try again.")]
+    NotDiscarded,
+    #[error("The message was not sent again: this device could not save that. Try again.")]
+    NotResent,
+    #[error(
+        "Your feedback on the safety check was not sent: this device could not save it. Send it \
+         again."
+    )]
+    FeedbackNotSent,
+    #[error("“{words}” is not trusted: this device could not save the rule. Trust it again.")]
+    NotTrusted { words: String },
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -914,6 +928,154 @@ impl SessionPage {
             self.timeline_of(session).close_search();
         }
         Ok(self.current(modules))
+    }
+
+    /// Asks for the download a tap on logged item `seq` of `session`'s timeline
+    /// asks for, as its expand would, and leaves it collapsed. An item the
+    /// screen does not show with more to show changes nothing.
+    pub fn download_item(
+        &mut self,
+        session: SessionId,
+        seq: Seq,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            if !offers::item_download(screen, seq) {
+                return None;
+            }
+            let view = modules.core.session_timeline(session)?;
+            let action = timeline::item_download(&view, seq)?;
+            Some((action, SessionPageError::NotDownloaded))
+        })
+    }
+
+    /// Asks for the download of `blob`, which a row of `session`'s timeline or
+    /// the call to approve shows. One the screen offers no download of (asked
+    /// for already, or not shown) changes nothing.
+    pub fn download_blob(
+        &mut self,
+        session: SessionId,
+        blob: BlobId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            offers::download(screen, blob)
+                .then_some((Action::DownloadBlob(blob), SessionPageError::NotDownloaded))
+        })
+    }
+
+    /// Queues the delete of `blob`, a row's output, from the server and every
+    /// device, stored before this returns; the head asked the row's question
+    /// first. One no row offers to delete (a delete on its way) changes
+    /// nothing.
+    pub fn delete_blob(
+        &mut self,
+        session: SessionId,
+        blob: BlobId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            offers::delete(screen, blob)
+                .then_some((Action::DeleteBlob(blob), SessionPageError::NotDeleted))
+        })
+    }
+
+    /// Takes back `command`, a row's message, create or switch on its way or
+    /// the delete or crop of its output, or dismisses it once refused. One no
+    /// row takes back (taken back already, or sent) changes nothing.
+    pub fn discard(
+        &mut self,
+        session: SessionId,
+        command: CommandId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            offers::discard(screen, command)
+                .then_some((Action::Discard(command), SessionPageError::NotDiscarded))
+        })
+    }
+
+    /// Sends `command`, a message refused for the files it found in the
+    /// workdir, again, replacing them this time; the head asked first. One no
+    /// row offers that for changes nothing.
+    pub fn resend_replacing(
+        &mut self,
+        session: SessionId,
+        command: CommandId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            offers::resend_replacing(screen, command).then_some((
+                Action::ResendReplacing(command),
+                SessionPageError::NotResent,
+            ))
+        })
+    }
+
+    /// Queues the feedback on the safety check that the row of shell call
+    /// `call` offers, with the judgment the row sends and the user's `note`,
+    /// stored before this returns. A call no row offers feedback on changes
+    /// nothing.
+    pub fn send_feedback(
+        &mut self,
+        session: SessionId,
+        call: CallId,
+        note: Option<String>,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            let action = Action::SafetyCheckFeedback {
+                session_id: session,
+                call,
+                judgment: offers::feedback(screen, call)?,
+                note,
+            };
+            Some((action, SessionPageError::FeedbackNotSent))
+        })
+    }
+
+    /// Queues trusting shell commands that start with `words` in every
+    /// session, stored before this returns. Words no shell call's row offers
+    /// change nothing.
+    pub fn trust_command(
+        &mut self,
+        session: SessionId,
+        words: Vec<String>,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            if !offers::trust(screen, &words) {
+                return None;
+            }
+            let failure = SessionPageError::NotTrusted {
+                words: clean_line(&words.join(" ")),
+            };
+            let action = Action::SetSafetyRule {
+                session_id: session,
+                words,
+                on: true,
+            };
+            Some((action, failure))
+        })
+    }
+
+    /// [`SessionPage::run`] with what `action` makes of the last screen given,
+    /// the one the user acted on, while the page is open on `session`.
+    fn act_on_shown(
+        &mut self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+        action: impl FnOnce(&SessionScreen) -> Option<(Action, SessionPageError)>,
+    ) -> Answer {
+        let decided = match &self.state {
+            State::Open {
+                session: open,
+                shown,
+                ..
+            } if *open == session => (**shown).as_ref().and_then(action),
+            State::Open { .. } | State::Closed => None,
+        };
+        self.run(session, modules, || decided)
     }
 
     fn is_open_on(&self, session: SessionId) -> bool {

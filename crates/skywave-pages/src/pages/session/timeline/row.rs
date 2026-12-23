@@ -1017,11 +1017,16 @@ pub(super) fn blob_facts(blob: &BlobView) -> BlobFacts {
         blob_id: blob.id,
         state,
         label,
-        can_download: matches!(
-            blob.state,
-            BlobState::NotDownloaded { .. } | BlobState::Failed { .. }
-        ),
+        can_download: can_download(&blob.state),
     }
+}
+
+/// A download would fetch a blob in `state`: not downloaded, or failed.
+pub(in crate::pages::session) fn can_download(state: &BlobState) -> bool {
+    matches!(
+        state,
+        BlobState::NotDownloaded { .. } | BlobState::Failed { .. }
+    )
 }
 
 /// `target` as a row offers it.

@@ -2500,3 +2500,255 @@ fn a_hit_waits_for_its_item_and_its_jump_unfolds_and_expands_what_hides_the_matc
     assert!(!doc.expanded);
     assert_eq!(screen.search.unwrap().query, "cargo doc");
 }
+
+impl Fixture {
+    /// Logs a finished call of the agent's titled `title`, whose whole output
+    /// the server keeps as the blob `output`.
+    fn ran_keeping(&self, title: &str, output: BlobId) {
+        let call = self.calls(None, "Bash", ToolKind::Shell, title);
+        self.log(EventKind::ToolResult(skywave_proto::ToolResult {
+            call: Some(call),
+            is_error: false,
+            status: Some("exit 0".into()),
+            preview: "line 1\n".into(),
+            lines: 400,
+            output: Some(skywave_proto::Full::Blob(skywave_proto::BlobRef {
+                id: output,
+                size: 4096,
+                sha256: ContentHash::of(title.as_bytes()),
+            })),
+        }));
+    }
+
+    /// Logs a finished shell call running `command`, which the safety check
+    /// approved.
+    fn checked(&self, command: &str) -> CallId {
+        let call = self.calls(None, "Bash", ToolKind::Shell, command);
+        self.log(EventKind::SafetyCheckApproved {
+            call: Some(call),
+            tool: "Bash".into(),
+            summary: command.into(),
+            reason: "read-only".into(),
+            shell: Some(command.into()),
+        });
+        self.log(EventKind::ToolResult(skywave_proto::ToolResult {
+            call: Some(call),
+            is_error: false,
+            status: Some("exit 0".into()),
+            preview: String::new(),
+            lines: 0,
+            output: None,
+        }));
+        call
+    }
+
+    fn download_item(&mut self, seq: Seq) -> Option<SessionScreen> {
+        let session = self.session;
+        self.call(|page, modules| page.download_item(session, seq, modules))
+            .unwrap()
+    }
+
+    fn download_blob(&mut self, blob: BlobId) -> Option<SessionScreen> {
+        let session = self.session;
+        self.call(|page, modules| page.download_blob(session, blob, modules))
+            .unwrap()
+    }
+
+    fn delete_blob(&mut self, blob: BlobId) -> Option<SessionScreen> {
+        let session = self.session;
+        self.call(|page, modules| page.delete_blob(session, blob, modules))
+            .unwrap()
+    }
+
+    fn discard(&mut self, command: CommandId) -> Option<SessionScreen> {
+        let session = self.session;
+        self.call(|page, modules| page.discard(session, command, modules))
+            .unwrap()
+    }
+
+    fn resend_replacing(&mut self, command: CommandId) -> Option<SessionScreen> {
+        let session = self.session;
+        self.call(|page, modules| page.resend_replacing(session, command, modules))
+            .unwrap()
+    }
+
+    fn send_feedback(&mut self, call: CallId, note: Option<&str>) {
+        let session = self.session;
+        let note = note.map(str::to_owned);
+        self.call(|page, modules| page.send_feedback(session, call, note, modules))
+            .unwrap();
+    }
+
+    fn trust_command(&mut self, words: &[String]) {
+        let session = self.session;
+        let words = words.to_vec();
+        self.call(|page, modules| page.trust_command(session, words, modules))
+            .unwrap();
+    }
+}
+
+/// The blob target of the call titled `title`.
+fn target_of(rows: &[TimelineRow], title: &str) -> BlobTargetView {
+    row_of(rows, title).unwrap().blob_target.clone().unwrap()
+}
+
+#[test]
+fn a_row_downloads_what_it_offers_and_nothing_once_folded_away() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.on_screen();
+    let (test, bench) = (BlobId::new(), BlobId::new());
+    f.ran("cargo test", Some(test));
+    f.ran("cargo bench", Some(bench));
+    let run = run_of(&f.rows());
+    let item = seq_of(row_of(&f.unfold(run, true), "cargo test").unwrap());
+    f.unfold(run, false);
+
+    f.download_item(item);
+    f.download_blob(bench);
+    assert_eq!(downloads(&requests), Vec::new(), "neither row shows");
+
+    f.unfold(run, true);
+    let rows = f.download_item(item).unwrap().rows;
+    assert!(
+        !row_of(&rows, "cargo test").unwrap().expanded,
+        "it stays collapsed"
+    );
+    assert_eq!(downloads(&requests), vec![test]);
+    let rows = f.download_blob(bench).unwrap().rows;
+    assert_eq!(downloads(&requests), vec![bench]);
+    let facts = row_of(&rows, "cargo bench").unwrap().sections[0]
+        .blob
+        .clone();
+    assert!(!facts.unwrap().can_download, "asked for");
+
+    f.download_blob(bench);
+    f.download_blob(BlobId::new());
+    assert_eq!(
+        downloads(&requests),
+        Vec::new(),
+        "asked already, or shown nowhere"
+    );
+}
+
+#[test]
+fn an_output_is_deleted_once_and_its_delete_can_be_taken_back() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let output = BlobId::new();
+    f.ran_keeping("cargo test", output);
+    let run = run_of(&f.rows());
+    f.delete_blob(output);
+    f.delete_blob(BlobId::new());
+    assert_eq!(f.queued(), [], "folded away, or shown nowhere");
+
+    let rows = f.unfold(run, true);
+    assert!(target_of(&rows, "cargo test").delete_question.is_some());
+    let rows = f.delete_blob(output).unwrap().rows;
+    assert_eq!(f.queued(), [CommandKind::DeleteBlob { blob: output }]);
+    let target = target_of(&rows, "cargo test");
+    assert_eq!(target.delete_question, None, "on its way");
+    f.delete_blob(output);
+    assert_eq!(f.queued().len(), 1, "asked once");
+
+    f.discard(CommandId::new());
+    assert_eq!(f.queued().len(), 1, "no row takes that back");
+    f.discard(target.discard_id.unwrap());
+    assert_eq!(f.queued(), []);
+}
+
+#[test]
+fn a_message_on_its_way_is_taken_back_only_by_its_own_id() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let rev = f.open().composer.rev;
+    f.type_in(rev, "hi", false, Instant::now());
+    let rows = f.send(rev).rows;
+    let pending = rows
+        .iter()
+        .find(|row| row.kind == RowKind::PendingMessage)
+        .unwrap();
+    assert!(pending.discardable);
+    let command = pending.command_id.unwrap();
+
+    f.discard(CommandId::new());
+    assert_eq!(f.messages(), ["hi"]);
+    f.discard(command);
+    assert_eq!(f.messages(), Vec::<String>::new());
+}
+
+#[test]
+fn a_message_refused_for_a_found_file_is_resent_replacing_it_once() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.on_screen();
+    f.attach(vec![from_disk("notes.pdf")]);
+    let asked = f.asked(&requests);
+    f.prepared(asked[0].0, Ok(file("notes.pdf")));
+    let rev = f.open().composer.rev;
+    f.type_in(rev, "here", false, Instant::now());
+    let rows = f.send(rev).rows;
+    let pending = |rows: &[TimelineRow]| {
+        rows.iter()
+            .find(|row| row.kind == RowKind::PendingMessage)
+            .cloned()
+            .unwrap()
+    };
+    let command = pending(&rows).command_id.unwrap();
+    f.resend_replacing(command);
+    assert!(
+        !pending(&f.open().rows).can_resend_replacing,
+        "not refused yet"
+    );
+
+    f.seam
+        .command_file_exists(command, 0, ContentHash::of(b"old"))
+        .unwrap();
+    assert!(pending(&f.open().rows).can_resend_replacing);
+    f.resend_replacing(CommandId::new());
+    assert!(
+        pending(&f.open().rows).can_resend_replacing,
+        "no row offers that"
+    );
+    let rows = f.resend_replacing(command).unwrap().rows;
+    assert!(!pending(&rows).can_resend_replacing, "sent again");
+}
+
+#[test]
+fn feedback_and_a_trusted_command_go_only_from_a_row_that_offers_them() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let call = f.checked("cat a");
+    let run = run_of(&f.rows());
+    f.send_feedback(call, None);
+    assert_eq!(f.queued(), [], "folded away");
+
+    let rows = f.unfold(run, true);
+    let tool = row_of(&rows, "cat a").unwrap().tool.clone().unwrap();
+    assert_eq!(
+        tool.feedback.map(|facts| facts.judgment),
+        Some(SafetyJudgmentView::ShouldAsk)
+    );
+    let words = tool.rule_candidates[0].clone();
+    f.send_feedback(CallId::new(), None);
+    f.trust_command(&["rm".to_owned()]);
+    assert_eq!(f.queued(), [], "no row offers those");
+
+    f.send_feedback(call, Some("it writes"));
+    f.trust_command(&words);
+    assert!(
+        matches!(
+            &f.queued()[..],
+            [
+                CommandKind::SafetyCheckFeedback {
+                    judgment: skywave_proto::SafetyJudgment::ShouldAsk,
+                    note: Some(note),
+                    ..
+                },
+                CommandKind::SetSafetyRule { words: trusted, on: true, .. },
+            ] if note == "it writes" && *trusted == words
+        ),
+        "{:?}",
+        f.queued()
+    );
+}
