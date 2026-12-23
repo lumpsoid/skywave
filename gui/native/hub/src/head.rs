@@ -43,13 +43,13 @@ use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
 use crate::prefs::{NotificationPrefs, Prefs};
-use crate::screen::{CreateUi, Ui, rename_initial};
+use crate::screen::{RecreateUi, Ui, rename_initial};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerTranscription, ComposerView, CopyWhat, CropLinesUpdate, GuiIntent, HistoryRowView,
-    HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate, SearchUpdate,
-    SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow, TimelineUpdate,
-    UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
+    ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, CropLinesUpdate, GuiIntent,
+    HistoryRowView, HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate,
+    SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow,
+    TimelineUpdate, UsageGroupingView, UsageSpanView, Utf16Range, WorkdirTextUpdate,
 };
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -144,8 +144,8 @@ enum Purpose {
     ScreenText(u32),
     /// A draft save of the open session.
     Draft,
-    /// The new-session prompt's workdir.
-    Create,
+    /// The prompt that recreates this refused session.
+    Recreate(SessionId),
     /// The rename prompt's name.
     Rename,
     /// Anything else; only a failure matters.
@@ -418,8 +418,7 @@ pub struct Head {
     app_screen_text: Option<AppScreenTextResult>,
     /// The number of the newest typed text; only its answer is kept.
     app_screen_text_seq: Option<u32>,
-    create: Option<CreateUi>,
-    create_tag: Option<Tag>,
+    recreate: Option<RecreateUi>,
     rename: Option<RenamePrompt>,
     rename_tag: Option<Tag>,
     /// The usage screen's days and grouping (`UsageShow`).
@@ -583,16 +582,13 @@ impl Head {
                 kind: NotifyKind::Idle,
             }));
         }
-        // A prompt goes with its screen; a recreate prompt stays on its
-        // refused session's page.
-        let keeps_prompt = match (&view.screen, &self.create) {
-            (Screen::SessionList(_), Some(create)) => create.recreate.is_none(),
-            (Screen::SessionList(_), None) => true,
-            (Screen::Session(session), Some(create)) => Some(session.id) == create.recreate,
-            _ => false,
-        };
-        if !keeps_prompt {
-            self.create = None;
+        // A prompt goes with its screen.
+        if let Some(recreate) = &self.recreate {
+            let fits =
+                matches!(&view.screen, Screen::Session(session) if session.id == recreate.session);
+            if !fits {
+                self.recreate = None;
+            }
         }
         if let Some(rename) = &self.rename {
             let fits = matches!(&view.screen, Screen::Session(session)
@@ -605,13 +601,6 @@ impl Head {
             .zip(self.session.as_ref())
             .and_then(|(view, session)| find(view, session.search.as_ref()?.current?));
         self.view = Some(view);
-        if let (Some(create), Some(Screen::SessionList(list))) =
-            (&mut self.create, self.view.as_ref().map(|v| &v.screen))
-            && let Some(completion) = &list.completion
-        {
-            // A reply never rewrites the input: only user actions do.
-            create.picker.settle(&create.input, Some(completion));
-        }
         self.follow_session();
         self.step_workdir_open(&mut out);
         if let Some(view) = &self.view {
@@ -740,9 +729,11 @@ impl Head {
                     session.saver.failed(clock.now);
                 }
             }
-            Purpose::Create => {
-                if done.result.is_ok() && self.create_tag == Some(done.tag) {
-                    self.create = None;
+            Purpose::Recreate(session) => {
+                if done.result.is_ok()
+                    && self.recreate.as_ref().is_some_and(|r| r.session == session)
+                {
+                    self.recreate = None;
                 }
             }
             Purpose::Rename => {
@@ -1416,16 +1407,6 @@ impl Head {
                     self.dispatch_user(Action::OpenSession(id), Purpose::Plain, clock, out);
                 }
             }
-            GuiIntent::CreateOpen => {
-                if let Some(Screen::SessionList(list)) = self.view.as_ref().map(|v| &v.screen)
-                    && list.kind == skywave_replica::ListKind::Active
-                {
-                    let mut create = CreateUi::default();
-                    let action = create.picker.start(&create.input);
-                    self.create = Some(create);
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
-            }
             GuiIntent::RecreateOpen => {
                 let refused = match self.view.as_ref().map(|v| &v.screen) {
                     Some(Screen::Session(session)) => session
@@ -1437,167 +1418,16 @@ impl Head {
                 };
                 if let Some(pending) = refused {
                     self.revs += 1;
-                    let mut create = CreateUi {
-                        input: pending.workdir.clone(),
+                    self.recreate = Some(RecreateUi {
+                        session: pending.session_id,
                         rev: self.revs,
-                        conversation: pending.conversation.clone().unwrap_or_default(),
-                        worktree: pending.worktree.clone().unwrap_or_default(),
-                        recreate: Some(pending.session_id),
-                        ..Default::default()
-                    };
-                    let action = create.picker.start(&create.input);
-                    self.create = Some(create);
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
+                        workdir: pending.workdir,
+                        conversation: pending.conversation.unwrap_or_default(),
+                        worktree: pending.worktree.unwrap_or_default(),
+                    });
                 }
             }
-            GuiIntent::CompletionTyped { input } => {
-                let Some(create) = &mut self.create else {
-                    return Ok(());
-                };
-                create.input = input.chars().filter(|c| !c.is_control()).collect();
-                let action = create.picker.edited(&create.input);
-                self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::CreateConversationTyped { conversation } => {
-                if let Some(create) = &mut self.create {
-                    create.conversation =
-                        conversation.chars().filter(|c| !c.is_control()).collect();
-                }
-            }
-            GuiIntent::CreateWorktreeTyped { worktree } => {
-                if let Some(create) = &mut self.create {
-                    create.worktree = worktree.chars().filter(|c| !c.is_control()).collect();
-                }
-            }
-            GuiIntent::CompletionComplete => {
-                let completion = self.completion();
-                let Some(create) = &mut self.create else {
-                    return Ok(());
-                };
-                let (next, action) = create.picker.complete(&create.input, completion.as_ref());
-                if let Some(next) = next {
-                    self.revs += 1;
-                    create.input = next;
-                    create.rev = self.revs;
-                }
-                self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::CompletionMove { up } => {
-                let completion = self.completion();
-                if let Some(create) = &mut self.create {
-                    if up {
-                        create.picker.up();
-                    } else {
-                        create.picker.down(&create.input, completion.as_ref());
-                    }
-                }
-            }
-            GuiIntent::CompletionAccept => {
-                let completion = self.completion();
-                let Some(create) = &mut self.create else {
-                    return Ok(());
-                };
-                if let Some((next, action)) =
-                    create.picker.choose(&create.input, completion.as_ref())
-                {
-                    self.revs += 1;
-                    create.input = next;
-                    create.rev = self.revs;
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                } else {
-                    // Blank or unacceptable paths are refused by the core
-                    // or the server, not here.
-                    let action = match create.recreate {
-                        Some(session_id) => Action::RecreateSession {
-                            session_id,
-                            workdir: create.input.clone(),
-                            conversation: Some(create.conversation.clone()),
-                            worktree: Some(create.worktree.clone()),
-                        },
-                        None => Action::CreateSession {
-                            conversation: Some(create.conversation.clone()),
-                            workdir: create.input.clone(),
-                            worktree: Some(create.worktree.clone()),
-                        },
-                    };
-                    let tag = self.dispatch_user(action, Purpose::Create, clock, out);
-                    self.create_tag = Some(tag);
-                }
-            }
-            GuiIntent::CompletionPick { index } => {
-                let completion = self.completion();
-                let Some(create) = &mut self.create else {
-                    return Ok(());
-                };
-                let Ok(index) = usize::try_from(index) else {
-                    return Ok(());
-                };
-                if let Some((next, action)) =
-                    create
-                        .picker
-                        .pick(index, &create.input, completion.as_ref())
-                {
-                    self.revs += 1;
-                    create.input = next;
-                    create.rev = self.revs;
-                    self.dispatch_user(action, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::ConversationsOpen => {
-                if let Some(Screen::SessionList(list)) = self.view.as_ref().map(|v| &v.screen)
-                    && list.kind == skywave_replica::ListKind::Active
-                {
-                    self.dispatch_user(Action::ListConversations, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::ConversationPick { conversation_id } => {
-                let workdir = match self.view.as_ref().map(|v| &v.screen) {
-                    Some(Screen::SessionList(list)) => list
-                        .conversations
-                        .iter()
-                        .flat_map(|picker| &picker.items)
-                        .find(|item| item.id == conversation_id)
-                        .map(|item| item.workdir.clone()),
-                    _ => None,
-                };
-                let Some(workdir) = workdir else {
-                    return Ok(());
-                };
-                // The core closes the picker as it takes the session.
-                let action = Action::CreateSession {
-                    workdir,
-                    conversation: Some(conversation_id),
-                    worktree: None,
-                };
-                let tag = self.dispatch_user(action, Purpose::Create, clock, out);
-                self.create_tag = Some(tag);
-            }
-            GuiIntent::ConversationsClose => {
-                let open = matches!(
-                    self.view.as_ref().map(|v| &v.screen),
-                    Some(Screen::SessionList(list)) if list.conversations.is_some()
-                );
-                if open {
-                    self.dispatch_user(Action::EndConversations, Purpose::Plain, clock, out);
-                }
-            }
-            GuiIntent::CompletionCancel => {
-                let completing = matches!(
-                    self.view.as_ref().map(|v| &v.screen),
-                    Some(Screen::SessionList(list)) if list.completion.is_some()
-                );
-                let Some(create) = &mut self.create else {
-                    return Ok(());
-                };
-                if create.picker.unhighlight() {
-                    return Ok(());
-                }
-                let end = create.picker.cancel(completing);
-                self.create = None;
-                if let Some(end) = end {
-                    self.dispatch_user(end, Purpose::Plain, clock, out);
-                }
-            }
+            GuiIntent::Recreate { intent } => self.recreate(intent, clock, out),
             GuiIntent::RenameOpen { session_id } => {
                 let id: SessionId = intents::id("session", &session_id)?;
                 let initial = match self.view.as_ref().map(|v| &v.screen) {
@@ -1965,7 +1795,7 @@ impl Head {
             _ => None,
         };
         let ui = Ui {
-            create: self.create.as_ref(),
+            recreate: self.recreate.as_ref(),
             rename: self.rename.as_ref(),
             composer: composer.as_ref(),
             usage: self.usage,
@@ -2436,12 +2266,43 @@ impl Head {
             })
     }
 
-    /// The completion the new-session prompt shows, if the session list is
-    /// on screen with one.
-    fn completion(&self) -> Option<skywave_replica::Completion> {
-        match self.view.as_ref().map(|v| &v.screen) {
-            Some(Screen::SessionList(list)) => list.completion.clone(),
-            _ => None,
+    /// What the user did in the prompt that recreates a refused session. It
+    /// completes nothing, so it has no row to move to or enter. An edit of an
+    /// older fill changes nothing.
+    fn recreate(&mut self, intent: CreatePromptIntent, clock: Clock, out: &mut Vec<Out>) {
+        let Some(recreate) = &mut self.recreate else {
+            return;
+        };
+        let line = |text: String| text.chars().filter(|c| !c.is_control()).collect();
+        match intent {
+            CreatePromptIntent::WorkdirTyped { rev, workdir } if rev == recreate.rev => {
+                recreate.workdir = line(workdir);
+            }
+            CreatePromptIntent::ConversationTyped { rev, conversation } if rev == recreate.rev => {
+                recreate.conversation = line(conversation);
+            }
+            CreatePromptIntent::WorktreeTyped { rev, worktree } if rev == recreate.rev => {
+                recreate.worktree = line(worktree);
+            }
+            CreatePromptIntent::WorkdirTyped { .. }
+            | CreatePromptIntent::ConversationTyped { .. }
+            | CreatePromptIntent::WorktreeTyped { .. }
+            | CreatePromptIntent::Complete
+            | CreatePromptIntent::Move { .. }
+            | CreatePromptIntent::Enter { .. } => {}
+            CreatePromptIntent::Accept => {
+                // Blank or unacceptable paths are refused by the core or the
+                // server, not here.
+                let session_id = recreate.session;
+                let action = Action::RecreateSession {
+                    session_id,
+                    workdir: recreate.workdir.clone(),
+                    conversation: Some(recreate.conversation.clone()),
+                    worktree: Some(recreate.worktree.clone()),
+                };
+                self.dispatch_user(action, Purpose::Recreate(session_id), clock, out);
+            }
+            CreatePromptIntent::Cancel => self.recreate = None,
         }
     }
 }

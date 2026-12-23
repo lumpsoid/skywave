@@ -66,22 +66,21 @@ pub use pairing::{
 };
 pub use screen::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
-    CandidateView, CompletionPopup, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerTranscription, ComposerView, ContextRow, ConversationIdView, ConversationRowView,
-    ConversationsView, CreatePrompt, EffortOption, EffortView, HistoryRowView, HistorySearchView,
-    InfoFieldView, InfoSectionView, LimitRowView, LimitsView, LoginFlowState, ModeOption,
-    ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
-    PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption,
-    SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView,
-    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
-    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
-    SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
-    ViewTab,
+    ComposerFile, ComposerImage, ComposerModeView, ComposerTranscription, ComposerView, ContextRow,
+    ConversationIdView, EffortOption, EffortView, HistoryRowView, HistorySearchView, InfoFieldView,
+    InfoSectionView, LimitRowView, LimitsView, LoginFlowState, ModeOption, ModelOption,
+    NotificationsView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView,
+    QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView,
+    SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView, SessionScreen,
+    SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
+    StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
+    SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use session_list::{
-    CreatingView, DeleteFromView, ListKindView, NoteView, SessionGroupView, SessionRowView,
-    SessionsIntent, SessionsShown,
+    CandidateView, CompletionPopup, ConversationRowView, ConversationsView, CreatePrompt,
+    CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView, NoteView,
+    SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
 };
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
 pub use timeline::{

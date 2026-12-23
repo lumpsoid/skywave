@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::crop::{BlobTargetView, CropScreen};
 use super::search::Utf16Range;
+use super::session_list::CreatePrompt;
 use super::timeline::{OutgoingView, SectionView, ToolKindView};
 use super::workdir::WorkdirScreen;
 
@@ -24,19 +25,12 @@ pub struct ScreenUpdate {
 pub enum ScreenView {
     /// Never paired: Dart shows the pairing page, which has its own channel.
     Unpaired,
-    /// The session list, which has its own channel: what is still Rust's to
-    /// say over it.
+    /// The session list, which has its own channel; only its layout is still
+    /// here.
     SessionList {
         /// Show the rows as one plain list in recency order, not grouped by
         /// project (`SetPlainList`).
         plain: bool,
-        /// The new-session prompt, while open (`CreateOpen`); it closes
-        /// once the core took the session.
-        create: Option<CreatePrompt>,
-        /// The picker of the server agent's conversations, while open
-        /// (`ConversationsOpen`); it closes on `ConversationsClose`, once
-        /// one is picked, or on leaving the list.
-        conversations: Option<ConversationsView>,
     },
     Session {
         session: SessionScreen,
@@ -442,84 +436,6 @@ pub struct UsageRowView {
     pub tokens_label: String,
     /// `7 turns`.
     pub turns_label: String,
-}
-
-/// The conversations the server's agent keeps, to continue one in a new
-/// session: newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct ConversationsView {
-    pub rows: Vec<ConversationRowView>,
-    /// `listing…`, `only the newest are listed`; `None` otherwise.
-    pub status_label: Option<String>,
-    /// What an empty picker says: asking, none under the roots, or why
-    /// the server cannot list (`offline · …`, `can't list conversations:
-    /// …`); `None` when it has rows.
-    pub empty_label: Option<String>,
-    /// `empty_label` says why the server could not list: a warning.
-    pub unavailable: bool,
-}
-
-/// One conversation of the picker. `ConversationPick` continues it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct ConversationRowView {
-    /// The agent's id for it, for `ConversationPick`.
-    pub conversation_id: String,
-    /// The agent's title, else its first prompt, else its id.
-    pub title: String,
-    /// `…/personal/skywave · 3 h ago · 42 messages`.
-    pub detail: String,
-    /// `already in Skywave: “fix the flaky test”`, `continued in …`;
-    /// `None` when Skywave has it nowhere.
-    pub link_label: Option<String>,
-    /// The session running it now, to open instead (`OpenSession`).
-    pub session_id: Option<String>,
-}
-
-/// The new-session prompt: a server workdir with completion, and the
-/// optional outside conversation id and worktree branch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct CreatePrompt {
-    /// The input as the hub last set it; Dart overwrites its field only
-    /// when `input_rev` changes (a completion filled it in).
-    pub input: String,
-    /// Changes when a user action (Tab, Enter, a tap) rewrote the input;
-    /// never on a reply.
-    pub input_rev: u32,
-    /// The candidate list; shown whenever the core has a completion.
-    pub popup: Option<CompletionPopup>,
-    /// The conversation id as the hub last set it: empty, or the refused
-    /// create's when recreating. Dart overwrites its field only when
-    /// `input_rev` changes, like `input`.
-    pub conversation: String,
-    /// The worktree branch as the hub last set it; written into its field
-    /// the same way as `conversation`.
-    pub worktree: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct CompletionPopup {
-    pub candidates: Vec<CandidateView>,
-    /// The highlighted candidate; none until ↓ (Enter then creates).
-    pub selected: Option<u32>,
-    /// The candidates are for an earlier input while a new directory loads:
-    /// shown dimmed, and they cannot be highlighted or chosen.
-    pub stale: bool,
-    /// A listing is pending: Dart shows a progress bar, not a label.
-    pub loading: bool,
-    /// `offline · recent only`, `more not shown · keep typing`.
-    pub status_label: Option<String>,
-    /// `no matching directories`, when there are no candidates.
-    pub empty_label: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct CandidateView {
-    pub path: String,
-    /// The text a row shows: for a server listing under the input's
-    /// directory, the name past it; otherwise the full path.
-    pub label: String,
-    /// From recent workdirs, not the server's listing.
-    pub recent: bool,
 }
 
 /// The rename prompt, over the open session.

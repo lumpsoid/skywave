@@ -319,6 +319,35 @@ void main() {
     ]);
   });
 
+  testWidgets('the recreate prompt sends its intents and picks no '
+      'conversation', (tester) async {
+    tall(tester);
+    final sent = <GuiIntent>[];
+    await pumpSession(
+      tester,
+      screen: screenWith(
+        create: const CreatePrompt(
+          input: '/srv/typo',
+          inputRev: 7,
+          conversation: '',
+          worktree: '',
+        ),
+      ),
+      timeline: holding(const []),
+      sent: sent,
+    );
+    sent.clear();
+    await tester.enterText(find.byKey(const Key('create-workdir')), '/srv/x');
+    await tester.tap(find.text('Create'));
+    expect(sent, [
+      const GuiIntentRecreate(
+        intent: CreatePromptIntentWorkdirTyped(rev: 7, workdir: '/srv/x'),
+      ),
+      const GuiIntentRecreate(intent: CreatePromptIntentAccept()),
+    ]);
+    expect(find.byKey(const Key('create-pick-conversation')), findsNothing);
+  });
+
   testWidgets('a queued creation offers Dismiss but not Recreate', (
     tester,
   ) async {

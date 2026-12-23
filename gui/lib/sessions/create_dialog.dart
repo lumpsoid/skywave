@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
 
 /// The new-session prompt: a workdir on the server, with completion. It
-/// shows while Rust's `CreatePrompt` is set and goes once Rust clears it.
+/// shows while Rust's `CreatePrompt` is set and goes once Rust clears it. The
+/// session list shows it for a new session, a refused session's page to
+/// recreate it.
 ///
 /// Keys as in the TUI: Tab completes (or takes the highlighted candidate),
 /// Up/Down move the highlight, Enter takes it or creates the session, Esc
@@ -14,24 +16,34 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// what it does is Rust's. A tap on a candidate takes it.
 ///
 /// The candidate list sits in a box of fixed height, with a loading bar
-/// slot above it and a status line below, so the dialog never changes size
-/// as the list does.
+/// slot above it and a status line below, and a refused workdir says why on
+/// a line kept free for it, so the dialog keeps its size as they change (a
+/// narrow one may need a second line for why).
 ///
-/// The workdir field is the user's; it takes Rust's input only when
-/// `input_rev` changes (a completion filled it in). A second, optional
-/// field takes the id of a Claude Code conversation started outside
-/// Skywave, to continue it; a third takes an optional worktree branch.
-/// Both take Rust's value the same way, when `input_rev` changes (a
-/// recreate fills them with the refused create's), and their edits are
-/// sent; Enter in either creates the session like Enter in the workdir
-/// field.
-/// "Pick a conversation…" opens the server agent's conversations instead
-/// (`ConversationPicker`), to continue one in its own workdir.
+/// The fields are the user's; they take Rust's values only when `input_rev`
+/// changes (a completion filled the workdir in, a recreate all three). Each
+/// edit names the `input_rev` it was made on, so Rust can drop a late one.
+/// The two optional fields take the id of a Claude Code conversation started
+/// outside Skywave, to continue it, and a worktree branch; Enter in either
+/// creates the session like Enter in the workdir field.
 class CreateDialog extends StatefulWidget {
-  const CreateDialog({required this.prompt, required this.send, super.key});
+  const CreateDialog({
+    required this.prompt,
+    required this.send,
+    this.onPickConversation,
+    this.failure,
+    super.key,
+  });
 
   final CreatePrompt prompt;
-  final SendIntent send;
+  final void Function(CreatePromptIntent intent) send;
+
+  /// Opens the server agent's conversations (`ConversationPicker`), to
+  /// continue one in its own workdir; null where they are not offered.
+  final VoidCallback? onPickConversation;
+
+  /// Why the last intent failed.
+  final String? failure;
 
   @override
   State<CreateDialog> createState() => _CreateDialogState();
@@ -45,25 +57,26 @@ class _CreateDialogState extends State<CreateDialog> {
   final _conversation = TextEditingController();
   final _worktree = TextEditingController();
   final _list = ScrollController();
-  int? _rev;
+
+  /// The `input_rev` the fields were last filled at.
+  late int _rev;
 
   @override
   void initState() {
     super.initState();
-    _take(widget.prompt);
+    _fill(widget.prompt);
   }
 
   @override
   void didUpdateWidget(CreateDialog old) {
     super.didUpdateWidget(old);
-    _take(widget.prompt);
+    if (widget.prompt.inputRev != _rev) _fill(widget.prompt);
     if (widget.prompt.popup?.selected != old.prompt.popup?.selected) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
     }
   }
 
-  void _take(CreatePrompt prompt) {
-    if (prompt.inputRev == _rev) return;
+  void _fill(CreatePrompt prompt) {
     _rev = prompt.inputRev;
     _input.value = _valueOf(prompt.input);
     _conversation.value = _valueOf(prompt.conversation);
@@ -90,21 +103,21 @@ class _CreateDialogState extends State<CreateDialog> {
     }
   }
 
-  void _send(GuiIntent intent) => widget.send(intent);
+  void _send(CreatePromptIntent intent) => widget.send(intent);
 
   KeyEventResult _key(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final intent = switch (event.logicalKey) {
       LogicalKeyboardKey.tab when event is KeyDownEvent =>
-        const GuiIntentCompletionComplete(),
+        const CreatePromptIntentComplete(),
       // Rust ignores a move when nothing is listed.
-      LogicalKeyboardKey.arrowUp => const GuiIntentCompletionMove(up: true),
-      LogicalKeyboardKey.arrowDown => const GuiIntentCompletionMove(up: false),
+      LogicalKeyboardKey.arrowUp => const CreatePromptIntentMove(up: true),
+      LogicalKeyboardKey.arrowDown => const CreatePromptIntentMove(up: false),
       LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter
           when event is KeyDownEvent =>
-        const GuiIntentCompletionAccept(),
+        const CreatePromptIntentAccept(),
       LogicalKeyboardKey.escape when event is KeyDownEvent =>
-        const GuiIntentCompletionCancel(),
+        const CreatePromptIntentCancel(),
       _ => null,
     };
     if (intent == null) return KeyEventResult.ignored;
@@ -117,8 +130,8 @@ class _CreateDialogState extends State<CreateDialog> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final intent = switch (event.logicalKey) {
       LogicalKeyboardKey.enter ||
-      LogicalKeyboardKey.numpadEnter => const GuiIntentCompletionAccept(),
-      LogicalKeyboardKey.escape => const GuiIntentCompletionCancel(),
+      LogicalKeyboardKey.numpadEnter => const CreatePromptIntentAccept(),
+      LogicalKeyboardKey.escape => const CreatePromptIntentCancel(),
       _ => null,
     };
     if (intent == null) return KeyEventResult.ignored;
@@ -160,7 +173,9 @@ class _CreateDialogState extends State<CreateDialog> {
                   itemBuilder: (context, i) => _CandidateTile(
                     candidate: candidates[i],
                     selected: i == popup?.selected,
-                    onTap: () => _send(GuiIntentCompletionPick(index: i)),
+                    onTap: () => _send(
+                      CreatePromptIntentEnter(path: candidates[i].path),
+                    ),
                   ),
                 ),
                 if (candidates.isEmpty)
@@ -208,7 +223,7 @@ class _CreateDialogState extends State<CreateDialog> {
     final theme = Theme.of(context);
     return StateDialog(
       label: 'Cancel new session',
-      onDismiss: () => _send(const GuiIntentCompletionCancel()),
+      onDismiss: () => _send(const CreatePromptIntentCancel()),
       child: AlertDialog(
         title: const Text('New session'),
         content: SizedBox(
@@ -227,17 +242,23 @@ class _CreateDialogState extends State<CreateDialog> {
                   style: monoText,
                   decoration: InputDecoration(
                     labelText: 'Workdir on the server',
+                    // Keeps the line of errorText free.
+                    helperText: ' ',
+                    // A narrow window needs both.
+                    errorMaxLines: 2,
+                    errorText: widget.prompt.workdirProblem,
                     suffixIcon: IconButton(
                       tooltip: 'Complete',
                       icon: const Icon(Icons.keyboard_tab),
                       onPressed: () =>
-                          _send(const GuiIntentCompletionComplete()),
+                          _send(const CreatePromptIntentComplete()),
                     ),
                   ),
-                  onChanged: (text) =>
-                      _send(GuiIntentCompletionTyped(input: text)),
+                  onChanged: (text) => _send(
+                    CreatePromptIntentWorkdirTyped(rev: _rev, workdir: text),
+                  ),
                   // A soft keyboard's done key; hardware Enter is in _key.
-                  onSubmitted: (_) => _send(const GuiIntentCompletionAccept()),
+                  onSubmitted: (_) => _send(const CreatePromptIntentAccept()),
                 ),
               ),
               // Reserved whether or not Rust is listing: no movement.
@@ -264,9 +285,12 @@ class _CreateDialogState extends State<CreateDialog> {
                     hintText: 'leave empty for a new conversation',
                   ),
                   onChanged: (text) => _send(
-                    GuiIntentCreateConversationTyped(conversation: text),
+                    CreatePromptIntentConversationTyped(
+                      rev: _rev,
+                      conversation: text,
+                    ),
                   ),
-                  onSubmitted: (_) => _send(const GuiIntentCompletionAccept()),
+                  onSubmitted: (_) => _send(const CreatePromptIntentAccept()),
                 ),
               ),
               const SizedBox(height: 8),
@@ -281,31 +305,36 @@ class _CreateDialogState extends State<CreateDialog> {
                     labelText: 'New worktree on branch (optional)',
                     hintText: 'leave empty to run in the directory itself',
                   ),
-                  onChanged: (text) =>
-                      _send(GuiIntentCreateWorktreeTyped(worktree: text)),
-                  onSubmitted: (_) => _send(const GuiIntentCompletionAccept()),
+                  onChanged: (text) => _send(
+                    CreatePromptIntentWorktreeTyped(rev: _rev, worktree: text),
+                  ),
+                  onSubmitted: (_) => _send(const CreatePromptIntentAccept()),
                 ),
               ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  key: const Key('create-pick-conversation'),
-                  icon: const Icon(Icons.history),
-                  label: const Text('Pick a conversation…'),
-                  onPressed: () => _send(const GuiIntentConversationsOpen()),
+              if (widget.onPickConversation case final onPick?) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('create-pick-conversation'),
+                    icon: const Icon(Icons.history),
+                    label: const Text('Pick a conversation…'),
+                    onPressed: onPick,
+                  ),
                 ),
-              ),
+              ],
+              if (widget.failure case final failure?)
+                FailureNote(message: failure),
             ],
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => _send(const GuiIntentCompletionCancel()),
+            onPressed: () => _send(const CreatePromptIntentCancel()),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => _send(const GuiIntentCompletionAccept()),
+            onPressed: () => _send(const CreatePromptIntentAccept()),
             child: const Text('Create'),
           ),
         ],

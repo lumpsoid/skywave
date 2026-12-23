@@ -19,7 +19,7 @@ typedef SessionsChannel = PageChannel<SessionsShown, SessionsIntent>;
 
 /// The session list, active, archived or all, with what each row's menu does;
 /// and the sessions this device is creating. Over it, the new-session prompt
-/// and the conversation picker while Rust holds them open.
+/// and the conversation picker while the list Rust sent holds them.
 ///
 /// It shows the latest list Rust sent and sends what the user did. A tap that
 /// no longer matches the list is answered by Rust with the list as it is, so
@@ -45,16 +45,14 @@ class SessionListPage extends StatefulWidget {
   final ListKindView list;
   final void Function(ListKindView list) onList;
 
-  /// What Rust still says of the list on its screen: the layout, and the
-  /// prompts over it.
+  /// What Rust still says of the list on its screen: the layout.
   final ScreenViewSessionList screen;
 
   /// Nothing covers the page. Under another one it shows no prompt, whose
   /// field would keep the focus.
   final bool onTop;
 
-  /// For what Rust still does itself: opening its screens, the prompts and the
-  /// layout.
+  /// For what Rust still does itself: opening its screens and the layout.
   final SendIntent send;
 
   /// Opens the worktrees page.
@@ -144,6 +142,8 @@ class _SessionListPageState extends State<SessionListPage> {
   @override
   Widget build(BuildContext context) {
     final send = widget.send;
+    final newSession = widget.onTop ? _shown?.newSession : null;
+    final picker = newSession?.conversations;
     return Stack(
       children: [
         _SearchKey(
@@ -183,7 +183,7 @@ class _SessionListPageState extends State<SessionListPage> {
             ),
             floatingActionButton: _shown?.canCreate ?? false
                 ? FloatingActionButton.extended(
-                    onPressed: () => send(const GuiIntentCreateOpen()),
+                    onPressed: () => _send(const SessionsIntentCreateOpen()),
                     icon: const Icon(Icons.add),
                     label: const Text('New session'),
                   )
@@ -194,7 +194,7 @@ class _SessionListPageState extends State<SessionListPage> {
                 children: [
                   // Above the list, not in it: the row that failed may be far
                   // down.
-                  if (_failure case final failure?)
+                  if (_failure case final failure? when newSession == null)
                     FailureNote(message: failure),
                   Expanded(
                     child: CustomScrollView(
@@ -220,12 +220,24 @@ class _SessionListPageState extends State<SessionListPage> {
             ),
           ),
         ),
-        if (widget.onTop) ...[
-          if (widget.screen.create case final create?)
-            CreateDialog(prompt: create, send: send),
-          if (widget.screen.conversations case final picker?)
-            ConversationPicker(picker: picker, send: send),
-        ],
+        if (newSession != null)
+          CreateDialog(
+            prompt: newSession.prompt,
+            send: (intent) => _send(SessionsIntentCreate(intent: intent)),
+            onPickConversation: () =>
+                _send(const SessionsIntentConversationsOpen()),
+            failure: picker == null ? _failure : null,
+          ),
+        if (picker != null)
+          ConversationPicker(
+            picker: picker,
+            send: _send,
+            onOpenSession: (sessionId) {
+              _send(const SessionsIntentCreateClose());
+              _openSession(sessionId);
+            },
+            failure: _failure,
+          ),
         if (_renaming case final row?)
           RenameDialog(
             key: ValueKey(row.sessionId),

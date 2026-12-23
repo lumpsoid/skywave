@@ -9,6 +9,7 @@ use super::screen::{
     EffortView, PermissionModeView, SessionViewKind, StorageGroupingView, UsageGroupingView,
     UsageSpanView,
 };
+use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
 use super::workdir::WorkdirPaneKind;
 
@@ -296,52 +297,13 @@ pub enum GuiIntent {
     GlobalSearchOpen {
         key: String,
     },
-    /// Open the new-session prompt.
-    CreateOpen,
     /// Open the new-session prompt filled from the refused create of the
     /// session on screen.
     RecreateOpen,
-    /// The workdir input changed.
-    CompletionTyped {
-        input: String,
+    /// What the user did in that prompt.
+    Recreate {
+        intent: CreatePromptIntent,
     },
-    /// The outside conversation id field changed.
-    CreateConversationTyped {
-        conversation: String,
-    },
-    /// The new-worktree branch field changed.
-    CreateWorktreeTyped {
-        worktree: String,
-    },
-    /// Tab: open the highlighted row, else fill or list again.
-    CompletionComplete,
-    /// Move the highlight: ↓ from none highlights the first row, ↑ from
-    /// the first returns to none.
-    CompletionMove {
-        up: bool,
-    },
-    /// Enter: open the highlighted row, else create the session.
-    CompletionAccept,
-    /// Esc: unselect, else close the prompt.
-    CompletionCancel,
-    /// A tap on a row: open the candidate at `index` (of the popup's
-    /// `candidates`). One not choosable (stale, or out of range) is ignored.
-    CompletionPick {
-        index: u32,
-    },
-    /// Open the picker of the server agent's conversations, or list them
-    /// again while it is open. Only over the active list.
-    ConversationsOpen,
-    /// Continue the listed conversation `conversation_id` in a new session
-    /// in its workdir; the new-session prompt closes once the core took
-    /// it, as on `CompletionAccept`. One no longer listed is ignored. To
-    /// open the session already running it instead, `OpenSession` its
-    /// `session_id`.
-    ConversationPick {
-        conversation_id: String,
-    },
-    /// Close the conversation picker; the new-session prompt stays.
-    ConversationsClose,
     /// Open the rename prompt for the open session.
     RenameOpen {
         session_id: String,

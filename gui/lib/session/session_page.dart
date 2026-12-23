@@ -723,7 +723,10 @@ class _SessionPageState extends State<SessionPage> {
           ),
         if (screen.create case final create?)
           Positioned.fill(
-            child: CreateDialog(prompt: create, send: widget.send),
+            child: CreateDialog(
+              prompt: create,
+              send: (intent) => widget.send(GuiIntentRecreate(intent: intent)),
+            ),
           ),
       ],
     );

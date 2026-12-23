@@ -1615,7 +1615,10 @@ no longer decodes rather than failing.
   mints the session's id and adds this device's new-session defaults, D67),
   which opens the new session's page (D68) and ends the picker, as do
   `EndConversations` and leaving the list.
-  Nothing is stored: the listing goes stale at once.
+  Nothing is stored: the listing goes stale at once. That is the TUI's way
+  in; in the GUI the session list page asks and keeps the listing (see
+  Session list, below), by the same rules (`Conversations`,
+  `Core::conversation_picker`).
 - **Workdir snapshots** (`Screen::Workdir`): `OpenWorkdir` shows a session's
   changes; `ShowWorkdir` switches between the changes, one file's diff (a
   path and whether it is the untracked entry), a directory and a file; a
@@ -1806,8 +1809,16 @@ no longer decodes rather than failing.
   `SessionsShown`): its controller, `skywave-pages`' `pages/sessions/`, reads
   each list with `Core::sessions`, whichever screen the core is on, and sends
   it again only when it changed. Rows come in recency order, with the projects as
-  positions into them. The new-session prompt, the conversation picker and the
-  `plain` layout are still the hub's (`ScreenView::SessionList`), and Dart lays the prompts over the page.
+  positions into them. The new-session prompt is part of its screen
+  (`new_session`), only over the active list, and the conversation picker part
+  of the prompt; Dart lays both over the page. The page completes the workdir
+  itself (`Completer`, `Core::completion`), and the worker hands it the
+  server's answers. The prompt's fields are the user's: an edit names the `rev`
+  its field was filled at, and one of an older fill changes nothing. A blank
+  workdir is refused under its field. The prompt that recreates a refused
+  session is on that session's page and still `Head`'s
+  (`GuiIntent::Recreate`), with the same Dart dialog. The `plain` layout is the
+  hub's too (`ScreenView::SessionList`).
 - **Pairing page.** The attempt is the replica's (`Core::pairing`): it goes on
   when the page closes. In the TUI the page is a core route (`Screen::Pairing`,
   `Action::Pair`). In the GUI (D72) it is a page on the hub's worker:

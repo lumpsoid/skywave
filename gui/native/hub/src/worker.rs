@@ -157,7 +157,19 @@ impl Worker {
                 self.on_screen = on_screen;
                 Vec::new()
             }
-            // Kept nowhere, so it goes to its page and not to the inbox.
+            // Kept nowhere, so each goes to its page and not to the inbox.
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Dirs(result),
+            }) => {
+                sessions::directories_listed(shared, &mut pages.sessions, req, result, self.clock)
+            }
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Conversations(result),
+            }) => {
+                sessions::conversations_listed(shared, &mut pages.sessions, req, result, self.clock)
+            }
             Request::Sync(SyncReport::Answer {
                 req,
                 answer: PageAnswer::Worktrees(result),

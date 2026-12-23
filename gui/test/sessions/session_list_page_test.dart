@@ -50,6 +50,7 @@ SessionsShownList list({
   List<SessionRowView> rows = const [],
   List<SessionGroupView>? groups,
   List<CreatingView> creating = const [],
+  NewSessionView? newSession,
 }) => SessionsShownList(
   list: kind,
   rows: rows,
@@ -57,6 +58,7 @@ SessionsShownList list({
   creating: creating,
   canCreate: kind == ListKindView.active,
   marksArchived: kind == ListKindView.all,
+  newSession: newSession,
 );
 
 List<SessionGroupView> _byWorkdir(List<SessionRowView> rows) {
@@ -74,15 +76,8 @@ List<SessionGroupView> _byWorkdir(List<SessionRowView> rows) {
   ];
 }
 
-ScreenViewSessionList screen({
-  bool plain = false,
-  CreatePrompt? create,
-  ConversationsView? conversations,
-}) => ScreenViewSessionList(
-  plain: plain,
-  create: create,
-  conversations: conversations,
-);
+ScreenViewSessionList screen({bool plain = false}) =>
+    ScreenViewSessionList(plain: plain);
 
 const _emptyPrompt = CreatePrompt(
   input: '',
@@ -264,13 +259,16 @@ void main() {
   testWidgets('a covered page shows no prompt and leaves Ctrl+F alone', (
     tester,
   ) async {
-    final prompts = screen(
-      create: _emptyPrompt,
-      conversations: const ConversationsView(rows: [], unavailable: false),
+    final prompts = list(
+      newSession: const NewSessionView(
+        prompt: _emptyPrompt,
+        conversations: ConversationsView(rows: [], unavailable: false),
+      ),
     );
     final create = find.byKey(const Key('create-workdir'));
     final picker = find.byKey(const Key('conversation-picker'));
-    await place(tester, on: prompts, onTop: false);
+    await place(tester, onTop: false);
+    await show(tester, prompts);
     expect(create, findsNothing);
     expect(picker, findsNothing);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -279,9 +277,62 @@ void main() {
     expect(sent, isEmpty);
 
     // The same prompts once nothing covers it.
-    await place(tester, on: prompts);
+    await place(tester);
     expect(create, findsOneWidget);
     expect(picker, findsOneWidget);
+  });
+
+  testWidgets('the prompt sends what the user did, and goes with the list '
+      'that has none', (tester) async {
+    final prompted = list(
+      newSession: const NewSessionView(prompt: _emptyPrompt),
+    );
+    await pump(tester, prompted);
+    await tester.tap(find.text('Create'));
+    await tester.tap(find.byKey(const Key('create-pick-conversation')));
+    expect(asked, [
+      const SessionsIntentCreate(intent: CreatePromptIntentAccept()),
+      const SessionsIntentConversationsOpen(),
+    ]);
+    expect(sent, isEmpty);
+
+    await show(tester, list());
+    expect(find.byKey(const Key('create-workdir')), findsNothing);
+  });
+
+  testWidgets('a failure shows in the topmost of picker, prompt and page', (
+    tester,
+  ) async {
+    const failed = SessionsShownFailed(message: 'It broke.');
+    final failure = find.text('It broke.');
+    Finder within(Finder parent) =>
+        find.descendant(of: parent, matching: failure);
+    await pump(
+      tester,
+      list(newSession: const NewSessionView(prompt: _emptyPrompt)),
+    );
+    await show(tester, failed);
+    expect(failure, findsOneWidget);
+    expect(within(find.byType(AlertDialog)), findsOneWidget);
+
+    await show(
+      tester,
+      list(
+        newSession: const NewSessionView(
+          prompt: _emptyPrompt,
+          conversations: ConversationsView(rows: [], unavailable: false),
+        ),
+      ),
+    );
+    expect(failure, findsOneWidget);
+    expect(
+      within(find.byKey(const Key('conversation-picker'))),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    expect(failure, findsNothing, reason: 'the next intent clears it');
   });
 
   testWidgets('a row shows its labels and a tap opens it', (tester) async {
@@ -698,9 +749,8 @@ void main() {
     await openRename(tester, 'a');
     expect(renameField, findsOneWidget);
     expect(picked, [ListKindView.archived]);
-    expect(asked, isEmpty);
+    expect(asked, [const SessionsIntentCreateOpen()]);
     expect(sent, [
-      const GuiIntentCreateOpen(),
       const GuiIntentAct(
         action: ActionIntentNavigate(route: RouteView.settings),
       ),
@@ -831,21 +881,29 @@ void main() {
     addTearDown(tester.view.reset);
     await pump(
       tester,
-      list(rows: [sessionRow('a'), sessionRow('b-with-a-much-longer-id-here')]),
-      on: screen(
-        create: const CreatePrompt(
-          input: '/srv/',
-          inputRev: 1,
-          conversation: '',
-          worktree: '',
-          popup: CompletionPopup(
-            candidates: [
-              CandidateView(path: '/srv/one', label: '/srv/one', recent: true),
-            ],
-            selected: 0,
-            stale: false,
-            loading: false,
-            statusLabel: 'offline · recent only',
+      list(
+        rows: [sessionRow('a'), sessionRow('b-with-a-much-longer-id-here')],
+        newSession: const NewSessionView(
+          prompt: CreatePrompt(
+            input: '/srv/',
+            inputRev: 1,
+            workdirProblem:
+                'Enter a directory on the server, or choose one below.',
+            conversation: '',
+            worktree: '',
+            popup: CompletionPopup(
+              candidates: [
+                CandidateView(
+                  path: '/srv/one',
+                  label: '/srv/one',
+                  recent: true,
+                ),
+              ],
+              selected: 0,
+              stale: false,
+              loading: false,
+              statusLabel: 'offline · recent only',
+            ),
           ),
         ),
       ),

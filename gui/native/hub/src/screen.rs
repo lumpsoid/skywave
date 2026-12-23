@@ -8,17 +8,16 @@ use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
     StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_effort_level, agent_mode_label,
     agent_model_label, answer_words, approval_origin, background_rows, blob_size, bytes,
-    context_moved_label, context_row, conversation_detail, conversation_link, conversation_title,
-    conversations_empty, conversations_status, delivery_label, dir_name, effort_label,
-    effort_refusal, fail_reason, mode_detail, mode_label, mode_needs_confirmation, mode_refusal,
-    model_refusal, move_refusal, offered_modes, on_off, outgoing_label, repeat_word,
-    safety_check_label, scope_label, stop_heading, stop_warning, subagent_status, task_kind_word,
-    trail, viewing_hint, work_summary,
+    context_moved_label, context_row, delivery_label, dir_name, effort_label, effort_refusal,
+    fail_reason, mode_detail, mode_label, mode_needs_confirmation, mode_refusal, model_refusal,
+    move_refusal, offered_modes, on_off, outgoing_label, repeat_word, safety_check_label,
+    scope_label, stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint,
+    work_summary,
 };
 use skywave_present::limits;
 use skywave_present::login;
 use skywave_present::now::{current_step, resting_usage};
-use skywave_present::policy::{WorkdirPicker, question_unanswered, unanswered};
+use skywave_present::policy::{question_unanswered, unanswered};
 use skywave_present::question::reply_text;
 use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
@@ -27,28 +26,26 @@ use skywave_present::session_info;
 use skywave_present::storage::{self, Grouping as StorageGrouping};
 use skywave_present::usage::{Grouping, NO_TURNS, Report, Span, Totals};
 use skywave_replica::{
-    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, Candidate,
-    CandidateSource, Completion, CompletionStatus, ComposerMode, ConversationPicker,
-    ConversationsStatus, Effort, Entry, Link, LoginFlowView, LoginOutcome, LoginView, Outgoing,
-    PermissionMode, QuestionPrompt, RuleSuggestion, SafetyRuleView, Screen, SessionId,
-    SessionInfoView, SessionListView, SessionRow, SessionState, SessionView, SettingsView, Snippet,
-    StorageStatus, StorageView, SubagentHeader, TimelineItem, UsageLimitsView, UsageView,
-    ViewState, WaitingApproval,
+    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, BlobPolicy, ComposerMode,
+    Effort, Entry, Link, LoginFlowView, LoginOutcome, LoginView, Outgoing, PermissionMode,
+    QuestionPrompt, RuleSuggestion, SafetyRuleView, Screen, SessionId, SessionInfoView,
+    SessionState, SessionView, SettingsView, Snippet, StorageStatus, StorageView, SubagentHeader,
+    TimelineItem, UsageLimitsView, UsageView, ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
 use crate::prefs::NotificationPrefs;
 use crate::signals::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
-    CandidateView, CompletionPopup, ComposerModeView, ComposerView, ContextRow, ConversationIdView,
-    ConversationRowView, ConversationsView, CreatePrompt, EffortOption, EffortView, InfoFieldView,
-    InfoSectionView, LimitRowView, LimitsView, LoginFlowState, ModeOption, ModelOption,
-    NotificationsView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, PermissionModeView,
-    QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView,
-    SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SessionScreen, SessionViewKind,
-    SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
-    StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
-    ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab, count,
+    ComposerModeView, ComposerView, ContextRow, ConversationIdView, CreatePrompt, EffortOption,
+    EffortView, InfoFieldView, InfoSectionView, LimitRowView, LimitsView, LoginFlowState,
+    ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop,
+    NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt,
+    RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView,
+    SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
+    StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
+    SubagentRowView, TaskRow, ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView,
+    ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -61,7 +58,7 @@ pub const APPROVAL_LINES: usize = 10;
 /// The head's own state the screen shows.
 #[derive(Debug, Clone, Copy)]
 pub struct Ui<'a> {
-    pub create: Option<&'a CreateUi>,
+    pub recreate: Option<&'a RecreateUi>,
     pub rename: Option<&'a RenamePrompt>,
     /// The open session's composer.
     pub composer: Option<&'a ComposerView>,
@@ -85,29 +82,27 @@ pub struct Ui<'a> {
     pub search: &'a GlobalSearch,
 }
 
-/// The new-session prompt: its input as the hub knows it and the highlight
-/// in its candidate list.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CreateUi {
-    pub input: String,
-    /// Bumped whenever the hub rewrites `input`.
+/// The prompt that recreates a refused session, its fields as the hub knows
+/// them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecreateUi {
+    pub session: SessionId,
+    /// Of the hub's one fill of the fields; an edit names it.
     pub rev: u32,
-    pub picker: WorkdirPicker,
-    /// The optional outside agent conversation id the user typed. The
-    /// user's alone: the hub never rewrites it, so it needs no rev.
+    pub workdir: String,
+    /// The outside conversation to continue; blank for none.
     pub conversation: String,
-    /// The optional new branch to run the session in a git worktree of. The
-    /// user's alone, like `conversation`.
+    /// The branch of the worktree to run in; blank for none.
     pub worktree: String,
-    /// Recreating this refused session: Enter sends `RecreateSession`.
-    pub recreate: Option<SessionId>,
 }
 
 /// The screen for `view` with the head's `ui`.
 pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     let screen = match &view.screen {
         Screen::Pairing(_) => ScreenView::Unpaired,
-        Screen::SessionList(list) => list_view(list, &view.link, ui),
+        Screen::SessionList(_) => ScreenView::SessionList {
+            plain: ui.plain_list,
+        },
         Screen::Session(session) => ScreenView::Session {
             session: session_view(session, view, ui),
         },
@@ -143,50 +138,6 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     }
 }
 
-fn list_view(list: &SessionListView, link: &Link, ui: Ui) -> ScreenView {
-    ScreenView::SessionList {
-        plain: ui.plain_list,
-        create: ui
-            .create
-            .map(|create| create_prompt(create, list.completion.as_ref(), link)),
-        conversations: list
-            .conversations
-            .as_ref()
-            .map(|picker| conversations_view(picker, &list.sessions, ui.wall_ms)),
-    }
-}
-
-/// The conversation picker, worded as the TUI words it without its keys.
-fn conversations_view(
-    picker: &ConversationPicker,
-    sessions: &[SessionRow],
-    wall_ms: i64,
-) -> ConversationsView {
-    let now = DateTime::<Utc>::from_timestamp_millis(wall_ms).unwrap_or_default();
-    let title = |id: SessionId| {
-        sessions
-            .iter()
-            .find(|row| row.id == id)
-            .map(|row| row.title.clone())
-    };
-    ConversationsView {
-        rows: picker
-            .items
-            .iter()
-            .map(|item| ConversationRowView {
-                conversation_id: item.id.clone(),
-                title: clean_line(conversation_title(item)),
-                detail: clean_line(&conversation_detail(item, now)),
-                link_label: conversation_link(item, title).map(|link| clean_line(&link)),
-                session_id: item.session.map(|id| id.0.to_string()),
-            })
-            .collect(),
-        status_label: conversations_status(&picker.status).map(str::to_owned),
-        unavailable: matches!(picker.status, ConversationsStatus::Unavailable(_)),
-        empty_label: conversations_empty(picker).map(|text| clean_line(&text)),
-    }
-}
-
 /// What the rename prompt starts with: the name, or empty for a default
 /// title.
 pub fn rename_initial(named: bool, title: &str) -> String {
@@ -207,59 +158,15 @@ fn rename_label(rename: Option<&Outgoing>) -> Option<String> {
     }
 }
 
-/// The text a candidate row shows. A server listing under the input's
-/// directory (everything up to its last `/`, for an absolute input) shows
-/// the name past that directory; anything else shows its full path.
-fn candidate_label(input: &str, candidate: &Candidate) -> String {
-    let dir = input
-        .rfind('/')
-        .filter(|_| input.starts_with('/'))
-        .map(|end| &input[..=end]);
-    match dir {
-        Some(dir)
-            if candidate.source == CandidateSource::Server && candidate.path.starts_with(dir) =>
-        {
-            clean_line(&candidate.path[dir.len()..])
-        }
-        _ => clean_line(&candidate.path),
-    }
-}
-
-fn create_prompt(create: &CreateUi, completion: Option<&Completion>, link: &Link) -> CreatePrompt {
-    let popup = completion.map(|completion| {
-        let offline = matches!(link, Link::Reconnecting { .. } | Link::Rejected(_));
-        CompletionPopup {
-            candidates: completion
-                .candidates
-                .iter()
-                .map(|c| CandidateView {
-                    path: clean_line(&c.path),
-                    label: candidate_label(&completion.input, c),
-                    recent: c.source == CandidateSource::Recent,
-                })
-                .collect(),
-            selected: create.picker.highlighted().map(count),
-            stale: completion.input != create.input,
-            loading: completion.status == CompletionStatus::Loading,
-            status_label: match completion.status {
-                CompletionStatus::Loading => None,
-                CompletionStatus::Unavailable if offline => Some("offline · recent only"),
-                CompletionStatus::Unavailable => Some("unavailable · recent only"),
-                CompletionStatus::Ready { truncated: true } => Some("more not shown · keep typing"),
-                CompletionStatus::Ready { truncated: false } => None,
-            }
-            .map(str::to_owned),
-            empty_label: (completion.candidates.is_empty()
-                && completion.status != CompletionStatus::Loading)
-                .then(|| "no matching directories".to_owned()),
-        }
-    });
+/// The prompt that recreates a refused session. Nothing completes its workdir.
+fn recreate_prompt(recreate: &RecreateUi) -> CreatePrompt {
     CreatePrompt {
-        input: create.input.clone(),
-        input_rev: create.rev,
-        popup,
-        conversation: create.conversation.clone(),
-        worktree: create.worktree.clone(),
+        input: recreate.workdir.clone(),
+        input_rev: recreate.rev,
+        workdir_problem: None,
+        popup: None,
+        conversation: recreate.conversation.clone(),
+        worktree: recreate.worktree.clone(),
     }
 }
 
@@ -421,9 +328,9 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             .filter(|r| r.session_id == session.id.0.to_string())
             .cloned(),
         create: ui
-            .create
-            .filter(|create| create.recreate == Some(session.id))
-            .map(|create| create_prompt(create, None, &view.link)),
+            .recreate
+            .filter(|recreate| recreate.session == session.id)
+            .map(recreate_prompt),
         view: shown_view(session, ui.app_screen),
         tabs: view_tabs(session),
     }
@@ -1983,7 +1890,7 @@ mod tests {
         };
         let search = GlobalSearch::default();
         let ui = Ui {
-            create: None,
+            recreate: None,
             rename: None,
             composer: None,
             usage: Default::default(),

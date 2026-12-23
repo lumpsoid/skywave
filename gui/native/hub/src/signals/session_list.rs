@@ -37,10 +37,64 @@ pub enum SessionsIntent {
     CreateLike { session_id: String },
     /// Take the refused creation off the list; ignored unless `dismissable`.
     Dismiss { command_id: String },
+    /// Open the new-session prompt. Only over the active list; an open one
+    /// stays as it is.
+    CreateOpen,
+    /// What the user did in the new-session prompt.
+    Create { intent: CreatePromptIntent },
+    /// Close the new-session prompt, and the picker over it.
+    CreateClose,
+    /// Open the picker of the server agent's conversations over the prompt,
+    /// or list them again while it is open.
+    ConversationsOpen,
+    /// Continue the listed conversation in a new session in its workdir,
+    /// which Rust then opens. One no longer listed is ignored.
+    ConversationPick { conversation_id: String },
+    /// Close the conversation picker; the new-session prompt stays.
+    ConversationsClose,
+}
+
+/// What the user did in a [`CreatePrompt`], the session list's or the one that
+/// recreates a refused session. An edit names the `input_rev` its field was
+/// filled at: one made on an older fill changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, SignalPiece)]
+pub enum CreatePromptIntent {
+    WorkdirTyped {
+        rev: u32,
+        workdir: String,
+    },
+    ConversationTyped {
+        rev: u32,
+        conversation: String,
+    },
+    WorktreeTyped {
+        rev: u32,
+        worktree: String,
+    },
+    /// Tab: go into the highlighted row, else fill or list again.
+    Complete,
+    /// Move the highlight: down from none highlights the first row, up from
+    /// the first returns to none.
+    Move {
+        up: bool,
+    },
+    /// A tap on a row: go into the candidate `path`. One that can't be chosen
+    /// (stale, or no longer listed) is ignored.
+    Enter {
+        path: String,
+    },
+    /// Enter: go into the highlighted row, else create the session.
+    Accept,
+    /// Esc: take the highlight away, else close the prompt.
+    Cancel,
 }
 
 /// What the session list shows, or why an intent failed.
 #[derive(Debug, Clone, PartialEq, Serialize, RustSignal)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one at a time, sent whole; boxing gains nothing"
+)]
 pub enum SessionsShown {
     /// A list, sent whole whenever it changes.
     List {
@@ -59,6 +113,8 @@ pub enum SessionsShown {
         can_create: bool,
         /// Mark the archived rows: this list mixes them with active ones.
         marks_archived: bool,
+        /// The new-session prompt, while it is open.
+        new_session: Option<NewSessionView>,
     },
     /// The page keeps the list it showed and says `message` until the user's
     /// next intent there.
@@ -158,4 +214,94 @@ pub struct CreatingView {
     pub note: NoteView,
     /// It was refused, and `Dismiss` takes it off the list.
     pub dismissable: bool,
+}
+
+/// The new-session prompt over the list, and what is open over it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct NewSessionView {
+    pub prompt: CreatePrompt,
+    /// The picker of the server agent's conversations, while it is open.
+    pub conversations: Option<ConversationsView>,
+}
+
+/// The new-session prompt: a server workdir with completion, and the
+/// optional outside conversation id and worktree branch. The session page
+/// shows the same one to recreate its refused session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct CreatePrompt {
+    /// The input as the hub last set it; Dart overwrites its field only
+    /// when `input_rev` changes (a completion filled it in).
+    pub input: String,
+    /// Changes when a user action (Tab, Enter, a tap) rewrote the input;
+    /// never on a reply. An edit names it ([`CreatePromptIntent`]).
+    pub input_rev: u32,
+    /// Why the workdir was refused, until it is edited; shown under it.
+    pub workdir_problem: Option<String>,
+    /// The candidate list; `None` while nothing completes the workdir.
+    pub popup: Option<CompletionPopup>,
+    /// The conversation id as the hub last set it: empty, or the refused
+    /// create's when recreating. Dart overwrites its field only when
+    /// `input_rev` changes, like `input`.
+    pub conversation: String,
+    /// The worktree branch as the hub last set it; written into its field
+    /// the same way as `conversation`.
+    pub worktree: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct CompletionPopup {
+    pub candidates: Vec<CandidateView>,
+    /// The highlighted candidate; none until ↓ (Enter then creates).
+    pub selected: Option<u32>,
+    /// The candidates are for an earlier input while a new directory loads:
+    /// shown dimmed, and they cannot be highlighted or chosen.
+    pub stale: bool,
+    /// A listing is pending: Dart shows a progress bar, not a label.
+    pub loading: bool,
+    /// `offline · recent only`, `more not shown · keep typing`.
+    pub status_label: Option<String>,
+    /// `no matching directories`, when there are no candidates.
+    pub empty_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct CandidateView {
+    /// Names the row for `Enter`; not cleaned for showing.
+    pub path: String,
+    /// The text a row shows: for a server listing under the input's
+    /// directory, the name past it; otherwise the full path.
+    pub label: String,
+    /// From recent workdirs, not the server's listing.
+    pub recent: bool,
+}
+
+/// The conversations the server's agent keeps, to continue one in a new
+/// session: newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ConversationsView {
+    pub rows: Vec<ConversationRowView>,
+    /// `listing…`, `only the newest are listed`; `None` otherwise.
+    pub status_label: Option<String>,
+    /// What an empty picker says: asking, none under the roots, or why
+    /// the server cannot list (`offline · …`, `can't list conversations:
+    /// …`); `None` when it has rows.
+    pub empty_label: Option<String>,
+    /// `empty_label` says why the server could not list: a warning.
+    pub unavailable: bool,
+}
+
+/// One conversation of the picker. `ConversationPick` continues it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ConversationRowView {
+    /// The agent's id for it, for `ConversationPick`.
+    pub conversation_id: String,
+    /// The agent's title, else its first prompt, else its id.
+    pub title: String,
+    /// `…/personal/skywave · 3 h ago · 42 messages`.
+    pub detail: String,
+    /// `already in Skywave: “fix the flaky test”`, `continued in …`;
+    /// `None` when Skywave has it nowhere.
+    pub link_label: Option<String>,
+    /// The session running it now, to open instead (`OpenSession`).
+    pub session_id: Option<String>,
 }

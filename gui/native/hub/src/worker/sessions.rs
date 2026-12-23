@@ -2,17 +2,20 @@
 //! screen to [`SessionsShown`].
 
 use skywave_pages::pages::sessions::{
-    Creating, DeleteFrom, Group, Note, Row, RowState, SessionsModules, SessionsPage,
-    SessionsPageError, SessionsScreen,
+    Creating, DeleteFrom, Directories, Directory, Group, NewSession, Note, OutsideConversation,
+    OutsideConversations, Row, RowState, SessionsModules, SessionsPage, SessionsPageError,
+    SessionsScreen,
 };
-use skywave_replica::ListKind;
+use skywave_proto::{ConversationsResult, DirsResult};
+use skywave_replica::{ListKind, TransportError};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
 use crate::intents;
 use crate::signals::{
-    AgentState, CreatingView, DeleteFromView, ListKindView, NoteView, SessionGroupView,
-    SessionRowView, SessionsIntent, SessionsShown, count,
+    AgentState, CandidateView, CompletionPopup, ConversationRowView, ConversationsView,
+    CreatePrompt, CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView,
+    NoteView, SessionGroupView, SessionRowView, SessionsIntent, SessionsShown, count,
 };
 
 impl PageIntent for SessionsIntent {
@@ -26,7 +29,13 @@ impl PageIntent for SessionsIntent {
             | SessionsIntent::Delete { .. }
             | SessionsIntent::RemoveWorktree { .. }
             | SessionsIntent::CreateLike { .. }
-            | SessionsIntent::Dismiss { .. } => None,
+            | SessionsIntent::Dismiss { .. }
+            | SessionsIntent::CreateOpen
+            | SessionsIntent::Create { .. }
+            | SessionsIntent::CreateClose
+            | SessionsIntent::ConversationsOpen
+            | SessionsIntent::ConversationPick { .. }
+            | SessionsIntent::ConversationsClose => None,
         }
     }
 }
@@ -82,8 +91,79 @@ fn operate(
         SessionsIntent::Dismiss { command_id } => {
             page.dismiss(intents::id("command", &command_id)?, modules, now)
         }
+        SessionsIntent::CreateOpen => Ok(page.start_new(modules, now)),
+        SessionsIntent::Create { intent } => prompt(page, intent, modules, now),
+        SessionsIntent::CreateClose => Ok(page.close_new(modules, now)),
+        SessionsIntent::ConversationsOpen => Ok(page.list_conversations(modules, now)),
+        SessionsIntent::ConversationPick { conversation_id } => {
+            page.continue_conversation(&conversation_id, modules, now)
+        }
+        SessionsIntent::ConversationsClose => Ok(page.close_conversations(modules, now)),
     };
     answered.map_err(|error| error.to_string())
+}
+
+fn prompt(
+    page: &mut SessionsPage,
+    intent: CreatePromptIntent,
+    modules: SessionsModules<'_>,
+    now: i64,
+) -> Result<Option<SessionsScreen>, SessionsPageError> {
+    match intent {
+        CreatePromptIntent::WorkdirTyped { rev, workdir } => {
+            Ok(page.workdir_typed(rev, &workdir, modules, now))
+        }
+        CreatePromptIntent::ConversationTyped { rev, conversation } => {
+            Ok(page.conversation_typed(rev, &conversation, modules, now))
+        }
+        CreatePromptIntent::WorktreeTyped { rev, worktree } => {
+            Ok(page.worktree_typed(rev, &worktree, modules, now))
+        }
+        CreatePromptIntent::Complete => Ok(page.complete_workdir(modules, now)),
+        CreatePromptIntent::Move { up } => Ok(page.move_highlight(up, modules, now)),
+        CreatePromptIntent::Enter { path } => Ok(page.enter_directory(&path, modules, now)),
+        CreatePromptIntent::Accept => page.accept(modules, now),
+        CreatePromptIntent::Cancel => Ok(page.cancel_new(modules, now)),
+    }
+}
+
+/// Takes the server's answer to the listing `req` of a directory. Nothing
+/// while the page is closed.
+pub(crate) fn directories_listed(
+    shared: &Shared,
+    page: &mut SessionsPage,
+    req: u64,
+    result: Result<DirsResult, TransportError>,
+    clock: Clock,
+) -> Vec<Out> {
+    listed(shared, page, clock, |page, modules, now| {
+        page.directories_listed(req, result, modules, now)
+    })
+}
+
+/// Takes the server's answer to the listing `req` of its agent's
+/// conversations. Nothing while the page is closed.
+pub(crate) fn conversations_listed(
+    shared: &Shared,
+    page: &mut SessionsPage,
+    req: u64,
+    result: Result<ConversationsResult, TransportError>,
+    clock: Clock,
+) -> Vec<Out> {
+    listed(shared, page, clock, |page, modules, now| {
+        page.conversations_listed(req, result, modules, now)
+    })
+}
+
+fn listed(
+    shared: &Shared,
+    page: &mut SessionsPage,
+    clock: Clock,
+    take: impl FnOnce(&mut SessionsPage, SessionsModules<'_>, i64) -> Option<SessionsScreen>,
+) -> Vec<Out> {
+    let modules = modules(shared);
+    let screen = clock.run(|now| Ok::<_, SessionsPageError>(take(page, modules, now)));
+    answer(screen).into_iter().collect()
 }
 
 /// The list if the replica's change, or the time passed, changed it. `None`
@@ -117,6 +197,53 @@ fn shown(screen: SessionsScreen) -> SessionsShown {
         empty_label: screen.empty,
         can_create: screen.can_create,
         marks_archived: screen.marks_archived,
+        new_session: screen.new_session.map(new_session_view),
+    }
+}
+
+fn new_session_view(new: NewSession) -> NewSessionView {
+    NewSessionView {
+        prompt: CreatePrompt {
+            input: new.workdir,
+            input_rev: new.rev,
+            workdir_problem: new.workdir_problem,
+            popup: new.directories.map(popup_view),
+            conversation: new.conversation,
+            worktree: new.worktree,
+        },
+        conversations: new.conversations.map(conversations_view),
+    }
+}
+
+fn popup_view(directories: Directories) -> CompletionPopup {
+    let candidate = |directory: Directory| CandidateView {
+        path: directory.path,
+        label: directory.label,
+        recent: directory.recent,
+    };
+    CompletionPopup {
+        candidates: directories.rows.into_iter().map(candidate).collect(),
+        selected: directories.highlighted.map(count),
+        stale: directories.stale,
+        loading: directories.loading,
+        status_label: directories.status,
+        empty_label: directories.empty,
+    }
+}
+
+fn conversations_view(conversations: OutsideConversations) -> ConversationsView {
+    let row = |row: OutsideConversation| ConversationRowView {
+        conversation_id: row.id,
+        title: row.title,
+        detail: row.detail,
+        link_label: row.link,
+        session_id: row.session.map(|id| id.0.to_string()),
+    };
+    ConversationsView {
+        rows: conversations.rows.into_iter().map(row).collect(),
+        status_label: conversations.status,
+        empty_label: conversations.empty,
+        unavailable: conversations.unavailable,
     }
 }
 
@@ -215,10 +342,14 @@ impl From<DeleteFromView> for DeleteFrom {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use skywave_proto::OutsideConversation as Outside;
     use skywave_proto::{
         CommandKind, CommandResult, ContextId, Event, EventBatch, EventKind, RejectReason, Worktree,
     };
-    use skywave_replica::{DeviceId, LinkReport, PairedLink, Seq, SessionId};
+    use skywave_replica::{
+        DeviceId, LinkReport, PageAnswer, PairedLink, Request as CoreRequest, Seq, SessionId,
+        SyncReport,
+    };
 
     use super::super::Request;
     use super::super::tests::{Synced, hello, linked};
@@ -330,6 +461,7 @@ mod tests {
             empty_label: None,
             can_create: true,
             marks_archived: false,
+            new_session: None,
         };
         assert_eq!(outs, [Out::Sessions(shown)]);
 
@@ -344,6 +476,7 @@ mod tests {
             empty_label: Some("No archived sessions.".into()),
             can_create: false,
             marks_archived: false,
+            new_session: None,
         };
         assert_eq!(sessions(&mut synced, archived), [Out::Sessions(shown)]);
     }
@@ -494,5 +627,196 @@ mod tests {
         };
         assert_eq!(sessions(&mut synced, rename), []);
         assert_eq!(synced.worker.answer(Request::Tick), []);
+    }
+
+    /// The new-session prompt that went out, and the picker over it.
+    fn new_session(outs: &[Out]) -> Option<&NewSessionView> {
+        match outs.first() {
+            Some(Out::Sessions(SessionsShown::List { new_session, .. })) => new_session.as_ref(),
+            other => panic!("expected the list, got {other:?}"),
+        }
+    }
+
+    fn prompt(outs: &[Out]) -> &CreatePrompt {
+        &new_session(outs).expect("the prompt is open").prompt
+    }
+
+    /// An online worker with the prompt open.
+    fn prompted() -> (Synced, SessionId) {
+        let (mut synced, session) = synced();
+        sessions(&mut synced, OPEN);
+        sessions(&mut synced, SessionsIntent::CreateOpen);
+        (synced, session)
+    }
+
+    fn create(synced: &mut Synced, intent: CreatePromptIntent) -> Vec<Out> {
+        sessions(synced, SessionsIntent::Create { intent })
+    }
+
+    /// What the server answers to the newest listing asked of it.
+    fn server_answers(synced: &mut Synced) -> Vec<Out> {
+        let asked = synced.requests.try_iter().filter_map(|asked| match asked {
+            CoreRequest::ListDirs { req, .. } => Some((
+                req,
+                PageAnswer::Dirs(Ok(DirsResult::Listed {
+                    dir: "/srv".into(),
+                    names: vec!["app".into(), "web".into()],
+                    truncated: false,
+                })),
+            )),
+            CoreRequest::ListConversations { req } => {
+                let conversations = vec![Outside {
+                    id: "abc-123".into(),
+                    workdir: "/srv/web".into(),
+                    title: Some("fix the build".into()),
+                    first_prompt: None,
+                    last_active: chrono::DateTime::UNIX_EPOCH,
+                    messages: 42,
+                    session: None,
+                }];
+                Some((
+                    req,
+                    PageAnswer::Conversations(Ok(ConversationsResult::Listed {
+                        conversations,
+                        truncated: false,
+                    })),
+                ))
+            }
+            _ => None,
+        });
+        let (req, answer) = asked.last().expect("a listing was asked for");
+        let report = SyncReport::Answer { req, answer };
+        synced.worker.answer(Request::Sync(report))
+    }
+
+    #[test]
+    fn each_prompt_intent_reaches_its_operation() {
+        let (mut synced, _) = prompted();
+        let typed = CreatePromptIntent::WorkdirTyped {
+            rev: 1,
+            workdir: "/srv/".into(),
+        };
+        assert_eq!(prompt(&create(&mut synced, typed)).input, "/srv/");
+        let outs = server_answers(&mut synced);
+        let popup = prompt(&outs).popup.as_ref().unwrap();
+        let web = popup.candidates.iter().find(|c| c.label == "web");
+        assert_eq!(web.unwrap().path, "/srv/web");
+
+        let down = CreatePromptIntent::Move { up: false };
+        let outs = create(&mut synced, down);
+        assert_eq!(prompt(&outs).popup.as_ref().unwrap().selected, Some(0));
+        let up = CreatePromptIntent::Move { up: true };
+        let outs = create(&mut synced, up);
+        assert_eq!(prompt(&outs).popup.as_ref().unwrap().selected, None);
+
+        let enter = CreatePromptIntent::Enter {
+            path: "/srv/web".into(),
+        };
+        let filled = prompt(&create(&mut synced, enter)).clone();
+        assert_eq!(filled.input, "/srv/web/");
+        assert!(filled.input_rev > 1);
+
+        synced.requests.try_iter().for_each(drop);
+        create(&mut synced, CreatePromptIntent::Complete);
+        let asked_again = synced
+            .requests
+            .try_iter()
+            .any(|asked| matches!(asked, CoreRequest::ListDirs { .. }));
+        assert!(asked_again, "with nothing to fill it lists again");
+
+        let rev = filled.input_rev;
+        let conversation = CreatePromptIntent::ConversationTyped {
+            rev,
+            conversation: "abc".into(),
+        };
+        let outs = create(&mut synced, conversation);
+        assert_eq!(prompt(&outs).conversation, "abc");
+        let worktree = CreatePromptIntent::WorktreeTyped {
+            rev,
+            worktree: "feat-y".into(),
+        };
+        let outs = create(&mut synced, worktree);
+        assert_eq!(prompt(&outs).worktree, "feat-y");
+
+        let outs = create(&mut synced, CreatePromptIntent::Accept);
+        assert_eq!(new_session(&outs), None);
+        let queued = queued(&synced);
+        assert!(
+            matches!(
+                &queued[..],
+                [CommandKind::CreateSession { workdir, conversation: Some(id), worktree: Some(branch), .. }]
+                    if workdir.starts_with("/srv/web") && id == "abc" && branch == "feat-y"
+            ),
+            "{queued:?}"
+        );
+    }
+
+    #[test]
+    fn a_blank_workdir_is_refused_under_its_field() {
+        let (mut synced, _) = prompted();
+        let outs = create(&mut synced, CreatePromptIntent::Accept);
+        assert!(prompt(&outs).workdir_problem.is_some());
+        assert_eq!(queued(&synced), []);
+    }
+
+    #[test]
+    fn the_prompt_is_cancelled_or_closed() {
+        for intent in [
+            SessionsIntent::Create {
+                intent: CreatePromptIntent::Cancel,
+            },
+            SessionsIntent::CreateClose,
+        ] {
+            let (mut synced, _) = prompted();
+            assert_eq!(new_session(&sessions(&mut synced, intent)), None);
+        }
+    }
+
+    #[test]
+    fn a_listed_conversation_is_continued() {
+        let (mut synced, _) = prompted();
+        sessions(&mut synced, SessionsIntent::ConversationsOpen);
+        let outs = server_answers(&mut synced);
+        let picker = new_session(&outs).unwrap().conversations.as_ref();
+        let row = &picker.expect("the picker is open").rows[0];
+        assert_eq!(row.conversation_id, "abc-123");
+        assert_eq!(row.title, "fix the build");
+
+        let outs = sessions(&mut synced, SessionsIntent::ConversationsClose);
+        assert_eq!(new_session(&outs).unwrap().conversations, None);
+
+        sessions(&mut synced, SessionsIntent::ConversationsOpen);
+        server_answers(&mut synced);
+        let pick = SessionsIntent::ConversationPick {
+            conversation_id: "abc-123".into(),
+        };
+        assert_eq!(new_session(&sessions(&mut synced, pick)), None);
+        let queued = queued(&synced);
+        assert!(
+            matches!(
+                &queued[..],
+                [CommandKind::CreateSession { workdir, conversation: Some(id), .. }]
+                    if workdir == "/srv/web" && id == "abc-123"
+            ),
+            "{queued:?}"
+        );
+    }
+
+    #[test]
+    fn a_session_that_could_not_be_saved_is_a_failure_and_keeps_the_prompt() {
+        let (mut synced, _) = prompted();
+        let typed = CreatePromptIntent::WorkdirTyped {
+            rev: 1,
+            workdir: "/srv/web".into(),
+        };
+        create(&mut synced, typed);
+        synced.replica.core.db().refuse_writes().unwrap();
+        let outs = create(&mut synced, CreatePromptIntent::Accept);
+        assert!(
+            matches!(&outs[..], [Out::Sessions(SessionsShown::Failed { .. })]),
+            "{outs:?}"
+        );
+        let down = CreatePromptIntent::Move { up: false };
+        assert_eq!(prompt(&create(&mut synced, down)).input, "/srv/web");
     }
 }

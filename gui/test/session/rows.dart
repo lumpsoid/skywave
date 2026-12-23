@@ -190,6 +190,7 @@ SessionScreen screenWith({
   QuestionPanel? question,
   List<InfoFieldView> usage = const [],
   RenamePrompt? renamePrompt,
+  CreatePrompt? create,
   String? archivedLabel,
   AgentSettingsView? agent,
   SafetyCheckView? safetyCheck,
@@ -281,6 +282,7 @@ SessionScreen screenWith({
   question: question,
   subagent: subagent,
   renamePrompt: renamePrompt,
+  create: create,
   archivedLabel: archivedLabel,
   view: subagent != null
       ? SessionViewKind.chat

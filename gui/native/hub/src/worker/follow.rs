@@ -3,7 +3,7 @@
 
 use skywave_replica::SyncReport;
 
-use crate::signals::{SessionsIntent, WorktreesIntent};
+use crate::signals::{CreatePromptIntent, SessionsIntent, WorktreesIntent};
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
@@ -63,7 +63,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionsIntent::Rename { .. }
             | SessionsIntent::Delete { .. }
             | SessionsIntent::CreateLike { .. }
-            | SessionsIntent::Dismiss { .. },
+            | SessionsIntent::Dismiss { .. }
+            | SessionsIntent::ConversationPick { .. }
+            | SessionsIntent::Create {
+                intent: CreatePromptIntent::Accept,
+            },
         ) => Followers {
             link: true,
             ..Followers::default()
@@ -71,7 +75,21 @@ pub(crate) fn followers(request: &Request) -> Followers {
         Request::Sessions(
             SessionsIntent::Open { .. }
             | SessionsIntent::Close { .. }
-            | SessionsIntent::Show { .. },
+            | SessionsIntent::Show { .. }
+            | SessionsIntent::CreateOpen
+            | SessionsIntent::Create {
+                intent:
+                    CreatePromptIntent::WorkdirTyped { .. }
+                    | CreatePromptIntent::ConversationTyped { .. }
+                    | CreatePromptIntent::WorktreeTyped { .. }
+                    | CreatePromptIntent::Complete
+                    | CreatePromptIntent::Move { .. }
+                    | CreatePromptIntent::Enter { .. }
+                    | CreatePromptIntent::Cancel,
+            }
+            | SessionsIntent::CreateClose
+            | SessionsIntent::ConversationsOpen
+            | SessionsIntent::ConversationsClose,
         )
         | Request::Worktrees(
             WorktreesIntent::Open { .. } | WorktreesIntent::Close { .. } | WorktreesIntent::Refresh,

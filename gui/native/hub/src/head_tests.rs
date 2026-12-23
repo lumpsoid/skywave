@@ -3,7 +3,7 @@
 use chrono::{TimeZone, Utc};
 use skywave_present::policy::DRAFT_SAVE_AFTER;
 use skywave_proto::{
-    CommandId, CommandKind, CommandResult, DirsResult, Event, EventBatch, EventKind, RejectReason,
+    CommandId, CommandKind, CommandResult, Event, EventBatch, EventKind, RejectReason,
 };
 use skywave_replica::attachment;
 use skywave_replica::{
@@ -15,8 +15,8 @@ use super::*;
 use crate::lifecycle::{Holder, Target};
 use crate::signals::{
     ActionIntent, AgentState, ComposerFile, ComposerTranscription, ConversationIdView,
-    CreatePrompt, LoginFlowState, NotificationsView, PastedCode, RouteView, RowKind, ScreenView,
-    ShellPromptView, ToolState,
+    CreatePrompt, CreatePromptIntent, LoginFlowState, NotificationsView, PastedCode, RouteView,
+    RowKind, ScreenView, ShellPromptView, ToolState,
 };
 
 /// The head over a detached, paired core, with one session open.
@@ -299,14 +299,6 @@ impl Rig {
         }
     }
 
-    /// The conversation picker as the head last sent it.
-    fn conversations(&self) -> Option<crate::signals::ConversationsView> {
-        match self.list() {
-            ScreenView::SessionList { conversations, .. } => conversations,
-            _ => unreachable!(),
-        }
-    }
-
     /// Back to the session list, online.
     fn online_on_the_list(&mut self) {
         self.seam
@@ -317,220 +309,6 @@ impl Rig {
         self.results();
         self.view();
     }
-
-    /// Answers the newest conversation listing the core asked for with
-    /// `listed`.
-    fn answer_conversations(
-        &mut self,
-        requests: &std::sync::mpsc::Receiver<skywave_replica::Request>,
-        listed: Vec<skywave_proto::OutsideConversation>,
-        truncated: bool,
-    ) {
-        let req = requests
-            .try_iter()
-            .filter_map(|r| match r {
-                skywave_replica::Request::ListConversations { req } => Some(req),
-                _ => None,
-            })
-            .last()
-            .expect("the core asked for the conversations");
-        self.seam.conversations_listed(
-            req,
-            Ok(skywave_proto::ConversationsResult::Listed {
-                conversations: listed,
-                truncated,
-            }),
-        );
-        self.view();
-    }
-}
-
-fn outside(id: &str, session: Option<SessionId>) -> skywave_proto::OutsideConversation {
-    skywave_proto::OutsideConversation {
-        id: id.into(),
-        workdir: "/home/me/personal/skywave".into(),
-        title: Some(format!("title of {id}")),
-        first_prompt: Some("fix the build".into()),
-        last_active: Utc.with_ymd_and_hms(2026, 10, 1, 9, 0, 0).unwrap(),
-        messages: 42,
-        session,
-    }
-}
-
-#[test]
-fn the_conversation_picker_lists_and_continues_one() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.online_on_the_list();
-    assert_eq!(rig.conversations(), None);
-
-    rig.intent(GuiIntent::ConversationsOpen);
-    assert_eq!(rig.actions.last(), Some(&Action::ListConversations));
-    rig.results();
-    rig.view();
-    let loading = rig.conversations().expect("open while it lists");
-    assert_eq!(loading.status_label.as_deref(), Some("listing…"));
-    assert_eq!(
-        loading.empty_label.as_deref(),
-        Some("Asking the server for its agent's conversations…")
-    );
-    assert!(!loading.unavailable);
-
-    rig.answer_conversations(
-        &requests,
-        vec![outside("aaa", Some(rig.session)), outside("bbb", None)],
-        true,
-    );
-    let ready = rig.conversations().unwrap();
-    assert_eq!(
-        ready.status_label.as_deref(),
-        Some("only the newest are listed")
-    );
-    assert_eq!(ready.empty_label, None);
-    let row = &ready.rows[0];
-    assert_eq!(row.conversation_id, "aaa");
-    assert_eq!(row.title, "title of aaa");
-    assert_eq!(row.detail, "…/personal/skywave · 2026-10-01 · 42 messages");
-    assert_eq!(row.session_id, Some(rig.session.0.to_string()));
-    assert!(
-        row.link_label
-            .as_deref()
-            .is_some_and(|l| l.starts_with("already in Skywave: ")),
-        "{row:?}"
-    );
-    assert_eq!(ready.rows[1].session_id, None);
-    assert_eq!(ready.rows[1].link_label, None);
-
-    // One no longer listed does nothing.
-    let outs = rig.intent(GuiIntent::ConversationPick {
-        conversation_id: "gone".into(),
-    });
-    assert!(outs.is_empty());
-    assert!(queued_creations(&rig).is_empty());
-
-    rig.intent(GuiIntent::ConversationPick {
-        conversation_id: "bbb".into(),
-    });
-    assert_eq!(
-        rig.actions.last(),
-        Some(&Action::CreateSession {
-            workdir: "/home/me/personal/skywave".into(),
-            conversation: Some("bbb".into()),
-            worktree: None,
-        })
-    );
-    rig.results();
-    rig.view();
-    // The create opened its page: back to the list, where the picker was.
-    // Back does nothing from a creating page, so navigate.
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::SessionList,
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(rig.conversations(), None, "taking one closes the picker");
-}
-
-#[test]
-fn a_picked_conversation_closes_the_new_session_prompt() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.online_on_the_list();
-    rig.intent(GuiIntent::CreateOpen);
-    rig.intent(GuiIntent::ConversationsOpen);
-    rig.results();
-    rig.view();
-    rig.answer_conversations(&requests, vec![outside("aaa", None)], false);
-    let ScreenView::SessionList { create, .. } = rig.list() else {
-        unreachable!()
-    };
-    assert!(create.is_some(), "the prompt stays under the picker");
-    rig.intent(GuiIntent::ConversationPick {
-        conversation_id: "aaa".into(),
-    });
-    rig.results();
-    rig.view();
-    // The create opened its page: back to the list, where the prompt was.
-    // Back does nothing from a creating page, so navigate.
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
-            route: RouteView::SessionList,
-        },
-    });
-    rig.results();
-    rig.view();
-    let ScreenView::SessionList { create, .. } = rig.list() else {
-        unreachable!()
-    };
-    assert_eq!(create, None);
-}
-
-#[test]
-fn closing_the_conversation_picker_keeps_the_prompt() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.online_on_the_list();
-    rig.intent(GuiIntent::CreateOpen);
-    rig.intent(GuiIntent::ConversationsOpen);
-    rig.results();
-    rig.view();
-    rig.answer_conversations(&requests, Vec::new(), false);
-    assert_eq!(
-        rig.conversations().unwrap().empty_label.as_deref(),
-        Some("The server's agent has no conversations under the roots.")
-    );
-    rig.intent(GuiIntent::ConversationsClose);
-    assert_eq!(rig.actions.last(), Some(&Action::EndConversations));
-    rig.results();
-    rig.view();
-    assert_eq!(rig.conversations(), None);
-    let ScreenView::SessionList { create, .. } = rig.list() else {
-        unreachable!()
-    };
-    assert!(create.is_some());
-    // Closed, a second close dispatches nothing.
-    let before = rig.actions.len();
-    rig.intent(GuiIntent::ConversationsClose);
-    assert_eq!(rig.actions.len(), before);
-}
-
-#[test]
-fn offline_the_conversation_picker_says_why_it_is_empty() {
-    let mut rig = Rig::new();
-    rig.seam
-        .set_link(skywave_replica::PairedLink::Reconnecting {
-            attempt: 1,
-            retry_at: Utc::now() + chrono::TimeDelta::seconds(2),
-            offline_since: Utc::now(),
-            reason: skywave_replica::LinkFailure::Unreachable,
-        });
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    rig.intent(GuiIntent::ConversationsOpen);
-    rig.results();
-    rig.view();
-    let picker = rig.conversations().unwrap();
-    assert!(picker.unavailable);
-    assert_eq!(picker.status_label, None);
-    assert_eq!(
-        picker.empty_label.as_deref(),
-        Some("offline · the server lists its conversations once connected")
-    );
-    assert!(picker.rows.is_empty());
-}
-
-#[test]
-fn the_conversation_picker_opens_only_over_the_active_list() {
-    let mut rig = Rig::new();
-    // On the session screen.
-    let outs = rig.intent(GuiIntent::ConversationsOpen);
-    assert!(outs.is_empty());
-    assert!(!rig.actions.contains(&Action::ListConversations));
 }
 
 impl Rig {
@@ -2584,91 +2362,6 @@ fn the_session_info_page_lists_each_contexts_agent_conversation() {
     }
 }
 
-#[test]
-fn a_tapped_candidate_fills_the_create_prompt() {
-    let mut rig = Rig::new();
-    let kind = EventKind::SessionCreated {
-        workdir: "/srv/other".into(),
-        context_name: "start".into(),
-        from: None,
-        worktree: None,
-    };
-    rig.seam
-        .apply_events(&EventBatch {
-            from: Seq(rig.seam.cursor().unwrap().0 + 1),
-            events: vec![Event {
-                session_id: SessionId::new(),
-                at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 5, 0).unwrap(),
-                command_id: kind.logged_by_command().then(CommandId::new),
-                context: skywave_proto::ContextId::first_of(SessionId::new()),
-                kind,
-            }],
-        })
-        .unwrap();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    rig.intent(GuiIntent::CreateOpen);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/".into(),
-    });
-    rig.intent(GuiIntent::CompletionComplete);
-    rig.results();
-    rig.view();
-    let listed = shown_prompt(&rig).popup.expect("the candidates are listed");
-    let paths: Vec<_> = listed.candidates.iter().map(|c| c.path.clone()).collect();
-    assert!(paths.len() >= 2, "both recent workdirs: {paths:?}");
-
-    let outs = rig.intent(GuiIntent::CompletionPick { index: 99 });
-    assert!(outs.is_empty(), "a stale tap does nothing");
-    let before = shown_prompt(&rig).input_rev;
-    rig.intent(GuiIntent::CompletionPick { index: 1 });
-    rig.results();
-    rig.view();
-    let after = shown_prompt(&rig);
-    assert_eq!(after.input, format!("{}/", paths[1]));
-    assert!(after.input_rev > before);
-    let popup = after.popup.expect("taking one keeps the list");
-    assert_eq!(popup.selected, None, "with nothing highlighted");
-}
-
-/// The new-session prompt as the head last sent it.
-fn shown_prompt(rig: &Rig) -> CreatePrompt {
-    match &rig.head.sent.screen.as_ref().unwrap().screen {
-        ScreenView::SessionList { create, .. } => create.clone().unwrap(),
-        other => panic!("not the list: {other:?}"),
-    }
-}
-
-/// Answers the newest directory listing the core asked for with `names`
-/// under `dir`.
-fn answer_listing(
-    rig: &mut Rig,
-    requests: &std::sync::mpsc::Receiver<skywave_replica::Request>,
-    dir: &str,
-    names: &[&str],
-) {
-    let req = requests
-        .try_iter()
-        .filter_map(|r| match r {
-            skywave_replica::Request::ListDirs { req, .. } => Some(req),
-            _ => None,
-        })
-        .last()
-        .expect("the core asked for a listing");
-    rig.seam.dirs_listed(
-        req,
-        Ok(DirsResult::Listed {
-            dir: dir.into(),
-            names: names.iter().map(|n| (*n).to_owned()).collect(),
-            truncated: false,
-        }),
-    );
-    rig.view();
-}
-
 impl Rig {
     /// Logs `kinds` as the agent's events in the open session, and shows
     /// the head the view that follows; what it sent Dart then.
@@ -4021,168 +3714,27 @@ fn a_model_that_takes_no_effort_reads_no_effort_with_nothing_to_pick() {
     assert!(agent.efforts.is_empty());
 }
 
-/// The `CreateSession` commands the core has queued, as (workdir,
-/// conversation).
-fn queued_creations(rig: &Rig) -> Vec<(String, Option<String>)> {
-    rig.seam
-        .pending_outbox()
-        .unwrap()
-        .into_iter()
-        .filter_map(|entry| match entry.command.kind {
-            CommandKind::CreateSession {
-                workdir,
-                conversation,
-                ..
-            } => Some((workdir, conversation)),
-            _ => None,
-        })
-        .collect()
+impl Rig {
+    /// The worker's session list makes a session of `conversation` in
+    /// `/srv/app`, whose page the replica opens.
+    fn creates(&mut self, conversation: &str) {
+        self.core
+            .dispatch(Action::CreateSession {
+                workdir: "/srv/app".into(),
+                conversation: Some(conversation.into()),
+                worktree: None,
+            })
+            .unwrap();
+        self.view();
+    }
 }
 
-fn open_create_prompt(rig: &mut Rig) {
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    rig.intent(GuiIntent::CreateOpen);
-}
-
-#[test]
-fn accepting_with_a_conversation_id_adopts_it() {
+/// A rig on the page of a session the server refused to create, with the
+/// prompt to recreate it.
+fn recreating() -> (Rig, SessionId, CreatePrompt) {
     let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/app".into(),
-    });
-    rig.intent(GuiIntent::CreateConversationTyped {
-        conversation: "  abc-123 ".into(),
-    });
-    rig.intent(GuiIntent::CompletionAccept);
-    assert_eq!(
-        rig.actions.last(),
-        Some(&Action::CreateSession {
-            workdir: "/srv/app".into(),
-            conversation: Some("  abc-123 ".into()),
-            worktree: Some(String::new()),
-        })
-    );
-    assert_eq!(
-        queued_creations(&rig),
-        [("/srv/app".to_owned(), Some("abc-123".to_owned()))]
-    );
-}
-
-#[test]
-fn accepting_with_a_worktree_branch_asks_for_it() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/app".into(),
-    });
-    rig.intent(GuiIntent::CreateWorktreeTyped {
-        worktree: "  feat/x\u{7}".into(),
-    });
-    rig.intent(GuiIntent::CompletionAccept);
-    assert_eq!(
-        rig.actions.last(),
-        Some(&Action::CreateSession {
-            workdir: "/srv/app".into(),
-            conversation: Some(String::new()),
-            worktree: Some("  feat/x".into()),
-        })
-    );
-    // The core trims the branch; queued_creations ignores it, so read it here.
-    let worktrees: Vec<Option<String>> = rig
-        .seam
-        .pending_outbox()
-        .unwrap()
-        .into_iter()
-        .filter_map(|entry| match entry.command.kind {
-            CommandKind::CreateSession { worktree, .. } => Some(worktree),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(worktrees, [Some("feat/x".to_owned())]);
-}
-
-#[test]
-fn accepting_with_the_conversation_blank_starts_fresh() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/app".into(),
-    });
-    rig.intent(GuiIntent::CreateConversationTyped {
-        conversation: "   ".into(),
-    });
-    rig.intent(GuiIntent::CompletionAccept);
-    assert_eq!(queued_creations(&rig), [("/srv/app".to_owned(), None)]);
-}
-
-#[test]
-fn accepting_a_candidate_leaves_the_conversation_alone() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CreateConversationTyped {
-        conversation: "abc-123".into(),
-    });
-    // The seeded session's workdir is the one recent candidate: highlight it.
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/".into(),
-    });
-    rig.results();
-    rig.view();
-    rig.intent(GuiIntent::CompletionMove { up: false });
-    let before = rig.actions.len();
-    rig.intent(GuiIntent::CompletionAccept);
-    assert_eq!(
-        rig.actions.len(),
-        before + 1,
-        "taking a candidate descends into it"
-    );
-    assert!(matches!(
-        rig.actions.last(),
-        Some(Action::CompleteWorkdir { .. })
-    ));
-    assert!(queued_creations(&rig).is_empty());
-    rig.intent(GuiIntent::CompletionAccept);
-    assert_eq!(queued_creations(&rig).len(), 1);
-    assert_eq!(queued_creations(&rig)[0].1.as_deref(), Some("abc-123"));
-}
-
-#[test]
-fn a_creating_session_opens_at_once_with_its_creating_row() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/app".into(),
-    });
-    rig.intent(GuiIntent::CompletionAccept);
-    rig.results();
-    rig.view();
-    let ScreenView::Session { session } = sent_screen(&rig) else {
-        panic!("the new session's page opens at once");
-    };
-    assert_eq!(session.state, AgentState::Creating);
-    assert_eq!(rig.rows()[0].kind, RowKind::Creating);
-    assert!(rig.rows()[0].text.starts_with("Creating session · "));
-}
-
-#[test]
-fn recreate_opens_the_prompt_filled_and_sends_recreate_session() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/app".into(),
-    });
-    rig.intent(GuiIntent::CreateConversationTyped {
-        conversation: "abc-123".into(),
-    });
-    rig.intent(GuiIntent::CompletionAccept);
-    rig.results();
-    rig.view();
-    // The server refuses the create: the command never reached it.
+    rig.creates("abc-123");
+    // The command never reached the server.
     let (command, created) = rig
         .seam
         .pending_outbox()
@@ -4195,29 +3747,59 @@ fn recreate_opens_the_prompt_filled_and_sends_recreate_session() {
         .expect("the create is queued");
     rig.seam.command_undeliverable(command).unwrap();
     rig.view();
-
     rig.intent(GuiIntent::RecreateOpen);
-    rig.results();
-    rig.view();
+    let prompt = shown_recreate(&rig).expect("the prompt opens on the refused session's page");
+    (rig, created, prompt)
+}
+
+fn shown_recreate(rig: &Rig) -> Option<CreatePrompt> {
+    match sent_screen(rig) {
+        ScreenView::Session { session } => session.create,
+        other => panic!("not a session's page: {other:?}"),
+    }
+}
+
+fn recreate(rig: &mut Rig, intent: CreatePromptIntent) {
+    rig.intent(GuiIntent::Recreate { intent });
+}
+
+#[test]
+fn a_creating_session_opens_at_once_with_its_creating_row() {
+    let mut rig = Rig::new();
+    rig.creates("");
     let ScreenView::Session { session } = sent_screen(&rig) else {
-        panic!("the refused session's page stays open");
+        panic!("the new session's page opens at once");
     };
-    let prompt = session
-        .create
-        .expect("the refused create's prompt opens on its page");
+    assert_eq!(session.state, AgentState::Creating);
+    assert_eq!(rig.rows()[0].kind, RowKind::Creating);
+    assert!(rig.rows()[0].text.starts_with("Creating session · "));
+}
+
+#[test]
+fn recreate_opens_the_prompt_filled_and_sends_recreate_session() {
+    let (mut rig, created, prompt) = recreating();
     assert_eq!(prompt.input, "/srv/app");
     assert_eq!(prompt.conversation, "abc-123");
 
-    rig.intent(GuiIntent::CompletionAccept);
+    let rev = prompt.input_rev;
+    let worktree = "  feat/x\u{7}".into();
+    recreate(
+        &mut rig,
+        CreatePromptIntent::WorktreeTyped { rev, worktree },
+    );
+    recreate(&mut rig, CreatePromptIntent::Accept);
     assert_eq!(
         rig.actions.last(),
         Some(&Action::RecreateSession {
             session_id: created,
             workdir: "/srv/app".into(),
             conversation: Some("abc-123".into()),
-            worktree: Some(String::new()),
+            worktree: Some("  feat/x".into()),
         })
     );
+    rig.results();
+    rig.view();
+    assert_eq!(shown_recreate(&rig), None, "the prompt closes once taken");
     let queued: Vec<SessionId> = rig
         .seam
         .pending_outbox()
@@ -4232,261 +3814,37 @@ fn recreate_opens_the_prompt_filled_and_sends_recreate_session() {
 }
 
 #[test]
-fn a_recreate_prompt_does_not_follow_to_the_list() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/app".into(),
-    });
-    rig.intent(GuiIntent::CreateConversationTyped {
-        conversation: "abc-123".into(),
-    });
-    rig.intent(GuiIntent::CompletionAccept);
-    rig.results();
-    rig.view();
-    // The server refuses the create: the command never reached it.
-    let command = rig
-        .seam
-        .pending_outbox()
-        .unwrap()
-        .into_iter()
-        .find_map(|entry| match entry.command.kind {
-            CommandKind::CreateSession { .. } => Some(entry.command.id),
-            _ => None,
-        })
-        .expect("the create is queued");
-    rig.seam.command_undeliverable(command).unwrap();
-    rig.view();
-
+fn an_edit_of_an_older_fill_leaves_the_recreate_prompt() {
+    let (mut rig, _, first) = recreating();
+    recreate(&mut rig, CreatePromptIntent::Cancel);
+    assert_eq!(shown_recreate(&rig), None);
     rig.intent(GuiIntent::RecreateOpen);
-    rig.results();
-    rig.view();
-    assert!(
-        matches!(sent_screen(&rig), ScreenView::Session { session } if session.create.is_some()),
-        "the recreate prompt opens on the refused session's page"
-    );
+    let late = CreatePromptIntent::WorkdirTyped {
+        rev: first.input_rev,
+        workdir: "/late".into(),
+    };
+    recreate(&mut rig, late);
+    let prompt = shown_recreate(&rig).unwrap();
+    assert_eq!(prompt.input, "/srv/app");
+    assert!(prompt.input_rev > first.input_rev);
+}
 
-    // Back to the list: the recreate prompt stays on its page only.
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Navigate {
+#[test]
+fn a_recreate_prompt_goes_with_its_page() {
+    let (mut rig, created, _) = recreating();
+    for action in [
+        ActionIntent::Navigate {
             route: RouteView::SessionList,
         },
-    });
-    rig.results();
-    rig.view();
-    let ScreenView::SessionList { create, .. } = rig.list() else {
-        unreachable!()
-    };
-    assert_eq!(
-        create, None,
-        "the recreate prompt does not follow to the list"
-    );
-}
-
-#[test]
-fn opening_the_prompt_lists_at_once() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    assert_eq!(
-        rig.actions.last(),
-        Some(&Action::CompleteWorkdir {
-            input: String::new()
-        })
-    );
-    rig.results();
-    rig.view();
-    let popup = shown_prompt(&rig)
-        .popup
-        .expect("the candidate list is shown at once");
-    assert!(!popup.candidates.is_empty(), "the recent workdir is listed");
-    assert_eq!(popup.selected, None, "nothing is highlighted");
-}
-
-#[test]
-fn enter_on_a_highlighted_row_descends_and_keeps_the_list() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/".into(),
-    });
-    rig.results();
-    rig.view();
-    let listed = shown_prompt(&rig).popup.expect("the candidates are listed");
-    let paths: Vec<_> = listed.candidates.iter().map(|c| c.path.clone()).collect();
-    assert!(!paths.is_empty(), "a recent workdir is listed");
-    assert!(listed.candidates.iter().any(|c| c.recent));
-    for c in listed.candidates.iter().filter(|c| c.recent) {
-        assert_eq!(c.label, c.path, "a recent row shows its full path");
+        ActionIntent::OpenSession {
+            session_id: created.0.to_string(),
+        },
+    ] {
+        rig.intent(GuiIntent::Act { action });
+        rig.results();
+        rig.view();
     }
-
-    rig.intent(GuiIntent::CompletionMove { up: false });
-    let before = shown_prompt(&rig).input_rev;
-    rig.intent(GuiIntent::CompletionAccept);
-    assert_eq!(
-        rig.actions.last(),
-        Some(&Action::CompleteWorkdir {
-            input: format!("{}/", paths[0])
-        }),
-        "Enter descends rather than creating"
-    );
-    assert!(queued_creations(&rig).is_empty());
-    rig.results();
-    rig.view();
-    let after = shown_prompt(&rig);
-    assert_eq!(after.input, format!("{}/", paths[0]));
-    assert!(after.input_rev > before);
-    let popup = after.popup.expect("the list stays open");
-    assert_eq!(popup.selected, None);
-}
-
-#[test]
-fn a_listing_never_rewrites_the_input() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.online_on_the_list();
-    rig.intent(GuiIntent::CreateOpen);
-    // Nothing matches, so Tab fills nothing and asks again.
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/nope/".into(),
-    });
-    rig.intent(GuiIntent::CompletionComplete);
-    rig.results();
-    rig.view();
-    let before = shown_prompt(&rig);
-    assert_eq!(before.input, "/nope/");
-
-    answer_listing(&mut rig, &requests, "/nope/", &["x"]);
-    let after = shown_prompt(&rig);
-    let names: Vec<_> = after
-        .popup
-        .expect("the list is shown")
-        .candidates
-        .iter()
-        .map(|c| c.path.clone())
-        .collect();
-    assert_eq!(names, ["/nope/x"], "the reply reached the list");
-    assert_eq!(after.input, before.input);
-    assert_eq!(after.input_rev, before.input_rev);
-}
-
-#[test]
-fn stale_rows_are_marked_and_cannot_be_picked() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.online_on_the_list();
-    rig.intent(GuiIntent::CreateOpen);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/".into(),
-    });
-    rig.results();
-    rig.view();
-    answer_listing(&mut rig, &requests, "/srv/", &["api", "web"]);
-    // A new directory: its listing is pending, the answered one stays.
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/api/".into(),
-    });
-    rig.results();
-    rig.view();
-    let shown = shown_prompt(&rig);
-    assert_eq!(shown.input, "/srv/api/");
-    let popup = shown.popup.expect("the list is shown");
-    assert!(popup.stale, "the rows are for the earlier input");
-    assert!(popup.loading, "the new directory's listing is pending");
-    assert!(
-        !popup.candidates.is_empty(),
-        "the stale rows are still shown"
-    );
-
-    let actions = rig.actions.len();
-    rig.intent(GuiIntent::CompletionPick { index: 0 });
-    assert_eq!(rig.actions.len(), actions, "a stale row is not taken");
-    rig.results();
-    rig.view();
-    let after = shown_prompt(&rig);
-    assert_eq!(after.input, "/srv/api/");
-    assert_eq!(after.input_rev, shown.input_rev);
-
-    answer_listing(&mut rig, &requests, "/srv/api/", &["x"]);
-    let answered = shown_prompt(&rig).popup.expect("the list is shown");
-    assert!(!answered.loading, "the listing has answered");
-    assert!(!answered.stale, "the rows are for the input now");
-}
-
-#[test]
-fn a_listed_row_shows_its_name() {
-    let mut rig = Rig::new();
-    let requests = rig.seam.take_requests().unwrap();
-    rig.online_on_the_list();
-    rig.intent(GuiIntent::CreateOpen);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/".into(),
-    });
-    rig.results();
-    rig.view();
-    answer_listing(&mut rig, &requests, "/srv/", &["api"]);
-    let popup = shown_prompt(&rig).popup.expect("the listing is shown");
-    let api = popup
-        .candidates
-        .iter()
-        .find(|c| !c.recent)
-        .expect("the server listed a directory");
-    assert_eq!(api.path, "/srv/api");
-    assert_eq!(api.label, "api", "under the input's directory: its name");
-}
-
-#[test]
-fn esc_unselects_then_closes() {
-    let mut rig = Rig::new();
-    open_create_prompt(&mut rig);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/".into(),
-    });
-    rig.results();
-    rig.view();
-    rig.intent(GuiIntent::CompletionMove { up: false });
-    rig.results();
-    rig.view();
-    assert_eq!(shown_prompt(&rig).popup.unwrap().selected, Some(0));
-
-    rig.intent(GuiIntent::CompletionCancel);
-    rig.results();
-    rig.view();
-    let kept = shown_prompt(&rig);
-    assert_eq!(
-        kept.popup.unwrap().selected,
-        None,
-        "the first Esc unselects"
-    );
-
-    rig.intent(GuiIntent::CompletionCancel);
-    assert_eq!(rig.actions.last(), Some(&Action::EndCompletion));
-    rig.results();
-    rig.view();
-    let ScreenView::SessionList { create, .. } = rig.list() else {
-        unreachable!()
-    };
-    assert_eq!(create, None, "the second Esc closes the prompt");
-}
-
-#[test]
-fn the_conversation_field_does_nothing_while_the_prompt_is_closed() {
-    let mut rig = Rig::new();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::Back,
-    });
-    rig.results();
-    rig.view();
-    let outs = rig.intent(GuiIntent::CreateConversationTyped {
-        conversation: "abc-123".into(),
-    });
-    assert!(outs.is_empty());
-    // A prompt opened afterwards starts blank.
-    rig.intent(GuiIntent::CreateOpen);
-    rig.intent(GuiIntent::CompletionTyped {
-        input: "/srv/app".into(),
-    });
-    rig.intent(GuiIntent::CompletionAccept);
-    assert_eq!(queued_creations(&rig), [("/srv/app".to_owned(), None)]);
+    assert_eq!(shown_recreate(&rig), None);
 }
 
 /// Logs an agent message, then a running `make`, two finished steps (a read
