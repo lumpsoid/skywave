@@ -1905,6 +1905,20 @@ pub struct SessionNowView {
     pub waiting: usize,
 }
 
+/// A session's timeline as the core's screen shows it, for a head's page of its
+/// own: the view and the context the screen narrows to, with this device's
+/// messages and switches on their way. Empty until the core's screen has
+/// loaded the session's events.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionTimelineView {
+    /// As [`SessionView::timeline`].
+    pub timeline: Vec<TimelineItem>,
+    /// As [`SessionView::creating`].
+    pub creating: Option<PendingSession>,
+    /// As [`SessionView::unread_from`].
+    pub unread_from: Option<Seq>,
+}
+
 /// What a session's agent waits on the user for, for a head's page of its own.
 /// `item` is the timeline's item of the call it is about (or, for an approval of
 /// no logged call, of the approval), where the core's screen shows it: not a

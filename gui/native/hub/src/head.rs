@@ -954,7 +954,7 @@ impl Head {
         let Some((view, session)) = open_session(&self.view).zip(self.session.as_mut()) else {
             return;
         };
-        for fetch in session.fetch.due(view, &session.expanded) {
+        for fetch in session.fetch.due(&view.timeline, &session.expanded) {
             self.dispatch_user(fetch, Purpose::Plain, clock, out);
         }
     }

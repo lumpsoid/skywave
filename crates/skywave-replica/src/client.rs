@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 
 use chrono::Utc;
+use skywave_proto::ContentHash;
 
 use crate::action::Action;
 use crate::attachment::attachment_path;
@@ -31,8 +32,8 @@ use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
     ListKind, PairingView, SessionAskView, SessionComposerView, SessionContextsView,
     SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView,
-    SessionScopeView, SessionSettingsView, StorageView, UsageLimitsView, UsageView, ViewState,
-    WorkdirPane, WorkdirView,
+    SessionScopeView, SessionSettingsView, SessionTimelineView, StorageView, UsageLimitsView,
+    UsageView, ViewState, WorkdirPane, WorkdirView,
 };
 use crate::view::{ComposerMode, DraftAttachments, SettingsView};
 
@@ -425,6 +426,21 @@ impl Core {
     /// the log already has, come from those the core's screen has loaded.
     pub fn session_now(&self, id: SessionId) -> Option<SessionNowView> {
         lock(&self.shared.state).model.session_now(id)
+    }
+
+    /// Session `id`'s timeline as the core's screen shows it, with this device's
+    /// messages and switches on their way; `None` for one the replica does not
+    /// hold. It moves no screen and reads no events from the store: the items
+    /// come from those the core's screen has loaded, none before. It folds the
+    /// timeline whole.
+    pub fn session_timeline(&self, id: SessionId) -> Option<SessionTimelineView> {
+        lock(&self.shared.state).model.session_timeline(id)
+    }
+
+    /// Where the image or file `sha256`, attached to this device's draft or
+    /// message on its way, is kept.
+    pub fn attachment_file(&self, sha256: ContentHash) -> PathBuf {
+        attachment_path(&self.shared.data_dir, sha256)
     }
 
     /// What session `id`'s agent waits on the user for, with this device's

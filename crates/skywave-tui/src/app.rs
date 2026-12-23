@@ -1899,7 +1899,10 @@ impl App {
         let Some(session) = self.ui.session.as_mut().filter(|s| s.id == view.id) else {
             return Vec::new();
         };
-        session.shown.fetch.due(view, &session.shown.expanded)
+        session
+            .shown
+            .fetch
+            .due(&view.timeline, &session.shown.expanded)
     }
 
     /// Records the outcome of dispatching an [`App::expanded_fetches`]

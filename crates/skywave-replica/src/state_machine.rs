@@ -55,12 +55,12 @@ use crate::view::{
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
     ScreenRequestState, Seq, SessionAskView, SessionComposerView, SessionContextsView,
     SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView, SessionRef,
-    SessionRow, SessionScopeView, SessionSettingsView, SessionState, SessionView, SettingChange,
-    SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StepView,
-    StorageReport, StorageSession, StorageView, SubagentHeader, SubagentStatus, SubagentUsage,
-    TimelineItem, ToolApproval, ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable,
-    UsageLimitsView, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
-    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
+    SessionRow, SessionScopeView, SessionSettingsView, SessionState, SessionTimelineView,
+    SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView,
+    Snippet, SnippetId, StepView, StorageReport, StorageSession, StorageView, SubagentHeader,
+    SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView,
+    UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView, ViewState,
+    WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -4076,56 +4076,17 @@ impl Model {
         let subagent = scope
             .subagent
             .and_then(|call| subagent_header(&timeline, call));
+        let contexts = self.contexts(id, events, context);
         // Folded whole first: results, approvals and unanswered calls
         // settle earlier items by index.
-        if let Some(header) = &subagent {
-            // Shown whole, whatever context `viewing` narrows to.
-            timeline.retain(|item| {
-                matches!(item, TimelineItem::Logged { parent: Some(call), .. } if *call == header.call)
-            });
-        } else {
-            timeline.retain(|item| {
-                !matches!(
-                    item,
-                    TimelineItem::Logged {
-                        parent: Some(_),
-                        ..
-                    }
-                )
-            });
-        }
-        if let Some(viewing) = viewing.filter(|_| subagent.is_none()) {
-            timeline.retain(|item| match item {
-                TimelineItem::Logged {
-                    entry:
-                        Entry::ContextStarted { .. }
-                        | Entry::ContextSwitched { .. }
-                        | Entry::ContextMoved { .. }
-                        | Entry::MovedFrom { .. }
-                        | Entry::Adopted { .. }
-                        | Entry::ImportFinished { .. },
-                    ..
-                } => false,
-                TimelineItem::Logged { context, .. } | TimelineItem::Pending { context, .. } => {
-                    *context == viewing
-                }
-                TimelineItem::Change { .. } => true,
-            });
-        }
-        let contexts = self.contexts(id, events, context);
-        if subagent.is_none() && viewing.is_none_or(|v| v == context) {
-            timeline.extend(self.pending_changes(&summary, &contexts));
-            // Pending messages and switches in the order they were asked for.
-            let start = timeline
-                .iter()
-                .rposition(|item| matches!(item, TimelineItem::Logged { .. }))
-                .map_or(0, |at| at + 1);
-            timeline[start..].sort_by_key(|item| match item {
-                TimelineItem::Pending { command_id, .. }
-                | TimelineItem::Change { command_id, .. } => Some(*command_id),
-                TimelineItem::Logged { .. } => None,
-            });
-        }
+        self.narrow_timeline(
+            &mut timeline,
+            &summary,
+            subagent.as_ref(),
+            viewing,
+            &contexts,
+            context,
+        );
         let SessionContextsView {
             contexts,
             context,
@@ -4176,6 +4137,100 @@ impl Model {
             transcription: self.transcriptions.state(id),
             app_screen: self.app_screen_view(id, events),
             last_seq: summary.last_seq,
+            unread_from: open.and_then(|open| open.unread_from),
+        })
+    }
+
+    /// Narrows `timeline`, the session's folded whole, to what the screen shows
+    /// of it: `subagent`'s own items, or the main agent's narrowed to
+    /// `viewing`. Where this device's messages and switches on their way show
+    /// (the main view, on the current `context`), adds them after the log, in
+    /// the order they were asked for.
+    fn narrow_timeline(
+        &self,
+        timeline: &mut Vec<TimelineItem>,
+        summary: &SessionSummary,
+        subagent: Option<&SubagentHeader>,
+        viewing: Option<ContextId>,
+        contexts: &[ContextView],
+        context: ContextId,
+    ) {
+        // Folded whole first: results, approvals and unanswered calls
+        // settle earlier items by index.
+        if let Some(header) = subagent {
+            // Shown whole, whatever context `viewing` narrows to.
+            timeline.retain(|item| {
+                matches!(item, TimelineItem::Logged { parent: Some(call), .. } if *call == header.call)
+            });
+        } else {
+            timeline.retain(|item| {
+                !matches!(
+                    item,
+                    TimelineItem::Logged {
+                        parent: Some(_),
+                        ..
+                    }
+                )
+            });
+        }
+        if let Some(viewing) = viewing.filter(|_| subagent.is_none()) {
+            timeline.retain(|item| match item {
+                TimelineItem::Logged {
+                    entry:
+                        Entry::ContextStarted { .. }
+                        | Entry::ContextSwitched { .. }
+                        | Entry::ContextMoved { .. }
+                        | Entry::MovedFrom { .. }
+                        | Entry::Adopted { .. }
+                        | Entry::ImportFinished { .. },
+                    ..
+                } => false,
+                TimelineItem::Logged { context, .. } | TimelineItem::Pending { context, .. } => {
+                    *context == viewing
+                }
+                TimelineItem::Change { .. } => true,
+            });
+        }
+        if subagent.is_none() && viewing.is_none_or(|v| v == context) {
+            timeline.extend(self.pending_changes(summary, contexts));
+            // Pending messages and switches in the order they were asked for.
+            let start = timeline
+                .iter()
+                .rposition(|item| matches!(item, TimelineItem::Logged { .. }))
+                .map_or(0, |at| at + 1);
+            timeline[start..].sort_by_key(|item| match item {
+                TimelineItem::Pending { command_id, .. }
+                | TimelineItem::Change { command_id, .. } => Some(*command_id),
+                TimelineItem::Logged { .. } => None,
+            });
+        }
+    }
+
+    /// Session `id`'s timeline as the screen shows it, wherever the head is;
+    /// only from loaded events. It folds the timeline: this is asked for on
+    /// every event.
+    pub(crate) fn session_timeline(&self, id: SessionId) -> Option<SessionTimelineView> {
+        let summary = self.session_or_creating(id)?;
+        let open = self.loaded(id);
+        let events = open.map_or(&[][..], |open| open.events.as_slice());
+        let scope = self.scope_of(id);
+        let (mut timeline, _) = self.timeline(id, events);
+        let subagent = scope
+            .subagent
+            .and_then(|call| subagent_header(&timeline, call));
+        let context = self.target_context(&summary);
+        let contexts = self.contexts(id, events, context);
+        self.narrow_timeline(
+            &mut timeline,
+            &summary,
+            subagent.as_ref(),
+            scope.context,
+            &contexts,
+            context,
+        );
+        Some(SessionTimelineView {
+            timeline,
+            creating: self.creating(id),
             unread_from: open.and_then(|open| open.unread_from),
         })
     }
@@ -7630,6 +7685,52 @@ mod tests {
         let item = ask(&f);
         assert!(item.is_some());
         assert_eq!(item, f.session_view().timeline.last().cloned());
+    }
+
+    /// The timeline a page reads is the screen's, in each view of it, with this
+    /// device's message on its way.
+    #[test]
+    fn a_session_timeline_is_the_one_the_screen_shows() {
+        let mut f = Fixture::paired();
+        let sid = f.session("/srv/a");
+        let outer = CallId::new();
+        f.log(
+            sid,
+            vec![
+                tool_call(Some(CallId::new()), ToolKind::Shell, "$ ls"),
+                tool_call(Some(outer), ToolKind::Subagent, "Explore"),
+                match tool_call(Some(CallId::new()), ToolKind::Shell, "$ make") {
+                    EventKind::ToolCall(tool) => EventKind::ToolCall(ToolCall {
+                        parent: Some(outer),
+                        ..tool
+                    }),
+                    other => other,
+                },
+            ],
+        );
+        let timeline = |f: &Fixture| f.model.session_timeline(sid).map(|view| view.timeline);
+        assert_eq!(timeline(&f), Some(Vec::new()), "its events are not loaded");
+
+        f.open(sid);
+        f.dispatch(Action::SendMessage {
+            session_id: sid,
+            text: "hello".into(),
+        });
+        let view = f.session_view();
+        assert_eq!(timeline(&f), Some(view.timeline.clone()));
+        assert!(matches!(
+            view.timeline.last(),
+            Some(TimelineItem::Pending { .. })
+        ));
+        let shown = f.model.session_timeline(sid);
+        assert_eq!(shown.map(|view| view.unread_from), Some(view.unread_from));
+
+        f.dispatch(Action::ViewSubagent {
+            session_id: sid,
+            call: Some(outer),
+        });
+        assert_eq!(timeline(&f), Some(f.session_view().timeline));
+        assert_eq!(timeline(&f).map(|items| items.len()), Some(1));
     }
 
     #[test]

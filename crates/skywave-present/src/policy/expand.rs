@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use skywave_replica::{Action, BlobId, Entry, Seq, SessionView, TimelineItem};
+use skywave_replica::{Action, BlobId, Entry, Seq, TimelineItem};
 
 use crate::sections::unasked_blobs;
 
@@ -41,10 +41,10 @@ impl ExpandFetch {
         Some(Action::DownloadBlob(first))
     }
 
-    /// After each snapshot: the downloads the items in `expanded` need that
-    /// were not asked for yet, in timeline order.
-    pub fn due(&mut self, view: &SessionView, expanded: &HashSet<Seq>) -> Vec<Action> {
-        view.timeline
+    /// After each snapshot: the downloads the items of `timeline` in `expanded`
+    /// need that were not asked for yet, in timeline order.
+    pub fn due(&mut self, timeline: &[TimelineItem], expanded: &HashSet<Seq>) -> Vec<Action> {
+        timeline
             .iter()
             .flat_map(|item| match item {
                 TimelineItem::Logged { seq, entry, .. } if expanded.contains(seq) => {
@@ -127,11 +127,15 @@ mod tests {
         let mut fetch = ExpandFetch::new();
         assert_eq!(fetch.expand(&entry), Some(Action::DownloadBlob(output)));
         let view = session(vec![logged(1, entry.clone())]);
-        assert_eq!(fetch.due(&view, &expanded(&[1])), vec![], "asked already");
+        assert_eq!(
+            fetch.due(&view.timeline, &expanded(&[1])),
+            vec![],
+            "asked already"
+        );
         // The open item's output, under a snapshot, is due too.
         let mut fresh = ExpandFetch::new();
         assert_eq!(
-            fresh.due(&view, &expanded(&[1])),
+            fresh.due(&view.timeline, &expanded(&[1])),
             vec![Action::DownloadBlob(output)]
         );
         // An explicit download takes the output first, then retries the
@@ -152,11 +156,18 @@ mod tests {
         let view = session(vec![logged(1, entry.clone())]);
         let open = expanded(&[1]);
         let mut fetch = ExpandFetch::new();
-        assert_eq!(fetch.due(&view, &open).len(), 2, "both, first time");
+        assert_eq!(
+            fetch.due(&view.timeline, &open).len(),
+            2,
+            "both, first time"
+        );
         // Expanding again asks the first at once, the rest on the next due.
         assert_eq!(fetch.expand(&entry), Some(Action::DownloadBlob(body)));
-        assert_eq!(fetch.due(&view, &open), vec![Action::DownloadBlob(output)]);
-        assert_eq!(fetch.due(&view, &open), vec![]);
+        assert_eq!(
+            fetch.due(&view.timeline, &open),
+            vec![Action::DownloadBlob(output)]
+        );
+        assert_eq!(fetch.due(&view.timeline, &open), vec![]);
     }
 
     fn result(id: BlobId, state: BlobState) -> Entry {
@@ -188,16 +199,20 @@ mod tests {
             logged(3, not_downloaded(b)),
         ]);
         let mut fetch = ExpandFetch::new();
-        assert_eq!(fetch.due(&view, &expanded(&[])), vec![], "nothing open");
         assert_eq!(
-            fetch.due(&view, &expanded(&[1, 3])),
+            fetch.due(&view.timeline, &expanded(&[])),
+            vec![],
+            "nothing open"
+        );
+        assert_eq!(
+            fetch.due(&view.timeline, &expanded(&[1, 3])),
             vec![Action::DownloadBlob(b)],
             "only the open item with a blob"
         );
         // The next snapshot still shows it not downloaded: no repeat.
-        assert_eq!(fetch.due(&view, &expanded(&[1, 3])), vec![]);
+        assert_eq!(fetch.due(&view.timeline, &expanded(&[1, 3])), vec![]);
         assert_eq!(
-            fetch.due(&view, &expanded(&[2, 3])),
+            fetch.due(&view.timeline, &expanded(&[2, 3])),
             vec![Action::DownloadBlob(a)]
         );
     }
@@ -215,13 +230,19 @@ mod tests {
         assert_eq!(fetch.expand(&call), None);
         let open = expanded(&[2]);
         assert_eq!(
-            fetch.due(&session(vec![message(1, "go"), logged(2, call)]), &open),
+            fetch.due(
+                &session(vec![message(1, "go"), logged(2, call)]).timeline,
+                &open
+            ),
             vec![]
         );
         // The result's output takes its place.
         let view = session(vec![message(1, "go"), logged(2, not_downloaded(id))]);
-        assert_eq!(fetch.due(&view, &open), vec![Action::DownloadBlob(id)]);
-        assert_eq!(fetch.due(&view, &open), vec![]);
+        assert_eq!(
+            fetch.due(&view.timeline, &open),
+            vec![Action::DownloadBlob(id)]
+        );
+        assert_eq!(fetch.due(&view.timeline, &open), vec![]);
     }
 
     #[test]
@@ -231,7 +252,11 @@ mod tests {
         let view = session(vec![logged(1, entry.clone())]);
         let mut fetch = ExpandFetch::new();
         assert_eq!(fetch.expand(&entry), Some(Action::DownloadBlob(id)));
-        assert_eq!(fetch.due(&view, &expanded(&[1])), vec![], "asked already");
+        assert_eq!(
+            fetch.due(&view.timeline, &expanded(&[1])),
+            vec![],
+            "asked already"
+        );
         assert_eq!(fetch.expand(&entry), Some(Action::DownloadBlob(id)));
     }
 
@@ -257,7 +282,7 @@ mod tests {
             let entry = result(BlobId::new(), state);
             assert_eq!(fetch.expand(&entry), None, "{entry:?}");
             let view = session(vec![logged(1, entry)]);
-            assert_eq!(fetch.due(&view, &expanded(&[1])), vec![]);
+            assert_eq!(fetch.due(&view.timeline, &expanded(&[1])), vec![]);
         }
     }
 }
