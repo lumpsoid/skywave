@@ -88,6 +88,9 @@ pub(crate) enum Request {
     /// A minute passed: what says how long ago something was may be out of
     /// date.
     Tick,
+    /// The time [`Worker::next_wake`] asked for came, at the instant given:
+    /// what waited on a pause is due.
+    Wake(Instant),
     /// The hub is closing: save what must be saved. The last request, but
     /// for what sync may still report.
     Stop,
@@ -249,7 +252,11 @@ impl Worker {
         // Read before the request moves.
         let followers = follow::followers(&request);
         // The monotonic time, once per request, for what waits on a pause.
-        let now = Instant::now();
+        let now = if let Request::Wake(at) = request {
+            at
+        } else {
+            Instant::now()
+        };
         let (shared, pages) = (&mut self.shared, &mut self.pages);
         let mut outs = match request {
             Request::OnScreen(on_screen) => {
@@ -257,8 +264,18 @@ impl Worker {
                 if on_screen {
                     stay_connected::ask(shared)
                 } else {
+                    // The system may end the app at any time while it is away.
+                    session::save_now(shared, &mut pages.session, now);
                     Vec::new()
                 }
+            }
+            Request::Wake(_) => {
+                session::wake(shared, &mut pages.session, now);
+                Vec::new()
+            }
+            Request::Stop => {
+                session::save_now(shared, &mut pages.session, now);
+                Vec::new()
             }
             Request::Booted => stay_connected::ask(shared),
             // Kept nowhere, so each goes to its page and not to the inbox.
@@ -321,7 +338,7 @@ impl Worker {
                 self.inbox.take(report);
                 Vec::new()
             }
-            Request::ReplicaChanged | Request::Tick | Request::Stop => Vec::new(),
+            Request::ReplicaChanged | Request::Tick => Vec::new(),
             Request::Approvals(intent) => approvals::handle(shared, &mut pages.approvals, intent),
             Request::Crop(intent) => crop::handle(shared, &mut pages.crop, intent)
                 .into_iter()
@@ -339,7 +356,9 @@ impl Worker {
             Request::ServerAddresses(intent) => {
                 server_addresses::handle(shared, &mut pages.server_addresses, intent)
             }
-            Request::Session(intent) => session::handle(shared, &mut pages.session, intent, now),
+            Request::Session(intent) => {
+                session::handle(shared, &mut pages.session, intent, now, !self.on_screen)
+            }
             Request::SessionInfo(intent) => {
                 session_info::handle(shared, &mut pages.session_info, intent, self.clock)
             }
@@ -365,6 +384,12 @@ impl Worker {
         };
         outs.extend(follow::refresh(followers, shared, pages, self.clock, now));
         outs
+    }
+
+    /// When something is due without input, for [`Request::Wake`]: a draft
+    /// whose typing paused. `None` while nothing waits.
+    pub(crate) fn next_wake(&self) -> Option<Instant> {
+        self.pages.session.next_wake()
     }
 }
 

@@ -21,8 +21,8 @@
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
 //! - [`session`]: the session page's own channel (`SessionIntent` in,
-//!   `SessionShown` out), so far with its header, its panel and the agent's
-//!   settings.
+//!   `SessionShown` out): all of the page but its timeline, shell runs and app
+//!   screen.
 //! - [`session_info`]: a session's info page's own channel
 //!   (`SessionInfoIntent` in, `SessionInfoShown` out).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
@@ -104,11 +104,12 @@ pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
     AgentSettingsView, AskView, AttachmentsView, BackgroundWorkView, ComposerFile, ComposerImage,
-    ContextRow, ContextsView, EffortOption, EffortView, GivenAnswerView, LoopRow, ModeOption,
-    ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage,
-    PermissionModeView, QuestionChoiceView, QuestionPartView, SafetyCheckView, SessionApprovalView,
-    SessionFrameView, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShownView,
-    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, ViewTab,
+    ComposerScreenView, ContextRow, ContextsView, EffortOption, EffortView, GivenAnswerView,
+    LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
+    OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView,
+    SafetyCheckView, SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView,
+    SessionShown, SessionViewKind, ShownView, StopHeadings, StopTarget, SubagentHeaderView,
+    TaskRow, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,

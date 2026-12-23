@@ -107,6 +107,13 @@ pub(crate) struct Followers {
 ///   made there joins the list and the queue.
 /// - The session list marks a session whose next message carries something: what
 ///   is taken off there moves it, and what is attached once it is prepared.
+/// - The session list also marks a session with a draft. A draft is saved once
+///   its typing pauses (a wake), when a snippet is put in, and when it is sent,
+///   which joins the link page's queue; so does a snippet run, and a
+///   transcription asked for, retried or given up. A save that fails shows on
+///   the session page. A draft saved because the app left the screen shows once
+///   it is back. Recalling, the history picker and the condition change only
+///   the field until the save.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -128,6 +135,29 @@ pub(crate) fn followers(request: &Request) -> Followers {
         Request::Notifications(NotificationsIntent::Turn { .. }) => Followers {
             head: true,
             settings: true,
+            ..Followers::default()
+        },
+        Request::Wake(_) => Followers {
+            session: true,
+            sessions: true,
+            ..Followers::default()
+        },
+        Request::Session(SessionIntent::Send { .. }) => Followers {
+            link: true,
+            sessions: true,
+            ..Followers::default()
+        },
+        Request::Session(SessionIntent::InsertSnippet { .. }) => Followers {
+            sessions: true,
+            ..Followers::default()
+        },
+        Request::Session(
+            SessionIntent::RunSnippet { .. }
+            | SessionIntent::Transcribe { .. }
+            | SessionIntent::RetryTranscription { .. }
+            | SessionIntent::EndTranscription { .. },
+        ) => Followers {
+            link: true,
             ..Followers::default()
         },
         Request::Tick => Followers {
@@ -368,7 +398,15 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::ViewSubagent { .. }
             | SessionIntent::WriteAnswer { .. }
             | SessionIntent::AttachFiles { .. }
-            | SessionIntent::AttachImageBytes { .. },
+            | SessionIntent::AttachImageBytes { .. }
+            | SessionIntent::DraftEdited { .. }
+            | SessionIntent::Recall { .. }
+            | SessionIntent::OpenHistorySearch { .. }
+            | SessionIntent::MoveHistorySearch { .. }
+            | SessionIntent::AcceptHistorySearch { .. }
+            | SessionIntent::CloseHistorySearch { .. }
+            | SessionIntent::CycleCondition { .. }
+            | SessionIntent::SaveAsSnippet { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })
         | Request::Workdir(

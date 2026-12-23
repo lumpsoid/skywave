@@ -4,13 +4,15 @@
 use std::time::Instant;
 
 use skywave_pages::pages::session::{
-    AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ContextRow as PageContextRow,
-    Contexts, Frame, GivenAnswer, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck,
-    SessionModules, SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
+    AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen,
+    ContextRow as PageContextRow, Contexts, DraftEdit, Frame, GivenAnswer, HistorySearch, Now,
+    NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck, SessionModules, SessionPage,
+    SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
 };
 use skywave_present::sections::ItemKey;
+use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_replica::attachment::{AttachSource, Attached};
-use skywave_replica::{Seq, TaskId};
+use skywave_replica::{ComposerMode, Seq, SnippetId, TaskId};
 
 use super::forward::PageIntent;
 use super::session_info::info_field;
@@ -20,12 +22,13 @@ use crate::item_row::{blob_facts, format_view, key_string, line_style_view, outg
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
-    ComposerImage, ContextRow, ContextsView, EffortOption, GivenAnswerView, LoopRow, ModeOption,
-    ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView,
-    PastedImage, QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine, SectionView,
-    SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView, SessionShown,
-    SessionViewKind, ShownView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow, ViewTab,
-    count,
+    ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow,
+    ContextsView, EffortOption, GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow,
+    ModeOption, ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
+    OwnAnswerView, PastedImage, QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine,
+    SectionView, SessionApprovalView, SessionFrameView, SessionIntent, SessionQuestionView,
+    SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings,
+    StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
 
 impl PageIntent for SessionIntent {
@@ -59,20 +62,36 @@ impl PageIntent for SessionIntent {
             | SessionIntent::AttachFiles { .. }
             | SessionIntent::AttachImageBytes { .. }
             | SessionIntent::DetachImage { .. }
-            | SessionIntent::DetachFile { .. } => None,
+            | SessionIntent::DetachFile { .. }
+            | SessionIntent::DraftEdited { .. }
+            | SessionIntent::Send { .. }
+            | SessionIntent::Recall { .. }
+            | SessionIntent::OpenHistorySearch { .. }
+            | SessionIntent::MoveHistorySearch { .. }
+            | SessionIntent::AcceptHistorySearch { .. }
+            | SessionIntent::CloseHistorySearch { .. }
+            | SessionIntent::CycleCondition { .. }
+            | SessionIntent::InsertSnippet { .. }
+            | SessionIntent::RunSnippet { .. }
+            | SessionIntent::SaveAsSnippet { .. }
+            | SessionIntent::Transcribe { .. }
+            | SessionIntent::RetryTranscription { .. }
+            | SessionIntent::EndTranscription { .. } => None,
         }
     }
 }
 
 /// Answers one session intent with the page's screen, or its failure. Nothing
-/// while the page is closed or its session is not on this device.
+/// while the page is closed or its session is not on this device. `away` says
+/// the app is off screen, where a draft is saved at once.
 pub(crate) fn handle(
     shared: &Shared,
     page: &mut SessionPage,
     intent: SessionIntent,
     now: Instant,
+    away: bool,
 ) -> Vec<Out> {
-    let shown = match screen(shared, page, intent, now) {
+    let shown = match screen(shared, page, intent, now, away) {
         Ok(screen) => screen.map(shown),
         Err(message) => Some(SessionShown::Failed { message }),
     };
@@ -84,9 +103,11 @@ fn screen(
     page: &mut SessionPage,
     intent: SessionIntent,
     now: Instant,
+    away: bool,
 ) -> Result<Option<SessionScreen>, String> {
     let modules = modules(shared);
     let session = |id: &str| intents::id("session", id);
+    let snippet = |id: &str| intents::id::<SnippetId>("snippet", id);
     let asked = |id: &str| intents::id("approval", id);
     let context = |id: &str| intents::id("context", id);
     let answer = match intent {
@@ -230,6 +251,57 @@ fn screen(
         SessionIntent::DetachFile { session_id, name } => {
             page.detach_file(session(&session_id)?, name, modules)
         }
+        SessionIntent::DraftEdited {
+            session_id,
+            rev,
+            text,
+            cursor_utf16,
+        } => {
+            let cursor = utf16_to_chars(&text, cursor_utf16.into());
+            let edit = DraftEdit { rev, text, cursor };
+            return Ok(page.edit_draft(session(&session_id)?, edit, away, now, modules));
+        }
+        SessionIntent::Send { session_id, rev } => {
+            page.send(session(&session_id)?, rev, now, modules)
+        }
+        SessionIntent::Recall { session_id, older } => {
+            page.recall(session(&session_id)?, older, now, modules)
+        }
+        SessionIntent::OpenHistorySearch { session_id } => {
+            page.open_history_search(session(&session_id)?, now, modules)
+        }
+        SessionIntent::MoveHistorySearch { session_id, older } => {
+            page.move_history_search(session(&session_id)?, older, now, modules)
+        }
+        SessionIntent::AcceptHistorySearch { session_id, row } => {
+            page.accept_history_search(session(&session_id)?, row.map(position), now, modules)
+        }
+        SessionIntent::CloseHistorySearch { session_id } => {
+            page.close_history_search(session(&session_id)?, now, modules)
+        }
+        SessionIntent::CycleCondition { session_id } => {
+            page.cycle_condition(session(&session_id)?, now, modules)
+        }
+        SessionIntent::InsertSnippet {
+            session_id,
+            snippet_id,
+        } => page.insert_snippet(session(&session_id)?, snippet(&snippet_id)?, now, modules),
+        SessionIntent::RunSnippet {
+            session_id,
+            snippet_id,
+        } => page.run_snippet(session(&session_id)?, snippet(&snippet_id)?, now, modules),
+        SessionIntent::SaveAsSnippet { session_id, name } => {
+            page.save_as_snippet(session(&session_id)?, name, now, modules)
+        }
+        SessionIntent::Transcribe { session_id, path } => {
+            page.transcribe(session(&session_id)?, path.into(), now, modules)
+        }
+        SessionIntent::RetryTranscription { session_id } => {
+            page.retry_transcription(session(&session_id)?, now, modules)
+        }
+        SessionIntent::EndTranscription { session_id } => {
+            page.end_transcription(session(&session_id)?, now, modules)
+        }
     };
     answer.map_err(|error| error.to_string())
 }
@@ -253,6 +325,17 @@ pub(crate) fn attachment_prepared(
         .map(Out::Session)
 }
 
+/// Saves the draft whose typing paused long enough by `now`: the wake-up
+/// [`Worker::next_wake`](super::Worker::next_wake) asked for. The page itself is a follow's to send.
+pub(crate) fn wake(shared: &Shared, page: &mut SessionPage, now: Instant) {
+    page.save_due(now, modules(shared));
+}
+
+/// Saves the draft at once: the app leaves the screen, or the hub stops.
+pub(crate) fn save_now(shared: &Shared, page: &mut SessionPage, now: Instant) {
+    page.save_now(now, modules(shared));
+}
+
 /// The page if the replica's change changed it, for a follow; `None` while
 /// closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage, now: Instant) -> Option<Out> {
@@ -273,7 +356,8 @@ fn shown(screen: SessionScreen) -> SessionShown {
         contexts: Box::new(contexts_view(screen.contexts)),
         now: Box::new(now_strip(screen.now)),
         ask: screen.ask.map(ask_view),
-        attachments: attachments_view(screen.attachments),
+        attachments: Box::new(attachments_view(screen.attachments)),
+        composer: Box::new(composer_view(screen.composer)),
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
@@ -303,6 +387,82 @@ fn attachments_view(attachments: Attachments) -> AttachmentsView {
         preparing: count(attachments.preparing),
         refusals: attachments.refusals,
     }
+}
+
+fn composer_view(composer: ComposerScreen) -> ComposerScreenView {
+    let cursor = chars_to_utf16(&composer.text, composer.cursor);
+    ComposerScreenView {
+        mode: match composer.mode {
+            ComposerMode::Agent => ComposerModeView::Agent,
+            ComposerMode::Shell => ComposerModeView::Shell,
+        },
+        cursor_utf16: u32::try_from(cursor).unwrap_or(u32::MAX),
+        text: composer.text,
+        rev: composer.rev,
+        history_label: composer.history_label,
+        history_search: composer.history_search.map(history_search_view),
+        to_label: composer.to_label.map(str::to_owned),
+        prompt: composer.prompt.map(|prompt| ShellPromptView {
+            cwd: prompt.cwd,
+            when_label: prompt.when_label.map(str::to_owned),
+            sigil: prompt.sigil.to_owned(),
+        }),
+        microphone: composer.microphone,
+        transcription: composer
+            .transcription
+            .map(|transcription| ComposerTranscription {
+                failure: transcription.failure,
+            }),
+        snippets: composer
+            .snippets
+            .into_iter()
+            .map(|snippet| SnippetView {
+                snippet_id: snippet.id.0.to_string(),
+                label: snippet.label,
+                detail: snippet.detail,
+                name: snippet.name,
+                text: snippet.text,
+            })
+            .collect(),
+        can_send: composer.can_send,
+        send_note: composer.send_note,
+        unsaved_note: composer.unsaved_note.map(str::to_owned),
+    }
+}
+
+fn history_search_view(search: HistorySearch) -> HistorySearchView {
+    HistorySearchView {
+        rows: search
+            .rows
+            .into_iter()
+            .map(|row| HistoryRowView {
+                matched: utf16_ranges(&row.command, &row.matched),
+                command: row.command,
+            })
+            .collect(),
+        selected: search.selected.map(count),
+        count_label: search.count_label,
+        empty_label: search.empty_label.map(str::to_owned),
+    }
+}
+
+/// The UTF-16 ranges of the chars at `chars` (char indices, ascending) of
+/// `text`; adjacent chars make one range.
+fn utf16_ranges(text: &str, chars: &[usize]) -> Vec<Utf16Range> {
+    let mut ranges: Vec<Utf16Range> = Vec::new();
+    let mut offset = 0;
+    for (index, c) in text.chars().enumerate() {
+        let start = offset;
+        offset += u32::try_from(c.len_utf16()).unwrap_or(u32::MAX);
+        if chars.binary_search(&index).is_err() {
+            continue;
+        }
+        match ranges.last_mut() {
+            Some(last) if last.end == start => last.end = offset,
+            _ => ranges.push(Utf16Range { start, end: offset }),
+        }
+    }
+    ranges
 }
 
 fn shown_view(shown: Shown) -> ShownView {
@@ -655,6 +815,8 @@ mod tests {
         LinkReport, PageAnswer, PairedLink, Question, QuestionAnswer, QuestionOption,
         Request as CoreRequest, SessionId, SyncReport, TaskKind,
     };
+
+    use skywave_pages::pages::session::SessionPageError;
 
     use super::super::Request;
     use super::super::tests::{Synced, hello, linked};
@@ -1492,5 +1654,240 @@ mod tests {
         assert_eq!(answer(&mut synced, SessionIntent::Close { visit: 1 }), []);
         assert_eq!(answer(&mut synced, check(&session.0.to_string())), []);
         assert_eq!(queued(&synced), []);
+    }
+
+    fn composer(outs: &[Out]) -> &ComposerScreenView {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { composer, .. })) => composer,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    /// `text` typed into the field filled at `rev`, the cursor at its end.
+    fn edited(session: SessionId, rev: u32, text: &str) -> SessionIntent {
+        SessionIntent::DraftEdited {
+            session_id: session.0.to_string(),
+            rev,
+            text: text.into(),
+            cursor_utf16: u32::try_from(text.encode_utf16().count()).unwrap(),
+        }
+    }
+
+    fn saved_draft(synced: &Synced, session: SessionId) -> Option<String> {
+        let view = synced.replica.core.session_composer(session).unwrap();
+        view.draft.map(|draft| draft.text)
+    }
+
+    /// The commands this device queued to run in a shell, oldest first.
+    fn runs(synced: &Synced) -> Vec<String> {
+        let queued = queued(synced).into_iter();
+        queued
+            .filter_map(|kind| match kind {
+                CommandKind::RunShell { command, .. } => Some(command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_draft_is_saved_at_its_wake_or_at_once_off_screen() {
+        let (mut synced, session) = synced();
+        let rev = composer(&answer(&mut synced, open(session))).rev;
+        answer(&mut synced, edited(session, rev, "draft"));
+        assert_eq!(saved_draft(&synced, session), None, "not while typing");
+        let due = synced.worker.next_wake().unwrap();
+        synced.worker.answer(Request::Wake(due));
+        assert_eq!(saved_draft(&synced, session).as_deref(), Some("draft"));
+        assert_eq!(synced.worker.next_wake(), None);
+
+        answer(&mut synced, edited(session, rev, "draft, left"));
+        synced.worker.answer(Request::OnScreen(false));
+        assert_eq!(
+            saved_draft(&synced, session).as_deref(),
+            Some("draft, left")
+        );
+        answer(&mut synced, edited(session, rev, "draft, away"));
+        assert_eq!(
+            saved_draft(&synced, session).as_deref(),
+            Some("draft, away")
+        );
+        assert_eq!(synced.worker.next_wake(), None);
+
+        synced.worker.answer(Request::OnScreen(true));
+        answer(&mut synced, edited(session, rev, "draft, stopped"));
+        synced.worker.answer(Request::Stop);
+        assert_eq!(
+            saved_draft(&synced, session).as_deref(),
+            Some("draft, stopped")
+        );
+    }
+
+    #[test]
+    fn a_message_is_sent_once_and_a_refused_one_goes_out_as_failed() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let rev = composer(&answer(&mut synced, open(session))).rev;
+        let shown = composer(&answer(&mut synced, edited(session, rev, "hi"))).clone();
+        assert!(shown.can_send, "{shown:?}");
+        let send = |rev| SessionIntent::Send {
+            session_id: session_id.clone(),
+            rev,
+        };
+        let outs = answer(&mut synced, send(rev));
+        let shown = composer(&outs);
+        assert_eq!((shown.text.as_str(), shown.can_send), ("", false));
+        assert!(shown.rev > rev);
+        let sent = shown.rev;
+        answer(&mut synced, send(rev));
+        let messages = |synced: &Synced| {
+            let queued = queued(synced).into_iter();
+            queued
+                .filter(|kind| matches!(kind, CommandKind::SendMessage { .. }))
+                .count()
+        };
+        assert_eq!(messages(&synced), 1, "a stale tap sends nothing");
+
+        answer(&mut synced, edited(session, sent, "again"));
+        synced.replica.core.db().refuse_writes().unwrap();
+        let message = SessionPageError::NotSent.to_string();
+        assert_eq!(
+            answer(&mut synced, send(sent)),
+            [Out::Session(SessionShown::Failed { message })]
+        );
+        assert_eq!(messages(&synced), 1);
+    }
+
+    #[test]
+    fn each_shell_composer_intent_reaches_its_operation() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        synced.report(LinkReport::Hello(HelloResponse {
+            head: Seq(1),
+            shell: true,
+            ..hello()
+        }));
+        synced
+            .replica
+            .core
+            .dispatch(Action::OpenSession(session))
+            .unwrap();
+        answer(&mut synced, open(session));
+        let show = SessionIntent::ShowView {
+            session_id: session_id.clone(),
+            view: SessionViewKind::Shell,
+        };
+        let outs = answer(&mut synced, show);
+        let shown = composer(&outs);
+        assert_eq!(shown.mode, ComposerModeView::Shell);
+        let rev = shown.rev;
+        let id = || session_id.clone();
+
+        let outs = answer(
+            &mut synced,
+            SessionIntent::CycleCondition { session_id: id() },
+        );
+        let prompt = composer(&outs).prompt.clone().unwrap();
+        assert_eq!(prompt.when_label.as_deref(), Some("if ok ✓"));
+        answer(&mut synced, edited(session, rev, "make"));
+        answer(
+            &mut synced,
+            SessionIntent::Send {
+                session_id: id(),
+                rev,
+            },
+        );
+        assert_eq!(runs(&synced), ["make"]);
+
+        let outs = answer(
+            &mut synced,
+            SessionIntent::OpenHistorySearch { session_id: id() },
+        );
+        assert!(composer(&outs).history_search.is_some(), "{outs:?}");
+        let older = SessionIntent::MoveHistorySearch {
+            session_id: id(),
+            older: true,
+        };
+        assert!(
+            composer(&answer(&mut synced, older))
+                .history_search
+                .is_some()
+        );
+        let close = SessionIntent::CloseHistorySearch { session_id: id() };
+        assert_eq!(composer(&answer(&mut synced, close)).history_search, None);
+        answer(
+            &mut synced,
+            SessionIntent::OpenHistorySearch { session_id: id() },
+        );
+        let accept = SessionIntent::AcceptHistorySearch {
+            session_id: id(),
+            row: None,
+        };
+        let outs = answer(&mut synced, accept);
+        assert_eq!(composer(&outs).history_search, None);
+        // What the picker put in, if anything, comes under a new `rev`.
+        let rev = composer(&outs).rev;
+
+        answer(&mut synced, edited(session, rev, "ls -la"));
+        let save = SessionIntent::SaveAsSnippet {
+            session_id: id(),
+            name: String::new(),
+        };
+        let outs = answer(&mut synced, save);
+        let snippet = composer(&outs).snippets[0].clone();
+        assert_eq!(
+            (snippet.label.as_str(), snippet.text.as_str()),
+            ("ls -la", "ls -la")
+        );
+        let run = SessionIntent::RunSnippet {
+            session_id: id(),
+            snippet_id: snippet.snippet_id.clone(),
+        };
+        assert_eq!(composer(&answer(&mut synced, run)).text, "ls -la", "kept");
+        assert_eq!(runs(&synced), ["make", "ls -la"]);
+        let insert = SessionIntent::InsertSnippet {
+            session_id: id(),
+            snippet_id: snippet.snippet_id,
+        };
+        let shown = composer(&answer(&mut synced, insert)).clone();
+        assert_eq!(shown.text.matches("ls -la").count(), 2, "{shown:?}");
+        assert!(shown.rev > rev);
+
+        let recall = SessionIntent::Recall {
+            session_id: id(),
+            older: true,
+        };
+        let shown = composer(&answer(&mut synced, recall)).clone();
+        assert_eq!(shown.history_label.as_deref(), Some("1 of 2"), "{shown:?}");
+    }
+
+    #[test]
+    fn a_recording_is_sent_to_be_transcribed_and_can_be_given_up() {
+        let (mut synced, session) = synced();
+        let id = || session.0.to_string();
+        answer(&mut synced, open(session));
+        let transcribe = SessionIntent::Transcribe {
+            session_id: id(),
+            path: "/data/recordings/a.m4a".into(),
+        };
+        let outs = answer(&mut synced, transcribe);
+        let transcription = Some(ComposerTranscription { failure: None });
+        assert_eq!(composer(&outs).transcription, transcription);
+        let asked = synced.requests.try_iter();
+        let sent: Vec<_> = asked
+            .filter_map(|request| match request {
+                CoreRequest::Transcribe { recording, .. } => Some(recording),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, [std::path::PathBuf::from("/data/recordings/a.m4a")]);
+
+        // Only a failed one is tried again.
+        let retry = SessionIntent::RetryTranscription { session_id: id() };
+        assert_eq!(
+            composer(&answer(&mut synced, retry)).transcription,
+            transcription
+        );
+        let end = SessionIntent::EndTranscription { session_id: id() };
+        assert_eq!(composer(&answer(&mut synced, end)).transcription, None);
     }
 }

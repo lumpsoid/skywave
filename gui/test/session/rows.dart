@@ -114,6 +114,24 @@ const noAttachments = AttachmentsView(
   refusals: [],
 );
 
+/// An empty agent composer, its field filled at rev 1.
+const blankComposer = ComposerScreenView(
+  mode: ComposerModeView.agent,
+  text: '',
+  cursorUtf16: 0,
+  rev: 1,
+  historyLabel: null,
+  historySearch: null,
+  toLabel: null,
+  prompt: null,
+  microphone: false,
+  transcription: null,
+  snippets: [],
+  canSend: false,
+  sendNote: null,
+  unsavedNote: null,
+);
+
 ModeOption _mode(
   PermissionModeView mode,
   String label, {
@@ -285,8 +303,8 @@ BackgroundWorkView workWith({
 );
 
 /// Rust's side of the session page's channel: it answers each `Open` with
-/// [frame], [shown], [contexts], [now], [ask], [work], [agent] and
-/// [safetyCheck] once the frame that sent it is over, and records what the
+/// [frame], [shown], [contexts], [now], [ask], [attachments], [composer],
+/// [work], [agent] and [safetyCheck] once the frame that sent it is over, and records what the
 /// page [sent].
 class FakeSession {
   FakeSession({
@@ -296,6 +314,7 @@ class FakeSession {
     NowStrip? now,
     this.ask,
     this.attachments = noAttachments,
+    this.composer = blankComposer,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     this.safetyCheck = safetyCheckOff,
@@ -314,6 +333,7 @@ class FakeSession {
   /// Set, then [show], to change what the agent waits on.
   AskView? ask;
   AttachmentsView attachments;
+  ComposerScreenView composer;
   BackgroundWorkView work;
   AgentSettingsView agent;
   SafetyCheckView safetyCheck;
@@ -352,6 +372,7 @@ class FakeSession {
     ContextsView? contexts,
     NowStrip? now,
     AttachmentsView? attachments,
+    ComposerScreenView? composer,
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     SafetyCheckView? safetyCheck,
@@ -362,6 +383,7 @@ class FakeSession {
     this.contexts = contexts ?? this.contexts;
     this.now = now ?? this.now;
     this.attachments = attachments ?? this.attachments;
+    this.composer = composer ?? this.composer;
     this.work = work ?? this.work;
     this.agent = agent ?? this.agent;
     this.safetyCheck = safetyCheck ?? this.safetyCheck;
@@ -379,6 +401,7 @@ class FakeSession {
       now: now,
       ask: ask,
       attachments: attachments,
+      composer: composer,
       work: work,
       agent: agent,
       safetyCheck: safetyCheck,

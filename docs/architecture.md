@@ -2457,7 +2457,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   engine holds the queue weakly, as it outlives the worker. It runs beside `Head`
   over the same core, on the core's one database connection (`Core::db`), and stops
   before the core closes, since the connection and the inbox's handle to the
-  core must be let go of first. The hub task tells it when the app comes on screen or leaves it. Its panic is
+  core must be let go of first. The hub task tells it when the app comes on screen or leaves it; leaving,
+  and `Request::Stop`, save the session page's draft at once. It wakes itself for what is due without input:
+  while nothing is queued its thread waits until `Worker::next_wake` (the session page's draft, once its
+  typing paused), then answers `Request::Wake` with that instant. Its panic is
   caught on its thread and fails the hub like the dispatch thread's. Each
   moved page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`

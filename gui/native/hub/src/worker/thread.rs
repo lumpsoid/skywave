@@ -2,10 +2,13 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use skywave_replica::SyncReport;
+use tokio::runtime::{self, Runtime};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
+use tokio::time;
 
 use super::{Out, Request, Worker};
 use crate::panics::panic_message;
@@ -23,7 +26,9 @@ impl WorkerThread {
     /// `requests`. The caller makes the two, as the core reports to the queue
     /// ([`sync_reports`]) before there is a worker. Every signal the worker
     /// answers with goes to `emit`. A panic is caught there and its message sent to `failed`,
-    /// and nothing queued after it is answered.
+    /// and nothing queued after it is answered. While nothing is queued and
+    /// [`Worker::next_wake`] names a time, the thread answers
+    /// [`Request::Wake`] once it comes.
     pub(crate) fn start(
         mut worker: Worker,
         queue: UnboundedSender<Request>,
@@ -31,10 +36,15 @@ impl WorkerThread {
         emit: impl Fn(Out) + Send + 'static,
         failed: oneshot::Sender<String>,
     ) -> std::io::Result<WorkerThread> {
+        // Only to wait on the queue until a time: tokio's queue has no blocking
+        // receive with a timeout, and the engine's weak sender rules out std's.
+        let timer = runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()?;
         let thread = thread::Builder::new()
             .name("skywave-hub-worker".into())
             .spawn(move || {
-                while let Some(request) = requests.blocking_recv() {
+                while let Some(request) = next(&worker, &mut requests, &timer) {
                     let answered = catch_unwind(AssertUnwindSafe(|| {
                         worker.answer(request).into_iter().for_each(&emit);
                     }));
@@ -75,6 +85,22 @@ impl WorkerThread {
             tracing::error!("the worker's thread panicked");
         }
     }
+}
+
+/// The next request to answer: the next one queued, or [`Request::Wake`] if
+/// the time [`Worker::next_wake`] names comes first. `None` once the queue is
+/// closed and empty.
+fn next(
+    worker: &Worker,
+    requests: &mut UnboundedReceiver<Request>,
+    timer: &Runtime,
+) -> Option<Request> {
+    let Some(wake) = worker.next_wake() else {
+        return requests.blocking_recv();
+    };
+    timer
+        .block_on(time::timeout_at(wake.into(), requests.recv()))
+        .unwrap_or_else(|_elapsed| Some(Request::Wake(Instant::now())))
 }
 
 /// Where the sync engine reports: the worker's `queue`, as long as it

@@ -4,7 +4,10 @@ use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 use super::intents::DecisionView;
-use super::screen::AgentState;
+use super::screen::{
+    AgentState, ComposerModeView, ComposerTranscription, HistorySearchView, ShellPromptView,
+    SnippetView,
+};
 use super::session_info::InfoFieldView;
 use super::session_list::NoteView;
 use super::timeline::{OutgoingView, SectionView};
@@ -179,6 +182,85 @@ pub enum SessionIntent {
         session_id: String,
         name: String,
     },
+    /// The composer's text or cursor changed (every keystroke), in the field
+    /// filled at `rev` (`ComposerScreenView::rev`): an edit of an older one
+    /// changes nothing. `cursor_utf16` is in UTF-16 code units.
+    DraftEdited {
+        session_id: String,
+        rev: u32,
+        text: String,
+        cursor_utf16: u32,
+    },
+    /// Send what the field filled at `rev` holds: a message in agent mode, a
+    /// shell command on the condition shown in shell mode. Once sent the field
+    /// is emptied under a new `rev`, so a second tap sends nothing.
+    Send {
+        session_id: String,
+        rev: u32,
+    },
+    /// Recall the next older (`older`) or newer earlier message into the
+    /// composer; in shell mode, the earlier shell commands.
+    Recall {
+        session_id: String,
+        older: bool,
+    },
+    /// Open the shell history picker (Ctrl-R); the composer's text is its query.
+    OpenHistorySearch {
+        session_id: String,
+    },
+    /// Move the picker's selection: `older` to the next row, else the previous.
+    MoveHistorySearch {
+        session_id: String,
+        older: bool,
+    },
+    /// Put a row's command into the composer, without running it, and close the
+    /// picker: `row` a tapped one, `None` the selected one.
+    AcceptHistorySearch {
+        session_id: String,
+        row: Option<u32>,
+    },
+    /// Close the picker, keeping the text as typed.
+    CloseHistorySearch {
+        session_id: String,
+    },
+    /// Step the shell command's condition: always → if ok → if failed → always.
+    CycleCondition {
+        session_id: String,
+    },
+    /// Put a snippet's text into the composer at its cursor; the snippet lists
+    /// first.
+    InsertSnippet {
+        session_id: String,
+        snippet_id: String,
+    },
+    /// Run a saved shell command as it is, on no condition; the composer keeps
+    /// what it holds.
+    RunSnippet {
+        session_id: String,
+        snippet_id: String,
+    },
+    /// Keep what the composer holds as a snippet named `name` (blank: named by
+    /// its first line); in shell mode as a saved shell command.
+    SaveAsSnippet {
+        session_id: String,
+        name: String,
+    },
+    /// Transcribe the recording at `path`, a file Dart recorded and hands over:
+    /// the core removes it once its transcription ends (D69). Its words come
+    /// into the field where the cursor is.
+    Transcribe {
+        session_id: String,
+        path: String,
+    },
+    /// Try the session's failed transcription again.
+    RetryTranscription {
+        session_id: String,
+    },
+    /// Give up on the session's transcription: one under way stops, and the
+    /// recording goes.
+    EndTranscription {
+        session_id: String,
+    },
 }
 
 /// An image as pasted. `Debug` prints its size: a picture can be megabytes.
@@ -210,7 +292,9 @@ pub enum SessionShown {
         /// What the agent waits on the user for: the strip shows it instead.
         ask: Option<AskView>,
         /// What the next message carries besides its text.
-        attachments: AttachmentsView,
+        attachments: Box<AttachmentsView>,
+        /// The text of the next message or shell command, and what writes into it.
+        composer: Box<ComposerScreenView>,
         /// What the agent runs outside a turn.
         work: Box<BackgroundWorkView>,
         /// The agent's mode, model and effort, and what switches them.
@@ -221,6 +305,47 @@ pub enum SessionShown {
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },
+}
+
+/// The composer. Dart's text field is the user's while typing (reported with
+/// `DraftEdited`); it takes `text` and `cursor_utf16` only when `rev` changes:
+/// the page opened, the core rewrote the draft, something was recalled or put
+/// in, or a sent message emptied it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ComposerScreenView {
+    /// What it writes: a message to the agent, or a shell command (the Shell
+    /// tab). Its text is that mode's draft.
+    pub mode: ComposerModeView,
+    pub text: String,
+    /// In UTF-16 code units.
+    pub cursor_utf16: u32,
+    pub rev: u32,
+    /// While browsing earlier messages or commands: `2 of 5`, 1 the newest.
+    pub history_label: Option<String>,
+    /// The shell history picker, while open: every session's commands the
+    /// text matches, the newest first.
+    pub history_search: Option<HistorySearchView>,
+    /// `to the main agent` in a subagent's view, which takes no message of its
+    /// own.
+    pub to_label: Option<String>,
+    /// In shell mode, the prompt at the start of the field.
+    pub prompt: Option<ShellPromptView>,
+    /// The microphone may show (D69): agent mode, and the server transcribes
+    /// recordings. Dart adds its own platform check.
+    pub microphone: bool,
+    /// The session's recording on its way to text; `None` without one, and
+    /// once its words are in `text`.
+    pub transcription: Option<ComposerTranscription>,
+    /// This device's snippets of the mode's kind, for the picker, the most
+    /// recently used or saved first.
+    pub snippets: Vec<SnippetView>,
+    /// `Send` does something: there is something to send, and nothing it must
+    /// wait for.
+    pub can_send: bool,
+    /// Why what is written can't be sent yet, when that is worth a word.
+    pub send_note: Option<String>,
+    /// The draft could not be saved on this device; it is tried again.
+    pub unsaved_note: Option<String>,
 }
 
 /// The attachments of the message being written; none in shell mode.
