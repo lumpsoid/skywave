@@ -1973,6 +1973,11 @@ mod tests {
         };
         synced.report(logged(session, 2, said("a needle")));
         synced.report(logged(session, 3, said("another needle")));
+        synced
+            .replica
+            .core
+            .dispatch(Action::OpenSession(session))
+            .unwrap();
         let open_at = |at: &str| SessionIntent::Open {
             epoch: 0,
             visit: 1,
