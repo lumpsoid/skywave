@@ -40,7 +40,12 @@ ScreenUpdate settingsScreen({bool canGoBack = true}) => ScreenUpdate(
     version: '0.1.0 (abc1234)',
   ),
   canGoBack: canGoBack,
-  repair: null,
+);
+
+const _revoked = RepairNoticeView(
+  title: 'This device was revoked.',
+  body: 'The server no longer accepts this device.',
+  canRetry: false,
 );
 
 void main() {
@@ -97,7 +102,6 @@ void main() {
       const ScreenUpdate(
         screen: ScreenViewApprovals(items: []),
         canGoBack: false,
-        repair: null,
       ),
     );
     await tester.pumpAndSettle();
@@ -171,34 +175,46 @@ void main() {
   });
 
   testWidgets('the re-pair notice covers the screen', (tester) async {
+    final links = StreamController<LinkShown>.broadcast(sync: true);
+    addTearDown(links.close);
+    final linkSent = <LinkIntent>[];
     final holders = fakeHolders();
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
         home: ScreenNavigator(
           holders: holders,
-          channels: silentChannels(),
+          channels: PageChannels(
+            link: LinkChannel(
+              shown: links.stream,
+              send: linkSent.add,
+              epoch: ValueNotifier(0),
+            ),
+            worktrees: silentChannel(),
+          ),
           send: sent.add,
         ),
       ),
     );
-    final list = listScreen();
-    holders.screen.apply(
-      ScreenUpdate(
-        screen: list.screen,
-        canGoBack: false,
-        repair: const RepairNotice(
-          title: 'This device was revoked.',
-          body: 'The server no longer accepts this device.',
-          canRetry: false,
-        ),
-      ),
-    );
+    holders.screen.apply(listScreen());
+    links.add(link(LinkState.repairNeeded, repair: _revoked));
     await tester.pumpAndSettle();
     expect(find.byType(RepairPage), findsOneWidget);
     expect(find.text('This device was revoked.'), findsOneWidget);
+    expect(find.byType(SessionListPage), findsNothing);
     await tester.tap(find.text('Browse local data'));
-    expect(sent, [const GuiIntentRepairDismiss()]);
+    expect(linkSent.last, LinkIntentDismissRepair(title: _revoked.title));
+    await tester.tap(find.text('Re-pair'));
+    expect(sent, [
+      const GuiIntentAct(
+        action: ActionIntentNavigate(route: RouteView.pairing),
+      ),
+    ]);
+
+    links.add(link(LinkState.repairNeeded));
+    await tester.pumpAndSettle();
+    expect(find.byType(RepairPage), findsNothing);
+    expect(find.byType(SessionListPage), findsOneWidget);
   });
 
   testWidgets('a subagent\'s view is a page over its session\'s, which '
@@ -476,6 +492,7 @@ void main() {
 
   group('the worktrees page', () {
     late Holders holders;
+    late StreamController<LinkShown> links;
     late StreamController<WorktreesShown> shown;
     late List<GuiIntent> sent;
     late List<WorktreesIntent> asked;
@@ -484,7 +501,11 @@ void main() {
       home: ScreenNavigator(
         holders: holders,
         channels: PageChannels(
-          link: silentChannel(),
+          link: LinkChannel(
+            shown: links.stream,
+            send: (_) {},
+            epoch: ValueNotifier(0),
+          ),
           worktrees: WorktreesChannel(
             shown: shown.stream,
             send: asked.add,
@@ -498,6 +519,8 @@ void main() {
     /// The session list, with the worktrees page opened from its app bar.
     Future<void> open(WidgetTester tester) async {
       holders = fakeHolders();
+      links = StreamController.broadcast(sync: true);
+      addTearDown(links.close);
       shown = StreamController.broadcast(sync: true);
       addTearDown(shown.close);
       sent = [];
@@ -632,19 +655,11 @@ void main() {
 
     testWidgets('comes back after the re-pair notice', (tester) async {
       await open(tester);
-      holders.screen.apply(
-        listScreen().copyWith(
-          repair: () => const RepairNotice(
-            title: 'This device was revoked.',
-            body: '',
-            canRetry: false,
-          ),
-        ),
-      );
+      links.add(link(LinkState.repairNeeded, repair: _revoked));
       await tester.pumpAndSettle();
       expect(find.byType(RepairPage), findsOneWidget);
       expect(find.byType(WorktreesPage), findsNothing);
-      holders.screen.apply(listScreen());
+      links.add(link(LinkState.connecting));
       await tester.pumpAndSettle();
       expect(find.byType(WorktreesPage), findsOneWidget);
     });

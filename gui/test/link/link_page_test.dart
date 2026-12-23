@@ -15,6 +15,9 @@ void main() {
   late StreamController<LinkShown> rust;
   late List<LinkIntent> sent;
   late List<String> opened;
+
+  /// The re-pair notice's title at each build of what shows it.
+  late List<String?> notices;
   late ValueNotifier<int> epoch;
 
   /// The link page over one page whose app bar shows the link.
@@ -23,6 +26,7 @@ void main() {
     addTearDown(rust.close);
     sent = [];
     opened = [];
+    notices = [];
     epoch = ValueNotifier(0);
     await tester.pumpWidget(
       MaterialApp(
@@ -34,7 +38,7 @@ void main() {
           ),
           onApprovals: () => opened.add('approvals'),
           onOpenSession: opened.add,
-          builder: (context, link) => Scaffold(
+          builder: (context, link, repair) => Scaffold(
             appBar: AppBar(
               toolbarHeight: LinkTitle.toolbarHeight(context),
               flexibleSpace: LinkProgress(link: link),
@@ -46,7 +50,20 @@ void main() {
               ),
               actions: [ApprovalsButton(link: link)],
             ),
-            body: const SizedBox.expand(key: Key('body')),
+            body: ValueListenableBuilder(
+              key: const Key('body'),
+              valueListenable: repair.notice,
+              builder: (context, notice, _) {
+                notices.add(notice?.title);
+                return notice == null
+                    ? const SizedBox.expand()
+                    : TextButton(
+                        onPressed: () => repair.onDismiss(notice.title),
+                        onLongPress: repair.onRetry,
+                        child: Text(notice.title),
+                      );
+              },
+            ),
           ),
         ),
       ),
@@ -170,6 +187,33 @@ void main() {
     expect(sent.last, const LinkIntentDismissLogin(warning: 'expires'));
     await show(tester, link(LinkState.online));
     expect(find.byKey(const Key('link-banner')), findsNothing);
+  });
+
+  testWidgets('the re-pair notice builds only when it changes, and is '
+      'dismissed by its title', (tester) async {
+    await pump(tester);
+    LinkShownLink revoked(String connection) => link(
+      LinkState.repairNeeded,
+      connectionLabel: connection,
+      repair: const RepairNoticeView(
+        title: 'This device was revoked.',
+        body: '',
+        canRetry: true,
+      ),
+    );
+    await show(tester, revoked('a'));
+    await show(tester, revoked('b'));
+    expect(notices, [null, 'This device was revoked.']);
+
+    sent.clear();
+    await tester.longPress(find.text('This device was revoked.'));
+    await tester.tap(find.text('This device was revoked.'));
+    expect(sent, [
+      const LinkIntentRetry(),
+      const LinkIntentDismissRepair(title: 'This device was revoked.'),
+    ]);
+    await show(tester, link(LinkState.repairNeeded));
+    expect(notices.last, isNull);
   });
 
   testWidgets('a reset asks first; its failure stays until the next intent', (

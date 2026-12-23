@@ -1,5 +1,6 @@
 //! The link page: the banner over every page and what each app bar says of
-//! the link, the approvals waiting in other sessions, and the agent's login.
+//! the link, the approvals waiting in other sessions, the agent's login, and
+//! the notice that only pairing again brings the link back.
 //! Its widget lives as long as the app.
 //!
 //! Everything it shows is read from the replica for every screen; its own
@@ -8,7 +9,7 @@
 mod wording;
 
 use chrono::{DateTime, Utc};
-use skywave_present::login;
+use skywave_present::{link::repair_notice, login};
 use skywave_replica::{Action, Core, Link, LinkFacts, LinkRejection, SessionId};
 
 use crate::link::can_retry;
@@ -29,6 +30,8 @@ pub struct LinkScreen {
     pub banner: Option<LinkBanner>,
     /// `None` while no approval waits outside the open session.
     pub elsewhere: Option<ApprovalsBell>,
+    /// Over the whole app; `None` once dismissed, until the link stops again.
+    pub repair: Option<RepairNotice>,
 }
 
 /// The link's state, for its colour and icon.
@@ -77,6 +80,17 @@ pub struct ApprovalsBell {
     pub next: SessionId,
 }
 
+/// Only pairing again, or a fix on the server, brings the link back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepairNotice {
+    /// A sentence: `This device was revoked.`
+    pub title: &'static str,
+    /// What happened and what to do.
+    pub body: &'static str,
+    /// The notice offers a retry: a fix on the server may do.
+    pub can_retry: bool,
+}
+
 /// Why an intent on the link page failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LinkPageError {
@@ -101,6 +115,9 @@ pub struct LinkPage {
     /// The login warning the user dismissed, as it was worded. Kept over a
     /// close: a new window is no new warning.
     dismissed: Option<String>,
+    /// The user went on without pairing again. Holds until the link has no
+    /// notice any more, and over a close.
+    repair_dismissed: bool,
     state: State,
 }
 
@@ -112,7 +129,7 @@ enum State {
         /// The `Open` that showed the page; only its own `Close` ends it.
         visit: u32,
         /// The last screen answered with.
-        shown: LinkScreen,
+        shown: Box<LinkScreen>,
     },
 }
 
@@ -122,7 +139,7 @@ impl LinkPage {
         let shown = self.look(modules, now);
         self.state = State::Open {
             visit,
-            shown: shown.clone(),
+            shown: Box::new(shown.clone()),
         };
         shown
     }
@@ -195,14 +212,31 @@ impl LinkPage {
         self.answer(modules, now)
     }
 
+    /// Hides the re-pair notice titled `title` until the link stops anew. One
+    /// the screen no longer shows changes nothing. `None` while closed.
+    pub fn dismiss_repair(
+        &mut self,
+        title: &str,
+        modules: LinkModules<'_>,
+        now: i64,
+    ) -> Option<LinkScreen> {
+        let State::Open { shown, .. } = &self.state else {
+            return None;
+        };
+        if shown.repair.is_some_and(|notice| notice.title == title) {
+            self.repair_dismissed = true;
+        }
+        self.answer(modules, now)
+    }
+
     /// The screen after the replica changed or time passed; `None` while
     /// closed, and when it is the one already shown: most changes to the
     /// replica are not the link's.
     pub fn synced(&mut self, modules: LinkModules<'_>, now: i64) -> Option<LinkScreen> {
         let next = self.look(modules, now);
         match &mut self.state {
-            State::Open { shown, .. } if *shown != next => {
-                shown.clone_from(&next);
+            State::Open { shown, .. } if **shown != next => {
+                **shown = next.clone();
                 Some(next)
             }
             State::Open { .. } | State::Closed => None,
@@ -215,16 +249,21 @@ impl LinkPage {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        shown.clone_from(&next);
+        **shown = next.clone();
         Some(next)
     }
 
-    fn look(&self, modules: LinkModules<'_>, now: i64) -> LinkScreen {
-        screen(
+    fn look(&mut self, modules: LinkModules<'_>, now: i64) -> LinkScreen {
+        let mut next = screen(
             &modules.core.link_facts(),
             self.dismissed.as_deref(),
             DateTime::from_timestamp(now, 0),
-        )
+        );
+        self.repair_dismissed &= next.repair.is_some();
+        if self.repair_dismissed {
+            next.repair = None;
+        }
+        next
     }
 }
 
@@ -243,7 +282,20 @@ fn screen(facts: &LinkFacts, dismissed: Option<&str>, now: Option<DateTime<Utc>>
             label: wording::elsewhere(elsewhere.count),
             next: elsewhere.next,
         }),
+        repair: repair(link),
     }
+}
+
+fn repair(link: &Link) -> Option<RepairNotice> {
+    let Link::Rejected(rejection) = link else {
+        return None;
+    };
+    let notice = repair_notice(*rejection)?;
+    Some(RepairNotice {
+        title: notice.title,
+        body: notice.body,
+        can_retry: rejection.can_retry(),
+    })
 }
 
 fn banner(
@@ -364,6 +416,15 @@ mod tests {
                 .reset_replica(LinkModules { core: &self.core }, NOW)
         }
 
+        fn dismiss_repair(&mut self, title: &str) -> Option<LinkScreen> {
+            self.page
+                .dismiss_repair(title, LinkModules { core: &self.core }, NOW)
+        }
+
+        fn reject(&self, rejection: LinkRejection) {
+            self.seam.set_link(PairedLink::Rejected(rejection));
+        }
+
         fn go_offline(&self) {
             self.seam.set_link(PairedLink::Reconnecting {
                 attempt: 1,
@@ -480,6 +541,9 @@ mod tests {
             assert!(banner.stopped.is_some(), "{rejection:?}");
             assert_eq!(banner.can_retry, retry, "{rejection:?}");
             assert_eq!(banner.can_reset, reset, "{rejection:?}");
+            let offered = screen.repair.map(|notice| notice.can_retry);
+            let expected = (state == LinkState::RepairNeeded).then_some(retry);
+            assert_eq!(offered, expected, "{rejection:?}");
         }
     }
 
@@ -611,6 +675,31 @@ mod tests {
     }
 
     #[test]
+    fn a_dismissed_re_pair_notice_stays_away_until_the_link_stops_anew() {
+        let mut f = Fixture::new();
+        assert_eq!(f.open().repair, None);
+        f.reject(LinkRejection::ServerChanged);
+        let notice = f.synced().unwrap().repair.unwrap();
+        assert_eq!(notice.title, "The server's identity changed.");
+        assert!(notice.can_retry);
+
+        let kept = f.dismiss_repair("This device was revoked.").unwrap();
+        assert_eq!(kept.repair, Some(notice), "not the one on screen");
+        let dismissed = f.dismiss_repair(notice.title).unwrap();
+        assert_eq!(dismissed.repair, None);
+        assert_eq!(dismissed.state, LinkState::RepairNeeded);
+
+        f.reject(LinkRejection::BadIdentity);
+        assert_eq!(f.synced().unwrap().repair, None, "the link never came back");
+        f.seam.set_link(PairedLink::Connecting);
+        f.synced().unwrap();
+        f.reject(LinkRejection::BadIdentity);
+        let notice = f.synced().unwrap().repair.unwrap();
+        assert_eq!(notice.title, "This device's identity is damaged.");
+        assert!(!notice.can_retry);
+    }
+
+    #[test]
     fn closed_it_answers_nothing_and_an_old_close_leaves_it_open() {
         let mut f = Fixture::new();
         f.open();
@@ -626,6 +715,7 @@ mod tests {
         assert_eq!(f.reset(), Ok(None));
         let modules = LinkModules { core: &f.core };
         assert_eq!(f.page.dismiss_login("x".into(), modules, NOW), None);
+        assert_eq!(f.dismiss_repair("x"), None);
         assert!(f.seam.next_request().is_none());
     }
 }

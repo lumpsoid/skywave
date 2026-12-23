@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -9,10 +8,20 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// where a fix on the server may do, or browse the local data, which
 /// stays readable.
 class RepairPage extends StatelessWidget {
-  const RepairPage({required this.notice, required this.send, super.key});
+  const RepairPage({
+    required this.notice,
+    required this.onRepair,
+    required this.onRetry,
+    required this.onDismiss,
+    super.key,
+  });
 
-  final RepairNotice notice;
-  final SendIntent send;
+  final RepairNoticeView notice;
+  final VoidCallback onRepair;
+  final VoidCallback onRetry;
+
+  /// Browse the local data.
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -44,23 +53,21 @@ class RepairPage extends StatelessWidget {
                   const SizedBox(height: 24),
                   FilledButton.icon(
                     icon: const Icon(Icons.qr_code),
-                    onPressed: () => send.act(
-                      const ActionIntentNavigate(route: RouteView.pairing),
-                    ),
+                    onPressed: onRepair,
                     label: const Text('Re-pair'),
                   ),
                   if (notice.canRetry) ...[
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.refresh),
-                      onPressed: () => send.act(const ActionIntentRetryNow()),
+                      onPressed: onRetry,
                       label: const Text('Try again'),
                     ),
                   ],
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.folder_open),
-                    onPressed: () => send(const GuiIntentRepairDismiss()),
+                    onPressed: onDismiss,
                     label: const Text('Browse local data'),
                   ),
                 ],

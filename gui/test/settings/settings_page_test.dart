@@ -512,49 +512,48 @@ void main() {
   testWidgets('the re-pair notice re-pairs or browses local data', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
+    final done = <String>[];
     await tester.pumpWidget(
       MaterialApp(
         home: RepairPage(
-          notice: const RepairNotice(
+          notice: const RepairNoticeView(
             title: 'This device was revoked.',
             body: 'The server no longer accepts this device.',
             canRetry: false,
           ),
-          send: sent.add,
+          onRepair: () => done.add('re-pair'),
+          onRetry: () => done.add('retry'),
+          onDismiss: () => done.add('dismiss'),
         ),
       ),
     );
     expect(find.text('Try again'), findsNothing);
     await tester.tap(find.text('Re-pair'));
     await tester.tap(find.text('Browse local data'));
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.pairing),
-      ),
-      const GuiIntentRepairDismiss(),
-    ]);
+    expect(done, ['re-pair', 'dismiss']);
   });
 
   testWidgets('a re-pair notice a server fix may clear offers a retry', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
+    final done = <String>[];
     await tester.pumpWidget(
       MaterialApp(
         home: RepairPage(
-          notice: const RepairNotice(
+          notice: const RepairNoticeView(
             title: "The server's identity changed.",
             body: 'Re-pair with what `skywaved pair` prints now.',
             canRetry: true,
           ),
-          send: sent.add,
+          onRepair: () => done.add('re-pair'),
+          onRetry: () => done.add('retry'),
+          onDismiss: () => done.add('dismiss'),
         ),
       ),
     );
     expect(find.text("The server's identity changed."), findsOneWidget);
     await tester.tap(find.text('Try again'));
-    expect(sent, [const GuiIntentAct(action: ActionIntentRetryNow())]);
+    expect(done, ['retry']);
   });
 
   testWidgets('the mode default tile shows its label', (tester) async {

@@ -70,6 +70,7 @@ LinkShownLink link(
   bool canRetry = false,
   LinkBannerView? banner,
   ApprovalsElsewhereView? elsewhere,
+  RepairNoticeView? repair,
 }) => LinkShownLink(
   state: state,
   statusLabel: statusLabel,
@@ -77,6 +78,7 @@ LinkShownLink link(
   canRetry: canRetry,
   banner: banner,
   elsewhere: elsewhere,
+  repair: repair,
 );
 
 /// A banner with [stopped], [loggedOut] and [login] as its lines.
@@ -166,7 +168,6 @@ ScreenUpdate pairingScreen({bool canGoBack = false}) => ScreenUpdate(
     form: PairForm(address: '', code: '', fingerprint: '', rev: 0),
   ),
   canGoBack: canGoBack,
-  repair: null,
 );
 
 ScreenUpdate listScreen() => const ScreenUpdate(
@@ -179,7 +180,6 @@ ScreenUpdate listScreen() => const ScreenUpdate(
     creating: [],
   ),
   canGoBack: false,
-  repair: null,
 );
 
 /// The main view's one tab while the server runs no shell nor screens.
@@ -248,7 +248,6 @@ ScreenUpdate sessionScreen({SubagentHeaderView? subagent}) => ScreenUpdate(
     ),
   ),
   canGoBack: true,
-  repair: null,
 );
 
 /// A subagent's header: its `Agent` call is [call].

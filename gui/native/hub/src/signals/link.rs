@@ -21,10 +21,17 @@ pub enum LinkIntent {
     /// Hide the banner's login warning, worded `warning`, until its words
     /// change.
     DismissLogin { warning: String },
+    /// Browse local data behind the re-pair notice titled `title`: hides it
+    /// until the link stops anew.
+    DismissRepair { title: String },
 }
 
 /// What the link page shows, or why an intent failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one screen at a time, sent whole; boxing gains nothing"
+)]
 pub enum LinkShown {
     /// The link as every page shows it, sent whole whenever it changes.
     Link {
@@ -43,6 +50,9 @@ pub enum LinkShown {
         banner: Option<LinkBannerView>,
         /// `None` while no approval waits outside the open session.
         elsewhere: Option<ApprovalsElsewhereView>,
+        /// The link stopped for a reason only pairing again fixes: covers
+        /// every page but pairing. `None` once dismissed.
+        repair: Option<RepairNoticeView>,
     },
     /// The page keeps what it showed and shows `message` until the next
     /// intent.
@@ -65,6 +75,17 @@ pub struct LinkBannerView {
     pub can_retry: bool,
     /// Offers `ResetReplica`.
     pub can_reset_replica: bool,
+}
+
+/// The full-screen re-pair notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct RepairNoticeView {
+    /// A sentence: `This device was revoked.`
+    pub title: String,
+    /// What happened and what to do.
+    pub body: String,
+    /// Offers `Retry`: a fix on the server may clear it.
+    pub can_retry: bool,
 }
 
 /// The approvals waiting outside the open session.
@@ -91,7 +112,7 @@ pub enum LinkState {
     /// Only pairing again, or a fix on the server, brings the link back: this
     /// device was revoked, the server's CA or names changed, or this device's
     /// identity is damaged.
-    /// [`ScreenUpdate::repair`](super::ScreenUpdate::repair) says which.
+    /// [`LinkShown::Link::repair`] says which, until dismissed.
     RepairNeeded,
     /// Client and server speak different protocol versions.
     ProtocolMismatch,

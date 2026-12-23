@@ -3,14 +3,15 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/link/link_banner.dart';
+import 'package:skywave_gui/link/link_repair.dart';
 import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 typedef LinkChannel = PageChannel<LinkShown, LinkIntent>;
 
 /// The link page: the banner over every other page, the app-wide shortcuts,
-/// and the link each app bar shows, which [builder] gets. On screen for as
-/// long as the booted app is.
+/// and what [builder] gets: the link each app bar shows, and the re-pair
+/// notice. On screen for as long as the booted app is.
 class LinkPage extends StatefulWidget {
   const LinkPage({
     required this.channel,
@@ -27,7 +28,12 @@ class LinkPage extends StatefulWidget {
   final void Function(String sessionId) onOpenSession;
 
   /// The pages under the banner. Not built again when the link changes.
-  final Widget Function(BuildContext context, AppBarLink link) builder;
+  final Widget Function(
+    BuildContext context,
+    AppBarLink link,
+    LinkRepair repair,
+  )
+  builder;
 
   @override
   State<LinkPage> createState() => _LinkPageState();
@@ -45,6 +51,9 @@ class _LinkPageState extends State<LinkPage> {
   /// The last link Rust sent; null before the answer to `Open`.
   final _link = ValueNotifier<LinkShownLink?>(null);
 
+  /// [_link]'s re-pair notice.
+  final _notice = ValueNotifier<RepairNoticeView?>(null);
+
   /// Why the last intent failed, shown until the user's next one.
   final _failure = ValueNotifier<String?>(null);
 
@@ -52,6 +61,12 @@ class _LinkPageState extends State<LinkPage> {
     shown: _link,
     onRetry: _retry,
     onApprovals: () => widget.onApprovals(),
+  );
+
+  late final _repair = LinkRepair(
+    notice: _notice,
+    onRetry: _retry,
+    onDismiss: (title) => _send(LinkIntentDismissRepair(title: title)),
   );
 
   @override
@@ -68,6 +83,7 @@ class _LinkPageState extends State<LinkPage> {
     widget.channel.send(LinkIntentClose(visit: _visit));
     unawaited(_subscription.cancel());
     _link.dispose();
+    _notice.dispose();
     _failure.dispose();
     super.dispose();
   }
@@ -82,6 +98,7 @@ class _LinkPageState extends State<LinkPage> {
         _failure.value = message;
       case final LinkShownLink link:
         _link.value = link;
+        _notice.value = link.repair;
     }
   }
 
@@ -130,7 +147,7 @@ class _LinkPageState extends State<LinkPage> {
                     _link.value?.banner != null || _failure.value != null,
                 child: child!,
               ),
-              child: widget.builder(context, _appBar),
+              child: widget.builder(context, _appBar, _repair),
             ),
           ),
         ],

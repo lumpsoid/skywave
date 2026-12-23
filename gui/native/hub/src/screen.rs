@@ -47,9 +47,9 @@ use crate::signals::{
     InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView, LoginFlowState,
     ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep, NowStop,
     NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView, QuestionPanel,
-    QuestionView, RenamePrompt, RepairNotice, RuleOption, SafetyCheckView, SafetyRuleRow,
-    ScheduleRow, ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SessionViewKind,
-    SnippetView, StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
+    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, SafetyRuleRow, ScheduleRow,
+    ScreenUpdate, ScreenView, SessionRowView, SessionScreen, SessionViewKind, SnippetView,
+    StopHeadings, StopTarget, StorageGroupingView, StorageKindView, StorageRowView,
     StorageSessionView, StorageTotalView, SubagentHeaderView, SubagentRowView, TaskRow,
     ToolKindView, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab, count,
 };
@@ -69,7 +69,6 @@ pub struct Ui<'a> {
     pub rename: Option<&'a RenamePrompt>,
     /// The open session's composer.
     pub composer: Option<&'a ComposerView>,
-    pub repair_dismissed: bool,
     /// The usage screen's days and grouping.
     pub usage: (Span, Grouping),
     /// The storage screen's list.
@@ -145,25 +144,7 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     ScreenUpdate {
         screen,
         can_go_back: view.can_go_back,
-        repair: repair_notice(view).filter(|_| !ui.repair_dismissed),
     }
-}
-
-/// The re-pair notice, over every screen but pairing, while the link
-/// stopped for a reason only pairing again fixes.
-pub fn repair_notice(view: &ViewState) -> Option<RepairNotice> {
-    let Link::Rejected(rejection) = view.link else {
-        return None;
-    };
-    if matches!(view.screen, Screen::Pairing(_)) {
-        return None;
-    }
-    let notice = skywave_present::link::repair_notice(rejection)?;
-    Some(RepairNotice {
-        title: notice.title.to_owned(),
-        body: notice.body.to_owned(),
-        can_retry: rejection.can_retry(),
-    })
 }
 
 fn pairing_view(pairing: &PairingView, form: &PairForm) -> ScreenView {
@@ -2144,7 +2125,6 @@ mod tests {
             create: None,
             rename: None,
             composer: None,
-            repair_dismissed: false,
             usage: Default::default(),
             storage: Default::default(),
             wall_ms: 0,

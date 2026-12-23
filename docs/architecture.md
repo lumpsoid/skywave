@@ -2082,9 +2082,11 @@ skywave-present              sections, wording, policies (shared with the TUI)
 skywave-replica              all logic, replica; skywave-sync runs beside it
 ```
 
-- **The link page** (`skywave-pages`' `pages/link`, `LinkIntent`/`LinkShown`) is the banner and what
-  every app bar says of the link; Dart's `LinkPage` is on screen as long as the booted app and hands
-  each page an `AppBarLink`. The worker sends it again when sync, or an action of the head
+- **The link page** (`skywave-pages`' `pages/link`, `LinkIntent`/`LinkShown`) is the banner, what
+  every app bar says of the link, and the re-pair notice (`repair`); Dart's `LinkPage` is on screen as
+  long as the booted app and hands each page an `AppBarLink`, and the navigator the notice as a
+  `LinkRepair`, which changes only with the notice: a ping rebuilds no page. "Browse local data"
+  (`DismissRepair`) hides the notice until the link stops anew. The worker sends it again when sync, or an action of the head
   (`Request::ReplicaChanged`), changed what it shows.
 - **Signals** of the pages still on the head are per feature: `ScreenUpdate`, `AppScreenUpdate`, `SearchUpdate`
   replace whole; the timeline and the shell runs (`ShellUpdate`, keyed by run

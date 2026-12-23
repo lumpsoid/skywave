@@ -9,6 +9,7 @@ import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/link/link_page.dart';
+import 'package:skywave_gui/link/link_repair.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/pairing/qr_scan.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
@@ -54,15 +55,17 @@ class ScreenNavigator extends StatelessWidget {
           send.act(const ActionIntentNavigate(route: RouteView.approvals)),
       onOpenSession: (sessionId) =>
           send.act(ActionIntentOpenSession(sessionId: sessionId)),
-      builder: (context, link) => ListenableBuilder(
-        listenable: holders.routes,
+      builder: (context, link, repair) => ListenableBuilder(
+        listenable: Listenable.merge([holders.routes, repair.notice]),
         builder: (context, _) {
           final routes = holders.routes.routes;
           final live = holders.routes.live;
           if (live == null) return const StartupPage();
-          // The notice covers every page; they come back after it.
-          final repair = live.update.repair;
-          final top = repair != null ? live : routes.last;
+          // The notice covers every page but pairing; they come back after it.
+          final notice = live.update.screen is ScreenViewPairing
+              ? null
+              : repair.notice.value;
+          final top = notice != null ? live : routes.last;
           return PopScope(
             canPop: top is CoreRoute && !top.update.canGoBack,
             onPopInvokedWithResult: (didPop, _) {
@@ -75,10 +78,10 @@ class ScreenNavigator extends StatelessWidget {
             },
             child: Navigator(
               pages: [
-                if (repair != null)
+                if (notice != null)
                   MaterialPage<void>(
                     key: const ValueKey('repair'),
-                    child: RepairPage(notice: repair, send: send),
+                    child: _repairPage(notice, repair),
                   )
                 else
                   for (final (at, route) in routes.indexed)
@@ -97,6 +100,14 @@ class ScreenNavigator extends StatelessWidget {
       ),
     );
   }
+
+  Widget _repairPage(RepairNoticeView notice, LinkRepair repair) => RepairPage(
+    notice: notice,
+    onRepair: () =>
+        send.act(const ActionIntentNavigate(route: RouteView.pairing)),
+    onRetry: repair.onRetry,
+    onDismiss: () => repair.onDismiss(notice.title),
+  );
 
   /// The pages of [route], the entry [at] of the stack, over [under].
   List<Page<void>> _pages(

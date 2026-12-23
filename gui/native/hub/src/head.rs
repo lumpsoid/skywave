@@ -44,7 +44,7 @@ use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
 use crate::prefs::{NotificationPrefs, Prefs};
-use crate::screen::{CreateUi, Ui, rename_initial, repair_notice};
+use crate::screen::{CreateUi, Ui, rename_initial};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, CopyWhat, CropLinesUpdate, GuiIntent, HistoryRowView,
@@ -427,7 +427,6 @@ pub struct Head {
     create_tag: Option<Tag>,
     rename: Option<RenamePrompt>,
     rename_tag: Option<Tag>,
-    repair_dismissed: bool,
     /// The usage screen's days and grouping (`UsageShow`).
     usage: (Span, Grouping),
     /// The storage screen's list (`StorageShow`).
@@ -588,9 +587,6 @@ impl Head {
                 session_id: Some(notice.session_id.0.to_string()),
                 kind: NotifyKind::Idle,
             }));
-        }
-        if repair_notice(&view).is_none() {
-            self.repair_dismissed = false;
         }
         let was_pairing = self
             .view
@@ -1688,7 +1684,6 @@ impl Head {
                 let uri = parse_pair_uri(&text).map_err(|err| err.to_string())?;
                 self.fill(uri);
             }
-            GuiIntent::RepairDismiss => self.repair_dismissed = true,
             GuiIntent::UsageShow { span, grouping } => {
                 self.usage = (
                     match span {
@@ -2035,7 +2030,6 @@ impl Head {
             create: self.create.as_ref(),
             rename: self.rename.as_ref(),
             composer: composer.as_ref(),
-            repair_dismissed: self.repair_dismissed,
             usage: self.usage,
             storage: self.storage,
             wall_ms: clock.wall_ms,

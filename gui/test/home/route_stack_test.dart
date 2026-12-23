@@ -20,7 +20,6 @@ ScreenUpdate archivedScreen() {
 const approvals = ScreenUpdate(
   screen: ScreenViewApprovals(items: []),
   canGoBack: true,
-  repair: null,
 );
 
 void main() {

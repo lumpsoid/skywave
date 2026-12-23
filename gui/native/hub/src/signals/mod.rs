@@ -9,7 +9,8 @@
 //!   panic.
 //! - [`intents`]: every GUI intent after boot, as one ordered `GuiIntent`.
 //! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
-//!   out): the banner, the status line and the approvals elsewhere.
+//!   out): the banner, the status line, the approvals elsewhere and the
+//!   re-pair notice.
 //! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
@@ -50,7 +51,9 @@ pub use intents::{
     ActionIntent, BlobPolicyChoice, CopyWhat, DecisionView, GuiIntent, PastedCode,
     QuestionAnswerView, RouteView,
 };
-pub use link::{ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState};
+pub use link::{
+    ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
+};
 pub use screen::{
     AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
     CandidateView, CompletionPopup, ComposerFile, ComposerImage, ComposerModeView,
@@ -59,12 +62,11 @@ pub use screen::{
     HistorySearchView, InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView,
     LoginFlowState, ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep,
     NowStop, NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView,
-    QuestionPanel, QuestionView, RenamePrompt, RepairNotice, RuleOption, SafetyCheckView,
-    SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView, SessionRowView,
-    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
-    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
-    SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
-    ViewTab,
+    QuestionPanel, QuestionView, RenamePrompt, RuleOption, SafetyCheckView, SafetyRuleRow,
+    ScheduleRow, ScreenUpdate, ScreenView, SearchRowView, SessionRowView, SessionScreen,
+    SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
+    StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
+    SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};

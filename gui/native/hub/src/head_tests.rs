@@ -534,61 +534,6 @@ fn offline_the_conversation_picker_says_why_it_is_empty() {
     assert!(picker.rows.is_empty());
 }
 
-/// A server with another CA gets the re-pair notice, saying why and
-/// offering a retry. Dismissed, the list
-/// shows until the link is fine again; a damaged identity has no retry.
-#[test]
-fn an_identity_fault_sends_the_re_pair_notice() {
-    use skywave_replica::{LinkRejection, PairedLink};
-    let mut rig = Rig::new();
-    rig.online_on_the_list();
-    assert_eq!(rig.head.sent.screen.as_ref().unwrap().repair, None);
-
-    rig.seam
-        .set_link(PairedLink::Rejected(LinkRejection::ServerChanged));
-    rig.view();
-    let repair = rig
-        .head
-        .sent
-        .screen
-        .as_ref()
-        .unwrap()
-        .repair
-        .clone()
-        .unwrap();
-    assert_eq!(repair.title, "The server's identity changed.");
-    assert!(repair.can_retry);
-
-    rig.intent(GuiIntent::RepairDismiss);
-    assert_eq!(rig.head.sent.screen.as_ref().unwrap().repair, None);
-    rig.list();
-
-    rig.seam
-        .set_link(PairedLink::Rejected(LinkRejection::BadIdentity));
-    rig.view();
-    assert_eq!(
-        rig.head.sent.screen.as_ref().unwrap().repair,
-        None,
-        "dismissed until the link is fine again"
-    );
-    rig.seam.set_link(PairedLink::Connecting);
-    rig.view();
-    rig.seam
-        .set_link(PairedLink::Rejected(LinkRejection::BadIdentity));
-    rig.view();
-    let repair = rig
-        .head
-        .sent
-        .screen
-        .as_ref()
-        .unwrap()
-        .repair
-        .clone()
-        .unwrap();
-    assert_eq!(repair.title, "This device's identity is damaged.");
-    assert!(!repair.can_retry);
-}
-
 #[test]
 fn the_conversation_picker_opens_only_over_the_active_list() {
     let mut rig = Rig::new();

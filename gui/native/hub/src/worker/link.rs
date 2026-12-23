@@ -3,13 +3,14 @@
 
 use skywave_pages::pages::link::{
     ApprovalsBell, LinkBanner, LinkModules, LinkPage, LinkPageError, LinkScreen,
-    LinkState as PageState,
+    LinkState as PageState, RepairNotice,
 };
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
 use crate::signals::{
-    ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, count,
+    ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
+    count,
 };
 
 impl PageIntent for LinkIntent {
@@ -19,7 +20,8 @@ impl PageIntent for LinkIntent {
             LinkIntent::Close { .. }
             | LinkIntent::Retry
             | LinkIntent::ResetReplica
-            | LinkIntent::DismissLogin { .. } => None,
+            | LinkIntent::DismissLogin { .. }
+            | LinkIntent::DismissRepair { .. } => None,
         }
     }
 }
@@ -43,6 +45,7 @@ pub(crate) fn handle(
         LinkIntent::Retry => page.retry(modules, now),
         LinkIntent::ResetReplica => page.reset_replica(modules, now),
         LinkIntent::DismissLogin { warning } => Ok(page.dismiss_login(warning, modules, now)),
+        LinkIntent::DismissRepair { title } => Ok(page.dismiss_repair(&title, modules, now)),
     });
     answer(screen).into_iter().collect()
 }
@@ -77,6 +80,15 @@ fn shown(screen: LinkScreen) -> LinkShown {
         can_retry: screen.can_retry,
         banner: screen.banner.map(banner_view),
         elsewhere: screen.elsewhere.map(elsewhere_view),
+        repair: screen.repair.map(repair_view),
+    }
+}
+
+fn repair_view(notice: RepairNotice) -> RepairNoticeView {
+    RepairNoticeView {
+        title: notice.title.to_owned(),
+        body: notice.body.to_owned(),
+        can_retry: notice.can_retry,
     }
 }
 
@@ -168,6 +180,7 @@ mod tests {
             can_retry: false,
             banner,
             elsewhere: None,
+            repair: None,
         };
         let warned = online(Some(LinkBannerView {
             stopped_label: None,
@@ -220,6 +233,27 @@ mod tests {
                 .answer(Request::Sync(SyncReport::OutboxChanged)),
             []
         );
+    }
+
+    #[test]
+    fn the_re_pair_notice_goes_out_until_it_is_dismissed() {
+        let mut synced = expiring();
+        link(&mut synced, OPEN);
+        let repair = |outs: Vec<Out>| match <[Out; 1]>::try_from(outs) {
+            Ok([Out::Link(LinkShown::Link { repair, .. })]) => repair,
+            other => panic!("expected the link, got {other:?}"),
+        };
+        let revoked = linked(LinkReport::Shown(PairedLink::Rejected(
+            LinkRejection::Revoked,
+        )));
+        let notice = repair(synced.worker.answer(revoked)).unwrap();
+        assert_eq!(notice.title, "This device was revoked.");
+        assert!(!notice.can_retry);
+
+        let dismiss = LinkIntent::DismissRepair {
+            title: notice.title,
+        };
+        assert_eq!(repair(link(&mut synced, dismiss)), None);
     }
 
     #[test]
