@@ -2,10 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/shell_holder.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
@@ -27,6 +25,7 @@ TimelineRow anyRow(
   List<SectionView> sections = const [],
   List<MarkdownBlock> markdown = const [],
   bool readable = false,
+  int? readerSection,
   List<RowImage> images = const [],
   List<RowFile> files = const [],
   bool canResendReplacing = false,
@@ -44,6 +43,7 @@ TimelineRow anyRow(
   text: text,
   markdown: markdown,
   readable: readable,
+  readerSection: readerSection,
   mark: mark,
   timeLabel: timeLabel,
   turnStart: turnStart,
@@ -331,8 +331,8 @@ BackgroundWorkView workWith({
 
 /// Rust's side of the session page's channel: it answers each `Open` with
 /// [frame], [shown], [contexts], [now], [ask], [attachments], [composer],
-/// [work], [agent] and [safetyCheck] once the frame that sent it is over, and records what the
-/// page [sent].
+/// [work], [agent], [safetyCheck], [rows], [search] and [rowEffect] once the
+/// frame that sent it is over, and records what the page [sent].
 class FakeSession {
   FakeSession({
     SessionFrameView? frame,
@@ -345,6 +345,9 @@ class FakeSession {
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     this.safetyCheck = safetyCheckOff,
+    this.rows = const [],
+    this.search,
+    this.rowEffect,
   }) : frame = frame ?? frameWith(),
        shown = shown ?? tabsWith(),
        contexts = contexts ?? contextsWith(),
@@ -364,6 +367,13 @@ class FakeSession {
   BackgroundWorkView work;
   AgentSettingsView agent;
   SafetyCheckView safetyCheck;
+  List<TimelineRow> rows;
+
+  /// Set, then [show], to open, step or close the search.
+  TimelineSearchView? search;
+
+  /// Set, then [show], to ask something of Dart once.
+  RowEffectView? rowEffect;
 
   /// False for a Rust that has not answered `Open` yet; [show] still does.
   bool answers = true;
@@ -411,6 +421,7 @@ class FakeSession {
     BackgroundWorkView? work,
     AgentSettingsView? agent,
     SafetyCheckView? safetyCheck,
+    List<TimelineRow>? rows,
     String sessionId = 's1',
   }) {
     this.frame = frame ?? this.frame;
@@ -422,27 +433,33 @@ class FakeSession {
     this.work = work ?? this.work;
     this.agent = agent ?? this.agent;
     this.safetyCheck = safetyCheck ?? this.safetyCheck;
+    this.rows = rows ?? this.rows;
     _show(sessionId);
   }
 
   void fail(String message) => _shown.add(SessionShownFailed(message: message));
 
-  void _show(String sessionId) => _shown.add(
-    SessionShownPage(
-      sessionId: sessionId,
-      frame: frame,
-      shown: shown,
-      contexts: contexts,
-      now: now,
-      ask: ask,
-      attachments: attachments,
-      composer: composer,
-      work: work,
-      agent: agent,
-      safetyCheck: safetyCheck,
-      rows: const [],
-      search: null,
-    ),
+  /// Sends [shown] as it is, as Rust would after decoding it.
+  void send(SessionShown shown) => _shown.add(shown);
+
+  void _show(String sessionId) => _shown.add(page(sessionId: sessionId));
+
+  /// The page as [show] would send it now.
+  SessionShownPage page({String sessionId = 's1'}) => SessionShownPage(
+    sessionId: sessionId,
+    frame: frame,
+    shown: shown,
+    contexts: contexts,
+    now: now,
+    ask: ask,
+    attachments: attachments,
+    composer: composer,
+    work: work,
+    agent: agent,
+    safetyCheck: safetyCheck,
+    rows: rows,
+    search: search,
+    rowEffect: rowEffect,
   );
 }
 
@@ -516,8 +533,9 @@ ShownViewSession tabsWith({
 ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
     ShownViewSubagent(subagent: header);
 
-/// The session page over [timeline], [shell] and [search], recording what
-/// it sends, and returns Rust's side, which records what the page asked for. A
+/// The session page over [shell], recording what it sends, and returns Rust's
+/// side, which records what the page asked for and answers with [timeline]'s
+/// rows and [search] (given, they replace [session]'s). A
 /// test that changes what the page's channel shows gives its own [session];
 /// the page listens to the one it was mounted with. Without one Rust answers with [composer] (blank by
 /// default), on the tab of its mode, as Rust does; with one, [composer] (if
@@ -525,11 +543,12 @@ ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
 Future<FakeSession> pumpSession(
   WidgetTester tester, {
   required SessionScreen screen,
-  required TimelineHolder timeline,
   required List<GuiIntent> sent,
+  List<TimelineRow>? timeline,
   FakeSession? session,
   ComposerScreenView? composer,
-  SearchHolder? search,
+  TimelineSearchView? search,
+  SessionHit? hit,
   ShellHolder? shell,
   VoidCallback? onSearch,
   VoidCallback? onDetails,
@@ -546,6 +565,8 @@ Future<FakeSession> pumpSession(
               : SessionViewKind.chat,
         ),
       );
+  if (timeline != null) from.rows = timeline;
+  if (search != null) from.search = search;
   if (composer != null && session != null) {
     // A page already on this session takes it now, as from Rust.
     session.show(composer: composer);
@@ -560,9 +581,8 @@ Future<FakeSession> pumpSession(
         link: silentLink(),
         screen: screen,
         subagent: screen.subagent,
-        timeline: timeline,
         shell: shell,
-        search: search,
+        hit: hit,
         send: sent.add,
         onSearch: onSearch ?? () {},
         onDetails: onDetails ?? () {},

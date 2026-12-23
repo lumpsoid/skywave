@@ -1,13 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
 
-TimelineHolder _holding() =>
-    TimelineHolder()..apply(TimelineUpdateSnapshot(sessionId: 's1', items: []));
+List<TimelineRow> _holding() => [];
 
 /// A composer in [mode] (shell by default), with the picker open on
 /// [search] when given.

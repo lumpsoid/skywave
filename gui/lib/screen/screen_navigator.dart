@@ -113,7 +113,11 @@ class ScreenNavigator extends StatelessWidget {
   /// Shows the session of [hit], at the item it names with the matches of
   /// [query] marked.
   void _openHit(SearchHitRow hit, String query) {
-    holders.routes.uncover(hit.sessionId);
+    if (hit.at case final at?) {
+      holders.routes.openHit(hit.sessionId, SessionHit(at: at, query: query));
+    } else {
+      holders.routes.uncover(hit.sessionId);
+    }
     send(GuiIntentOpenHit(sessionId: hit.sessionId, at: hit.at, query: query));
   }
 
@@ -391,10 +395,10 @@ class ScreenNavigator extends StatelessWidget {
         link: link,
         screen: session,
         subagent: subagent,
-        timeline: holders.timeline,
         shell: holders.shell,
         appScreen: holders.appScreen,
-        search: holders.search,
+        hit: holders.routes.hitFor(session.sessionId),
+        onHitTaken: holders.routes.takeHit,
         send: send,
         onSearch: () => holders.routes.open(
           SearchRoute(sessionId: session.sessionId),

@@ -4,7 +4,6 @@ import 'package:flutter/rendering.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_output.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
@@ -59,8 +58,7 @@ ShellRunRow shellRun(
   canStop: canStop,
 );
 
-TimelineHolder timelineOf(String text) => TimelineHolder()
-  ..apply(TimelineUpdateSnapshot(sessionId: 's1', items: [row('s:1', text)]));
+List<TimelineRow> timelineOf(String text) => [row('s:1', text)];
 
 IconButton iconButton(WidgetTester tester, String key) =>
     tester.widget<IconButton>(find.byKey(Key(key)));

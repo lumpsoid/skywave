@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/image_picking.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
@@ -12,8 +11,7 @@ import 'rows.dart';
 final _originalPicker = pickAttachments;
 final _originalClipboard = readClipboardImage;
 
-TimelineHolder _holding() =>
-    TimelineHolder()..apply(TimelineUpdateSnapshot(sessionId: 's1', items: []));
+List<TimelineRow> _holding() => [];
 
 ComposerImage _image(String sha, String name) =>
     ComposerImage(sha256: sha, path: '/no/such/$name', sizeLabel: '1 KB');

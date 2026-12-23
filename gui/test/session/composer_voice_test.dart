@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/session_page.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/voice.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -11,9 +10,6 @@ import 'rows.dart';
 import '../fakes.dart';
 
 final _originalRecorder = makeRecorder;
-
-TimelineHolder _holding() =>
-    TimelineHolder()..apply(TimelineUpdateSnapshot(sessionId: 's1', items: []));
 
 ComposerScreenView _draft({
   int rev = 1,
@@ -95,7 +91,6 @@ void main() {
           link: silentLink(),
           screen: screenWith(),
           subagent: null,
-          timeline: _holding(),
           send: (_) {},
           onSearch: () {},
           onDetails: () {},

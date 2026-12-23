@@ -12,8 +12,6 @@ import 'package:skywave_gui/session/row_tile.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/shell_view.dart';
-import 'package:skywave_gui/session/search_holder.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -58,9 +56,8 @@ Future<void> openSetting(WidgetTester tester, String name) async {
   await tester.pumpAndSettle();
 }
 
-TimelineHolder holding(List<TimelineRow> rows) =>
-    TimelineHolder()
-      ..apply(TimelineUpdateSnapshot(sessionId: 's1', items: rows));
+/// The rows Rust answers the page's `Open` with.
+List<TimelineRow> holding(List<TimelineRow> rows) => rows;
 
 Finder listScrollable() => find
     .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
@@ -136,7 +133,7 @@ void main() {
       anyRow('create:1', RowKind.creating, 'creating · /srv/x'),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -178,13 +175,13 @@ void main() {
 
     await tester.tap(find.text('Discard'));
     expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentDiscard(commandId: 'c1')),
+      session.asked.last,
+      const SessionIntentDiscard(sessionId: 's1', commandId: 'c1'),
     );
     await tester.tap(find.text('Edit'));
     expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentEditQueued(commandId: 'c1')),
+      session.asked.last,
+      const SessionIntentEditQueued(sessionId: 's1', commandId: 'c1'),
     );
   });
 
@@ -255,7 +252,7 @@ void main() {
       ),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -266,12 +263,12 @@ void main() {
     expect(find.text('Discard'), findsNothing);
     await tester.tap(find.text('Dismiss'));
     expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentDiscard(commandId: 'c3')),
+      session.asked.last,
+      const SessionIntentDiscard(sessionId: 's1', commandId: 'c3'),
     );
 
     // The row's menu offers Dismiss alone: no Copy, no Edit or Discard.
-    sent.clear();
+    session.sent.clear();
     await tester.longPress(find.text('mode → plan', findRichText: true));
     await tester.pumpAndSettle();
     // The inline link and the menu's entry both show.
@@ -281,8 +278,8 @@ void main() {
     expect(find.text('Discard'), findsNothing);
     await tester.tap(find.text('Dismiss').last);
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentDiscard(commandId: 'c3')),
+    expect(session.asked, [
+      const SessionIntentDiscard(sessionId: 's1', commandId: 'c3'),
     ]);
   });
 
@@ -302,7 +299,7 @@ void main() {
       ),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -312,9 +309,9 @@ void main() {
     sent.clear();
     await tester.tap(find.byKey(const Key('recreate')));
     await tester.tap(find.byKey(const Key('dismiss-create')));
-    expect(sent, [
-      const GuiIntentRecreateOpen(),
-      const GuiIntentAct(action: ActionIntentDiscard(commandId: 'c9')),
+    expect(sent, [const GuiIntentRecreateOpen()]);
+    expect(session.asked, [
+      const SessionIntentDiscard(sessionId: 's1', commandId: 'c9'),
     ]);
   });
 
@@ -487,7 +484,7 @@ void main() {
       for (var i = 30; i < 60; i++) row('s:$i', 'row $i'),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -502,16 +499,12 @@ void main() {
     await tester.pumpAndSettle();
     final where = tester.getTopLeft(find.text('mine'));
 
-    timeline
-      ..apply(const TimelineUpdateRemoved(key: 'p:c1'))
-      ..apply(
-        TimelineUpdateUpserted(
-          key: 's:99',
-          item: message('s:99', 'mine', pending: false),
-          index: 30,
-          replaces: 'p:c1',
-        ),
-      );
+    session.show(
+      rows: [
+        for (final row in timeline)
+          row.key == 'p:c1' ? message('s:99', 'mine', pending: false) : row,
+      ],
+    );
     await tester.pumpAndSettle();
 
     expect(tester.getTopLeft(find.text('mine')), where);
@@ -524,7 +517,7 @@ void main() {
     final timeline = holding([
       for (var i = 0; i < 60; i++) row('s:$i', 'row $i'),
     ]);
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -537,9 +530,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    for (var i = 10; i < 50; i++) {
-      timeline.apply(TimelineUpdateRemoved(key: 's:$i'));
-    }
+    session.show(rows: [...timeline.take(10), ...timeline.skip(50)]);
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
@@ -587,42 +578,54 @@ void main() {
       ),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
       sent: sent,
     );
-    sent.clear();
-
     await tester.tap(find.text('Bash  cat a', findRichText: true));
-    expect(sent, [const GuiIntentExpandItem(key: 's:1')]);
+    expect(session.asked, [
+      const SessionIntentExpandItem(sessionId: 's1', key: 's:1'),
+    ]);
     await tester.tap(find.text('Bash  cat b', findRichText: true));
-    expect(sent.last, const GuiIntentCollapseItem(key: 's:2'));
+    expect(
+      session.asked.last,
+      const SessionIntentCollapseItem(sessionId: 's1', key: 's:2'),
+    );
 
     expect(find.text('not downloaded · 4.0 KiB'), findsOneWidget);
     expect(find.text('… +12 lines'), findsOneWidget);
     await tester.tap(find.text('Download'));
     expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentDownloadBlob(blobId: 'b1')),
+      session.asked.last,
+      const SessionIntentDownloadBlob(sessionId: 's1', blobId: 'b1'),
     );
     await tester.tap(find.text('Open full file'));
-    expect(sent.last, const GuiIntentOpenFull(blobId: 'b2'));
+    expect(
+      session.asked.last,
+      const SessionIntentOpenFull(sessionId: 's1', blobId: 'b2'),
+    );
 
     // The menu downloads a collapsed item's content, and copies.
     await tester.longPress(find.text('Bash  cat a', findRichText: true));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Download').last);
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentDownloadItem(key: 's:1'));
+    expect(
+      session.asked.last,
+      const SessionIntentDownloadItem(sessionId: 's1', key: 's:1'),
+    );
 
     final at = tester.getCenter(find.text('Bash  cat a', findRichText: true));
     await tester.tapAt(at, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Copy call'));
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentCopy(key: 's:1', what: CopyWhat.call));
+    expect(
+      session.asked.last,
+      const SessionIntentCopy(sessionId: 's1', key: 's:1', what: CopyWhat.call),
+    );
   });
 
   testWidgets(
@@ -665,7 +668,7 @@ void main() {
         ),
       ]);
       final sent = <GuiIntent>[];
-      await pumpSession(
+      final session = await pumpSession(
         tester,
         screen: screenWith(),
         timeline: timeline,
@@ -701,7 +704,7 @@ void main() {
       expect(find.text('Should have asked'), findsOneWidget);
       await tester.tap(dialogButton('Cancel'));
       await tester.pumpAndSettle();
-      expect(sent, isEmpty);
+      expect(session.asked, isEmpty);
 
       // Send trims the note.
       await openMenu('Bash  cat a');
@@ -713,18 +716,13 @@ void main() {
       );
       await tester.tap(dialogButton('Send'));
       await tester.pumpAndSettle();
-      expect(sent, hasLength(1));
-      expect(
-        sent.last,
-        const GuiIntentAct(
-          action: ActionIntentSafetyCheckFeedback(
-            sessionId: 's1',
-            call: 'c1',
-            judgment: SafetyJudgmentView.shouldAsk,
-            note: 'too broad',
-          ),
+      expect(session.asked, [
+        const SessionIntentSafetyCheckFeedback(
+          sessionId: 's1',
+          call: 'c1',
+          note: 'too broad',
         ),
-      );
+      ]);
 
       // A blank note is sent as no note.
       await openMenu('Bash  cat a');
@@ -732,15 +730,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(dialogButton('Send'));
       await tester.pumpAndSettle();
-      expect(sent, hasLength(2));
+      expect(session.asked, hasLength(2));
       expect(
-        sent.last,
-        const GuiIntentAct(
-          action: ActionIntentSafetyCheckFeedback(
-            sessionId: 's1',
-            call: 'c1',
-            judgment: SafetyJudgmentView.shouldAsk,
-          ),
+        session.asked.last,
+        const SessionIntentSafetyCheckFeedback(
+          sessionId: 's1',
+          call: 'c1',
+          note: null,
         ),
       );
 
@@ -752,7 +748,7 @@ void main() {
       expect(find.text('Should have asked'), findsNothing);
       await tester.tap(dialogButton('Cancel'));
       await tester.pumpAndSettle();
-      expect(sent, hasLength(2));
+      expect(session.asked, hasLength(2));
     },
   );
 
@@ -781,7 +777,7 @@ void main() {
       ),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -817,7 +813,7 @@ void main() {
     expect(find.text('Trust command'), findsOneWidget);
     await tester.tap(dialogButton('Cancel'));
     await tester.pumpAndSettle();
-    expect(sent, isEmpty);
+    expect(session.asked, isEmpty);
 
     // A word stops the rule there; an unchecked candidate is left out.
     await openMenu('Bash  cargo test -p x | tail -n 5');
@@ -829,13 +825,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('trust-confirm')));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentSetSafetyRule(
-          sessionId: 's1',
-          words: ['cargo', 'test'],
-          on: true,
-        ),
+    expect(session.asked, [
+      const SessionIntentTrustCommand(
+        sessionId: 's1',
+        words: ['cargo', 'test'],
       ),
     ]);
 
@@ -843,23 +836,17 @@ void main() {
     await openMenu('Bash  cargo test -p x | tail -n 5');
     await tester.tap(find.text('Trust command…'));
     await tester.pumpAndSettle();
-    sent.clear();
+    session.sent.clear();
     await tester.tap(find.byKey(const Key('trust-confirm')));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentSetSafetyRule(
-          sessionId: 's1',
-          words: ['cargo', 'test', '-p', 'x'],
-          on: true,
-        ),
+    expect(session.asked, [
+      const SessionIntentTrustCommand(
+        sessionId: 's1',
+        words: ['cargo', 'test', '-p', 'x'],
       ),
-      const GuiIntentAct(
-        action: ActionIntentSetSafetyRule(
-          sessionId: 's1',
-          words: ['tail', '-n', '5'],
-          on: true,
-        ),
+      const SessionIntentTrustCommand(
+        sessionId: 's1',
+        words: ['tail', '-n', '5'],
       ),
     ]);
 
@@ -879,7 +866,7 @@ void main() {
     );
     await tester.tap(dialogButton('Cancel'));
     await tester.pumpAndSettle();
-    expect(sent, hasLength(2));
+    expect(session.asked, hasLength(2));
   });
 
   testWidgets('a message\'s text selects; its menu copies it or the whole '
@@ -911,7 +898,7 @@ void main() {
         ),
       ]);
       final sent = <GuiIntent>[];
-      await pumpSession(
+      final session = await pumpSession(
         tester,
         screen: screenWith(),
         timeline: timeline,
@@ -954,10 +941,16 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await tester.pumpAndSettle();
-      sent.clear();
+      session.sent.clear();
       await tester.tap(find.text('Copy message'));
       await tester.pumpAndSettle();
-      expect(sent, [const GuiIntentCopy(key: 's:1', what: CopyWhat.main)]);
+      expect(session.asked, [
+        const SessionIntentCopy(
+          sessionId: 's1',
+          key: 's:1',
+          what: CopyWhat.main,
+        ),
+      ]);
       expect(find.text('Copy message'), findsNothing);
 
       // Off the text, the row's menu.
@@ -970,7 +963,14 @@ void main() {
       expect(find.text('Copy message'), findsNothing);
       await tester.tap(find.text('Copy'));
       await tester.pumpAndSettle();
-      expect(sent.last, const GuiIntentCopy(key: 's:1', what: CopyWhat.main));
+      expect(
+        session.asked.last,
+        const SessionIntentCopy(
+          sessionId: 's1',
+          key: 's:1',
+          what: CopyWhat.main,
+        ),
+      );
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -982,7 +982,7 @@ void main() {
       anyRow('s:1', RowKind.agentMessage, 'hello world', author: 'agent'),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -1003,14 +1003,17 @@ void main() {
     expect(find.text('Copy message'), findsNothing);
     await tester.tap(find.text('Copy'));
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentCopy(key: 's:1', what: CopyWhat.main));
+    expect(
+      session.asked.last,
+      const SessionIntentCopy(sessionId: 's1', key: 's:1', what: CopyWhat.main),
+    );
   });
 
   testWidgets('a message of the user saves as a snippet, named or not', (
     tester,
   ) async {
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([
@@ -1035,7 +1038,14 @@ void main() {
     );
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentSaveSnippet(key: 's:1', name: 'tests'));
+    expect(
+      session.asked.last,
+      const SessionIntentSaveSnippet(
+        sessionId: 's1',
+        key: 's:1',
+        name: 'tests',
+      ),
+    );
   });
 
   testWidgets('the snippet button inserts, edits, deletes and saves', (
@@ -1148,20 +1158,15 @@ void main() {
   ) async {
     const hint = 'Send a message to start the agent.';
     // No rows sent yet: not known to be empty.
-    final timeline = TimelineHolder();
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: timeline,
-      sent: [],
-    );
+    final session = FakeSession()..answers = false;
+    await pumpSession(tester, screen: screenWith(), session: session, sent: []);
     expect(find.text(hint), findsNothing);
-    // Another session's rows, still shown while this one's are on the way.
-    timeline.apply(const TimelineUpdateSnapshot(sessionId: 's0', items: []));
+    // Another session's page, still sent while this one's is on the way.
+    session.show(sessionId: 's0');
     await tester.pump();
     expect(find.text(hint), findsNothing);
 
-    timeline.apply(const TimelineUpdateSnapshot(sessionId: 's1', items: []));
+    session.show();
     await tester.pump();
     expect(find.text(hint), findsOneWidget);
     final context = tester.element(find.text(hint));
@@ -1170,12 +1175,8 @@ void main() {
       SkyColors.of(context).muted,
     );
 
-    timeline.apply(
-      TimelineUpdateUpserted(
-        key: 'p:c1',
-        item: anyRow('p:c1', RowKind.pendingMessage, 'hi', own: true),
-        index: 0,
-      ),
+    session.show(
+      rows: [anyRow('p:c1', RowKind.pendingMessage, 'hi', own: true)],
     );
     await tester.pump();
     expect(find.text(hint), findsNothing);
@@ -1723,11 +1724,20 @@ void main() {
         sent: sent,
       );
       expect(find.byKey(const Key('timeline-highlight')), findsNothing);
-      sent.clear();
       await tester.tap(find.text('Show in chat'));
+      await tester.pump();
+      expect(session.asked, [
+        const SessionIntentShowCall(sessionId: 's1', key: 's:1'),
+      ]);
+      // Rust answers that the row shows: Dart scrolls to it, once.
+      session.rowEffect = const RowEffectView(
+        number: 1,
+        key: 's:1',
+        kind: RowEffectKindReveal(),
+      );
+      session.show();
       await tester.pumpAndSettle();
       // Scrolled up to it, the timeline stops following too.
-      expect(sent, contains(const GuiIntentShowCall(key: 's:1')));
       final highlight = find.byKey(const Key('timeline-highlight'));
       expect(highlight, findsOneWidget);
       expect(
@@ -2182,35 +2192,31 @@ void main() {
   });
 
   testWidgets('search marks its UTF-16 ranges, past an emoji', (tester) async {
-    final search = SearchHolder();
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([row('s:1', 'héllo 👋 wave'), row('s:2', 'no match')]),
-      search: search,
       sent: sent,
     );
-    search.apply(
-      const SearchUpdate(
-        open: true,
-        query: 'w',
-        countLabel: '1 of 1',
-        wrapped: true,
-        partialLabel: '3 outputs not downloaded',
-        currentKey: 's:1',
-        hits: [
-          SearchHit(
-            key: 's:1',
-            // '👋 w': 👋 is two UTF-16 units at 6..8.
-            text: [Utf16Range(start: 6, end: 10)],
-            title: [],
-            detail: [],
-            lines: [],
-          ),
-        ],
-      ),
+    session.search = const TimelineSearchView(
+      query: 'w',
+      countLabel: '1 of 1',
+      wrapped: true,
+      partialLabel: '3 outputs not downloaded',
+      currentKey: 's:1',
+      hits: [
+        SearchHit(
+          key: 's:1',
+          // '👋 w': 👋 is two UTF-16 units at 6..8.
+          text: [Utf16Range(start: 6, end: 10)],
+          title: [],
+          detail: [],
+          lines: [],
+        ),
+      ],
     );
+    session.show();
     await tester.pumpAndSettle();
 
     expect(find.text('1 of 1'), findsOneWidget);
@@ -2232,19 +2238,24 @@ void main() {
     expect(marked, ['👋 w']);
 
     // n steps older from the timeline, which the opened bar handed focus to.
-    sent.clear();
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    expect(sent.last, const GuiIntentSearchStep(older: true));
+    expect(
+      session.asked.last,
+      const SessionIntentStepSearch(sessionId: 's1', older: true),
+    );
 
     // ↑ steps older; Esc closes. The tap focuses the read-only bar (and asks
     // for the search page, which the test does not check here).
     await tester.tap(find.byType(TextField).first);
     await tester.pump();
-    sent.clear();
+    session.sent.clear();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-    expect(sent.last, const GuiIntentSearchStep(older: true));
+    expect(
+      session.asked.last,
+      const SessionIntentStepSearch(sessionId: 's1', older: true),
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    expect(sent.last, const GuiIntentSearchClose());
+    expect(session.asked.last, const SessionIntentCloseSearch(sessionId: 's1'));
   });
 
   testWidgets('scrolling away from the newest row stops following, and back '
@@ -2253,7 +2264,7 @@ void main() {
       for (var i = 0; i < 60; i++) row('s:$i', 'row $i'),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: timeline,
@@ -2268,18 +2279,13 @@ void main() {
     expect(byTooltip('Jump to newest'), findsOneWidget);
 
     // New rows do not move a view scrolled back: the rows in view stay put.
-    final newest = tester
-        .state<TimelineViewState>(find.byType(TimelineView))
-        .newestVisibleKey()!;
-    final shown = find.text('row ${newest.substring(2)}');
+    final newest = [
+      for (var i = 59; i >= 0; i--)
+        if (find.text('row $i').hitTestable().evaluate().isNotEmpty) i,
+    ].first;
+    final shown = find.text('row $newest');
     final where = tester.getTopLeft(shown);
-    timeline.apply(
-      TimelineUpdateUpserted(
-        key: 's:60',
-        item: row('s:60', 'row 60'),
-        index: 60,
-      ),
-    );
+    session.show(rows: [...timeline, row('s:60', 'row 60')]);
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(shown), where);
 
@@ -2293,12 +2299,8 @@ void main() {
     );
 
     // Following, a new row scrolls into view.
-    timeline.apply(
-      TimelineUpdateUpserted(
-        key: 's:61',
-        item: row('s:61', 'row 61'),
-        index: 61,
-      ),
+    session.show(
+      rows: [...timeline, row('s:60', 'row 60'), row('s:61', 'row 61')],
     );
     await tester.pumpAndSettle();
     expect(find.text('row 61'), findsOneWidget);
@@ -2334,26 +2336,22 @@ void main() {
   testWidgets('the current match scrolls into view, far from the end', (
     tester,
   ) async {
-    final search = SearchHolder();
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([for (var i = 0; i < 200; i++) row('s:$i', 'row $i')]),
-      search: search,
       sent: sent,
     );
     expect(find.text('row 3'), findsNothing);
-    search.apply(
-      const SearchUpdate(
-        open: true,
-        query: 'row 3',
-        countLabel: '1 of 11',
-        wrapped: false,
-        currentKey: 's:3',
-        hits: [],
-      ),
+    session.search = const TimelineSearchView(
+      query: 'row 3',
+      countLabel: '1 of 11',
+      wrapped: false,
+      currentKey: 's:3',
+      hits: [],
     );
+    session.show();
     await tester.pumpAndSettle();
     expect(
       find.descendant(of: find.byType(ListView), matching: find.text('row 3')),
@@ -2385,27 +2383,23 @@ void main() {
   testWidgets('tapping the open search bar opens the scoped search page', (
     tester,
   ) async {
-    final search = SearchHolder();
     var searches = 0;
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([row('s:1', 'row 1')]),
-      search: search,
       onSearch: () => searches++,
       sent: sent,
     );
-    search.apply(
-      const SearchUpdate(
-        open: true,
-        query: 'row',
-        countLabel: '1 of 1',
-        wrapped: false,
-        currentKey: 's:1',
-        hits: [],
-      ),
+    session.search = const TimelineSearchView(
+      query: 'row',
+      countLabel: '1 of 1',
+      wrapped: false,
+      currentKey: 's:1',
+      hits: [],
     );
+    session.show();
     await tester.pumpAndSettle();
     final field = find.byType(TextField).first;
     expect(tester.widget<TextField>(field).readOnly, isTrue);
@@ -2420,56 +2414,51 @@ void main() {
   });
 
   testWidgets('opening the bar hands focus to the timeline', (tester) async {
-    final search = SearchHolder();
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([row('s:1', 'row 1')]),
-      search: search,
       sent: sent,
     );
-    search.apply(
-      const SearchUpdate(
-        open: true,
-        query: 'row',
-        countLabel: '1 of 1',
-        wrapped: false,
-        currentKey: 's:1',
-        hits: [],
-      ),
+    session.search = const TimelineSearchView(
+      query: 'row',
+      countLabel: '1 of 1',
+      wrapped: false,
+      currentKey: 's:1',
+      hits: [],
     );
+    session.show();
     await tester.pumpAndSettle();
-    sent.clear();
+    session.sent.clear();
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    expect(sent, [const GuiIntentSearchStep(older: true)]);
+    expect(session.asked, [
+      const SessionIntentStepSearch(sessionId: 's1', older: true),
+    ]);
   });
 
   testWidgets('a search open at mount hands focus to the timeline', (
     tester,
   ) async {
-    final search = SearchHolder()
-      ..apply(
-        const SearchUpdate(
-          open: true,
-          query: 'row',
-          countLabel: '1 of 1',
-          wrapped: false,
-          currentKey: 's:1',
-          hits: [],
-        ),
-      );
+    const search = TimelineSearchView(
+      query: 'row',
+      countLabel: '1 of 1',
+      wrapped: false,
+      currentKey: 's:1',
+      hits: [],
+    );
     final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([row('s:1', 'row 1')]),
       search: search,
       sent: sent,
     );
-    sent.clear();
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    expect(sent, [const GuiIntentSearchStep(older: true)]);
+    expect(session.asked, [
+      const SessionIntentStepSearch(sessionId: 's1', older: true),
+    ]);
   });
 
   testWidgets('Stop only while there is a turn and none on its way', (
@@ -3041,8 +3030,7 @@ void main() {
   testWidgets('a steps row shows what it folds and a tap unfolds or folds it', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([
@@ -3061,24 +3049,32 @@ void main() {
           expanded: true,
         ),
       ]),
-      sent: sent,
+      sent: [],
     );
-    sent.clear();
     expect(find.text('2 steps'), findsOneWidget);
     expect(find.byIcon(Icons.chevron_right), findsOneWidget);
     expect(find.byIcon(Icons.expand_more), findsOneWidget);
 
     await tester.tap(find.text('read link.rs, searched ProtocolMismatch'));
-    expect(sent.last, const GuiIntentUnfoldSteps(key: 'g:1'));
+    expect(
+      session.asked.last,
+      const SessionIntentUnfoldSteps(sessionId: 's1', key: 'g:1', unfold: true),
+    );
     await tester.tap(find.text('Hide 1 step'));
-    expect(sent.last, const GuiIntentFoldSteps(key: 'g:5'));
-    expect(sent.whereType<GuiIntentExpandItem>(), isEmpty);
+    expect(
+      session.asked.last,
+      const SessionIntentUnfoldSteps(
+        sessionId: 's1',
+        key: 'g:5',
+        unfold: false,
+      ),
+    );
+    expect(session.asked.whereType<SessionIntentExpandItem>(), isEmpty);
   });
 
   testWidgets('a folded run with a step not over shows its state in place '
       'of the chevron', (tester) async {
-    final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
       screen: screenWith(),
       timeline: holding([
@@ -3099,13 +3095,16 @@ void main() {
           stepsState: ToolState.needsApproval,
         ),
       ]),
-      sent: sent,
+      sent: [],
     );
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     expect(find.byIcon(Icons.chevron_right), findsNothing);
     await tester.tap(find.text('read link.rs, ran cargo test'));
-    expect(sent.last, const GuiIntentUnfoldSteps(key: 'g:1'));
+    expect(
+      session.asked.last,
+      const SessionIntentUnfoldSteps(sessionId: 's1', key: 'g:1', unfold: true),
+    );
   });
 
   testWidgets('the safety check is turned on and off from the agent '
@@ -3453,7 +3452,6 @@ void main() {
           link: silentLink(),
           screen: screenWith(),
           subagent: null,
-          timeline: holding([]),
           send: (_) {},
           onSearch: () {},
           onDetails: () {},
@@ -4038,7 +4036,6 @@ void main() {
             link: silentLink(),
             screen: screenWith(),
             subagent: null,
-            timeline: holding([]),
             send: (_) {},
             onSearch: () {},
             onDetails: () {},
@@ -4236,12 +4233,12 @@ void main() {
                       InfoFieldView(label: 'Last turn', value: r'$0.04'),
                     ],
                   ),
+                  rows: [row('s:1', 'first row')],
                 ).channel,
                 onTop: true,
                 link: silentLink(),
                 screen: screenWith(),
                 subagent: null,
-                timeline: holding([row('s:1', 'first row')]),
                 send: (_) {},
                 onSearch: () {},
                 onDetails: () {},
@@ -4379,7 +4376,6 @@ void main() {
               link: silentLink(),
               screen: screenWith(),
               subagent: null,
-              timeline: holding([]),
               send: (_) {},
               onSearch: () {},
               onDetails: () {},
@@ -4585,7 +4581,6 @@ void main() {
             link: silentLink(),
             screen: screenWith(),
             subagent: null,
-            timeline: holding([]),
             send: (_) {},
             onSearch: () {},
             onDetails: () {},
@@ -5485,6 +5480,103 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump();
       expect(session.asked, isEmpty);
+    });
+  });
+
+  group('the page\'s answers to a hit and to row actions', () {
+    testWidgets('a search page hit goes with the first Open only', (
+      tester,
+    ) async {
+      const hit = SessionHit(at: 's:3', query: 'needle');
+      final session = await pumpSession(
+        tester,
+        screen: screenWith(),
+        hit: hit,
+        sent: [],
+      );
+      List<SessionIntentOpen> opens() =>
+          session.sent.whereType<SessionIntentOpen>().toList();
+      expect(opens().map((open) => open.hit), [hit]);
+
+      // A restarted hub asks the page to open again: the hit was taken.
+      session.epoch.value++;
+      await tester.pumpAndSettle();
+      expect(opens().map((open) => open.hit), [hit, null]);
+    });
+
+    testWidgets('a copy is carried out once per number, its note by the row, '
+        'and counted anew after an Open', (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final session = await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: [anyRow('s:1', RowKind.agentMessage, 'hello')],
+        sent: [],
+      );
+      expect(find.text('Copied 5 characters'), findsNothing);
+
+      session.rowEffect = const RowEffectView(
+        number: 1,
+        key: 's:1',
+        kind: RowEffectKindCopy(text: 'hello', note: 'Copied 5 characters'),
+      );
+      session.show();
+      await tester.pumpAndSettle();
+      expect(copied, ['hello']);
+      expect(find.text('Copied 5 characters'), findsOneWidget);
+
+      // The same answer again (another change on the page) copies nothing.
+      session.show();
+      await tester.pumpAndSettle();
+      expect(copied, ['hello']);
+
+      // Opened again, the page counts from the start: number 1 is new.
+      session.epoch.value++;
+      await tester.pumpAndSettle();
+      expect(copied, ['hello', 'hello']);
+    });
+
+    testWidgets('a note shows by its row and asks nothing of Dart', (
+      tester,
+    ) async {
+      final session = await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: [anyRow('s:1', RowKind.agentMessage, 'hello')],
+        sent: [],
+      );
+      session.rowEffect = const RowEffectView(
+        number: 1,
+        key: 's:1',
+        kind: RowEffectKindNote(note: 'Nothing to copy'),
+      );
+      session.show();
+      await tester.pumpAndSettle();
+      final note = find.text('Nothing to copy');
+      expect(note, findsOneWidget);
+      expect(
+        tester.getTopLeft(note).dy,
+        greaterThan(
+          tester.getTopLeft(find.text('hello', findRichText: true)).dy,
+        ),
+        reason: 'under its row',
+      );
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 }

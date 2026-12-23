@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/session/row_tile.dart';
-import 'package:skywave_gui/session/search_holder.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -13,10 +11,23 @@ import '../fakes.dart';
 import 'rows.dart';
 import 'timeline_cost.dart';
 
-/// The newest row in view, which the hold keeps in place.
-String heldKey(WidgetTester tester) => tester
-    .state<TimelineViewState>(find.byType(TimelineView))
-    .newestVisibleKey()!;
+/// The newest row in view, which the hold keeps in place: the lowest row on
+/// screen that reaches into the list, which is reversed.
+String heldKey(WidgetTester tester) {
+  final view = tester.getRect(listScrollable());
+  String? newest;
+  var lowest = double.negativeInfinity;
+  for (final element in find.byType(RowTile).evaluate()) {
+    final box = element.renderObject! as RenderBox;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    if (rect.top >= view.bottom || rect.bottom <= view.top) continue;
+    if (rect.bottom > lowest) {
+      lowest = rect.bottom;
+      newest = (element.widget as RowTile).row.key;
+    }
+  }
+  return newest!;
+}
 
 /// The on-screen top of the row numbered [n], which shows `row <n>`.
 double topOf(WidgetTester tester, int n) =>
@@ -56,13 +67,9 @@ List<TimelineRow> sixty({int? tallAt}) => [
     i == tallAt ? detailed(i) : row('s:$i', 'row $i'),
 ];
 
-/// An update putting [item] at [index], replacing a row with its key.
-TimelineUpdate upsert(TimelineRow item, int index) =>
-    TimelineUpdateUpserted(key: item.key, item: item, index: index);
-
 /// Sixty rows, scrolled back past the newest one so the view is not
 /// following.
-Future<TimelineHolder> scrolledBack(WidgetTester tester) async {
+Future<RowsSent> scrolledBack(WidgetTester tester) async {
   final timeline = await pumpRows(tester, sixty());
   await tester.drag(listScrollable(), const Offset(0, 400));
   await tester.pumpAndSettle();
@@ -87,25 +94,25 @@ List<TimelineRow> mixed() => [
 ];
 
 /// The keys of the tool rows in [timeline], in timeline order.
-List<String> toolKeys(TimelineHolder timeline) => [
+List<String> toolKeys(RowsSent timeline) => [
   for (final item in timeline.rows)
     if (item.kind == RowKind.tool) item.key,
 ];
 
 /// Hides the tool rows as "conversation only" on does: one removal per row,
 /// in timeline order, all applied before any frame.
-void hideTools(TimelineHolder timeline) {
+void hideTools(RowsSent timeline) {
   for (final key in toolKeys(timeline)) {
-    timeline.apply(TimelineUpdateRemoved(key: key));
+    timeline.remove(key);
   }
 }
 
 /// Shows the tool rows as "conversation only" off does: each re-inserted at
 /// its index in the full list, ascending, all applied before any frame.
-void showTools(TimelineHolder timeline) {
+void showTools(RowsSent timeline) {
   final full = mixed();
   for (var i = 1; i < full.length; i += 2) {
-    timeline.apply(upsert(full[i], i));
+    timeline.upsert(full[i], i);
   }
 }
 
@@ -121,7 +128,7 @@ int newestMessage(WidgetTester tester) {
 
 /// Pumps [mixed] at rest, then scrolls it back in 10 px steps from 100 px
 /// until the newest row in view is a tool row.
-Future<TimelineHolder> pumpMixedAtTool(WidgetTester tester) async {
+Future<RowsSent> pumpMixedAtTool(WidgetTester tester) async {
   final timeline = await pumpRows(tester, mixed());
   for (var at = 100.0; at <= 300; at += 10) {
     await scrollTo(tester, at);
@@ -150,7 +157,7 @@ void main() {
       final n = int.parse(held.substring(2));
       final above = topOf(tester, n - 1);
 
-      timeline.apply(TimelineUpdateRemoved(key: held));
+      timeline.remove(held);
       await tester.pumpAndSettle();
 
       expect(topOf(tester, n - 1), closeTo(above, 0.5));
@@ -165,9 +172,9 @@ void main() {
       final twoUp = topOf(tester, n - 2);
 
       timeline
-        ..apply(TimelineUpdateRemoved(key: held))
-        ..apply(TimelineUpdateRemoved(key: 's:${n - 1}'))
-        ..apply(TimelineUpdateRemoved(key: 's:${n + 1}'));
+        ..remove(held)
+        ..remove('s:${n - 1}')
+        ..remove('s:${n + 1}');
       await tester.pumpAndSettle();
 
       expect(topOf(tester, n - 2), closeTo(twoUp, 0.5));
@@ -180,18 +187,12 @@ void main() {
       final timeline = await scrolledBack(tester);
 
       for (final key in [for (var i = 0; i < 60; i++) 's:$i']) {
-        timeline.apply(TimelineUpdateRemoved(key: key));
+        timeline.remove(key);
       }
       await tester.pumpAndSettle();
 
       for (var i = 0; i < 10; i++) {
-        timeline.apply(
-          TimelineUpdateUpserted(
-            key: 's:${100 + i}',
-            item: row('s:${100 + i}', 'row ${100 + i}'),
-            index: i,
-          ),
-        );
+        timeline.upsert(row('s:${100 + i}', 'row ${100 + i}'), i);
       }
       await tester.pumpAndSettle();
 
@@ -209,29 +210,11 @@ void main() {
 
       final end = timeline.rows.length;
       timeline
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:$end',
-            item: row('s:$end', 'row $end'),
-            index: end,
-          ),
-        )
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:${end + 1}',
-            item: row('s:${end + 1}', 'row ${end + 1}'),
-            index: end + 1,
-          ),
-        )
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:${end + 2}',
-            item: row('s:${end + 2}', 'row ${end + 2}'),
-            index: end + 2,
-          ),
-        )
-        ..apply(TimelineUpdateRemoved(key: 's:${n + 1}'))
-        ..apply(TimelineUpdateRemoved(key: 's:${n + 2}'));
+        ..upsert(row('s:$end', 'row $end'), end)
+        ..upsert(row('s:${end + 1}', 'row ${end + 1}'), end + 1)
+        ..upsert(row('s:${end + 2}', 'row ${end + 2}'), end + 2)
+        ..remove('s:${n + 1}')
+        ..remove('s:${n + 2}');
       await tester.pumpAndSettle();
 
       expect(topOf(tester, n), closeTo(before, 0.5));
@@ -247,29 +230,11 @@ void main() {
       final before = topOf(tester, n);
 
       timeline
-        ..apply(TimelineUpdateRemoved(key: 's:0'))
-        ..apply(TimelineUpdateRemoved(key: 's:1'))
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:200',
-            item: row('s:200', 'row 200'),
-            index: 0,
-          ),
-        )
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:201',
-            item: row('s:201', 'row 201'),
-            index: 1,
-          ),
-        )
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:202',
-            item: row('s:202', 'row 202'),
-            index: 2,
-          ),
-        );
+        ..remove('s:0')
+        ..remove('s:1')
+        ..upsert(row('s:200', 'row 200'), 0)
+        ..upsert(row('s:201', 'row 201'), 1)
+        ..upsert(row('s:202', 'row 202'), 2);
       await tester.pumpAndSettle();
 
       expect(topOf(tester, n), closeTo(before, 0.5));
@@ -285,22 +250,10 @@ void main() {
       final before = topOf(tester, n);
 
       timeline
-        ..apply(TimelineUpdateRemoved(key: 's:${n - 2}'))
-        ..apply(TimelineUpdateRemoved(key: 's:${n + 2}'))
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:300',
-            item: row('s:300', 'row 300'),
-            index: timeline.indexOf(held),
-          ),
-        )
-        ..apply(
-          TimelineUpdateUpserted(
-            key: 's:301',
-            item: row('s:301', 'row 301'),
-            index: timeline.indexOf(held) + 1,
-          ),
-        );
+        ..remove('s:${n - 2}')
+        ..remove('s:${n + 2}')
+        ..upsert(row('s:300', 'row 300'), timeline.indexOf(held))
+        ..upsert(row('s:301', 'row 301'), timeline.indexOf(held) + 1);
       await tester.pumpAndSettle();
 
       expect(topOf(tester, n), closeTo(before, 0.5));
@@ -316,14 +269,8 @@ void main() {
       final at = timeline.indexOf(held);
 
       timeline
-        ..apply(TimelineUpdateRemoved(key: held))
-        ..apply(
-          TimelineUpdateUpserted(
-            key: held,
-            item: row(held, 'row $n'),
-            index: at,
-          ),
-        );
+        ..remove(held)
+        ..upsert(row(held, 'row $n'), at);
       await tester.pumpAndSettle();
 
       expect(topOf(tester, n), closeTo(before, 0.5));
@@ -340,7 +287,7 @@ void main() {
       final n = int.parse(held.substring(2));
       final before = topOf(tester, n);
 
-      timeline.apply(upsert(detailed(n - 1), n - 1));
+      timeline.upsert(detailed(n - 1), n - 1);
       await tester.pumpAndSettle();
 
       expect(find.text('line 39'), findsOneWidget, reason: 'the row grew');
@@ -358,7 +305,7 @@ void main() {
       final before = rowTopOf(tester, n);
       final above = rowTopOf(tester, n - 1);
 
-      timeline.apply(upsert(detailed(n), n));
+      timeline.upsert(detailed(n), n);
       await tester.pumpAndSettle();
 
       expect(find.text('line 39'), findsOneWidget, reason: 'the row grew');
@@ -375,7 +322,7 @@ void main() {
       final before = rowTopOf(tester, 57);
       expect(find.text('line 39'), findsOneWidget, reason: 'tall to start');
 
-      timeline.apply(upsert(detailed(57, count: 1), 57));
+      timeline.upsert(detailed(57, count: 1), 57);
       await tester.pumpAndSettle();
 
       expect(find.text('line 39'), findsNothing, reason: 'the row shrank');
@@ -386,14 +333,14 @@ void main() {
     testWidgets('a held row taller than the viewport stays put when a row '
         'is added below', (tester) async {
       final timeline = await pumpRows(tester, sixty());
-      timeline.apply(upsert(detailed(58, count: 100), 58));
+      timeline.upsert(detailed(58, count: 100), 58);
       await tester.pumpAndSettle();
       await scrollTo(tester, 90);
       expect(heldKey(tester), 's:58');
       final before = tester.getRect(find.text('line 90')).top;
       final pixels = scrolled(tester);
 
-      timeline.apply(upsert(row('s:60', 'row 60'), 60));
+      timeline.upsert(row('s:60', 'row 60'), 60);
       await tester.pumpAndSettle();
 
       expect(
@@ -411,12 +358,12 @@ void main() {
       tester,
     ) async {
       final timeline = await pumpRows(tester, sixty());
-      timeline.apply(upsert(detailed(59), 59));
+      timeline.upsert(detailed(59), 59);
       await tester.pumpAndSettle();
       await scrollTo(tester, 100);
       expect(heldKey(tester), 's:59');
 
-      timeline.apply(upsert(detailed(59, count: 1), 59));
+      timeline.upsert(detailed(59, count: 1), 59);
       await tester.pump();
 
       expect(scrolled(tester), greaterThanOrEqualTo(0));
@@ -448,8 +395,8 @@ void main() {
       final before = rowTopOf(tester, n);
 
       timeline
-        ..apply(TimelineUpdateRemoved(key: 's:59'))
-        ..apply(TimelineUpdateRemoved(key: 's:58'));
+        ..remove('s:59')
+        ..remove('s:58');
       await tester.pumpAndSettle();
 
       expect(rowTopOf(tester, n), closeTo(before, 0.5));
@@ -467,12 +414,7 @@ void main() {
       final before = topOf(tester, n);
       final pixels = scrolled(tester);
 
-      timeline.apply(
-        TimelineUpdateSnapshot(
-          sessionId: 's1',
-          items: [...sixty(), row('s:60', 'row 60')],
-        ),
-      );
+      timeline.replace([...sixty(), row('s:60', 'row 60')]);
       await tester.pumpAndSettle();
 
       expect(scrolled(tester), greaterThan(pixels), reason: 'the list moved');
@@ -480,18 +422,16 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a snapshot of another session starts at its newest row', (
-      tester,
-    ) async {
+    testWidgets('another session starts at its newest row', (tester) async {
       final timeline = await scrolledBack(tester);
 
-      timeline.apply(
-        TimelineUpdateSnapshot(
-          sessionId: 's2',
-          items: [for (var i = 200; i < 230; i++) row('s:$i', 'row $i')],
-        ),
+      await pumpSession(
+        tester,
+        screen: const SessionScreen(sessionId: 's2'),
+        session: timeline.session,
+        timeline: [for (var i = 200; i < 230; i++) row('s:$i', 'row $i')],
+        sent: [],
       );
-      await tester.pumpAndSettle();
 
       expect(scrolled(tester), 0);
       expect(find.text('row 229'), findsOneWidget);
@@ -505,12 +445,9 @@ void main() {
         ..physicalSize = const Size(1000, 600)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final session = FakeSession();
+      final session = FakeSession(rows: sixty());
       final holders = fakeHolders();
       final sent = <GuiIntent>[];
-      holders.timeline.apply(
-        TimelineUpdateSnapshot(sessionId: 's1', items: sixty()),
-      );
       holders.screen.apply(sessionScreen());
       await tester.pumpWidget(
         MaterialApp(
@@ -526,20 +463,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(scrolled(tester), greaterThan(32));
 
-      holders.timeline.apply(
-        TimelineUpdateSnapshot(
-          sessionId: 's1',
-          items: [for (var i = 100; i < 120; i++) row('s:$i', 'row $i')],
-        ),
-      );
+      session.rows = [for (var i = 100; i < 120; i++) row('s:$i', 'row $i')];
       session.shown = shownSubagent(subagentHeader('call-1'));
       holders.screen.apply(sessionScreen(subagent: 'call-1'));
       await tester.pumpAndSettle();
       expect(find.text('Explore sync'), findsOneWidget);
 
-      holders.timeline.apply(
-        TimelineUpdateSnapshot(sessionId: 's1', items: sixty()),
-      );
+      session.rows = sixty();
       session.shown = tabsWith();
       holders.screen.apply(sessionScreen());
       await tester.pumpAndSettle();
@@ -554,7 +484,7 @@ void main() {
       final timeline = await pumpRows(tester, sixty());
       await scrollTo(tester, 20);
 
-      timeline.apply(upsert(row('s:60', 'row 60'), 60));
+      timeline.upsert(row('s:60', 'row 60'), 60);
       await tester.pumpAndSettle();
 
       expect(scrolled(tester), 0);
@@ -575,7 +505,7 @@ void main() {
       final n = int.parse(held.substring(2));
       final before = topOf(tester, n);
 
-      timeline.apply(upsert(row('s:60', 'row 60'), 60));
+      timeline.upsert(row('s:60', 'row 60'), 60);
       await tester.pumpAndSettle();
 
       expect(topOf(tester, n), closeTo(before, 0.5));
@@ -591,12 +521,13 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final sent = <GuiIntent>[];
-      final timeline = holding([...sixty().take(59), detailed(59, count: 15)]);
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: timeline,
-        sent: sent,
+      final timeline = RowsSent(
+        await pumpSession(
+          tester,
+          screen: screenWith(),
+          timeline: [...sixty().take(59), detailed(59, count: 15)],
+          sent: sent,
+        ),
       );
       final tall = tester.getSize(
         find
@@ -615,7 +546,7 @@ void main() {
       );
       expect(sent.last, const GuiIntentFollowingChanged(following: false));
 
-      timeline.apply(TimelineUpdateRemoved(key: 's:59'));
+      timeline.remove('s:59');
       await tester.pumpAndSettle();
 
       expect(scrolled(tester), 0);
@@ -625,7 +556,7 @@ void main() {
       );
       expect(sent.last, const GuiIntentFollowingChanged(following: true));
 
-      timeline.apply(upsert(row('s:60', 'row 60'), timeline.rows.length));
+      timeline.upsert(row('s:60', 'row 60'), timeline.rows.length);
       await tester.pumpAndSettle();
 
       expect(scrolled(tester), 0);
@@ -638,7 +569,7 @@ void main() {
       final timeline = await scrolledBack(tester);
 
       for (var i = 60; i < 63; i++) {
-        timeline.apply(upsert(row('s:$i', 'row $i'), i));
+        timeline.upsert(row('s:$i', 'row $i'), i);
       }
       tester.state<TimelineViewState>(find.byType(TimelineView)).jumpToNewest();
       await tester.pump();
@@ -714,7 +645,7 @@ void main() {
       final before = topOf(tester, watched);
 
       for (final key in toolKeys(timeline)) {
-        timeline.apply(TimelineUpdateRemoved(key: key));
+        timeline.remove(key);
         await tester.pump();
       }
       await tester.pumpAndSettle();
@@ -731,25 +662,23 @@ void main() {
         ..physicalSize = const Size(400, 600)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final search = SearchHolder();
-      final timeline = holding(mixed());
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: timeline,
-        search: search,
-        sent: <GuiIntent>[],
+      final timeline = RowsSent(
+        await pumpSession(
+          tester,
+          screen: screenWith(),
+          timeline: mixed(),
+          sent: <GuiIntent>[],
+        ),
       );
-      search.apply(
-        const SearchUpdate(
-          open: true,
+      timeline.session
+        ..search = const TimelineSearchView(
           query: 'row 4',
           countLabel: '1 of 1',
           wrapped: false,
           currentKey: 's:4',
           hits: [],
-        ),
-      );
+        )
+        ..show();
       await tester.pump();
 
       hideTools(timeline);
@@ -779,14 +708,13 @@ void main() {
         ..physicalSize = const Size(400, 600)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final search = SearchHolder();
-      final timeline = holding(sixty());
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: timeline,
-        search: search,
-        sent: <GuiIntent>[],
+      final timeline = RowsSent(
+        await pumpSession(
+          tester,
+          screen: screenWith(),
+          timeline: sixty(),
+          sent: <GuiIntent>[],
+        ),
       );
       await tester.drag(listScrollable(), const Offset(0, 400));
       await tester.pumpAndSettle();
@@ -794,17 +722,16 @@ void main() {
       final match = heldNumber(tester) - 4;
       final before = rowTopOf(tester, match);
 
-      timeline.apply(upsert(row('s:60', 'row 60'), 60));
-      search.apply(
-        SearchUpdate(
-          open: true,
+      timeline.upsert(row('s:60', 'row 60'), 60);
+      timeline.session
+        ..search = TimelineSearchView(
           query: 'row $match',
           countLabel: '1 of 1',
           wrapped: false,
           currentKey: 's:$match',
-          hits: [],
-        ),
-      );
+          hits: const [],
+        )
+        ..show();
       await tester.pumpAndSettle();
 
       expect(rowTopOf(tester, match), isNot(closeTo(before, 0.5)));
@@ -821,17 +748,12 @@ void main() {
       final n = wholeRowInView(tester);
       final top = topOf(tester, n);
 
-      timeline.apply(
-        TimelineUpdateSnapshot(
-          sessionId: 's1',
-          items: [
-            for (var i = 0; i < 58; i++) row('s:$i', 'row $i'),
-            row('s:60', 'row 60'),
-            row('s:61', 'row 61'),
-            row('s:62', 'row 62'),
-          ],
-        ),
-      );
+      timeline.replace([
+        for (var i = 0; i < 58; i++) row('s:$i', 'row $i'),
+        row('s:60', 'row 60'),
+        row('s:61', 'row 61'),
+        row('s:62', 'row 62'),
+      ]);
       await tester.pump();
 
       expect(topOf(tester, n), closeTo(top, 0.5));
@@ -854,7 +776,7 @@ void main() {
       final n = wholeRowInView(tester);
       final before = rowTopOf(tester, n);
 
-      timeline.apply(upsert(row('s:60', 'row 60'), 60));
+      timeline.upsert(row('s:60', 'row 60'), 60);
       await g.moveBy(const Offset(0, 30));
       await tester.pump();
 
@@ -872,11 +794,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       timeline
-        ..apply(upsert(row('s:60', 'row 60'), 60))
-        ..apply(upsert(row('s:61', 'row 61'), 61))
-        ..apply(upsert(row('s:62', 'row 62'), 62))
-        ..apply(TimelineUpdateRemoved(key: 's:58'))
-        ..apply(TimelineUpdateRemoved(key: 's:59'));
+        ..upsert(row('s:60', 'row 60'), 60)
+        ..upsert(row('s:61', 'row 61'), 61)
+        ..upsert(row('s:62', 'row 62'), 62)
+        ..remove('s:58')
+        ..remove('s:59');
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
@@ -894,9 +816,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       timeline
-        ..apply(upsert(row('s:60', 'row 60'), 60))
-        ..apply(upsert(row('s:61', 'row 61'), 61))
-        ..apply(upsert(row('s:62', 'row 62'), 62));
+        ..upsert(row('s:60', 'row 60'), 60)
+        ..upsert(row('s:61', 'row 61'), 61)
+        ..upsert(row('s:62', 'row 62'), 62);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -1011,6 +933,11 @@ void main() {
     testWidgets(
       'scrolling 5000 rows reports per-frame layout time',
       (tester) => measureScroll(tester, 5000),
+    );
+    // A row per event: 10,000 events, the size 52 measured the hub at.
+    testWidgets(
+      'a session page of 10000 rows reports its decode and draw time',
+      (tester) => measureDecodeAndDraw(tester, 10000),
     );
   });
 }

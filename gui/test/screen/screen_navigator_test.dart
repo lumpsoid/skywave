@@ -52,7 +52,7 @@ void main() {
             notifications: silentChannel(),
             pairing: silentChannel(),
             workdir: silentChannel(),
-            session: FakeSession().channel,
+            session: FakeSession(rows: [row('s:1', 'hello')]).channel,
             sessionInfo: silentChannel(),
             sessions: SessionsChannel(
               shown: sessions.stream,
@@ -99,9 +99,6 @@ void main() {
     expect(find.text('No sessions yet. Start one.'), findsOneWidget);
 
     holders.screen.apply(sessionScreen());
-    holders.timeline.apply(
-      TimelineUpdateSnapshot(sessionId: 's1', items: [row('s:1', 'hello')]),
-    );
     await tester.pumpAndSettle();
     expect(find.byType(SessionPage), findsOneWidget);
     expect(find.text('hello'), findsOneWidget);

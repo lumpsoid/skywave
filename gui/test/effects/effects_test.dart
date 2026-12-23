@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/effects/effects.dart';
-import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
@@ -36,28 +35,5 @@ void main() {
       'background: run',
       'background: stop',
     ]);
-  });
-
-  test('the search is replaced whole', () {
-    final search = SearchHolder()
-      ..apply(
-        const SearchUpdate(
-          open: true,
-          query: 'foo',
-          countLabel: '1 match',
-          wrapped: false,
-          hits: [
-            SearchHit(
-              key: 's:3',
-              text: [Utf16Range(start: 0, end: 3)],
-              title: [],
-              detail: [],
-              lines: [],
-            ),
-          ],
-        ),
-      );
-    expect(search.hitFor('s:3')?.text.single.end, 3);
-    expect(search.hitFor('s:4'), isNull);
   });
 }

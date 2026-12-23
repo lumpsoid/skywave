@@ -1,24 +1,29 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// The search through the timeline, while the hub has one open: how many
-/// matches and where, and steps through them. ↑/↓ (or n/N on the timeline)
-/// step older and newer; Esc closes it. The query is edited on the search
-/// page: tapping it opens that page.
+/// The search through the timeline, while the session page has one open: how
+/// many matches and where, and steps through them. ↑/↓ (or n/N on the
+/// timeline) step older and newer; Esc closes it. The query is edited on the
+/// search page: tapping it opens that page.
 class SessionSearchBar extends StatefulWidget {
   const SessionSearchBar({
     required this.search,
-    required this.send,
+    required this.onStep,
+    required this.onClose,
     required this.onEdit,
     this.focusNode,
     super.key,
   });
 
-  final SearchUpdate search;
-  final SendIntent send;
+  final TimelineSearchView search;
+
+  /// Steps to the next older (`true`) or newer match.
+  final ValueChanged<bool> onStep;
+
+  /// Closes the search.
+  final VoidCallback onClose;
 
   /// Tapped: opens the search page, scoped to this session, to edit the
   /// query.
@@ -46,8 +51,7 @@ class _SessionSearchBarState extends State<SessionSearchBar> {
     super.dispose();
   }
 
-  void _step(bool older) =>
-      widget.send(GuiIntentSearchStep(older: older, fromKey: null));
+  void _step(bool older) => widget.onStep(older);
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -63,7 +67,7 @@ class _SessionSearchBarState extends State<SessionSearchBar> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
-      widget.send(const GuiIntentSearchClose());
+      widget.onClose();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -116,7 +120,7 @@ class _SessionSearchBarState extends State<SessionSearchBar> {
                 ),
                 IconButton(
                   tooltip: 'Close search (Esc)',
-                  onPressed: () => widget.send(const GuiIntentSearchClose()),
+                  onPressed: widget.onClose,
                   icon: const Icon(Icons.close),
                 ),
               ],

@@ -91,6 +91,24 @@ class RouteStack extends ChangeNotifier {
         _ => false,
       };
 
+  /// A search page hit asks for [sessionId] at [hit]: the session's page takes
+  /// it with its next `Open`. What covers the session goes.
+  void openHit(String sessionId, SessionHit hit) {
+    _hit = (sessionId: sessionId, hit: hit);
+    uncover(sessionId);
+  }
+
+  ({String sessionId, SessionHit hit})? _hit;
+
+  /// The hit [sessionId]'s page is to open at, until it takes it.
+  SessionHit? hitFor(String sessionId) =>
+      _hit?.sessionId == sessionId ? _hit?.hit : null;
+
+  /// The session's page sent [hit]: a page opened on it later starts without.
+  void takeHit(SessionHit hit) {
+    if (identical(_hit?.hit, hit)) _hit = null;
+  }
+
   /// The user asked for [sessionId]. If Rust is on it already it sends
   /// nothing new, so the pages Dart opened over it go here.
   void uncover(String sessionId) {

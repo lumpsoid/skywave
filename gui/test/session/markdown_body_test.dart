@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
-import 'package:skywave_gui/session/search_holder.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
@@ -433,28 +431,20 @@ void main() {
   testWidgets(
     'an agent message shows its markdown, raw while search marks it',
     (tester) async {
-      final search = SearchHolder();
-      await pumpSession(
+      final session = await pumpSession(
         tester,
         screen: screenWith(),
-        timeline: TimelineHolder()
-          ..apply(
-            TimelineUpdateSnapshot(
-              sessionId: 's1',
-              items: [
-                anyRow(
-                  's:1',
-                  RowKind.agentMessage,
-                  '**Done** here',
-                  author: 'agent',
-                  markdown: [
-                    paragraph([span('Done', bold: true), span(' here')]),
-                  ],
-                ),
-              ],
-            ),
+        timeline: [
+          anyRow(
+            's:1',
+            RowKind.agentMessage,
+            '**Done** here',
+            author: 'agent',
+            markdown: [
+              paragraph([span('Done', bold: true), span(' here')]),
+            ],
           ),
-        search: search,
+        ],
         sent: [],
       );
       expect(spans(tester).any((s) => s.text == 'Done'), isTrue);
@@ -463,24 +453,22 @@ void main() {
         isFalse,
       );
 
-      search.apply(
-        const SearchUpdate(
-          open: true,
-          query: 'here',
-          countLabel: '1 of 1',
-          wrapped: false,
-          currentKey: 's:1',
-          hits: [
-            SearchHit(
-              key: 's:1',
-              text: [Utf16Range(start: 9, end: 13)],
-              title: [],
-              detail: [],
-              lines: [],
-            ),
-          ],
-        ),
+      session.search = const TimelineSearchView(
+        query: 'here',
+        countLabel: '1 of 1',
+        wrapped: false,
+        currentKey: 's:1',
+        hits: [
+          SearchHit(
+            key: 's:1',
+            text: [Utf16Range(start: 9, end: 13)],
+            title: [],
+            detail: [],
+            lines: [],
+          ),
+        ],
       );
+      session.show();
       await tester.pumpAndSettle();
       expect(spans(tester).any((s) => s.text == '**Done** '), isTrue);
       expect(

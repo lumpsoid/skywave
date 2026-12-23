@@ -3,16 +3,13 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/highlight.dart';
 import 'package:skywave_gui/session/images.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
-import 'package:skywave_gui/session/reader_page.dart';
 import 'package:skywave_gui/session/safety_feedback.dart';
 import 'package:skywave_gui/session/section_block.dart';
 import 'package:skywave_gui/session/snippets.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -23,15 +20,18 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// command, download, edit or discard; Read, which opens the reader, on an
 /// agent message worth it). A message's text selects, with its own menu.
 /// A call that starts a subagent has an
-/// Open that shows the subagent's own steps.
+/// Open that shows the subagent's own steps. Every action is a session page
+/// intent, which Rust refuses unless the row still offers it.
 class RowTile extends StatelessWidget {
   const RowTile({
     required this.sessionId,
     required this.row,
-    required this.send,
+    required this.sendSession,
     required this.onSubagent,
     required this.onCrop,
-    required this.timeline,
+    required this.onRead,
+    required this.onRecreate,
+    this.note,
     this.hit,
     this.current = false,
     this.currentLine,
@@ -42,7 +42,7 @@ class RowTile extends StatelessWidget {
   /// The session the row is of.
   final String sessionId;
   final TimelineRow row;
-  final SendIntent send;
+  final ValueChanged<SessionIntent> sendSession;
 
   /// Shows the steps of the subagent that a call started.
   final ValueChanged<String> onSubagent;
@@ -50,8 +50,15 @@ class RowTile extends StatelessWidget {
   /// Opens the crop page on an output.
   final void Function(BlobTargetView target) onCrop;
 
-  /// The holder the row is in, for the reader.
-  final TimelineHolder timeline;
+  /// Opens the reader on this row.
+  final VoidCallback onRead;
+
+  /// Reopens the prompt of a session this device failed to create.
+  final VoidCallback onRecreate;
+
+  /// What the user's last action on this row came to (`copied 4.0 KiB`),
+  /// shown under it until their next intent.
+  final String? note;
 
   /// Where the search matches in this row.
   final SearchHit? hit;
@@ -66,19 +73,30 @@ class RowTile extends StatelessWidget {
   void _tap() {
     if (!row.expandable) return;
     if (row.kind == RowKind.steps) {
-      send(
-        row.expanded
-            ? GuiIntentFoldSteps(key: row.key)
-            : GuiIntentUnfoldSteps(key: row.key),
+      sendSession(
+        SessionIntentUnfoldSteps(
+          sessionId: sessionId,
+          key: row.key,
+          unfold: !row.expanded,
+        ),
       );
       return;
     }
-    send(
+    sendSession(
       row.expanded
-          ? GuiIntentCollapseItem(key: row.key)
-          : GuiIntentExpandItem(key: row.key),
+          ? SessionIntentCollapseItem(sessionId: sessionId, key: row.key)
+          : SessionIntentExpandItem(sessionId: sessionId, key: row.key),
     );
   }
+
+  /// Takes back what the row has on its way, or dismisses it.
+  void _discard() {
+    if (row.commandId case final commandId?) _discardCommand(commandId);
+  }
+
+  void _discardCommand(String commandId) => sendSession(
+    SessionIntentDiscard(sessionId: sessionId, commandId: commandId),
+  );
 
   Future<void> _menu(BuildContext context, Offset at) async {
     final items = _menuItems();
@@ -109,36 +127,27 @@ class RowTile extends StatelessWidget {
       case null:
         return;
       case _Read():
-        await showReader(
-          context,
-          timeline: timeline,
-          rowKey: row.key,
-          send: send,
-        );
+        onRead();
       case _Send(:final intent):
         await _sendChosen(context, intent);
     }
   }
 
   /// Sends the intent chosen in the menu, asking first for what it needs.
-  Future<void> _sendChosen(BuildContext context, GuiIntent chosen) async {
-    if (chosen is GuiIntentSaveSnippet) {
+  Future<void> _sendChosen(BuildContext context, SessionIntent chosen) async {
+    if (chosen is SessionIntentSaveSnippet) {
       // The name comes first; the menu only says which message.
       final name = await askSnippetName(context);
-      if (name != null) send(GuiIntentSaveSnippet(key: row.key, name: name));
-    } else if (chosen case GuiIntentAct(
-      action: final ActionIntentSafetyCheckFeedback action,
-    )) {
+      if (name != null) sendSession(chosen.copyWith(name: name));
+    } else if (chosen is SessionIntentSafetyCheckFeedback) {
       // The note comes first; the menu only says which judgment.
-      final text = await askSafetyFeedbackNote(context, action.judgment);
+      final judgment = row.tool?.feedback?.judgment;
+      if (judgment == null) return;
+      final text = await askSafetyFeedbackNote(context, judgment);
       if (text != null) {
-        send(
-          GuiIntentAct(
-            action: action.copyWith(note: () => text.isEmpty ? null : text),
-          ),
-        );
+        sendSession(chosen.copyWith(note: () => text.isEmpty ? null : text));
       }
-    } else if (chosen case GuiIntentAct(action: ActionIntentSetSafetyRule())) {
+    } else if (chosen is SessionIntentTrustCommand) {
       // The prefixes come first; the menu only says which row. Each one the
       // person keeps is its own rule.
       final rules = await askTrustCommand(
@@ -147,18 +156,10 @@ class RowTile extends StatelessWidget {
         confirmLabel: 'Trust',
       );
       for (final words in rules ?? const <List<String>>[]) {
-        send(
-          GuiIntentAct(
-            action: ActionIntentSetSafetyRule(
-              sessionId: sessionId,
-              words: words,
-              on: true,
-            ),
-          ),
-        );
+        sendSession(chosen.copyWith(words: words));
       }
     } else {
-      send(chosen);
+      sendSession(chosen);
     }
   }
 
@@ -174,39 +175,47 @@ class RowTile extends StatelessWidget {
   }
 
   /// The menu's entries that send an intent.
-  List<(String, IconData, GuiIntent)> _intentItems() {
+  List<(String, IconData, SessionIntent)> _intentItems() {
     // A switch has no message to edit: it can only be dismissed.
     final notice =
         row.kind == RowKind.contextDivider || row.kind == RowKind.agentSetting;
+    final key = row.key;
+    final commandId = row.commandId;
     return [
       if (row.selectable && !notice)
         (
           row.tool == null ? 'Copy' : 'Copy output',
           Icons.copy,
-          GuiIntentCopy(key: row.key, what: CopyWhat.main),
+          SessionIntentCopy(
+            sessionId: sessionId,
+            key: key,
+            what: CopyWhat.main,
+          ),
         ),
       if (row.kind == RowKind.userMessage || row.kind == RowKind.pendingMessage)
         (
           'Save as snippet',
           Icons.bookmark_add_outlined,
-          GuiIntentSaveSnippet(key: row.key, name: ''),
+          SessionIntentSaveSnippet(sessionId: sessionId, key: key, name: ''),
         ),
       if (row.tool != null)
         (
           'Copy call',
           Icons.data_object,
-          GuiIntentCopy(key: row.key, what: CopyWhat.call),
+          SessionIntentCopy(
+            sessionId: sessionId,
+            key: key,
+            what: CopyWhat.call,
+          ),
         ),
       if (row.tool?.feedback case final feedback?)
         (
           'Safety feedback…',
           Icons.flag_outlined,
-          GuiIntentAct(
-            action: ActionIntentSafetyCheckFeedback(
-              sessionId: sessionId,
-              call: feedback.call,
-              judgment: feedback.judgment,
-            ),
+          SessionIntentSafetyCheckFeedback(
+            sessionId: sessionId,
+            call: feedback.call,
+            note: null,
           ),
         ),
       if (row.tool?.ruleCandidates case final candidates?
@@ -214,39 +223,43 @@ class RowTile extends StatelessWidget {
         (
           'Trust command…',
           Icons.verified_user_outlined,
-          GuiIntentAct(
-            action: ActionIntentSetSafetyRule(
-              sessionId: sessionId,
-              words: const [],
-              on: true,
-            ),
-          ),
+          SessionIntentTrustCommand(sessionId: sessionId, words: const []),
         ),
       if (row.expandable && !row.expanded) ...[
-        ('Expand', Icons.unfold_more, GuiIntentExpandItem(key: row.key)),
-        ('Download', Icons.download, GuiIntentDownloadItem(key: row.key)),
+        (
+          'Expand',
+          Icons.unfold_more,
+          SessionIntentExpandItem(sessionId: sessionId, key: key),
+        ),
+        (
+          'Download',
+          Icons.download,
+          SessionIntentDownloadItem(sessionId: sessionId, key: key),
+        ),
       ],
       if (row.expandable && row.expanded)
-        ('Collapse', Icons.unfold_less, GuiIntentCollapseItem(key: row.key)),
-      if (row.discardable && row.commandId != null && !notice) ...[
+        (
+          'Collapse',
+          Icons.unfold_less,
+          SessionIntentCollapseItem(sessionId: sessionId, key: key),
+        ),
+      if (row.discardable && commandId != null && !notice) ...[
         (
           'Edit queued',
           Icons.edit,
-          GuiIntentAct(
-            action: ActionIntentEditQueued(commandId: row.commandId!),
-          ),
+          SessionIntentEditQueued(sessionId: sessionId, commandId: commandId),
         ),
         (
           'Discard',
           Icons.delete_outline,
-          GuiIntentAct(action: ActionIntentDiscard(commandId: row.commandId!)),
+          SessionIntentDiscard(sessionId: sessionId, commandId: commandId),
         ),
       ],
-      if (row.discardable && row.commandId != null && notice)
+      if (row.discardable && commandId != null && notice)
         (
           'Dismiss',
           Icons.close,
-          GuiIntentAct(action: ActionIntentDiscard(commandId: row.commandId!)),
+          SessionIntentDiscard(sessionId: sessionId, commandId: commandId),
         ),
     ];
   }
@@ -269,7 +282,8 @@ class RowTile extends StatelessWidget {
         row: row,
         hit: hit,
         mark: mark,
-        send: send,
+        sessionId: sessionId,
+        sendSession: sendSession,
         onTap: row.selectable || row.expandable ? _tap : null,
       ),
       RowKind.tool ||
@@ -287,7 +301,7 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.interrupted || RowKind.stopped => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: row.kind == RowKind.stopped
             ? Icons.power_settings_new
             : Icons.pan_tool_outlined,
@@ -297,7 +311,7 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.renamed => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: Icons.drive_file_rename_outline,
         color: colors.muted,
         hit: hit,
@@ -305,16 +319,22 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.created => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: Icons.add_circle_outline,
         color: colors.muted,
         hit: hit,
         mark: mark,
       ),
-      RowKind.creating => _Creating(row: row, hit: hit, mark: mark, send: send),
+      RowKind.creating => _Creating(
+        row: row,
+        hit: hit,
+        mark: mark,
+        onRecreate: onRecreate,
+        onDismiss: _discard,
+      ),
       RowKind.agentSetting => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: row.outgoing != null ? Icons.hourglass_top : Icons.tune,
         color: colors.muted,
         hit: hit,
@@ -322,7 +342,7 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.settingRefused => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: Icons.error_outline,
         color: colors.warning,
         hit: hit,
@@ -330,7 +350,7 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.agentVersion => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: Icons.warning_amber_outlined,
         color: colors.warning,
         hit: hit,
@@ -338,7 +358,7 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.archived => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: Icons.inventory_2_outlined,
         color: colors.muted,
         hit: hit,
@@ -346,7 +366,7 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.contextDivider => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: row.outgoing != null ? Icons.hourglass_top : Icons.alt_route,
         color: colors.muted,
         hit: hit,
@@ -354,7 +374,7 @@ class RowTile extends StatelessWidget {
       ),
       RowKind.turnUsage => _Notice(
         row: row,
-        send: send,
+        onDismiss: _discard,
         icon: Icons.timer_outlined,
         color: colors.muted,
         hit: hit,
@@ -382,17 +402,37 @@ class RowTile extends StatelessWidget {
             mark: mark,
             currentLine: i == blobSection ? currentLine : null,
             currentLineKey: currentLineKey,
-            onDownload: section.blob == null
-                ? null
-                : () => send.act(
-                    ActionIntentDownloadBlob(blobId: section.blob!.blobId),
-                  ),
-            onOpenFull: section.blob == null
-                ? null
-                : () => send(GuiIntentOpenFull(blobId: section.blob!.blobId)),
+            onDownload: switch (section.blob) {
+              final blob? => () => sendSession(
+                SessionIntentDownloadBlob(
+                  sessionId: sessionId,
+                  blobId: blob.blobId,
+                ),
+              ),
+              null => null,
+            },
+            onOpenFull: switch (section.blob) {
+              final blob? => () => sendSession(
+                SessionIntentOpenFull(
+                  sessionId: sessionId,
+                  blobId: blob.blobId,
+                ),
+              ),
+              null => null,
+            },
             blobMenu: switch (row.blobTarget) {
               final target? when section.blob?.blobId == target.blobId =>
-                BlobMenu.sending(target: target, onCrop: onCrop, send: send),
+                BlobMenu(
+                  target: target,
+                  onCrop: onCrop,
+                  onDelete: (blobId) => sendSession(
+                    SessionIntentDeleteBlob(
+                      sessionId: sessionId,
+                      blobId: blobId,
+                    ),
+                  ),
+                  onDiscard: _discardCommand,
+                ),
               _ => null,
             },
           ),
@@ -455,6 +495,16 @@ class RowTile extends StatelessWidget {
                     body,
                     if (sections.isNotEmpty)
                       _Indented(own: _mine(row), children: sections),
+                    if (note case final note?)
+                      Padding(
+                        key: const Key('row-note'),
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          note,
+                          textAlign: _mine(row) ? TextAlign.end : null,
+                          style: small,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -475,7 +525,7 @@ sealed class _Choice {
 final class _Send extends _Choice {
   const _Send(this.intent);
 
-  final GuiIntent intent;
+  final SessionIntent intent;
 }
 
 final class _Read extends _Choice {
@@ -566,14 +616,16 @@ class _Message extends StatelessWidget {
     required this.row,
     required this.hit,
     required this.mark,
-    required this.send,
+    required this.sessionId,
+    required this.sendSession,
     required this.onTap,
   });
 
   final TimelineRow row;
   final SearchHit? hit;
   final TextStyle mark;
-  final SendIntent send;
+  final String sessionId;
+  final ValueChanged<SessionIntent> sendSession;
 
   /// The row's tap, for a tap on the text.
   final VoidCallback? onTap;
@@ -585,10 +637,12 @@ class _Message extends StatelessWidget {
     final path = image.path;
     if (path == null) {
       if (blob != null && image.canDownload) {
-        send.act(ActionIntentDownloadBlob(blobId: blob));
+        sendSession(
+          SessionIntentDownloadBlob(sessionId: sessionId, blobId: blob),
+        );
       }
     } else if (blob != null) {
-      send(GuiIntentOpenFull(blobId: blob));
+      sendSession(SessionIntentOpenFull(sessionId: sessionId, blobId: blob));
     } else {
       openLocalImage(path);
     }
@@ -608,8 +662,14 @@ class _Message extends StatelessWidget {
           'Its current content is lost.',
       action: 'Replace',
     );
-    if (yes && context.mounted) {
-      send.act(ActionIntentResendReplacing(commandId: row.commandId!));
+    final commandId = row.commandId;
+    if (yes && context.mounted && commandId != null) {
+      sendSession(
+        SessionIntentResendReplacing(
+          sessionId: sessionId,
+          commandId: commandId,
+        ),
+      );
     }
   }
 
@@ -727,7 +787,13 @@ class _Message extends StatelessWidget {
             _SelectableBody(
               onTap: onTap,
               copyMessage: row.selectable
-                  ? () => send(GuiIntentCopy(key: row.key, what: CopyWhat.main))
+                  ? () => sendSession(
+                      SessionIntentCopy(
+                        sessionId: sessionId,
+                        key: row.key,
+                        what: CopyWhat.main,
+                      ),
+                    )
                   : null,
               // Search marks land in the raw text, so a message with
               // matches shows it raw.
@@ -782,17 +848,26 @@ class _Message extends StatelessWidget {
                         ),
                       if (row.deliveryLabel case final delivery?)
                         Text(delivery, style: small),
-                      if (row.discardable && row.commandId != null) ...[
+                      if ((row.discardable, row.commandId) case (
+                        true,
+                        final commandId?,
+                      )) ...[
                         _LinkButton(
                           label: 'Edit',
-                          onPressed: () => send.act(
-                            ActionIntentEditQueued(commandId: row.commandId!),
+                          onPressed: () => sendSession(
+                            SessionIntentEditQueued(
+                              sessionId: sessionId,
+                              commandId: commandId,
+                            ),
                           ),
                         ),
                         _LinkButton(
                           label: 'Discard',
-                          onPressed: () => send.act(
-                            ActionIntentDiscard(commandId: row.commandId!),
+                          onPressed: () => sendSession(
+                            SessionIntentDiscard(
+                              sessionId: sessionId,
+                              commandId: commandId,
+                            ),
                           ),
                         ),
                       ],
@@ -1175,13 +1250,15 @@ class _Creating extends StatelessWidget {
     required this.row,
     required this.hit,
     required this.mark,
-    required this.send,
+    required this.onRecreate,
+    required this.onDismiss,
   });
 
   final TimelineRow row;
   final SearchHit? hit;
   final TextStyle mark;
-  final SendIntent send;
+  final VoidCallback onRecreate;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -1211,13 +1288,12 @@ class _Creating extends StatelessWidget {
             _LinkButton(
               key: const Key('recreate'),
               label: 'Recreate',
-              onPressed: () => send(const GuiIntentRecreateOpen()),
+              onPressed: onRecreate,
             ),
           _LinkButton(
             key: const Key('dismiss-create'),
             label: 'Dismiss',
-            onPressed: () =>
-                send.act(ActionIntentDiscard(commandId: row.commandId!)),
+            onPressed: onDismiss,
           ),
         ],
       ],
@@ -1273,7 +1349,7 @@ class _Steps extends StatelessWidget {
 class _Notice extends StatelessWidget {
   const _Notice({
     required this.row,
-    required this.send,
+    required this.onDismiss,
     required this.icon,
     required this.color,
     required this.hit,
@@ -1282,7 +1358,7 @@ class _Notice extends StatelessWidget {
   });
 
   final TimelineRow row;
-  final SendIntent send;
+  final VoidCallback onDismiss;
   final IconData icon;
   final Color color;
   final SearchHit? hit;
@@ -1320,11 +1396,7 @@ class _Notice extends StatelessWidget {
         // A failed switch can be dismissed; it has no message to edit.
         if (row.discardable && row.commandId != null) ...[
           const SizedBox(width: 6),
-          _LinkButton(
-            label: 'Dismiss',
-            onPressed: () =>
-                send.act(ActionIntentDiscard(commandId: row.commandId!)),
-          ),
+          _LinkButton(label: 'Dismiss', onPressed: onDismiss),
         ],
       ],
     );

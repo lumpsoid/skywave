@@ -1,15 +1,37 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/session_page.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
 import 'rows.dart';
 
-TimelineHolder holding(List<TimelineRow> rows) =>
-    TimelineHolder()
-      ..apply(TimelineUpdateSnapshot(sessionId: 's1', items: rows));
+/// Rust's side of the session page in the timeline tests: the rows it sends,
+/// changed a row at a time, each change sent to the page at once. Changes made
+/// before a frame are laid out together in it.
+class RowsSent {
+  RowsSent(this.session);
+
+  final FakeSession session;
+
+  /// The rows as last sent, oldest first.
+  List<TimelineRow> get rows => session.rows;
+
+  /// Where the row keyed [key] is, or -1.
+  int indexOf(String key) => rows.indexWhere((row) => row.key == key);
+
+  /// Sends the rows with [item] at [index], in place of a row with its key.
+  void upsert(TimelineRow item, int index) => session.show(
+    rows: [...rows.where((row) => row.key != item.key)]..insert(index, item),
+  );
+
+  /// Sends the rows without the one keyed [key].
+  void remove(String key) =>
+      session.show(rows: [...rows.where((row) => row.key != key)]);
+
+  /// Sends [rows] in place of every row.
+  void replace(List<TimelineRow> rows) => session.show(rows: rows);
+}
 
 Finder listScrollable() => find
     .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
@@ -31,24 +53,72 @@ TimelineRow detailed(int n, {int count = 40}) => anyRow(
 );
 
 /// Pumps the session page over [rows] at rest, not scrolled.
-Future<TimelineHolder> pumpRows(
-  WidgetTester tester,
-  List<TimelineRow> rows,
-) async {
+Future<RowsSent> pumpRows(WidgetTester tester, List<TimelineRow> rows) async {
   // The timeline as tall as a 600 px window left it before the tab row,
   // which these tests were measured with: the row's height is added back.
   tester.view
     ..physicalSize = const Size(400, 600 + viewTabsHeight)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final timeline = holding(rows);
-  await pumpSession(
-    tester,
-    screen: screenWith(),
-    timeline: timeline,
-    sent: <GuiIntent>[],
+  return RowsSent(
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      timeline: rows,
+      sent: <GuiIntent>[],
+    ),
   );
-  return timeline;
+}
+
+/// Pumps [count] rows in the scrollbar test's mix, then sends the session page
+/// anew 20 times, each with the newest row changed, as the hub does once per
+/// event, and times each: decoding the bytes Rust sent, and the frame that
+/// takes and draws the screen. Prints the size of one screen and a summary of
+/// both times. Nothing is asserted about the times: they depend on the machine.
+Future<void> measureDecodeAndDraw(WidgetTester tester, int count) async {
+  final rows = [
+    for (var i = 0; i < count; i++)
+      i % 3 == 0 ? detailed(i, count: 4 + i % 7) : row('s:$i', 'row $i'),
+  ];
+  final sent = await pumpRows(tester, rows);
+  final decode = <int>[];
+  final draw = <int>[];
+  var bytes = 0;
+  for (var step = 0; step < 20; step++) {
+    sent.session.rows = [
+      ...rows.take(count - 1),
+      row('s:${count - 1}', 'row ${count - 1} · $step'),
+    ];
+    final encoded = sent.session.page().bincodeSerialize();
+    bytes = encoded.length;
+    final decodeWatch = Stopwatch()..start();
+    final shown = SessionShown.bincodeDeserialize(encoded);
+    decodeWatch.stop();
+    final drawWatch = Stopwatch()..start();
+    sent.session.send(shown);
+    await tester.pump();
+    drawWatch.stop();
+    decode.add(decodeWatch.elapsedMicroseconds);
+    draw.add(drawWatch.elapsedMicroseconds);
+  }
+  expect(
+    find.text('row ${count - 1} · 19'),
+    findsOneWidget,
+    reason: 'the last screen was drawn',
+  );
+
+  // The first 2 are warm-up, dropped before the summary.
+  String summary(List<int> micros) {
+    final timed = micros.sublist(2)..sort();
+    final mean = timed.reduce((a, b) => a + b) ~/ timed.length;
+    final p90 = timed[(timed.length * 0.9).ceil() - 1];
+    return 'mean=$meanµs p90=$p90µs max=${timed.last}µs';
+  }
+
+  debugPrint(
+    'decode and draw: rows=$count bytes=$bytes screens=18 (2 warm-up '
+    'dropped) decode ${summary(decode)}; take and draw ${summary(draw)}',
+  );
 }
 
 /// Pumps [count] rows in the scrollbar test's mix, then scrolls them from the
