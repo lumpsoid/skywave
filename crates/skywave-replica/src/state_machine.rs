@@ -1438,10 +1438,8 @@ impl Model {
                 let Some((id, pane)) = self.shown_workdir() else {
                     return Vec::new();
                 };
-                let ask = pane_ask(id, pane);
-                let online = self.online();
-                self.workdirs
-                    .ask(ask, online)
+                let pane = pane.clone();
+                self.reread_workdir(id, &pane)
                     .map(Effect::Request)
                     .into_iter()
                     .collect()
@@ -1861,20 +1859,61 @@ impl Model {
         if let WorkdirPane::Dir { path } = &pane {
             last_dir.clone_from(path);
         }
-        let ask = pane_ask(*id, &pane);
-        *shown = pane;
+        let id = *id;
+        shown.clone_from(&pane);
+        self.read_workdir(id, &pane)
+            .into_iter()
+            .map(Effect::Request)
+            .collect()
+    }
+
+    /// Asks for what `pane` of session `id`'s workdir shows, wherever the head
+    /// is: its read if it has no stored answer and none on its way, and its
+    /// content if that is a blob not downloaded. Nothing for a session the
+    /// replica does not hold.
+    pub(crate) fn read_workdir(&mut self, id: SessionId, pane: &WorkdirPane) -> Vec<Request> {
+        if self.device().is_none() || self.summary(id).is_none() {
+            return Vec::new();
+        }
+        let ask = pane_ask(id, pane);
         let mut requests = Vec::new();
         if self.workdirs.unread(&ask) {
             let online = self.online();
             requests.extend(self.workdirs.ask(ask, online));
         }
-        requests.extend(self.want_shown_blob());
-        requests.into_iter().map(Effect::Request).collect()
+        requests.extend(self.want_workdir_content(id, pane));
+        requests
+    }
+
+    /// Asks again for the read `pane` of session `id`'s workdir shows, wherever
+    /// the head is.
+    pub(crate) fn reread_workdir(&mut self, id: SessionId, pane: &WorkdirPane) -> Option<Request> {
+        if self.device().is_none() || self.summary(id).is_none() {
+            return None;
+        }
+        let online = self.online();
+        self.workdirs.ask(pane_ask(id, pane), online)
+    }
+
+    /// Asks for the blob `pane` of session `id`'s workdir shows, by the rule of
+    /// [`want_blob`](Model::want_blob).
+    pub(crate) fn want_workdir_content(
+        &mut self,
+        id: SessionId,
+        pane: &WorkdirPane,
+    ) -> Option<Request> {
+        let blob = self.pane_blob(id, pane)?.id;
+        self.want_blob(blob)
     }
 
     /// The blob the workdir pane on screen shows: a diff's or a file's.
     fn shown_blob(&self) -> Option<&BlobRef> {
         let (id, pane) = self.shown_workdir()?;
+        self.pane_blob(id, pane)
+    }
+
+    /// The blob `pane` of session `id`'s workdir shows: a diff's or a file's.
+    fn pane_blob(&self, id: SessionId, pane: &WorkdirPane) -> Option<&BlobRef> {
         match (pane, self.workdirs.stored.get(&pane_ask(id, pane))?) {
             (WorkdirPane::Diff { path, untracked }, WorkdirAnswer::Changes(changes)) => {
                 match &changed_file(changes, path, *untracked)?.diff {
@@ -3713,7 +3752,9 @@ impl Model {
         };
     }
 
-    fn workdir_view(
+    /// Session `id`'s workdir at `pane`, wherever the head is; `None` for a
+    /// session the replica does not hold.
+    pub(crate) fn workdir_view(
         &self,
         id: SessionId,
         pane: &WorkdirPane,

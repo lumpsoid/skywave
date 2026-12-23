@@ -30,7 +30,7 @@ use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionInfoView,
-    SessionListView, StorageView, UsageLimitsView, UsageView, ViewState,
+    SessionListView, StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane, WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -370,6 +370,40 @@ impl Core {
         self.ask(Model::refresh_usage_limits);
     }
 
+    /// Session `id`'s workdir at `pane`, as last read, with its downloads and
+    /// pushes; `None` for a session the replica does not hold. `last_dir` is
+    /// the view's own. For a head with a page of its own: unlike
+    /// [`Action::OpenWorkdir`] and [`Action::ShowWorkdir`], this and the three
+    /// below move no screen.
+    pub fn workdir(
+        &self,
+        id: SessionId,
+        pane: &WorkdirPane,
+        last_dir: &str,
+    ) -> Option<WorkdirView> {
+        lock(&self.shared.state)
+            .model
+            .workdir_view(id, pane, last_dir)
+    }
+
+    /// Asks for what `pane` shows, as [`Action::ShowWorkdir`] does: its read if
+    /// it has no stored answer and none on its way (offline that fails at
+    /// once), and its content if that is a blob not downloaded.
+    pub fn read_workdir(&self, id: SessionId, pane: &WorkdirPane) {
+        self.ask(|model| model.read_workdir(id, pane));
+    }
+
+    /// Reads again what `pane` shows, as [`Action::RefreshWorkdir`] does.
+    pub fn reread_workdir(&self, id: SessionId, pane: &WorkdirPane) {
+        self.ask(|model| model.reread_workdir(id, pane));
+    }
+
+    /// Asks for the content of `pane` once its read is answered, unless that
+    /// is here, asked for, failed or stopped by the user.
+    pub fn want_workdir_content(&self, id: SessionId, pane: &WorkdirPane) {
+        self.ask(|model| model.want_workdir_content(id, pane));
+    }
+
     /// The device's pairing, and how the last attempt to pair went.
     pub fn pairing(&self) -> PairingView {
         lock(&self.shared.state).model.pairing_view()
@@ -385,7 +419,7 @@ impl Core {
     }
 
     /// Changes the model alone, and asks the engine for what that returns.
-    fn ask(&self, change: impl FnOnce(&mut Model) -> Option<Request>) {
+    fn ask<R: IntoIterator<Item = Request>>(&self, change: impl FnOnce(&mut Model) -> R) {
         self.shared
             .update::<(), Infallible>(|state, requests| {
                 requests.extend(change(&mut state.model));

@@ -1,0 +1,407 @@
+//! A session's workdir: its git changes and a changed file's diff, its newest
+//! commits, or its files and one file's content, with the files asked for
+//! download and the device files pushed into it.
+//!
+//! The replica keeps the reads, the downloads and the pushes: they outlive the
+//! page, the engine carries them out, and an answer to one asked again or
+//! cancelled is dropped there. The page keeps where the user is, the text on
+//! screen and the file waiting to open.
+
+mod opening;
+mod screen;
+mod text;
+
+use std::path::PathBuf;
+
+use chrono::DateTime;
+use skywave_replica::{
+    Action, BlobId, BlobState, ContentHash, Core, SessionId, WorkdirPane, WorkdirView,
+};
+
+pub use screen::{
+    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Fetch, PushRow, PushStage, WorkdirScreen,
+};
+pub use text::{Line, Text};
+
+use opening::{Step, Wish};
+use text::ShownText;
+
+/// A downloaded file for the head to open, with the system's handler for
+/// `name`. In the screen until the user's next intent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFile {
+    /// Grows with each file opened while the page is open, so a screen sent
+    /// again opens nothing twice.
+    pub number: u32,
+    pub path: PathBuf,
+    pub name: String,
+    /// Says that the file is the copy downloaded before, and why.
+    pub stale: Option<String>,
+}
+
+/// Why an intent on the page did nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum WorkdirPageError {
+    #[error("This session is no longer on this device.")]
+    Gone,
+    #[error("That could not be saved on this device. Free some space and try again.")]
+    Storage,
+    #[error("The file was not pushed: enter the path in the workdir to write it to.")]
+    NoTarget,
+}
+
+/// The shared modules a workdir operation uses, lent for one call.
+#[derive(Clone, Copy)]
+pub struct WorkdirModules<'a> {
+    pub core: &'a Core,
+}
+
+type Answer = Result<WorkdirScreen, WorkdirPageError>;
+
+/// The workdir page.
+#[derive(Debug, Default)]
+pub struct WorkdirPage {
+    state: State,
+}
+
+#[derive(Debug, Default)]
+enum State {
+    #[default]
+    Closed,
+    Open(Box<Opened>),
+}
+
+#[derive(Debug)]
+struct Opened {
+    /// The `Open` that showed the page; only its own `Close` ends it.
+    visit: u32,
+    session: SessionId,
+    pane: WorkdirPane,
+    /// The last directory shown, where the files open.
+    last_dir: String,
+    text: ShownText,
+    /// The content last asked for because its pane shows it. One the user
+    /// stopped is not asked for again.
+    wanted: Option<BlobId>,
+    /// The file waiting to open once downloaded afresh, the newest tap's.
+    wish: Option<Wish>,
+    /// The files opened so far.
+    files_opened: u32,
+    opened: Option<OpenFile>,
+    /// The last answer given.
+    shown: Option<Answer>,
+}
+
+impl WorkdirPage {
+    /// Opens the page for `visit` on `session`'s changes, and reads them if
+    /// they never were. Fails if the replica does not hold the session.
+    pub fn open(
+        &mut self,
+        visit: u32,
+        session: SessionId,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Answer {
+        let mut opened = Box::new(Opened {
+            visit,
+            session,
+            pane: WorkdirPane::Changes,
+            last_dir: String::new(),
+            text: ShownText::default(),
+            wanted: None,
+            wish: None,
+            files_opened: 0,
+            opened: None,
+            shown: None,
+        });
+        modules.core.read_workdir(session, &opened.pane);
+        let answer = opened.answer(modules.core, now);
+        self.state = State::Open(opened);
+        answer
+    }
+
+    /// Closes the page if `visit` is the one it was opened for; a `Close` that
+    /// comes after the next `Open` changes nothing. Downloads and pushes go on;
+    /// a file waiting to open no longer opens.
+    pub fn close(&mut self, visit: u32) {
+        if matches!(&self.state, State::Open(open) if open.visit == visit) {
+            self.state = State::Closed;
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, State::Open(_))
+    }
+
+    /// Shows `pane`, and reads it if it never was. The pane already shown is
+    /// not read again.
+    pub fn show(
+        &mut self,
+        pane: WorkdirPane,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            open.show(pane, core);
+            Ok(())
+        })
+    }
+
+    /// Shows the last directory shown, the workdir itself at first.
+    pub fn show_files(&mut self, modules: WorkdirModules<'_>, now: i64) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            let path = open.last_dir.clone();
+            open.show(WorkdirPane::Dir { path }, core);
+            Ok(())
+        })
+    }
+
+    /// Goes back inside the page: from a file to its directory, from a
+    /// directory to its parent, from a diff to the changes. Changes nothing
+    /// where [`WorkdirScreen::can_go_back`] is false.
+    pub fn back(&mut self, modules: WorkdirModules<'_>, now: i64) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            if let Some(pane) = screen::up(&open.pane) {
+                open.show(pane, core);
+            }
+            Ok(())
+        })
+    }
+
+    /// Reads the pane shown again (a diff: the changes), keeping what it shows
+    /// until the answer.
+    pub fn refresh(&mut self, modules: WorkdirModules<'_>, now: i64) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            core.reread_workdir(open.session, &open.pane);
+            Ok(())
+        })
+    }
+
+    /// Downloads the workdir file at `path` as it is now. While that is under
+    /// way, nothing changes.
+    pub fn download(
+        &mut self,
+        path: String,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, core| open.download(path, core))
+    }
+
+    /// Downloads the workdir file at `path` as it is now, and opens it once it
+    /// is here ([`WorkdirScreen::opened`]). Only the newest file asked for
+    /// opens.
+    pub fn open_file(
+        &mut self,
+        path: String,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            let view = open.view(core)?;
+            open.wish = Some(Wish::new(path.clone(), &view.downloads));
+            open.download(path, core)
+        })
+    }
+
+    /// Stops the download of `path`, keeping what it got. It opens nothing any
+    /// more, not even an old copy.
+    pub fn cancel_download(
+        &mut self,
+        path: String,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            open.wish.take_if(|wish| wish.is_for(&path));
+            save(
+                core,
+                Action::CancelWorkdirDownload {
+                    session_id: open.session,
+                    path,
+                },
+            )
+        })
+    }
+
+    /// Downloads `blob`, or goes on with it. One the page does not show
+    /// changes nothing.
+    pub fn download_blob(
+        &mut self,
+        blob: BlobId,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            if screen::shows_blob(&open.view(core)?, blob) {
+                save(core, Action::DownloadBlob(blob))
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    /// Pushes the device file `source` into the workdir at `path`. `replace` is
+    /// the hash of the file there that the user agreed to replace. While a push
+    /// to `path` is under way, nothing changes.
+    pub fn push(
+        &mut self,
+        source: PathBuf,
+        path: &str,
+        replace: Option<ContentHash>,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            let path = path.trim();
+            if path.is_empty() {
+                return Err(WorkdirPageError::NoTarget);
+            }
+            save(
+                core,
+                Action::PushWorkdirFile {
+                    session_id: open.session,
+                    source,
+                    path: path.to_owned(),
+                    replace,
+                },
+            )
+        })
+    }
+
+    /// Stops the push to `path`, unless its write was sent already.
+    pub fn cancel_push(
+        &mut self,
+        path: String,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, core| {
+            save(
+                core,
+                Action::CancelWorkdirPush {
+                    session_id: open.session,
+                    path,
+                },
+            )
+        })
+    }
+
+    /// The screen after the replica changed or time passed; `None` while
+    /// closed, and when it is the one already shown.
+    pub fn synced(&mut self, modules: WorkdirModules<'_>, now: i64) -> Option<Answer> {
+        let State::Open(open) = &mut self.state else {
+            return None;
+        };
+        let before = open.shown.take();
+        let next = open.answer(modules.core, now);
+        (before.as_ref() != Some(&next)).then_some(next)
+    }
+
+    /// Runs one intent of the user's on the open page and answers with its
+    /// screen.
+    fn act(
+        &mut self,
+        modules: WorkdirModules<'_>,
+        now: i64,
+        change: impl FnOnce(&mut Opened, &Core) -> Result<(), WorkdirPageError>,
+    ) -> Option<Answer> {
+        let State::Open(open) = &mut self.state else {
+            return None;
+        };
+        open.opened = None;
+        if let Err(error) = change(open, modules.core) {
+            return Some(Err(error));
+        }
+        Some(open.answer(modules.core, now))
+    }
+}
+
+impl Opened {
+    fn show(&mut self, pane: WorkdirPane, core: &Core) {
+        if pane == self.pane {
+            return;
+        }
+        if let WorkdirPane::Dir { path } = &pane {
+            self.last_dir.clone_from(path);
+        }
+        self.pane = pane;
+        self.wanted = None;
+        core.read_workdir(self.session, &self.pane);
+    }
+
+    fn download(&self, path: String, core: &Core) -> Result<(), WorkdirPageError> {
+        save(
+            core,
+            Action::DownloadWorkdirFile {
+                session_id: self.session,
+                path,
+            },
+        )
+    }
+
+    fn view(&self, core: &Core) -> Result<WorkdirView, WorkdirPageError> {
+        core.workdir(self.session, &self.pane, &self.last_dir)
+            .ok_or(WorkdirPageError::Gone)
+    }
+
+    /// The page as the replica now has it, kept as the last answer.
+    fn answer(&mut self, core: &Core, now: i64) -> Answer {
+        let answer = self.look(core, now);
+        self.shown = Some(answer.clone());
+        answer
+    }
+
+    fn look(&mut self, core: &Core, now: i64) -> Answer {
+        let mut view = self.view(core)?;
+        if self.want_content(&view, core) {
+            view = self.view(core)?;
+        }
+        self.step_opening(&view);
+        let text = self.text.of(&view);
+        let now = DateTime::from_timestamp(now, 0).unwrap_or_default();
+        Ok(screen::screen(&view, text, self.opened.clone(), now))
+    }
+
+    /// Asks for the content of the pane shown when its read brought one that
+    /// is not here, once.
+    fn want_content(&mut self, view: &WorkdirView, core: &Core) -> bool {
+        let new = screen::shown_blob(view).filter(|blob| {
+            matches!(blob.state, BlobState::NotDownloaded { .. }) && self.wanted != Some(blob.id)
+        });
+        let Some(blob) = new else {
+            return false;
+        };
+        self.wanted = Some(blob.id);
+        core.want_workdir_content(self.session, &self.pane);
+        true
+    }
+
+    /// Opens the file waiting to open once it is here, or gives it up.
+    fn step_opening(&mut self, view: &WorkdirView) {
+        let Some(wish) = &self.wish else {
+            return;
+        };
+        match wish.step(&view.downloads) {
+            Step::Wait => return,
+            Step::Drop => {}
+            Step::Open { path, stale } => {
+                self.files_opened += 1;
+                self.opened = Some(wish.opened(self.files_opened, path, stale));
+            }
+        }
+        self.wish = None;
+    }
+}
+
+/// Applies `action` to the replica.
+fn save(core: &Core, action: Action) -> Result<(), WorkdirPageError> {
+    core.dispatch(action).map_err(|error| {
+        tracing::warn!(%error, "a workdir page's change was not applied");
+        WorkdirPageError::Storage
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests;

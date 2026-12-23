@@ -10,4 +10,5 @@ pub mod settings;
 pub mod storage;
 pub mod usage;
 pub mod usage_limits;
+pub mod workdir;
 pub mod worktrees;
