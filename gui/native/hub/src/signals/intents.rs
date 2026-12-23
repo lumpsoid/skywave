@@ -3,7 +3,6 @@ use serde::Deserialize;
 
 use super::app_screen::AppScreenKeyView;
 use super::screen::SessionViewKind;
-use super::session::{EffortView, PermissionModeView};
 use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
 
@@ -391,16 +390,6 @@ pub enum ActionIntent {
         session_id: String,
         call: Option<String>,
     },
-    /// Switch the session's agent to `mode`, starting it if need be.
-    SetPermissionMode {
-        session_id: String,
-        mode: PermissionModeView,
-    },
-    /// Turn the session's safety check on or off.
-    SetSafetyCheck {
-        session_id: String,
-        on: bool,
-    },
     /// Tell the server the safety check judged shell call `call` (a row's
     /// `feedback.call`) wrong, with an optional note.
     SafetyCheckFeedback {
@@ -416,18 +405,6 @@ pub enum ActionIntent {
         session_id: String,
         words: Vec<String>,
         on: bool,
-    },
-    /// Switch the session's agent to `model`: an offered model's `id`, or
-    /// a name typed in. Blank does nothing.
-    SetModel {
-        session_id: String,
-        model: String,
-    },
-    /// Switch the session's agent to reasoning effort `effort`, starting
-    /// it if need be.
-    SetEffort {
-        session_id: String,
-        effort: EffortView,
     },
     SetSessionArchived {
         session_id: String,

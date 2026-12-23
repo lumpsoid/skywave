@@ -117,7 +117,9 @@ pub struct ModeOption {
     pub label: String,
     /// `file edits run without asking`.
     pub detail: String,
-    /// It lets every tool run unasked: ask once more before switching.
+    /// It lets every tool run unasked.
+    pub unasked: bool,
+    /// Ask once more before switching to it.
     pub needs_confirmation: bool,
     /// The agent runs in it.
     pub current: bool,

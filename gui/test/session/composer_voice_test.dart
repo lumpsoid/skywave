@@ -91,6 +91,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: SessionPage(
+          channel: FakeSession().channel,
+          onTop: true,
           link: silentLink(),
           screen: screenWith(composer: draft),
           timeline: _holding(),

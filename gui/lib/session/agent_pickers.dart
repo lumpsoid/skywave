@@ -1,17 +1,13 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// Lists every mode with what it lets the agent do; a pick switches the
-/// session's agent to it, after one more question for a mode that lets
-/// every tool run unasked.
-Future<void> pickMode(
+/// Lists every mode with what it lets the agent do; the mode picked, after one
+/// more question where Rust asks for it. Null for none.
+Future<PermissionModeView?> pickMode(
   BuildContext context,
-  SessionScreen screen,
-  SendIntent send,
+  AgentSettingsView agent,
 ) async {
-  final agent = screen.agent;
   final picked = await showDialog<ModeOption>(
     context: context,
     builder: (context) => AlertDialog(
@@ -29,7 +25,7 @@ Future<void> pickMode(
                 detail: option.detail,
                 current: option.current,
                 pending: option.pending,
-                warn: option.needsConfirmation,
+                warn: option.unasked,
                 onTap: () => Navigator.of(context).pop(option),
               ),
           ],
@@ -43,25 +39,18 @@ Future<void> pickMode(
       ],
     ),
   );
-  if (picked == null || picked.current || !context.mounted) return;
-  if (picked.needsConfirmation && !await _confirm(context, picked)) return;
-  send.act(
-    ActionIntentSetPermissionMode(
-      sessionId: screen.sessionId,
-      mode: picked.mode,
-    ),
-  );
+  if (picked == null || !context.mounted) return null;
+  if (picked.needsConfirmation && !await _confirm(context, picked)) return null;
+  return picked.mode;
 }
 
-/// Says what the safety check does, and turns it on or off: the switch
-/// (`turnOn`) is sent only once the dialog's button confirms it, since
-/// turning it on lets Skywave approve calls unasked.
-Future<void> pickSafetyCheck(
+/// Says what the safety check does, and offers to turn it on or off: what the
+/// dialog's button asks for (`turnOn`), as turning it on lets Skywave approve
+/// calls unasked. Null for neither.
+Future<bool?> pickSafetyCheck(
   BuildContext context,
-  SessionScreen screen,
-  SendIntent send,
+  SafetyCheckView check,
 ) async {
-  final check = screen.safetyCheck;
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -96,10 +85,7 @@ Future<void> pickSafetyCheck(
       ],
     ),
   );
-  if (confirmed != true || !context.mounted) return;
-  send.act(
-    ActionIntentSetSafetyCheck(sessionId: screen.sessionId, on: check.turnOn),
-  );
+  return confirmed == true ? check.turnOn : null;
 }
 
 /// Asks once more before a mode that lets every tool run unasked.
@@ -135,15 +121,10 @@ Future<bool> _confirm(BuildContext context, ModeOption option) async {
   return confirmed ?? false;
 }
 
-/// Lists the effort levels the running model takes; a pick switches the
-/// session's agent to it. A model that takes none says so.
-Future<void> pickEffort(
-  BuildContext context,
-  SessionScreen screen,
-  SendIntent send,
-) async {
-  final agent = screen.agent;
-  final picked = await showDialog<EffortOption>(
+/// Lists the effort levels the running model takes; the one picked, or null.
+/// A model that takes none says so.
+Future<EffortView?> pickEffort(BuildContext context, AgentSettingsView agent) {
+  return showDialog<EffortView>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Effort'),
@@ -166,7 +147,7 @@ Future<void> pickEffort(
                 detail: null,
                 current: option.current,
                 pending: option.pending,
-                onTap: () => Navigator.of(context).pop(option),
+                onTap: () => Navigator.of(context).pop(option.effort),
               ),
           ],
         ),
@@ -179,26 +160,15 @@ Future<void> pickEffort(
       ],
     ),
   );
-  if (picked == null || picked.current || !context.mounted) return;
-  send.act(
-    ActionIntentSetEffort(sessionId: screen.sessionId, effort: picked.effort),
-  );
 }
 
-/// Lists the models the agents offer, and takes a model's name typed in:
-/// the only way while none is offered. A pick switches the session's
-/// agent to it.
-Future<void> pickModel(
-  BuildContext context,
-  SessionScreen screen,
-  SendIntent send,
-) async {
-  final model = await showDialog<String>(
+/// Lists the models the agents offer, and takes a model's name typed in: the
+/// only way while none is offered. The id picked or the name typed, or null.
+Future<String?> pickModel(BuildContext context, AgentSettingsView agent) {
+  return showDialog<String>(
     context: context,
-    builder: (context) => _ModelDialog(agent: screen.agent),
+    builder: (context) => _ModelDialog(agent: agent),
   );
-  if (model == null || model.trim().isEmpty) return;
-  send.act(ActionIntentSetModel(sessionId: screen.sessionId, model: model));
 }
 
 class _ModelDialog extends StatefulWidget {
@@ -242,9 +212,7 @@ class _ModelDialogState extends State<_ModelDialog> {
                 detail: option.detail,
                 current: option.current,
                 pending: option.pending,
-                onTap: option.current
-                    ? () => Navigator.of(context).pop()
-                    : () => Navigator.of(context).pop(option.id),
+                onTap: () => Navigator.of(context).pop(option.id),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),

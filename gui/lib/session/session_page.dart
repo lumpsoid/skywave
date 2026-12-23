@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/page_channel.dart';
+import 'package:skywave_gui/session/agent_pickers.dart';
 import 'package:skywave_gui/session/agent_settings.dart';
 import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
@@ -22,6 +26,9 @@ import 'package:skywave_gui/session/shell_view.dart';
 import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
+
+typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 
 /// The open session: its header (back, title, approvals), a bar under it
 /// while the link connects, the view tabs ([_ViewTabs]: Chat, Shell,
@@ -35,6 +42,11 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// where a header button shows and hides it. The Now strip's background
 /// count opens the background work alone, in a sheet on every width.
 ///
+/// How the agent is set (the composer's pill and its sheet) comes and goes by
+/// [channel]; the rest still by [screen] and [send]. A session and its
+/// subagents' views, each a page of its own, share the channel: the one
+/// [onTop] opens it.
+///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
 /// selected: then it cuts; in the Shell tab it stops the shell), Ctrl+F
 /// searches, Ctrl+Shift+A approves and Ctrl+Shift+D denies the approval
@@ -42,6 +54,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// search, leaves the composer, or goes back.
 class SessionPage extends StatefulWidget {
   const SessionPage({
+    required this.channel,
+    required this.onTop,
     required this.link,
     required this.screen,
     required this.timeline,
@@ -56,6 +70,10 @@ class SessionPage extends StatefulWidget {
     super.key,
   });
 
+  final SessionChannel channel;
+
+  /// Nothing covers the page.
+  final bool onTop;
   final AppBarLink link;
 
   final SessionScreen screen;
@@ -88,6 +106,23 @@ class SessionPage extends StatefulWidget {
 }
 
 class _SessionPageState extends State<SessionPage> {
+  /// The openings of the session page in this run of the app.
+  static int _visits = 0;
+
+  /// Names this page's last `Open`, and its `Close`; null before the first.
+  /// Each `Open` has its own: the page under a closed subagent's opens again
+  /// before the closed one's `Close` comes.
+  int? _visit;
+
+  late final StreamSubscription<SessionShown> _subscription;
+
+  /// The last settings Rust sent, for the page and for their sheet, which
+  /// stays open across updates; [_settings] once they are this session's.
+  final _shown = ValueNotifier<SessionShownPage?>(null);
+
+  /// Why the last switch was not made, shown until the user's next one.
+  String? _failure;
+
   final _timelineView = GlobalKey<TimelineViewState>();
   final _composerFocus = FocusNode(debugLabel: 'composer');
   final _searchFocus = FocusNode(debugLabel: 'search');
@@ -109,6 +144,14 @@ class _SessionPageState extends State<SessionPage> {
 
   SessionScreen get _screen => widget.screen;
 
+  /// How this session's agent is set; null before Rust says.
+  SessionShownPage? get _settings => _settingsOf(_screen.sessionId);
+
+  SessionShownPage? _settingsOf(String sessionId) => switch (_shown.value) {
+    final shown? when shown.sessionId == sessionId => shown,
+    _ => null,
+  };
+
   bool get _shell => _screen.view == SessionViewKind.shell;
 
   bool get _chat => _screen.view == SessionViewKind.chat;
@@ -124,9 +167,52 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void initState() {
     super.initState();
+    _subscription = widget.channel.shown.listen(_onShown);
+    widget.channel.epoch.addListener(_open);
+    _open();
     _listenToSearch();
     // The hub sends the session with its open search: it is open at mount.
     if (_searchOpen) _focusTimelineAfterFrame();
+  }
+
+  /// Opens the channel on this session, if the page is on top. A covered page
+  /// does it once it is back there.
+  void _open() {
+    if (!widget.onTop) return;
+    final visit = _visit = ++_visits;
+    widget.channel.send(
+      SessionIntentOpen(
+        epoch: widget.channel.epoch.value,
+        visit: visit,
+        sessionId: _screen.sessionId,
+      ),
+    );
+  }
+
+  void _onShown(SessionShown shown) {
+    switch (shown) {
+      case SessionShownFailed(:final message):
+        if (widget.onTop) setState(() => _failure = message);
+      case final SessionShownPage page:
+        if (page.sessionId != _screen.sessionId) return;
+        final before = _settings;
+        setState(() => _shown.value = page);
+        // Those of the first answer were not news here.
+        if (before != null) {
+          _announceRefusals(_switchRefusals(before), _switchRefusals(page));
+        }
+    }
+  }
+
+  /// Sends the switch [intent] makes of what the user picked, if anything.
+  Future<void> _switch<T extends Object>(
+    Future<T?> picking,
+    SessionIntent Function(T picked) intent,
+  ) async {
+    final picked = await picking;
+    if (picked == null || !mounted) return;
+    setState(() => _failure = null);
+    widget.channel.send(intent(picked));
   }
 
   /// Listens to the search this page shows, as it is now: a search that
@@ -158,33 +244,37 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void didUpdateWidget(SessionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final moved = widget.screen.sessionId != oldWidget.screen.sessionId;
+    if (moved) _failure = null;
+    if (moved || (widget.onTop && !oldWidget.onTop)) _open();
     _listenToSearch();
     // After the frame: the sheet rebuilds from this, not during our build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _work.value = widget.screen;
     });
-    _announceRefusals(oldWidget.screen);
+    // One already there when another session is shown is not news here.
+    if (!moved) {
+      _announceRefusals(
+        [oldWidget.screen.interruptRefusal],
+        [_screen.interruptRefusal],
+      );
+    }
   }
 
-  /// What the agent or server refused, in words, for each thing this page
-  /// asks of it: an interrupt, a mode, a model, the safety check.
-  static List<String?> _refusalsOf(SessionScreen screen) => [
-    screen.interruptRefusal,
-    screen.agent.modeRefusal,
-    screen.agent.modelRefusal,
-    screen.safetyCheck.refusal,
+  /// What the agent or server refused, in words, of the switches: a mode, a
+  /// model, the safety check.
+  static List<String?> _switchRefusals(SessionShownPage settings) => [
+    settings.agent.modeRefusal,
+    settings.agent.modelRefusal,
+    settings.safetyCheck.refusal,
   ];
 
-  /// Says each refusal that arrived since [before] once, in a snack bar;
-  /// its control keeps it afterwards. Those already there when the page
-  /// opened, or another session was shown, were not news here.
-  void _announceRefusals(SessionScreen before) {
-    if (before.sessionId != _screen.sessionId) return;
+  /// Says each refusal of [now] that [was] did not have at its place, once, in
+  /// a snack bar; its control keeps it afterwards.
+  void _announceRefusals(List<String?> was, List<String?> now) {
     // A page kept under a subagent's is the same session's: the top one
     // says it.
     if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
-    final was = _refusalsOf(before);
-    final now = _refusalsOf(_screen);
     final news = [
       for (var i = 0; i < now.length; i++)
         if (now[i] case final refusal? when refusal != was[i]) refusal,
@@ -204,6 +294,12 @@ class _SessionPageState extends State<SessionPage> {
 
   @override
   void dispose() {
+    widget.channel.epoch.removeListener(_open);
+    if (_visit case final visit?) {
+      widget.channel.send(SessionIntentClose(visit: visit));
+    }
+    unawaited(_subscription.cancel());
+    _shown.dispose();
     _composerFocus.dispose();
     _searchFocus.dispose();
     _listened?.removeListener(_onSearchChanged);
@@ -307,14 +403,40 @@ class _SessionPageState extends State<SessionPage> {
   );
 
   /// Opens the agent settings in a sheet; a setting's dialog opens over
-  /// the page once it closes.
+  /// the page once it closes, and its switch is for the session it opened on.
   void _openAgentSettings() => _openSheet(
-    (screen, leave) => AgentSettingsSheet(
-      screen: screen,
-      send: widget.send,
-      // The page's context: a sheet's is gone once it closes.
-      page: context,
-      onLeave: leave,
+    (screen, leave) => ValueListenableBuilder(
+      valueListenable: _shown,
+      builder: (_, _, _) {
+        final settings = _settingsOf(screen.sessionId);
+        if (settings == null) return const SizedBox.shrink();
+        final SessionShownPage(:sessionId, :agent, :safetyCheck) = settings;
+        // The page's context: a sheet's is gone once it closes.
+        return AgentSettingsSheet(
+          settings: settings,
+          screen: screen,
+          onMode: () => _switch(
+            pickMode(context, agent),
+            (mode) => SessionIntentSetMode(sessionId: sessionId, mode: mode),
+          ),
+          onModel: () => _switch(
+            pickModel(context, agent),
+            (model) =>
+                SessionIntentSetModel(sessionId: sessionId, model: model),
+          ),
+          onEffort: () => _switch(
+            pickEffort(context, agent),
+            (effort) =>
+                SessionIntentSetEffort(sessionId: sessionId, effort: effort),
+          ),
+          onSafetyCheck: () => _switch(
+            pickSafetyCheck(context, safetyCheck),
+            (on) => SessionIntentSetSafetyCheck(sessionId: sessionId, on: on),
+          ),
+          page: context,
+          onLeave: leave,
+        );
+      },
     ),
   );
 
@@ -675,6 +797,9 @@ class _SessionPageState extends State<SessionPage> {
               ),
             ),
           ),
+          // By the pill that asked for the switch.
+          if (_failure case final failure?)
+            _Column(child: FailureNote(message: failure)),
           ColoredBox(
             color: theme.colorScheme.surfaceContainer,
             child: _Column(
@@ -689,10 +814,13 @@ class _SessionPageState extends State<SessionPage> {
                 hint: _asked(screen) == null
                     ? null
                     : 'Message for after this turn',
-                settings: AgentSettingsPill(
-                  screen: screen,
-                  onPressed: _openAgentSettings,
-                ),
+                settings: switch (_settings) {
+                  final settings? => AgentSettingsPill(
+                    settings: settings,
+                    onPressed: _openAgentSettings,
+                  ),
+                  null => null,
+                },
               ),
             ),
           ),

@@ -51,8 +51,10 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
   epoch: ValueNotifier(0),
 );
 
-/// Every page's channel, silent.
-PageChannels silentChannels() => PageChannels(
+/// Every page's channel, silent but for [session].
+PageChannels silentChannels({
+  PageChannel<SessionShown, SessionIntent>? session,
+}) => PageChannels(
   approvals: silentChannel(),
   crop: silentChannel(),
   link: silentChannel(),
@@ -60,6 +62,7 @@ PageChannels silentChannels() => PageChannels(
   pairing: silentChannel(),
   search: silentChannel(),
   serverAddresses: silentChannel(),
+  session: session ?? silentChannel(),
   sessionInfo: silentChannel(),
   sessions: silentChannel(),
   settings: silentChannel(),
@@ -162,18 +165,6 @@ const _composer = ComposerView(
   microphone: false,
 );
 
-/// An agent that has not said its mode, model or effort yet.
-const unknownAgent = AgentSettingsView(
-  modeLabel: 'mode unknown',
-  modelLabel: 'model unknown',
-  effortLabel: 'effort unknown',
-  pillLabel: 'mode unknown · model unknown',
-  pillShort: 'model unknown',
-  modes: [],
-  models: [],
-  efforts: [],
-);
-
 ScreenUpdate unpairedScreen() =>
     const ScreenUpdate(screen: ScreenViewUnpaired(), canGoBack: false);
 
@@ -268,13 +259,6 @@ ScreenUpdate sessionScreen({
       ],
       contextId: 'c1',
       rules: const [],
-      agent: unknownAgent,
-      safetyCheck: const SafetyCheckView(
-        label: 'safety check off',
-        turnOn: true,
-        on: false,
-        pending: false,
-      ),
       usage: const [],
       composer: _composer,
       snippets: const [],

@@ -108,6 +108,7 @@ fn agent_view(agent: AgentSettings) -> AgentSettingsView {
                 mode: mode_view(option.mode),
                 label: option.label.to_owned(),
                 detail: option.detail.to_owned(),
+                unasked: option.unasked,
                 needs_confirmation: option.needs_confirmation,
                 current: option.current,
                 pending: option.pending,

@@ -2228,7 +2228,17 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   opens a sheet with the permission mode, model, effort, the safety check
   switch and the rules granted here; each opens its own dialog. A refusal
   turns the pill and its row red (and is said once in a snack bar). The
-  pill hides in shell mode.
+  pill hides in shell mode. All but the rules come by the session page's own
+  channel, `SessionIntent` and `SessionShown`
+  (`skywave_pages::pages::session::SessionPage`, mapped in
+  `worker/session.rs`); the rest of the page is still `Head`'s
+  (`SessionScreen`). The page decides whether a pick switches anything: one
+  that asks for what the agent already is, or will be once a waiting switch
+  lands, queues nothing, so the current option takes a waiting switch back
+  and Dart sends every pick. A switch that could not be saved is said over
+  the composer until the next one. A session and its subagents' views are
+  Dart pages of their own over the one controller: the page on top opens it,
+  under a new `visit` each time it comes back there.
 - **App screen** (D65): opened from the Screen tab (`ShowView`). The
   GUI keeps the timeline unmounted while it is open. The hub sends
   `AppScreenUpdate` only when it differs from the last one sent, and again on

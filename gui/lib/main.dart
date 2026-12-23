@@ -19,6 +19,7 @@ import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/search/search_page.dart';
 import 'package:skywave_gui/session/info_page.dart';
+import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
@@ -97,6 +98,11 @@ Future<void> main() async {
           shown: ServerAddressesShown.rustSignalStream.map(
             (pack) => pack.message,
           ),
+          send: (intent) => intent.sendSignalToRust(),
+          epoch: boot.epoch,
+        ),
+        session: SessionChannel(
+          shown: SessionShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),
           epoch: boot.epoch,
         ),

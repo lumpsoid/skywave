@@ -2581,6 +2581,8 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: SessionPage(
+            channel: FakeSession().channel,
+            onTop: true,
             link: silentLink(),
             screen: screen,
             timeline: holding([row('s:1', 'a')]),
@@ -2642,8 +2644,14 @@ void main() {
   testWidgets('a refusal that arrives is said once in a snack bar', (
     tester,
   ) async {
-    Future<void> show(SessionScreen screen) =>
-        pumpSession(tester, screen: screen, timeline: holding([]), sent: []);
+    final session = FakeSession();
+    Future<void> show(SessionScreen screen) => pumpSession(
+      tester,
+      screen: screen,
+      session: session,
+      timeline: holding([]),
+      sent: [],
+    );
     AgentSettingsView refusing({String? mode, String? model}) =>
         AgentSettingsView(
           modeLabel: 'ask',
@@ -2681,19 +2689,17 @@ void main() {
     );
 
     await show(screenWith());
-    await show(
-      screenWith(agent: refusing(mode: 'bypass refused: not launched for it')),
-    );
+    session.show(agent: refusing(mode: 'bypass refused: not launched for it'));
+    await tester.pumpAndSettle();
     expect(snack('bypass refused: not launched for it'), findsOneWidget);
     await dismiss();
-    await show(
-      screenWith(
-        agent: refusing(
-          mode: 'bypass refused: not launched for it',
-          model: 'bogus refused: unknown model',
-        ),
+    session.show(
+      agent: refusing(
+        mode: 'bypass refused: not launched for it',
+        model: 'bogus refused: unknown model',
       ),
     );
+    await tester.pumpAndSettle();
     expect(snack('bogus refused: unknown model'), findsOneWidget);
     expect(snack('bypass refused: not launched for it'), findsNothing);
     await dismiss();
@@ -3233,12 +3239,13 @@ void main() {
     bool switchedOn() => tester
         .widget<SwitchListTile>(find.byKey(const Key('agent-settings-safety')))
         .value;
-    final sent = <GuiIntent>[];
+    final session = FakeSession();
     await pumpSession(
       tester,
       screen: screenWith(),
+      session: session,
       timeline: holding([]),
-      sent: sent,
+      sent: [],
     );
     expect(byTooltip('Safety check'), findsNothing, reason: 'not in the bar');
     // Off: the pill shows the safety-off icon.
@@ -3255,31 +3262,25 @@ void main() {
     );
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentAct>(), isEmpty);
+    expect(session.switches, isEmpty);
 
     await openSetting(tester, 'safety');
     await tester.tap(find.text('Turn on'));
     await tester.pumpAndSettle();
     expect(
-      sent.last,
-      const GuiIntentAct(
-        action: ActionIntentSetSafetyCheck(sessionId: 's1', on: true),
-      ),
+      session.switches.last,
+      const SessionIntentSetSafetyCheck(sessionId: 's1', on: true),
     );
 
-    await pumpSession(
-      tester,
-      screen: screenWith(
-        safetyCheck: const SafetyCheckView(
-          label: 'safety check on',
-          turnOn: false,
-          on: true,
-          pending: false,
-        ),
+    session.show(
+      safetyCheck: const SafetyCheckView(
+        label: 'safety check on',
+        turnOn: false,
+        on: true,
+        pending: false,
       ),
-      timeline: holding([]),
-      sent: sent,
     );
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('agent-settings-safety-off')), findsNothing);
     await openAgentSettings(tester);
     expect(switchedOn(), isTrue);
@@ -3288,10 +3289,8 @@ void main() {
     await tester.tap(find.text('Turn off'));
     await tester.pumpAndSettle();
     expect(
-      sent.last,
-      const GuiIntentAct(
-        action: ActionIntentSetSafetyCheck(sessionId: 's1', on: false),
-      ),
+      session.switches.last,
+      const SessionIntentSetSafetyCheck(sessionId: 's1', on: false),
     );
   });
 
@@ -3304,21 +3303,28 @@ void main() {
       on: false,
       pending: false,
     );
-    Future<void> show(SessionScreen screen) =>
-        pumpSession(tester, screen: screen, timeline: holding([]), sent: []);
+    final session = FakeSession();
     Finder snack(String text) =>
         find.descendant(of: find.byType(SnackBar), matching: find.text(text));
 
-    await show(screenWith());
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      session: session,
+      timeline: holding([]),
+      sent: [],
+    );
     expect(find.byType(SnackBar), findsNothing);
 
-    await show(screenWith(safetyCheck: refused));
+    session.show(safetyCheck: refused);
+    await tester.pumpAndSettle();
     expect(snack(refusal), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
 
     // The same refusal again, as on any rebuild: said once.
-    await show(screenWith(safetyCheck: refused));
+    session.show(safetyCheck: refused);
+    await tester.pumpAndSettle();
     expect(find.byType(SnackBar), findsNothing);
 
     // It stays on the pill and on the switch's row.
@@ -3738,67 +3744,63 @@ void main() {
 
   group('the agent settings and the status line', () {
     testWidgets('a mode is picked; bypass only once confirmed', (tester) async {
-      final sent = <GuiIntent>[];
+      final session = FakeSession();
       await pumpSession(
         tester,
         screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       await openSetting(tester, 'mode');
       expect(find.text('accept edits detail'), findsOneWidget);
       await tester.tap(find.text('plan'));
       await tester.pumpAndSettle();
       expect(
-        sent.last,
-        const GuiIntentAct(
-          action: ActionIntentSetPermissionMode(
-            sessionId: 's1',
-            mode: PermissionModeView.plan,
-          ),
+        session.switches.last,
+        const SessionIntentSetMode(
+          sessionId: 's1',
+          mode: PermissionModeView.plan,
         ),
       );
 
-      sent.clear();
+      session.sent.clear();
       await openSetting(tester, 'mode');
       await tester.tap(find.text('bypass'));
       await tester.pumpAndSettle();
       expect(find.text('Switch to bypass?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(sent, isEmpty);
+      expect(session.switches, isEmpty);
 
       await openSetting(tester, 'mode');
       await tester.tap(find.text('bypass'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Switch to bypass'));
       await tester.pumpAndSettle();
-      expect(sent, [
-        const GuiIntentAct(
-          action: ActionIntentSetPermissionMode(
-            sessionId: 's1',
-            mode: PermissionModeView.bypass,
-          ),
+      expect(session.switches, [
+        const SessionIntentSetMode(
+          sessionId: 's1',
+          mode: PermissionModeView.bypass,
         ),
       ]);
     });
 
     testWidgets('a model is picked from the list or typed in', (tester) async {
-      final sent = <GuiIntent>[];
+      final session = FakeSession();
       await pumpSession(
         tester,
         screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       await openSetting(tester, 'model');
       await tester.tap(find.text('Opus'));
       await tester.pumpAndSettle();
       expect(
-        sent.last,
-        const GuiIntentAct(
-          action: ActionIntentSetModel(sessionId: 's1', model: 'opus'),
-        ),
+        session.switches.last,
+        const SessionIntentSetModel(sessionId: 's1', model: 'opus'),
       );
 
       await openSetting(tester, 'model');
@@ -3813,20 +3815,19 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
       await tester.pumpAndSettle();
       expect(
-        sent.last,
-        const GuiIntentAct(
-          action: ActionIntentSetModel(sessionId: 's1', model: 'my-model'),
-        ),
+        session.switches.last,
+        const SessionIntentSetModel(sessionId: 's1', model: 'my-model'),
       );
     });
 
     testWidgets('an effort is picked from the list', (tester) async {
-      final sent = <GuiIntent>[];
+      final session = FakeSession();
       await pumpSession(
         tester,
         screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       expect(find.text('ask · Sonnet · medium'), findsOneWidget);
       await openSetting(tester, 'effort');
@@ -3836,43 +3837,173 @@ void main() {
       // No confirmation: the pick is sent at once.
       expect(find.byType(AlertDialog), findsNothing);
       expect(
-        sent.last,
-        const GuiIntentAct(
-          action: ActionIntentSetEffort(
-            sessionId: 's1',
-            effort: EffortView.high,
-          ),
-        ),
+        session.switches.last,
+        const SessionIntentSetEffort(sessionId: 's1', effort: EffortView.high),
       );
 
-      // The level it runs at sends nothing.
-      sent.clear();
+      // The level it runs at is sent too: Rust says whether it takes back a
+      // switch still waiting.
+      session.sent.clear();
       await openSetting(tester, 'effort');
       await tester.tap(find.text('medium'));
       await tester.pumpAndSettle();
-      expect(sent, isEmpty);
+      expect(session.switches, [
+        const SessionIntentSetEffort(
+          sessionId: 's1',
+          effort: EffortView.medium,
+        ),
+      ]);
+    });
+
+    testWidgets('bypass is taken at once where Rust asks nothing more, still '
+        'in the warning colour', (tester) async {
+      final [...others, bypass] = askAgent.modes;
+      final session = FakeSession(
+        agent: askAgent.copyWith(
+          modes: [
+            for (final mode in others) mode.copyWith(current: false),
+            bypass.copyWith(current: true, needsConfirmation: false),
+          ],
+        ),
+      );
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        session: session,
+        timeline: holding([]),
+        sent: [],
+      );
+      await openSetting(tester, 'mode');
+      final label = find.text('bypass');
+      expect(
+        tester.widget<Text>(label).style?.color,
+        Theme.of(tester.element(label)).colorScheme.error,
+      );
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(session.switches, [
+        const SessionIntentSetMode(
+          sessionId: 's1',
+          mode: PermissionModeView.bypass,
+        ),
+      ]);
+    });
+
+    testWidgets('a switch that failed says so over the composer until the '
+        'next one', (tester) async {
+      final session = FakeSession();
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        session: session,
+        timeline: holding([]),
+        sent: [],
+      );
+      await tester.enterText(find.byType(TextField), 'half a thought');
+      session.fail('The switch could not be saved.');
+      await tester.pumpAndSettle();
+      expect(find.text('The switch could not be saved.'), findsOneWidget);
+      expect(find.text('half a thought'), findsOneWidget);
+      session.show();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The switch could not be saved.'),
+        findsOneWidget,
+        reason: 'a screen does not clear it',
+      );
+
+      await openSetting(tester, 'effort');
+      await tester.tap(find.text('high'));
+      await tester.pumpAndSettle();
+      expect(find.text('The switch could not be saved.'), findsNothing);
+    });
+
+    testWidgets('the settings sheet follows what Rust sends, for this session '
+        'only', (tester) async {
+      final session = FakeSession();
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        session: session,
+        timeline: holding([]),
+        sent: [],
+      );
+      await openAgentSettings(tester);
+      Finder inSheet(String text) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(text),
+      );
+      session.show(agent: askAgent.copyWith(modeLabel: 'ask → plan'));
+      await tester.pumpAndSettle();
+      expect(inSheet('ask → plan'), findsOneWidget);
+      session.show(
+        sessionId: 's2',
+        agent: askAgent.copyWith(modeLabel: 'auto'),
+      );
+      await tester.pumpAndSettle();
+      expect(inSheet('ask → plan'), findsOneWidget);
+    });
+
+    testWidgets('no pill until Rust says how the agent is set; a restarted hub '
+        'is asked again', (tester) async {
+      final session = FakeSession();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SessionPage(
+            channel: silentChannel(),
+            onTop: true,
+            link: silentLink(),
+            screen: screenWith(),
+            timeline: holding([]),
+            send: (_) {},
+            onSearch: () {},
+            onDetails: () {},
+            onWorkdir: () {},
+            onCrop: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('agent-settings')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        session: session,
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.byKey(const Key('agent-settings')), findsOneWidget);
+      session.epoch.value = 1;
+      final opens = session.sent.whereType<SessionIntentOpen>().toList();
+      expect([for (final open in opens) open.epoch], [0, 1]);
+      expect(opens.last.visit, greaterThan(opens.first.visit));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('a model that takes no effort says so, with nothing to pick', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
+      final session = FakeSession(
+        agent: AgentSettingsView(
+          modeLabel: 'ask',
+          modelLabel: 'Haiku',
+          effortLabel: 'no effort',
+          pillLabel: 'ask · Haiku',
+          pillShort: 'Haiku',
+          modes: askAgent.modes,
+          models: askAgent.models,
+          efforts: const [],
+        ),
+      );
       await pumpSession(
         tester,
-        screen: screenWith(
-          agent: AgentSettingsView(
-            modeLabel: 'ask',
-            modelLabel: 'Haiku',
-            effortLabel: 'no effort',
-            pillLabel: 'ask · Haiku',
-            pillShort: 'Haiku',
-            modes: askAgent.modes,
-            models: askAgent.models,
-            efforts: const [],
-          ),
-        ),
+        screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
       expect(find.text('ask · Haiku'), findsOneWidget);
       await openAgentSettings(tester);
@@ -3887,7 +4018,7 @@ void main() {
         ),
         findsNothing,
       );
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(session.switches, isEmpty);
     });
 
     testWidgets('a refusal turns the pill and the refused setting red, and '
@@ -3895,7 +4026,8 @@ void main() {
       const refusal = 'effort max refused: not for this model';
       await pumpSession(
         tester,
-        screen: screenWith(
+        screen: screenWith(),
+        session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'ask',
             modelLabel: 'Sonnet',
@@ -3968,7 +4100,8 @@ void main() {
       final sent = <GuiIntent>[];
       await pumpSession(
         tester,
-        screen: screenWith(
+        screen: screenWith(),
+        session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'ask',
             modelLabel: 'model unknown',
@@ -4014,6 +4147,8 @@ void main() {
               data: MediaQuery.of(context)
                   .copyWith(textScaler: const TextScaler.linear(1.5)),
               child: SessionPage(
+                channel: FakeSession().channel,
+                onTop: true,
                 link: silentLink(),
                 screen: screenWith(
                   usage: const [
@@ -4060,6 +4195,8 @@ void main() {
           usage: const [
             InfoFieldView(label: 'Last turn', value: r'12.4s · $0.04'),
           ],
+        ),
+        session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: "accept edits → don't ask",
             modelLabel: 'claude-sonnet-5-5-20261001 → claude-opus-5-5',
@@ -4104,7 +4241,8 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(
+        screen: screenWith(),
+        session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'mode unknown',
             modelLabel: 'unknown → claude-opus-5-5',
@@ -4148,6 +4286,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: SessionPage(
+              channel: FakeSession().channel,
+              onTop: true,
               link: silentLink(),
               screen: screenWith(state: AgentState.working),
               timeline: holding([]),
@@ -4303,7 +4443,8 @@ void main() {
       final semantics = tester.ensureSemantics();
       await pumpSession(
         tester,
-        screen: screenWith(
+        screen: screenWith(),
+        session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'ask',
             modelLabel: 'Sonnet',
@@ -4340,6 +4481,8 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: SessionPage(
+            channel: FakeSession().channel,
+            onTop: true,
             link: silentLink(),
             screen: screenWith(state: AgentState.working),
             timeline: holding([]),

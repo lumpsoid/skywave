@@ -2,7 +2,6 @@ use rinf::{RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 use super::search::Utf16Range;
-use super::session::{AgentSettingsView, SafetyCheckView};
 use super::session_list::CreatePrompt;
 use super::timeline::{OutgoingView, SectionView, ToolKindView};
 
@@ -106,13 +105,9 @@ pub struct SessionScreen {
     pub rules: Vec<String>,
     /// `2 rules`; `None` for none.
     pub rules_label: Option<String>,
-    /// The agent's mode and model, and what switches them.
-    pub agent: AgentSettingsView,
-    /// Skywave's safety check: its switch and what a tap on it asks for.
-    pub safety_check: SafetyCheckView,
     /// What the turns took, one figure a row: `Last turn` `12.4s · $0.04`,
     /// `Turn tokens`, `Context` (`unknown` while unknown), `Session cost`,
-    /// then `Model` until the agent names its model in `agent`.
+    /// then `Model` until the agent names its model.
     pub usage: Vec<InfoFieldView>,
     /// The approval the agent is blocked on.
     pub approval: Option<ApprovalPanel>,

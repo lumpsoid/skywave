@@ -95,14 +95,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             session_id: id("session", &session_id)?,
             call: call.map(|call| id("call", &call)).transpose()?,
         },
-        ActionIntent::SetPermissionMode { session_id, mode } => Action::SetPermissionMode {
-            session_id: id("session", &session_id)?,
-            mode: permission_mode(mode),
-        },
-        ActionIntent::SetSafetyCheck { session_id, on } => Action::SetSafetyCheck {
-            session_id: id("session", &session_id)?,
-            on,
-        },
         ActionIntent::SafetyCheckFeedback {
             session_id,
             call,
@@ -122,17 +114,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             session_id: id("session", &session_id)?,
             words,
             on,
-        },
-        ActionIntent::SetModel { session_id, model } => Action::SetModel {
-            session_id: id("session", &session_id)?,
-            model,
-        },
-        ActionIntent::SetEffort {
-            session_id,
-            effort: e,
-        } => Action::SetEffort {
-            session_id: id("session", &session_id)?,
-            effort: effort(e),
         },
         ActionIntent::SetSessionArchived {
             session_id,
@@ -295,53 +276,6 @@ mod tests {
                 session_id: "nope".into(),
             }),
             Err("not a session id: \"nope\"".to_owned())
-        );
-        assert_eq!(
-            action(ActionIntent::SetPermissionMode {
-                session_id: session.0.to_string(),
-                mode: PermissionModeView::DontAsk,
-            }),
-            Ok(Action::SetPermissionMode {
-                session_id: session,
-                mode: PermissionMode::DontAsk,
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::SetSafetyCheck {
-                session_id: session.0.to_string(),
-                on: true,
-            }),
-            Ok(Action::SetSafetyCheck {
-                session_id: session,
-                on: true,
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::SetSafetyCheck {
-                session_id: "nope".into(),
-                on: false,
-            }),
-            Err("not a session id: \"nope\"".to_owned())
-        );
-        assert_eq!(
-            action(ActionIntent::SetModel {
-                session_id: session.0.to_string(),
-                model: "opus".into(),
-            }),
-            Ok(Action::SetModel {
-                session_id: session,
-                model: "opus".into(),
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::SetEffort {
-                session_id: session.0.to_string(),
-                effort: EffortView::XHigh,
-            }),
-            Ok(Action::SetEffort {
-                session_id: session,
-                effort: Effort::XHigh,
-            })
         );
         let context = skywave_replica::ContextId::new();
         assert_eq!(

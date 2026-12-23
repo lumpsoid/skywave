@@ -380,6 +380,8 @@ class ScreenNavigator extends StatelessWidget {
             holders.routes.open(const WorktreesRoute(), from: route),
       ),
       ScreenViewSession(:final session) => SessionPage(
+        channel: channels.session,
+        onTop: top,
         link: link,
         screen: session,
         timeline: holders.timeline,

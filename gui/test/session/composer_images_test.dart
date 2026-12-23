@@ -29,6 +29,8 @@ Future<void> _pumpOnce(
   await tester.pumpWidget(
     MaterialApp(
       home: SessionPage(
+        channel: FakeSession().channel,
+        onTop: true,
         link: silentLink(),
         screen: screen,
         timeline: timeline,

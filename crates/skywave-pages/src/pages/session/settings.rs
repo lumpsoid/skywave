@@ -54,7 +54,11 @@ pub struct ModeOption {
     pub mode: PermissionMode,
     pub label: &'static str,
     pub detail: &'static str,
-    /// It lets every tool run unasked: ask once more before switching.
+    /// It lets every tool run unasked.
+    pub unasked: bool,
+    /// Ask once more before switching: a pick of it would start letting every
+    /// tool run unasked. Not one that takes a waiting switch back to it, nor
+    /// one already waited for.
     pub needs_confirmation: bool,
     /// The agent runs in it.
     pub current: bool,
@@ -151,13 +155,16 @@ fn modes(agent: &AgentView) -> Vec<ModeOption> {
         .into_iter()
         .map(|mode| {
             let current = agent.mode == Some(mode);
+            let pending = !current && awaited == Some(mode);
+            let unasked = mode_needs_confirmation(mode);
             ModeOption {
                 mode,
                 label: mode_label(mode),
                 detail: mode_detail(mode),
-                needs_confirmation: mode_needs_confirmation(mode),
+                unasked,
+                needs_confirmation: unasked && !current && !pending,
                 current,
-                pending: !current && awaited == Some(mode),
+                pending,
             }
         })
         .collect()

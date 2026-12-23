@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/search_holder.dart';
@@ -117,6 +119,7 @@ ModeOption _mode(
   mode: mode,
   label: label,
   detail: '$label detail',
+  unasked: confirm,
   needsConfirmation: confirm,
   current: current,
   pending: false,
@@ -171,6 +174,69 @@ final askAgent = AgentSettingsView(
   ],
 );
 
+/// The safety check off, with no switch on its way.
+const safetyCheckOff = SafetyCheckView(
+  label: 'safety check off',
+  turnOn: true,
+  on: false,
+  pending: false,
+);
+
+/// Rust's side of the session page's channel: it answers each `Open` with
+/// [agent] and [safetyCheck] once the frame that sent it is over, and records
+/// what the page [sent].
+class FakeSession {
+  FakeSession({AgentSettingsView? agent, this.safetyCheck = safetyCheckOff})
+    : agent = agent ?? askAgent;
+
+  AgentSettingsView agent;
+  SafetyCheckView safetyCheck;
+
+  final sent = <SessionIntent>[];
+  final epoch = ValueNotifier(0);
+  final _shown = StreamController<SessionShown>.broadcast(sync: true);
+
+  late final channel = SessionChannel(
+    shown: _shown.stream,
+    send: _onSent,
+    epoch: epoch,
+  );
+
+  /// The switches the page asked for.
+  List<SessionIntent> get switches => [
+    for (final intent in sent)
+      if (intent is! SessionIntentOpen && intent is! SessionIntentClose) intent,
+  ];
+
+  void _onSent(SessionIntent intent) {
+    sent.add(intent);
+    if (intent case SessionIntentOpen(:final sessionId)) {
+      scheduleMicrotask(() => _show(sessionId));
+    }
+  }
+
+  /// Sends the settings as they change; what is not given stays.
+  void show({
+    AgentSettingsView? agent,
+    SafetyCheckView? safetyCheck,
+    String sessionId = 's1',
+  }) {
+    this.agent = agent ?? this.agent;
+    this.safetyCheck = safetyCheck ?? this.safetyCheck;
+    _show(sessionId);
+  }
+
+  void fail(String message) => _shown.add(SessionShownFailed(message: message));
+
+  void _show(String sessionId) => _shown.add(
+    SessionShownPage(
+      sessionId: sessionId,
+      agent: agent,
+      safetyCheck: safetyCheck,
+    ),
+  );
+}
+
 const _badges = {
   AgentState.idle: 'idle',
   AgentState.working: 'working',
@@ -192,8 +258,6 @@ SessionScreen screenWith({
   RenamePrompt? renamePrompt,
   CreatePrompt? create,
   String? archivedLabel,
-  AgentSettingsView? agent,
-  SafetyCheckView? safetyCheck,
   AgentState state = AgentState.idle,
   bool canInterrupt = true,
   bool interruptBusy = false,
@@ -266,15 +330,6 @@ SessionScreen screenWith({
   clearLabel: clearLabel,
   switchLabel: switchLabel,
   rules: const [],
-  agent: agent ?? askAgent,
-  safetyCheck:
-      safetyCheck ??
-      const SafetyCheckView(
-        label: 'safety check off',
-        turnOn: true,
-        on: false,
-        pending: false,
-      ),
   usage: usage,
   composer: composer,
   snippets: snippets,
@@ -302,12 +357,14 @@ SessionScreen screenWith({
 );
 
 /// The session page over [timeline], [shell] and [search], recording what
-/// it sends.
+/// it sends. A test that pumps it again to change its settings, or looks at
+/// its switches, gives its own [session].
 Future<void> pumpSession(
   WidgetTester tester, {
   required SessionScreen screen,
   required TimelineHolder timeline,
   required List<GuiIntent> sent,
+  FakeSession? session,
   SearchHolder? search,
   ShellHolder? shell,
   VoidCallback? onSearch,
@@ -318,6 +375,8 @@ Future<void> pumpSession(
   await tester.pumpWidget(
     MaterialApp(
       home: SessionPage(
+        channel: (session ?? FakeSession()).channel,
+        onTop: true,
         link: silentLink(),
         screen: screen,
         timeline: timeline,

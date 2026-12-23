@@ -6,12 +6,9 @@ use skywave_pages::link::{can_retry, offline_label};
 use skywave_present::approval::{always_label, answer_label, full_input_label, rule_text};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
-    StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_effort_level, agent_mode_label,
-    agent_model_label, approval_origin, background_rows, context_moved_label, context_row,
-    delivery_label, dir_name, effort_label, effort_refusal, fail_reason, mode_detail, mode_label,
-    mode_needs_confirmation, mode_refusal, model_refusal, move_refusal, offered_modes, on_off,
-    outgoing_label, repeat_word, safety_check_label, stop_heading, stop_warning, subagent_status,
-    task_kind_word, trail, viewing_hint, work_summary,
+    StopAction, TRAIL_SEPARATOR, approval_origin, background_rows, context_moved_label,
+    context_row, delivery_label, dir_name, fail_reason, move_refusal, outgoing_label, repeat_word,
+    stop_heading, stop_warning, subagent_status, task_kind_word, trail, viewing_hint, work_summary,
 };
 use skywave_present::now::{current_step, resting_usage};
 use skywave_present::policy::{question_unanswered, unanswered};
@@ -21,18 +18,17 @@ use skywave_present::sections::{
 };
 use skywave_present::session_info;
 use skywave_replica::{
-    AgentView, ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, Link, Outgoing,
-    PermissionMode, QuestionPrompt, Screen, SessionId, SessionState, SessionView, Snippet,
-    SubagentHeader, TimelineItem, ViewState,
+    ApprovalPrompt, ApprovalStatus, ComposerMode, Effort, Entry, Link, Outgoing, PermissionMode,
+    QuestionPrompt, Screen, SessionId, SessionState, SessionView, Snippet, SubagentHeader,
+    TimelineItem, ViewState,
 };
 
 use crate::signals::{
-    AgentSettingsView, AgentState, ApprovalPanel, ComposerModeView, ComposerView, ContextRow,
-    CreatePrompt, EffortOption, EffortView, InfoFieldView, ModeOption, ModelOption, NowBackground,
-    NowOffline, NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel,
-    QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
-    SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, SubagentHeaderView,
-    TaskRow, ToolKindView, ViewTab, count,
+    AgentState, ApprovalPanel, ComposerModeView, ComposerView, ContextRow, CreatePrompt,
+    EffortView, InfoFieldView, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
+    PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt, RuleOption,
+    ScheduleRow, ScreenUpdate, ScreenView, SessionScreen, SessionViewKind, SnippetView,
+    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, ToolKindView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
 
@@ -229,8 +225,6 @@ fn session_view(session: &SessionView, view: &ViewState, ui: Ui) -> SessionScree
             1 => Some("1 rule".to_owned()),
             n => Some(format!("{n} rules")),
         },
-        agent: agent_settings(&session.agent),
-        safety_check: safety_check(session),
         usage: session
             .usage
             .as_ref()
@@ -562,151 +556,6 @@ impl SessionScreen {
     }
 }
 
-/// The agent's mode and model with every choice to switch to. A switch
-/// the server refused is not waiting: it shows as the refusal.
-fn agent_settings(agent: &AgentView) -> AgentSettingsView {
-    let failed = |outgoing: Option<&Outgoing>| match outgoing {
-        Some(Outgoing::Failed(reason)) => Some(fail_reason(*reason)),
-        _ => None,
-    };
-    let mode_failed = agent
-        .mode_change
-        .as_ref()
-        .and_then(|c| failed(c.outgoing.as_ref()).map(|why| (mode_label(c.value), why)));
-    let model_failed = agent.model_change.as_ref().and_then(|c| {
-        let label = agent
-            .choice(&c.value)
-            .map_or(c.value.as_str(), |m| m.label.as_str());
-        failed(c.outgoing.as_ref()).map(|why| (label, why))
-    });
-    let effort_failed = agent
-        .effort_change
-        .as_ref()
-        .and_then(|c| failed(c.outgoing.as_ref()).map(|why| (effort_label(c.value), why)));
-    let waiting = AgentView {
-        effort_change: agent
-            .effort_change
-            .clone()
-            .filter(|_| effort_failed.is_none()),
-        mode_change: agent.mode_change.clone().filter(|_| mode_failed.is_none()),
-        model_change: agent
-            .model_change
-            .clone()
-            .filter(|_| model_failed.is_none()),
-        ..agent.clone()
-    };
-    let failure = |(what, why): (&str, &str)| format!("{what} failed: {why}");
-    let current_model = agent
-        .model
-        .as_deref()
-        .and_then(|m| agent.choice(m))
-        .map(|m| m.id.as_str());
-    let pending_model = waiting.model_change.as_ref().map(|c| {
-        agent
-            .choice(&c.value)
-            .map_or(c.value.as_str(), |m| m.id.as_str())
-    });
-    // A bare `unknown` would not say what is unknown, alone on a chip or
-    // folded with the other's; likewise the model.
-    let mode = match (waiting.mode, &waiting.mode_change) {
-        (None, None) => "mode unknown".to_owned(),
-        _ => clean_line(&agent_mode_label(&waiting)),
-    };
-    let model =
-        agent_model_label(&waiting).map_or_else(|| "model unknown".to_owned(), |l| clean_line(&l));
-    let effort = agent_effort_level(&waiting).map(|l| clean_line(&l));
-    let pill = |parts: &[Option<&str>]| {
-        parts
-            .iter()
-            .flatten()
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" · ")
-    };
-    AgentSettingsView {
-        pill_label: pill(&[Some(&mode), Some(&model), effort.as_deref()]),
-        pill_short: pill(&[Some(&model), effort.as_deref()]),
-        mode_label: mode,
-        model_label: model,
-        effort_label: agent_effort_label(&waiting)
-            .map_or_else(|| "effort unknown".to_owned(), |l| clean_line(&l)),
-        model_name: agent.model.as_deref().map(clean_line),
-        mode_refusal: mode_failed
-            .map(failure)
-            .or_else(|| mode_refusal(agent))
-            .map(|r| clean_line(&r)),
-        model_refusal: model_failed
-            .map(failure)
-            .or_else(|| model_refusal(agent))
-            .map(|r| clean_line(&r)),
-        effort_refusal: effort_failed
-            .map(failure)
-            .or_else(|| effort_refusal(agent))
-            .map(|r| clean_line(&r)),
-        modes: offered_modes(agent.bypass_allowed)
-            .into_iter()
-            .map(|mode| ModeOption {
-                mode: mode_view(mode),
-                label: mode_label(mode).to_owned(),
-                detail: mode_detail(mode).to_owned(),
-                needs_confirmation: mode_needs_confirmation(mode),
-                current: agent.mode == Some(mode),
-                pending: agent.mode != Some(mode)
-                    && waiting
-                        .mode_change
-                        .as_ref()
-                        .is_some_and(|c| c.value == mode),
-            })
-            .collect(),
-        models: agent
-            .models
-            .iter()
-            .map(|m| ModelOption {
-                id: m.id.clone(),
-                label: clean_line(&m.label),
-                detail: m.detail.as_deref().map(clean_line),
-                current: current_model == Some(m.id.as_str()),
-                pending: pending_model != current_model && pending_model == Some(m.id.as_str()),
-            })
-            .collect(),
-        efforts: agent
-            .efforts()
-            .iter()
-            .map(|&e| EffortOption {
-                effort: effort_view(e),
-                label: effort_label(e).to_owned(),
-                current: agent.effort == Some(Some(e)),
-                pending: agent.effort != Some(Some(e))
-                    && waiting.effort_change.as_ref().is_some_and(|c| c.value == e),
-            })
-            .collect(),
-    }
-}
-
-/// Skywave's safety check: the logged switch, and this device's switch
-/// while it waits. A switch the server refused is not waiting: it shows as
-/// the refusal.
-fn safety_check(session: &SessionView) -> SafetyCheckView {
-    let change = session.safety_check_change.as_ref();
-    let refusal = change.and_then(|c| match c.outgoing {
-        Some(Outgoing::Failed(reason)) => Some(format!(
-            "safety check {} failed: {}",
-            on_off(c.value),
-            fail_reason(reason)
-        )),
-        _ => None,
-    });
-    let waiting = change.filter(|_| refusal.is_none()).map(|c| c.value);
-    let on = waiting.unwrap_or(session.safety_check);
-    SafetyCheckView {
-        label: clean_line(&safety_check_label(session.safety_check, waiting)),
-        turn_on: !on,
-        on,
-        pending: waiting.is_some_and(|v| v != session.safety_check),
-        refusal: refusal.map(|r| clean_line(&r)),
-    }
-}
-
 pub(crate) fn effort_view(effort: Effort) -> EffortView {
     match effort {
         Effort::Low => EffortView::Low,
@@ -909,8 +758,8 @@ fn badge(state: &SessionState) -> &'static str {
 mod tests {
     use skywave_present::sections::INPUT_LOST;
     use skywave_replica::{
-        AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, RuleScope, RuleSuggestion,
-        Schedule, ScheduleId, Seq, TaskId, TaskKind,
+        AgentView, AgentWork, Attention, BackgroundTask, FullView, Link, Outgoing, RuleScope,
+        RuleSuggestion, Schedule, ScheduleId, Seq, TaskId, TaskKind,
     };
 
     use super::*;

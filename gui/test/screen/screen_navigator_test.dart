@@ -27,6 +27,7 @@ import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 import '../fakes.dart';
+import '../session/rows.dart';
 
 const _revoked = RepairNoticeView(
   title: 'This device was revoked.',
@@ -51,6 +52,7 @@ void main() {
             notifications: silentChannel(),
             pairing: silentChannel(),
             workdir: silentChannel(),
+            session: silentChannel(),
             sessionInfo: silentChannel(),
             sessions: SessionsChannel(
               shown: sessions.stream,
@@ -130,6 +132,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               workdir: silentChannel(),
+              session: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -206,6 +209,7 @@ void main() {
             notifications: silentChannel(),
             pairing: silentChannel(),
             workdir: silentChannel(),
+            session: silentChannel(),
             sessionInfo: silentChannel(),
             sessions: silentChannel(),
             search: silentChannel(),
@@ -281,6 +285,47 @@ void main() {
     // The page under sent nothing while it was under; shown again, it says
     // whether it follows.
     expect(sent, [const GuiIntentFollowingChanged(following: true)]);
+  });
+
+  testWidgets('a subagent\'s view opened and closed leaves its session\'s page '
+      'with live settings', (tester) async {
+    final session = FakeSession();
+    final holders = fakeHolders();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(session: session.channel),
+          send: (_) {},
+        ),
+      ),
+    );
+    AgentSettingsView running(String label) =>
+        askAgent.copyWith(pillLabel: label);
+    holders.screen.apply(sessionScreen());
+    await tester.pumpAndSettle();
+    expect(find.text('ask · Sonnet · medium'), findsOneWidget);
+
+    holders.screen.apply(sessionScreen(subagent: subagentHeader('call-1')));
+    await tester.pumpAndSettle();
+    session.show(agent: running('plan · Sonnet · medium'));
+    await tester.pumpAndSettle();
+    expect(find.text('plan · Sonnet · medium'), findsOneWidget);
+
+    session.sent.clear();
+    holders.screen.apply(sessionScreen());
+    await tester.pumpAndSettle();
+    final [open, close] = session.sent;
+    expect(open, isA<SessionIntentOpen>());
+    expect(
+      (close as SessionIntentClose).visit,
+      lessThan((open as SessionIntentOpen).visit),
+      reason: 'the late Close is of the page that went, not of this opening',
+    );
+    expect(find.text('plan · Sonnet · medium'), findsOneWidget);
+    session.show(agent: running('ask · Opus · high'));
+    await tester.pumpAndSettle();
+    expect(find.text('ask · Opus · high'), findsOneWidget);
   });
 
   testWidgets('Escape is Back where Rust says it goes somewhere', (
@@ -396,6 +441,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               workdir: silentChannel(),
+              session: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -539,6 +585,7 @@ void main() {
                 epoch: ValueNotifier(0),
               ),
               workdir: silentChannel(),
+              session: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -628,6 +675,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               workdir: silentChannel(),
+              session: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: SessionsChannel(
                 shown: shown.stream,
@@ -770,6 +818,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               workdir: silentChannel(),
+              session: silentChannel(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -1049,6 +1098,7 @@ void main() {
           notifications: silentChannel(),
           pairing: silentChannel(),
           workdir: silentChannel(),
+          session: silentChannel(),
           sessionInfo: silentChannel(),
           sessions: silentChannel(),
           search: silentChannel(),
@@ -1243,6 +1293,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               workdir: silentChannel(),
+              session: silentChannel(),
               sessionInfo: SessionInfoChannel(
                 shown: const Stream.empty(),
                 send: asked.add,

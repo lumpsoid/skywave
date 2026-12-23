@@ -241,9 +241,30 @@ fn bypass_is_offered_last_and_only_where_the_server_allows_it() {
     let shown = f.synced().unwrap();
     assert_eq!(offered(&shown)[..5], safe);
     assert_eq!(offered(&shown)[5], Bypass);
-    assert!(shown.agent.modes[5].needs_confirmation);
+    assert!(shown.agent.modes[5].unasked && shown.agent.modes[5].needs_confirmation);
+    assert!(shown.agent.modes[..5].iter().all(|m| !m.unasked));
     f.hello(false);
     assert_eq!(offered(&f.synced().unwrap()), safe, "taken back");
+}
+
+#[test]
+fn bypass_asks_once_more_only_when_a_pick_would_start_it() {
+    let mut f = Fixture::new();
+    f.hello(true);
+    f.mode_is(PermissionMode::Ask);
+    f.open();
+    let bypass = |screen: &SessionScreen| {
+        let option = &screen.agent.modes[5];
+        assert_eq!(option.mode, PermissionMode::Bypass);
+        (option.unasked, option.needs_confirmation)
+    };
+    let shown = f.set_mode(PermissionMode::Bypass);
+    assert_eq!(bypass(&shown), (true, false), "already waited for");
+
+    f.mode_is(PermissionMode::Bypass);
+    f.synced();
+    let shown = f.set_mode(PermissionMode::Plan);
+    assert_eq!(bypass(&shown), (true, false), "takes the switch back");
 }
 
 #[test]
