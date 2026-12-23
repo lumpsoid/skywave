@@ -4,16 +4,16 @@
 use skywave_replica::SyncReport;
 
 use crate::signals::{
-    CreatePromptIntent, CropIntent, NotificationsIntent, ServerAddressesIntent, SessionInfoIntent,
-    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
-    WorktreesIntent,
+    ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, ServerAddressesIntent,
+    SessionInfoIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent,
+    UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
-    Clock, Out, Pages, Request, Shared, crop, link, pairing, server_addresses, session_info,
-    sessions, settings, storage, usage, usage_limits, workdir, worktrees,
+    Clock, Out, Pages, Request, Shared, approvals, crop, link, pairing, server_addresses,
+    session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
 };
 use crate::head::HeadPreferences;
 
@@ -23,6 +23,7 @@ pub(crate) struct Followers {
     /// The head, as long as it reads the preferences: they say which alerts it
     /// posts.
     head: bool,
+    approvals: bool,
     crop: bool,
     link: bool,
     pairing: bool,
@@ -79,10 +80,15 @@ pub(crate) struct Followers {
 /// - The crop page says where its output stands: on this device or not, deleted,
 ///   and what is on its way for it. What the page queues or takes back, the link
 ///   page counts and the storage page notes on the output's row.
+/// - The approvals page names the sessions, and loses the approvals of one
+///   that is gone. An answer given there leaves the link page's bell and joins
+///   its queue, leaves the session's count on the list, and can bring a trusted
+///   command to the settings page.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
         Request::OnScreen(_) | Request::ReplicaChanged => Followers {
+            approvals: true,
             crop: true,
             link: true,
             sessions: true,
@@ -134,6 +140,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | StorageIntent::Remove { .. }
             | StorageIntent::DeleteEverywhere { .. },
         ) => Followers {
+            approvals: true,
             link: true,
             sessions: true,
             usage: true,
@@ -149,6 +156,14 @@ pub(crate) fn followers(request: &Request) -> Followers {
         Request::Crop(CropIntent::Crop { .. } | CropIntent::Discard { .. }) => Followers {
             link: true,
             storage: true,
+            ..Followers::default()
+        },
+        Request::Approvals(
+            ApprovalsIntent::Resolve { .. } | ApprovalsIntent::TrustAndApprove { .. },
+        ) => Followers {
+            link: true,
+            sessions: true,
+            settings: true,
             ..Followers::default()
         },
         Request::Worktrees(WorktreesIntent::RemoveWorktree { .. }) => Followers {
@@ -168,6 +183,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionsIntent::Rename { .. }
             | SessionsIntent::Delete { .. },
         ) => Followers {
+            approvals: true,
             session_info: true,
             link: true,
             storage: true,
@@ -279,6 +295,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | CropIntent::SetKeep { .. }
             | CropIntent::Download,
         )
+        | Request::Approvals(ApprovalsIntent::Open { .. } | ApprovalsIntent::Close { .. })
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)
@@ -308,10 +325,12 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// storage page follows the sessions and blobs it lists, and says when the
 /// server can't be asked. A session's workdir page shows what its reads and
 /// pushes came to, and how far each download is; the crop page, how far its
-/// output's is, and whether it is still there to crop.
+/// output's is, and whether it is still there to crop. The approvals page lists
+/// what waits in the log and is not answered in the outbox.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
+            approvals: true,
             crop: true,
             link: true,
             sessions: true,
@@ -325,6 +344,7 @@ fn synced(report: &SyncReport) -> Followers {
             ..Followers::default()
         },
         SyncReport::Pairing(_) => Followers {
+            approvals: true,
             crop: true,
             link: true,
             pairing: true,
@@ -367,6 +387,9 @@ pub(crate) fn refresh(
     clock: Clock,
 ) -> Vec<Out> {
     let mut outs = Vec::new();
+    if followers.approvals {
+        outs.extend(approvals::refresh(shared, &mut pages.approvals));
+    }
     if followers.crop {
         outs.extend(crop::refresh(shared, &mut pages.crop));
     }

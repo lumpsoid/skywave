@@ -13,6 +13,7 @@
 //! - [`forward`]: a page's Dart channel into the worker's queue.
 //! - [`thread`]: the thread and its queue.
 
+mod approvals;
 pub(crate) mod crop;
 mod follow;
 pub(crate) mod forward;
@@ -37,6 +38,7 @@ use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rinf::RustSignal;
+use skywave_pages::pages::approvals::ApprovalsPage;
 use skywave_pages::pages::crop::CropPage;
 use skywave_pages::pages::link::LinkPage;
 use skywave_pages::pages::notifications::NotificationsPage;
@@ -56,11 +58,12 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::head::HeadPreferences;
 use crate::signals::{
-    CropIntent, CropShown, LinkIntent, LinkShown, NotificationsIntent, NotificationsShown,
-    PairingIntent, PairingShown, PlatformEffect, ServerAddressesIntent, ServerAddressesShown,
-    SessionInfoIntent, SessionInfoShown, SessionsIntent, SessionsShown, SettingsIntent,
-    SettingsShown, StorageIntent, StorageShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown,
-    UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent, WorktreesShown,
+    ApprovalsIntent, ApprovalsShown, CropIntent, CropShown, LinkIntent, LinkShown,
+    NotificationsIntent, NotificationsShown, PairingIntent, PairingShown, PlatformEffect,
+    ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent, SessionInfoShown,
+    SessionsIntent, SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown,
+    UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown,
+    WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -84,6 +87,7 @@ pub(crate) enum Request {
     /// The hub is closing: save what must be saved. The last request, but
     /// for what sync may still report.
     Stop,
+    Approvals(ApprovalsIntent),
     Crop(CropIntent),
     Link(LinkIntent),
     Notifications(NotificationsIntent),
@@ -107,6 +111,7 @@ pub(crate) enum Request {
 /// `Shown`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
+    Approvals(ApprovalsShown),
     Crop(CropShown),
     Link(LinkShown),
     Notifications(NotificationsShown),
@@ -134,6 +139,7 @@ impl Out {
     /// Sends the signal to Dart, and what is the head's to `head`.
     pub(crate) fn send(self, head: &UnboundedSender<HeadPreferences>) {
         match self {
+            Out::Approvals(shown) => shown.send_signal_to_dart(),
             Out::Crop(shown) => shown.send_signal_to_dart(),
             Out::Link(shown) => shown.send_signal_to_dart(),
             Out::Notifications(shown) => shown.send_signal_to_dart(),
@@ -175,6 +181,7 @@ pub(crate) struct Shared {
 /// Every page's controller.
 #[derive(Debug, Default)]
 pub(crate) struct Pages {
+    approvals: ApprovalsPage,
     crop: CropPage,
     link: LinkPage,
     notifications: NotificationsPage,
@@ -289,6 +296,7 @@ impl Worker {
                 Vec::new()
             }
             Request::ReplicaChanged | Request::Tick | Request::Stop => Vec::new(),
+            Request::Approvals(intent) => approvals::handle(shared, &mut pages.approvals, intent),
             Request::Crop(intent) => crop::handle(shared, &mut pages.crop, intent)
                 .into_iter()
                 .collect(),

@@ -5,6 +5,8 @@
 //! so names are unique across files and avoid Flutter's own.
 //!
 //! - [`app_screen`]: the open session's app screen, whole (`AppScreenUpdate`).
+//! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
+//!   `ApprovalsShown` out).
 //! - [`boot`]: `Boot` in, `Booted`/`BootFailed` out, `HubFailed` on a
 //!   panic.
 //! - [`intents`]: every GUI intent after boot, as one ordered `GuiIntent`.
@@ -42,6 +44,7 @@
 //!   `WorktreesShown` out).
 
 mod app_screen;
+mod approvals;
 mod boot;
 mod crop;
 mod effects;
@@ -66,6 +69,9 @@ mod worktrees;
 pub use app_screen::{
     AppScreenCapture, AppScreenDevice, AppScreenKeyView, AppScreenRow, AppScreenTextResult,
     AppScreenUpdate,
+};
+pub use approvals::{
+    ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
 };
 pub use boot::{Boot, BootFailed, Booted, HubFailed};
 pub use crop::{

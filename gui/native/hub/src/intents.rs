@@ -22,13 +22,8 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             rule,
         } => Action::ResolveApproval {
             id: id("approval", &approval_id)?,
-            decision: match decision {
-                DecisionView::Approve => Decision::Approve,
-                DecisionView::Deny => Decision::Deny,
-            },
-            rule: rule
-                .map(|rule| u8::try_from(rule).map_err(|_| format!("no rule {rule}")))
-                .transpose()?,
+            decision: self::decision(decision),
+            rule: self::rule(rule)?,
         },
         ActionIntent::AnswerQuestion {
             approval_id,
@@ -185,6 +180,19 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
                 .transpose()?,
         ),
     })
+}
+
+pub(crate) fn decision(decision: DecisionView) -> Decision {
+    match decision {
+        DecisionView::Approve => Decision::Approve,
+        DecisionView::Deny => Decision::Deny,
+    }
+}
+
+/// The index of an offered rule, as an answer names it.
+pub(crate) fn rule(rule: Option<u32>) -> Result<Option<u8>, String> {
+    rule.map(|rule| u8::try_from(rule).map_err(|_| format!("no rule {rule}")))
+        .transpose()
 }
 
 pub(crate) fn permission_mode(mode: PermissionModeView) -> PermissionMode {
