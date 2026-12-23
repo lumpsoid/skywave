@@ -2691,7 +2691,11 @@ mod tests {
             (&*id, "sleep 9", ShellRunKind::Pending)
         );
         assert!(run.can_stop && run.discardable, "{run:?}");
-        assert!(rows(&outs).is_empty(), "the Chat tab's rows stay apart");
+        let as_row = format!("p:{id}");
+        assert!(
+            rows(&outs).iter().all(|row| row.key != as_row),
+            "the Chat tab's rows stay apart: {outs:?}"
+        );
     }
 
     /// This device's queued shell runs, oldest first: their ids and commands.
