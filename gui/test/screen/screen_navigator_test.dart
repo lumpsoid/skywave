@@ -8,7 +8,6 @@ import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
 import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
-import 'package:skywave_gui/link/link_banner.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';

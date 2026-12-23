@@ -134,7 +134,8 @@ mod tests {
     /// An online worker whose server's agent login expires soon.
     fn expiring() -> Synced {
         let mut synced = Synced::new();
-        synced.report(LinkReport::Hello(HelloResponse {
+        synced.report(LinkReport::Hello(hello()));
+        synced.report(LinkReport::Devices(HelloResponse {
             login_expires: Some(Utc::now() + TimeDelta::hours(47)),
             ..hello()
         }));
