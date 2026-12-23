@@ -57,9 +57,9 @@ use crate::view::{
     SessionRef, SessionRow, SessionState, SessionView, SettingChange, SettingsView, ShellAlert,
     ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StorageReport, StorageSession,
     StorageView, SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem, ToolApproval,
-    ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageSession, UsageView,
-    ViewState, WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane,
-    WorkdirView,
+    ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView,
+    UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody, WorkdirDownload,
+    WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -3052,6 +3052,22 @@ impl Model {
         }
     }
 
+    pub(crate) fn usage_limits_view(&self) -> UsageLimitsView {
+        self.usage_limits.view()
+    }
+
+    /// Asks for the usage limits if none are stored and no read is on its way.
+    pub(crate) fn open_usage_limits(&mut self) -> Option<Request> {
+        let online = self.reachable();
+        self.usage_limits.open(online)
+    }
+
+    /// Asks for the usage limits again.
+    pub(crate) fn refresh_usage_limits(&mut self) -> Option<Request> {
+        let online = self.reachable();
+        self.usage_limits.refresh(online)
+    }
+
     /// Whether `req` is the usage limits read the page waits on
     /// ([`Seam::usage_limits_answered`](crate::Seam::usage_limits_answered)).
     pub(crate) fn usage_limits_awaited(&self, req: u64) -> bool {
@@ -3850,7 +3866,8 @@ impl Model {
         }
     }
 
-    fn usage_view(&self) -> UsageView {
+    /// What the usage screen totals.
+    pub(crate) fn usage_view(&self) -> UsageView {
         UsageView {
             turns: self.turns.clone(),
             sessions: self

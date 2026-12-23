@@ -29,7 +29,7 @@ use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionListView,
-    ViewState,
+    UsageLimitsView, UsageView, ViewState,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -326,6 +326,33 @@ impl Core {
         lock(&self.shared.state).model.settings_view()
     }
 
+    /// Every turn that reported usage and the sessions they ran in, as of now.
+    pub fn usage(&self) -> UsageView {
+        lock(&self.shared.state).model.usage_view()
+    }
+
+    /// The agent account's usage limits as last read, and where a read of them
+    /// stands.
+    pub fn usage_limits(&self) -> UsageLimitsView {
+        lock(&self.shared.state).model.usage_limits_view()
+    }
+
+    /// Asks for the usage limits if none are stored and no read is on its way.
+    /// Offline nothing is asked, and [`usage_limits`](Core::usage_limits) says
+    /// so.
+    pub fn open_usage_limits(&self) {
+        self.ask(Model::open_usage_limits);
+    }
+
+    /// Asks for the usage limits again, keeping the stored ones until the
+    /// answer. An answer to an earlier ask is then dropped. Offline nothing is
+    /// asked, and [`usage_limits`](Core::usage_limits) says so. For a head
+    /// with a page of its own: unlike
+    /// [`Action::RefreshUsageLimits`], it asks from any screen.
+    pub fn refresh_usage_limits(&self) {
+        self.ask(Model::refresh_usage_limits);
+    }
+
     /// The device's pairing, and how the last attempt to pair went.
     pub fn pairing(&self) -> PairingView {
         lock(&self.shared.state).model.pairing_view()
@@ -337,9 +364,14 @@ impl Core {
     /// head with a pairing page of its own: unlike [`Action::Pair`], it moves
     /// no screen.
     pub fn pair(&self, to: PairUri) {
+        self.ask(|model| model.begin_pairing(to));
+    }
+
+    /// Changes the model alone, and asks the engine for what that returns.
+    fn ask(&self, change: impl FnOnce(&mut Model) -> Option<Request>) {
         self.shared
             .update::<(), Infallible>(|state, requests| {
-                requests.extend(state.model.begin_pairing(to));
+                requests.extend(change(&mut state.model));
                 Ok(())
             })
             .unwrap_or_else(|never| match never {});

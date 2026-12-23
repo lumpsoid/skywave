@@ -6,4 +6,6 @@ pub mod pairing;
 pub mod server_addresses;
 pub mod sessions;
 pub mod settings;
+pub mod usage;
+pub mod usage_limits;
 pub mod worktrees;
