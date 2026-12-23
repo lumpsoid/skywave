@@ -10,8 +10,8 @@ const target = BlobTargetView(
   title: 'make test',
 );
 
-/// The menu as the timeline and the shell show it. What the storage page
-/// does with the callbacks is in its own test.
+/// The menu as the timeline, the shell and the storage page show it. What
+/// each does with the callbacks is in its own test.
 void main() {
   late List<Object> done;
 
@@ -21,10 +21,11 @@ void main() {
       tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: BlobMenu.sending(
+            body: BlobMenu(
               target: target,
-              send: done.add,
               onCrop: done.add,
+              onDelete: (blobId) => done.add('delete $blobId'),
+              onDiscard: (commandId) => done.add('discard $commandId'),
             ),
           ),
         ),
@@ -49,9 +50,7 @@ void main() {
     expect(find.text('Delete this output?'), findsOneWidget);
     expect(done, isEmpty);
     await tap(tester, 'confirm-ok');
-    expect(done, [
-      const GuiIntentAct(action: ActionIntentDeleteBlob(blobId: 'b1')),
-    ]);
+    expect(done, ['delete b1']);
   });
 
   testWidgets('a pending delete is discarded by its command', (tester) async {
@@ -66,8 +65,6 @@ void main() {
       ),
     );
     await tap(tester, 'blob-discard-b1');
-    expect(done, [
-      const GuiIntentAct(action: ActionIntentDiscard(commandId: 'c1')),
-    ]);
+    expect(done, ['discard c1']);
   });
 }

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/session_page.dart';
-import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
@@ -331,7 +330,7 @@ BackgroundWorkView workWith({
 
 /// Rust's side of the session page's channel: it answers each `Open` with
 /// [frame], [shown], [contexts], [now], [ask], [attachments], [composer],
-/// [work], [agent], [safetyCheck], [rows], [search] and [rowEffect] once the
+/// [work], [agent], [safetyCheck], [rows], [search], [shell] and [rowEffect] once the
 /// frame that sent it is over, and records what the page [sent].
 class FakeSession {
   FakeSession({
@@ -347,6 +346,7 @@ class FakeSession {
     this.safetyCheck = safetyCheckOff,
     this.rows = const [],
     this.search,
+    this.shell = const [],
     this.rowEffect,
   }) : frame = frame ?? frameWith(),
        shown = shown ?? tabsWith(),
@@ -371,6 +371,9 @@ class FakeSession {
 
   /// Set, then [show], to open, step or close the search.
   TimelineSearchView? search;
+
+  /// The Shell tab's runs, oldest first.
+  List<ShellRunView> shell;
 
   /// Set, then [show], to ask something of Dart once.
   RowEffectView? rowEffect;
@@ -422,6 +425,7 @@ class FakeSession {
     AgentSettingsView? agent,
     SafetyCheckView? safetyCheck,
     List<TimelineRow>? rows,
+    List<ShellRunView>? shell,
     String sessionId = 's1',
   }) {
     this.frame = frame ?? this.frame;
@@ -434,6 +438,7 @@ class FakeSession {
     this.agent = agent ?? this.agent;
     this.safetyCheck = safetyCheck ?? this.safetyCheck;
     this.rows = rows ?? this.rows;
+    this.shell = shell ?? this.shell;
     _show(sessionId);
   }
 
@@ -459,7 +464,7 @@ class FakeSession {
     safetyCheck: safetyCheck,
     rows: rows,
     search: search,
-    shell: const [],
+    shell: shell,
     rowEffect: rowEffect,
   );
 }
@@ -534,7 +539,7 @@ ShownViewSession tabsWith({
 ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
     ShownViewSubagent(subagent: header);
 
-/// The session page over [shell], recording what it sends, and returns Rust's
+/// The session page over [screen], recording what it sends, and returns Rust's
 /// side, which records what the page asked for and answers with [timeline]'s
 /// rows and [search] (given, they replace [session]'s). A
 /// test that changes what the page's channel shows gives its own [session];
@@ -550,7 +555,6 @@ Future<FakeSession> pumpSession(
   ComposerScreenView? composer,
   TimelineSearchView? search,
   SessionHit? hit,
-  ShellHolder? shell,
   VoidCallback? onSearch,
   VoidCallback? onDetails,
   VoidCallback? onWorkdir,
@@ -582,7 +586,6 @@ Future<FakeSession> pumpSession(
         link: silentLink(),
         screen: screen,
         subagent: screen.subagent,
-        shell: shell,
         hit: hit,
         send: sent.add,
         onSearch: onSearch ?? () {},

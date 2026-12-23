@@ -2806,10 +2806,12 @@ void main() {
       }
 
       await ctrlX(SessionViewKind.shell);
-      expect(sent.last, const GuiIntentStopShell(sessionId: 's1'));
-      expect(session.asked, isEmpty);
+      expect(session.asked, [const SessionIntentStopShell(sessionId: 's1')]);
       await ctrlX(SessionViewKind.chat);
-      expect(session.asked, [const SessionIntentInterrupt(sessionId: 's1')]);
+      expect(session.asked, [
+        const SessionIntentStopShell(sessionId: 's1'),
+        const SessionIntentInterrupt(sessionId: 's1'),
+      ]);
     });
   });
 

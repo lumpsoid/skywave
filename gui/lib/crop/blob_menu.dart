@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Asks [question] before something that can't be undone; true only when
@@ -44,18 +43,6 @@ class BlobMenu extends StatelessWidget {
     required this.onDiscard,
     super.key,
   });
-
-  /// The menu on a screen of Rust's, which hands every choice but the crop to
-  /// [send].
-  BlobMenu.sending({
-    required this.target,
-    required this.onCrop,
-    required SendIntent send,
-    super.key,
-  }) : onDelete = ((blobId) =>
-           send.act(ActionIntentDeleteBlob(blobId: blobId))),
-       onDiscard = ((commandId) =>
-           send.act(ActionIntentDiscard(commandId: commandId)));
 
   final BlobTargetView target;
 

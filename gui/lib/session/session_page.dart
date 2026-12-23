@@ -22,7 +22,6 @@ import 'package:skywave_gui/sessions/create_dialog.dart';
 import 'package:skywave_gui/sessions/rename_dialog.dart';
 import 'package:skywave_gui/session/search_bar.dart';
 import 'package:skywave_gui/session/session_panel.dart';
-import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_view.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/session/trust_command.dart';
@@ -48,8 +47,8 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// its contexts and background work, the view shown with its tabs or the
 /// subagent's header, the Now strip with what the agent asks, how the agent
 /// is set, the composer, the timeline's rows and its search come and go by
-/// [channel]; the shell runs and the app screen still by [send] and their
-/// holders. What a row action asks of Dart (copy, open a file, scroll to a
+/// [channel], the shell runs too; the app screen still by [send] and its
+/// holder. What a row action asks of Dart (copy, open a file, scroll to a
 /// row) it does once, and says its note under the row. A session and its
 /// subagents' views, each a page of its own, share the channel: the one
 /// [onTop] opens it.
@@ -71,7 +70,6 @@ class SessionPage extends StatefulWidget {
     required this.onDetails,
     required this.onWorkdir,
     required this.onCrop,
-    this.shell,
     this.appScreen,
     this.hit,
     this.onHitTaken,
@@ -102,9 +100,6 @@ class SessionPage extends StatefulWidget {
 
   /// Opens the crop page on an output.
   final void Function(BlobTargetView target) onCrop;
-
-  /// The app's shell holder; without one the page keeps its own.
-  final ShellHolder? shell;
 
   /// The app's app-screen holder; without one the page keeps its own.
   final AppScreenHolder? appScreen;
@@ -148,10 +143,7 @@ class _SessionPageState extends State<SessionPage> {
 
   /// The number of the row effect carried out last since the last `Open`.
   int? _effectDone;
-  ShellHolder? _ownShell;
   AppScreenHolder? _ownAppScreen;
-
-  ShellHolder get _shellRuns => widget.shell ?? (_ownShell ??= ShellHolder());
 
   AppScreenHolder get _appScreenHolder =>
       widget.appScreen ?? (_ownAppScreen ??= AppScreenHolder());
@@ -365,7 +357,6 @@ class _SessionPageState extends State<SessionPage> {
     _shown.dispose();
     _composerFocus.dispose();
     _searchFocus.dispose();
-    _ownShell?.dispose();
     _ownAppScreen?.dispose();
     _work.dispose();
     super.dispose();
@@ -682,7 +673,7 @@ class _SessionPageState extends State<SessionPage> {
     if (ctrl && key == LogicalKeyboardKey.keyX) {
       if (_textSelected) return KeyEventResult.ignored;
       if (_shell) {
-        widget.send(GuiIntentStopShell(sessionId: _screen.sessionId));
+        _send(SessionIntentStopShell(sessionId: _screen.sessionId));
       } else {
         _interrupt();
       }
@@ -911,8 +902,9 @@ class _SessionPageState extends State<SessionPage> {
                       SessionViewKind.shell => ShellView(
                         link: widget.link,
                         sessionId: screen.sessionId,
-                        shell: _shellRuns,
-                        send: widget.send,
+                        runs: shown?.shell ?? const [],
+                        shown: _shown,
+                        sendSession: _send,
                         onCrop: widget.onCrop,
                       ),
                       SessionViewKind.screen => AppScreenView(

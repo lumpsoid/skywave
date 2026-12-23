@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:skywave_gui/session/composer.dart';
-import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_output.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -26,36 +26,41 @@ ComposerScreenView shellComposer({
   snippets: snippets,
 );
 
-ShellRunRow shellRun(
+ShellRunView shellRun(
   String key,
   String command, {
   ShellRunKind state = ShellRunKind.running,
-  String stateLabel = 'running 3s',
+  String stateLabel = 'running since 14:02:11',
   bool canStop = true,
   bool discardable = false,
   String tail = '',
-  int? lines,
+  String? tailNote,
   BlobFacts? output,
   bool expanded = false,
   String? whole,
   String? wholeNote,
   BlobTargetView? target,
-}) => ShellRunRow(
+}) => ShellRunView(
   key: key,
   command: command,
   state: state,
   stateLabel: stateLabel,
   tail: tail,
-  lines: lines ?? (tail.isEmpty ? 0 : tail.split('\n').length),
+  tailNote: tailNote,
   output: output,
-  truncated: output != null,
   expanded: expanded,
   whole: whole,
   wholeNote: wholeNote,
   target: target,
-  stopping: false,
   discardable: discardable,
   canStop: canStop,
+);
+
+/// A page on the Shell tab, its runs [runs].
+FakeSession shellSession(List<ShellRunView> runs) => FakeSession(
+  composer: shellComposer(),
+  shown: tabsWith(view: SessionViewKind.shell),
+  shell: runs,
 );
 
 List<TimelineRow> timelineOf(String text) => [row('s:1', text)];
@@ -64,36 +69,6 @@ IconButton iconButton(WidgetTester tester, String key) =>
     tester.widget<IconButton>(find.byKey(Key(key)));
 
 void main() {
-  test('a snapshot, then diffs, fold into the runs Rust holds', () {
-    final holder = ShellHolder();
-    var notified = 0;
-    holder
-      ..addListener(() => notified++)
-      ..apply(
-        ShellUpdateSnapshot(
-          sessionId: 's1',
-          runs: [shellRun('a', 'make'), shellRun('b', 'ls')],
-        ),
-      )
-      ..apply(
-        ShellUpdateUpserted(
-          key: 'a',
-          run: shellRun('a', 'make', stateLabel: 'exit 0'),
-          index: 0,
-        ),
-      )
-      ..apply(
-        ShellUpdateUpserted(key: 'c', run: shellRun('c', 'pwd'), index: 2),
-      )
-      ..apply(const ShellUpdateRemoved(key: 'b'));
-    expect(holder.sessionId, 's1');
-    expect(
-      [for (final run in holder.runs) '${run.key}=${run.stateLabel}'],
-      ['a=exit 0', 'c=running 3s'],
-    );
-    expect(notified, 4);
-  });
-
   testWidgets('the Shell tab shows only while the server runs shell '
       'commands, and the composer has no shell toggle', (tester) async {
     final sent = <GuiIntent>[];
@@ -146,34 +121,33 @@ void main() {
 
   testWidgets('shell mode swaps the timeline for the runs and shows the '
       'cwd prompt', (tester) async {
-    final sent = <GuiIntent>[];
-    final shell = ShellHolder()
-      ..apply(
-        ShellUpdateSnapshot(
-          sessionId: 's1',
-          runs: [
-            shellRun('r1', 'cargo test', tail: 'running 3 tests'),
-            shellRun(
-              'r2',
-              'make',
-              state: ShellRunKind.pending,
-              stateLabel: 'queued 14:02:11',
-              discardable: true,
-            ),
-          ],
-        ),
-      );
+    final session = shellSession([
+      shellRun(
+        'r1',
+        'cargo test',
+        tail: 'test b ... ok\ntest c ... ok',
+        tailNote: '… 12 earlier lines',
+      ),
+      shellRun(
+        'r2',
+        'make',
+        state: ShellRunKind.pending,
+        stateLabel: 'queued 14:02:11',
+        discardable: true,
+      ),
+    ]);
     await pumpSession(
       tester,
       screen: screenWith(),
-      composer: shellComposer(),
+      session: session,
       timeline: timelineOf('from the agent'),
-      shell: shell,
-      sent: sent,
+      sent: [],
     );
     expect(find.text('from the agent'), findsNothing);
     expect(find.text('cargo test'), findsOneWidget);
-    expect(find.text('running 3 tests'), findsOneWidget);
+    // The tail as Rust cut it, and what it leaves out.
+    expect(find.text('test b ... ok\ntest c ... ok'), findsOneWidget);
+    expect(find.text('… 12 earlier lines'), findsOneWidget);
     expect(find.text('queued 14:02:11'), findsOneWidget);
     // The prompt reads cwd, condition, sigil, left to right.
     final cwd = tester.getTopLeft(find.byKey(const Key('shell-cwd')));
@@ -189,69 +163,124 @@ void main() {
     );
     expect(cwd.dx < chip.dx && chip.dx < sigil.dx, isTrue);
 
-    // Each run's own stop names it.
+    // Each run's own stop names it, as Edit and Discard do.
     await tester.tap(find.byTooltip('Stop this run').last);
-    expect(sent.whereType<GuiIntentStopShellRun>().single.runId, 'r1');
+    await tester.tap(find.text('Edit'));
     await tester.tap(find.text('Discard'));
-    final discard = sent.whereType<GuiIntentAct>().single.action;
-    expect((discard as ActionIntentDiscard).commandId, 'r2');
+    expect(session.asked, [
+      const SessionIntentStopShellRun(sessionId: 's1', runId: 'r1'),
+      const SessionIntentEditQueued(sessionId: 's1', commandId: 'r2'),
+      const SessionIntentDiscard(sessionId: 's1', commandId: 'r2'),
+    ]);
 
-    // Positive control: agent mode shows the timeline.
-    await tester.pumpWidget(const SizedBox());
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      composer: shellComposer(mode: ComposerModeView.agent),
-      timeline: timelineOf('from the agent'),
-      shell: shell,
-      sent: sent,
-    );
+    // Positive control: the Chat tab shows the timeline.
+    session.show(shown: tabsWith(view: SessionViewKind.chat, shell: true));
+    await tester.pumpAndSettle();
     expect(find.text('from the agent'), findsOneWidget);
     expect(find.text('cargo test'), findsNothing);
   });
 
-  testWidgets('Show all opens the whole output in the app, with a copy, '
-      'and closing it collapses the run', (tester) async {
-    final sent = <GuiIntent>[];
+  testWidgets("a run's output downloads, and its delete goes once asked", (
+    tester,
+  ) async {
     const blob = BlobFacts(
       blobId: 'b1',
       state: BlobStateKind.notDownloaded,
       label: 'not downloaded · 4.0 KiB',
       canDownload: true,
     );
-    final shell = ShellHolder()
-      ..apply(
-        ShellUpdateSnapshot(
-          sessionId: 's1',
-          runs: [
-            shellRun(
-              'r1',
-              'cargo test',
-              state: ShellRunKind.succeeded,
-              stateLabel: 'exit 0 · 2s',
-              canStop: false,
-              tail: 'line 11\nline 12',
-              lines: 12,
-              output: blob,
-            ),
-          ],
-        ),
-      );
+    const target = BlobTargetView(
+      blobId: 'b1',
+      canCrop: true,
+      deleteQuestion: 'Delete this output?',
+      title: 'cargo test',
+    );
+    final session = shellSession([
+      shellRun(
+        'r1',
+        'cargo test',
+        state: ShellRunKind.succeeded,
+        stateLabel: 'exit 0 · 2s',
+        canStop: false,
+        tail: 'line 12',
+        output: blob,
+        target: target,
+      ),
+    ]);
     await pumpSession(
       tester,
       screen: screenWith(),
-      composer: shellComposer(),
+      session: session,
       timeline: timelineOf('hello'),
-      shell: shell,
-      sent: sent,
+      sent: [],
+    );
+    expect(find.text('whole output · ${blob.label}'), findsOneWidget);
+    await tester.tap(find.text('Download'));
+    await tester.tap(find.byKey(const Key('blob-menu-b1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('blob-delete')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(session.asked, [
+      const SessionIntentDownloadBlob(sessionId: 's1', blobId: 'b1'),
+      const SessionIntentDeleteBlob(sessionId: 's1', blobId: 'b1'),
+    ]);
+  });
+
+  testWidgets('Show all opens the whole output in the app, with a copy, '
+      'and closing it collapses the run', (tester) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    const blob = BlobFacts(
+      blobId: 'b1',
+      state: BlobStateKind.notDownloaded,
+      label: 'not downloaded · 4.0 KiB',
+      canDownload: true,
+    );
+    ShellRunView run({bool expanded = false, String? whole}) => shellRun(
+      'r1',
+      'cargo test',
+      state: ShellRunKind.succeeded,
+      stateLabel: 'exit 0 · 2s',
+      canStop: false,
+      tail: 'line 11\nline 12',
+      tailNote: '… 10 earlier lines',
+      output: blob,
+      expanded: expanded,
+      whole: whole,
+      wholeNote: whole == null ? null : '… 3 earlier lines not shown',
+    );
+    final session = shellSession([run()]);
+    await pumpSession(
+      tester,
+      screen: screenWith(),
+      session: session,
+      timeline: timelineOf('hello'),
+      sent: [],
     );
     // The card holds the tail only, and opens nothing outside the app.
     expect(find.text('line 1'), findsNothing);
     expect(find.text('Open'), findsNothing);
     await tester.tap(find.byKey(const Key('shell-show-r1')));
     await tester.pumpAndSettle();
-    final expand = sent.whereType<GuiIntentExpandShellRun>().single;
-    expect((expand.sessionId, expand.runId), ('s1', 'r1'));
+    expect(session.asked, [
+      const SessionIntentExpandShellRun(sessionId: 's1', runId: 'r1'),
+    ]);
 
     // Not here yet: where the download stands, and its button.
     final view = find.byType(ShellOutputView);
@@ -260,28 +289,17 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const Key('shell-output-lines')), findsNothing);
-
-    // Rust sends the whole output in the expanded row.
-    final whole = [for (var n = 1; n <= 12; n++) 'line $n'].join('\n');
-    shell.apply(
-      ShellUpdateUpserted(
-        key: 'r1',
-        index: 0,
-        run: shellRun(
-          'r1',
-          'cargo test',
-          state: ShellRunKind.succeeded,
-          stateLabel: 'exit 0 · 2s',
-          canStop: false,
-          tail: 'line 11\nline 12',
-          lines: 12,
-          output: blob,
-          expanded: true,
-          whole: '$whole\n',
-          wholeNote: '… 3 earlier lines not shown',
-        ),
-      ),
+    await tester.tap(
+      find.descendant(of: view, matching: find.text('Download')),
     );
+    expect(
+      session.asked.last,
+      const SessionIntentDownloadBlob(sessionId: 's1', blobId: 'b1'),
+    );
+
+    // Rust sends the whole output in the expanded run.
+    final whole = [for (var n = 1; n <= 12; n++) 'line $n'].join('\n');
+    session.show(shell: [run(expanded: true, whole: '$whole\n')]);
     await tester.pumpAndSettle();
     final lines = find.byKey(const Key('shell-output-lines'));
     expect(
@@ -295,14 +313,37 @@ void main() {
     expect(find.text('… 3 earlier lines not shown'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('shell-output-copy')));
-    final copy = sent.whereType<GuiIntentCopyShellOutput>().single;
-    expect((copy.sessionId, copy.runId), ('s1', 'r1'));
-    expect(sent.whereType<GuiIntentCollapseShellRun>(), isEmpty);
+    expect(
+      session.asked.last,
+      const SessionIntentCopyShellOutput(sessionId: 's1', runId: 'r1'),
+    );
+    // Rust's answer: what to copy, and what to say of it in the view.
+    session
+      ..rowEffect = RowEffectView(
+        number: 1,
+        key: 'r:r1',
+        kind: RowEffectKindCopy(text: whole, note: 'copied 91 B'),
+      )
+      ..show();
+    await tester.pumpAndSettle();
+    expect(copied, [whole]);
+    expect(
+      find.descendant(of: view, matching: find.text('copied 91 B')),
+      findsOneWidget,
+    );
+    // The same screen again copies nothing more.
+    session.show();
+    await tester.pumpAndSettle();
+    expect(copied, hasLength(1));
+    expect(session.asked.whereType<SessionIntentCollapseShellRun>(), isEmpty);
 
     await tester.tap(find.byType(CloseButton));
     await tester.pumpAndSettle();
     expect(view, findsNothing);
-    expect(sent.whereType<GuiIntentCollapseShellRun>().single.runId, 'r1');
+    expect(
+      session.asked.last,
+      const SessionIntentCollapseShellRun(sessionId: 's1', runId: 'r1'),
+    );
   });
 
   testWidgets(
@@ -317,17 +358,10 @@ void main() {
       await pumpSession(
         tester,
         screen: screenWith(),
-        composer: shellComposer(),
+        session: shellSession([
+          shellRun('r1', 'cargo test', tail: 'line 1', target: target),
+        ]),
         timeline: timelineOf('hello'),
-        shell: ShellHolder()
-          ..apply(
-            ShellUpdateSnapshot(
-              sessionId: 's1',
-              runs: [
-                shellRun('r1', 'cargo test', tail: 'line 1', target: target),
-              ],
-            ),
-          ),
         sent: [],
         onCrop: cropped.add,
       );
@@ -553,30 +587,22 @@ void main() {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final sent = <GuiIntent>[];
-    final shell = ShellHolder()
-      ..apply(
-        ShellUpdateSnapshot(
-          sessionId: 's1',
-          runs: [
-            shellRun('r1', 'cargo test'),
-            shellRun(
-              'r2',
-              'ls -la',
-              state: ShellRunKind.succeeded,
-              stateLabel: 'exit 0',
-              canStop: false,
-            ),
-          ],
-        ),
-      );
+    final session = shellSession([
+      shellRun('r1', 'cargo test'),
+      shellRun(
+        'r2',
+        'ls -la',
+        state: ShellRunKind.succeeded,
+        stateLabel: 'exit 0',
+        canStop: false,
+      ),
+    ]);
     await pumpSession(
       tester,
       screen: screenWith(),
-      composer: shellComposer(),
+      session: session,
       timeline: timelineOf('hello'),
-      shell: shell,
-      sent: sent,
+      sent: [],
     );
     await tester.tap(find.byKey(const Key('shell-save-r1')));
     await tester.pumpAndSettle();
@@ -586,34 +612,40 @@ void main() {
     );
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    final named = sent.whereType<GuiIntentSaveShellCommand>().single;
-    expect(named.command, 'cargo test');
-    expect(named.name, 'tests');
 
     // Saved with no name: the dialog's blank name goes through as ''.
     await tester.tap(find.byKey(const Key('shell-save-r1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    final unnamed = sent.whereType<GuiIntentSaveShellCommand>().last;
-    expect(unnamed.command, 'cargo test');
-    expect(unnamed.name, '');
 
-    // Cancelled: nothing more is sent.
+    // Cancelled: nothing is sent.
     await tester.tap(find.byKey(const Key('shell-save-r1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentSaveShellCommand>(), hasLength(2));
 
     // A finished run saves too: the button is there in every state.
     await tester.tap(find.byKey(const Key('shell-save-r2')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    final finished = sent.whereType<GuiIntentSaveShellCommand>().last;
-    expect(finished.command, 'ls -la');
-    expect(finished.name, '');
-    expect(sent.whereType<GuiIntentSaveShellCommand>(), hasLength(3));
+    expect(session.asked.whereType<SessionIntentSaveShellCommand>(), [
+      const SessionIntentSaveShellCommand(
+        sessionId: 's1',
+        runId: 'r1',
+        name: 'tests',
+      ),
+      const SessionIntentSaveShellCommand(
+        sessionId: 's1',
+        runId: 'r1',
+        name: '',
+      ),
+      const SessionIntentSaveShellCommand(
+        sessionId: 's1',
+        runId: 'r2',
+        name: '',
+      ),
+    ]);
   });
 }
