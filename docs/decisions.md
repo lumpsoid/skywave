@@ -2259,8 +2259,11 @@ page's failure shows as a snackbar over another.
 **Rejected:**
 - A sync engine inside the core, or a replica it writes behind its own lock,
   as exceptions to C5 and C7 (user decision): they describe the code before
-  the refactor. A page's long work (a VACUUM, a large search) that would hold
-  up the worker, and so the link, becomes a job (C9).
+  the refactor. A page's long work (a large search) that would hold up the
+  worker, and so the link, becomes a job (C9). Giving this device's free space
+  back is not one: a `VACUUM` on another thread would still hold the one
+  connection, and so the worker. It runs on the worker in short steps, each a
+  request of its own.
 - Keeping the timeline diffs as an exception from the start (user decision):
   one shape first, and an optimization only where it is shown to be needed.
 - Controllers inside the replica crate: the TUI would carry the GUI's pages.
