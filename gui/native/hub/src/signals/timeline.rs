@@ -58,6 +58,11 @@ pub struct TimelineRow {
     /// An agent message worth opening in the reader (present's
     /// `markdown::readable`); false for every other row.
     pub readable: bool,
+    /// For a readable row, the section that holds the whole message once
+    /// it is expanded and its content is here: the reader shows that
+    /// section's `markdown` in place of the row's. `None` while only the
+    /// head is here, and for every other row.
+    pub reader_section: Option<u32>,
     /// What the row is marked with beside its author or name: `imported`
     /// on the imported kinds; `None` for every other.
     pub mark: Option<String>,

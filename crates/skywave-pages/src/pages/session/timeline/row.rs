@@ -154,6 +154,7 @@ pub(super) fn creating_row(pending: &PendingSession) -> TimelineRow {
         text,
         markdown: Vec::new(),
         readable: false,
+        reader_section: None,
         mark: None,
         time_label: None,
         at_ms: None,
@@ -197,6 +198,7 @@ pub(super) fn row(
         text: String::new(),
         markdown: Vec::new(),
         readable: false,
+        reader_section: None,
         mark: None,
         time_label: None,
         at_ms: None,
@@ -486,6 +488,12 @@ pub(super) fn row(
         .filter(|s| row.expanded || !s.hidden)
         .filter_map(|s| section_view(s, row.expanded, heads))
         .collect();
+    row.reader_section = row
+        .sections
+        .iter()
+        .position(|section| !section.markdown.is_empty())
+        .filter(|_| row.readable)
+        .and_then(|at| u32::try_from(at).ok());
     row.blob_target = entry_target(entry, session).as_ref().map(target_view);
     row
 }
@@ -1445,6 +1453,35 @@ pub(in crate::pages::session) mod tests {
             rows.iter().map(|r| r.readable).collect::<Vec<_>>(),
             [false, true, false]
         );
+    }
+
+    #[test]
+    fn the_reader_shows_a_long_messages_whole_section_once_expanded() {
+        let long = |seq| TimelineItem::Logged {
+            parent: None,
+            seq: Seq(seq),
+            at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 0, 0).unwrap(),
+            context: ContextId::new(),
+            entry: Entry::AgentMessage {
+                text: "# Plan\n\nstep".into(),
+                full: Some(FullView::Inline("# Plan\n\nstep\n\nmore".to_owned())),
+            },
+        };
+        let shown = |expanded: &[u64]| {
+            rows(
+                &session(vec![long(1), agent(2, 0, "# Short\n\nplan")]),
+                &expanded.iter().map(|&seq| Seq(seq)).collect(),
+                &mut BlobHeads::default(),
+                &mut RuleCandidates::default(),
+                Path::new("/data"),
+            )
+            .iter()
+            .map(|row| row.reader_section)
+            .collect::<Vec<_>>()
+        };
+
+        assert_eq!(shown(&[]), [None, None], "only the head is here");
+        assert_eq!(shown(&[1, 2]), [Some(0), None]);
     }
 
     #[test]

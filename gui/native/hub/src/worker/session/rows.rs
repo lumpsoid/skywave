@@ -59,6 +59,7 @@ impl From<page::TimelineRow> for TimelineRow {
             text: row.text,
             markdown: into_all(row.markdown),
             readable: row.readable,
+            reader_section: row.reader_section,
             mark: row.mark,
             time_label: row.time_label,
             at_ms: row.at_ms,

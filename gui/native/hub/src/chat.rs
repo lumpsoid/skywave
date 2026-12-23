@@ -187,6 +187,7 @@ fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
         text,
         markdown: Vec::new(),
         readable: false,
+        reader_section: None,
         mark: None,
         time_label: None,
         at_ms: None,
