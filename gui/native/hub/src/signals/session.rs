@@ -97,6 +97,18 @@ pub enum SessionIntent {
         session_id: String,
         context_id: Option<String>,
     },
+    /// Show `view`, a tab. Chat and Shell set what the composer writes; the mode
+    /// left keeps its text as a draft.
+    ShowView {
+        session_id: String,
+        view: SessionViewKind,
+    },
+    /// Show the steps of the subagent that `call` (a row's `opens`, a task's
+    /// `call`) started; Rust opens its page. Messages still go to the main agent.
+    ViewSubagent {
+        session_id: String,
+        call: String,
+    },
     /// End the agent's turn; the agent runs on.
     Interrupt {
         session_id: String,
@@ -153,6 +165,8 @@ pub enum SessionShown {
         /// The header, and what the session panel says of the session and
         /// offers to do to it.
         frame: Box<SessionFrameView>,
+        /// Which view of the session this is: the page of another one leaves it.
+        shown: Box<ShownView>,
         /// The session's contexts, and which of them the timeline shows.
         contexts: Box<ContextsView>,
         /// The strip above the composer: what the agent does right now.
@@ -169,6 +183,59 @@ pub enum SessionShown {
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },
+}
+
+/// What the page's body is of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum ShownView {
+    /// The session itself, by one of its tabs.
+    Session {
+        view: SessionViewKind,
+        /// Under the header, in order: Chat, then Shell while the server runs
+        /// shell commands (or shell mode is on), then Screen where it drives
+        /// screens.
+        tabs: Vec<ViewTab>,
+    },
+    /// A subagent's own steps: its timeline, with no tabs.
+    Subagent { subagent: SubagentHeaderView },
+}
+
+/// One of the session page's views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
+pub enum SessionViewKind {
+    /// The timeline, with the agent composer.
+    Chat,
+    /// This session's shell runs, with the shell composer.
+    Shell,
+    /// The app screen the server drives.
+    Screen,
+}
+
+/// A tab of the session page: `Chat`, `Shell`, `Screen`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ViewTab {
+    pub kind: SessionViewKind,
+    pub label: String,
+}
+
+/// The subagent a session view shows, for its header.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct SubagentHeaderView {
+    /// Its `Agent` call: which subagent this is.
+    pub call: String,
+    /// As its call's title.
+    pub title: String,
+    /// Where it is: the session, then the subagents it runs under,
+    /// outermost first: `work › outer`.
+    pub trail: String,
+    /// `running · 14 steps · Write src/sync.rs`, `finished · 14 steps`.
+    pub status_label: String,
+    /// Still at work.
+    pub live: bool,
+    /// The task to stop with `SessionIntent::StopTask` while it runs as one; `None` for
+    /// a finished subagent and for a foreground one, which has no task
+    /// (Interrupt ends it with the turn).
+    pub task_id: Option<String>,
 }
 
 /// The session's name and place, with what the panel offers to do to it.

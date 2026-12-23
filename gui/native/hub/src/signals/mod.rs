@@ -97,8 +97,8 @@ pub use pairing::{
 };
 pub use screen::{
     AgentState, ComposerFile, ComposerImage, ComposerModeView, ComposerTranscription, ComposerView,
-    HistoryRowView, HistorySearchView, ScreenUpdate, ScreenView, SessionScreen, SessionViewKind,
-    ShellPromptView, SnippetView, SubagentHeaderView, ViewTab,
+    HistoryRowView, HistorySearchView, ScreenUpdate, ScreenView, SessionScreen, ShellPromptView,
+    SnippetView,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
@@ -108,7 +108,8 @@ pub use session::{
     EffortView, GivenAnswerView, LoopRow, ModeOption, ModelOption, NowBackground, NowOffline,
     NowStep, NowStop, NowStrip, OwnAnswerView, PermissionModeView, QuestionChoiceView,
     QuestionPartView, SafetyCheckView, SessionApprovalView, SessionFrameView, SessionIntent,
-    SessionQuestionView, SessionShown, StopHeadings, StopTarget, TaskRow,
+    SessionQuestionView, SessionShown, SessionViewKind, ShownView, StopHeadings, StopTarget,
+    SubagentHeaderView, TaskRow, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,

@@ -2187,14 +2187,19 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   again. Viewing the current context shows the whole session. New session
   here moves the core past `Head`, which then saves the draft of the session
   it left.
-- **View tabs** (`SessionScreen::view`, `SessionScreen::tabs`): a row under
+- **View tabs** (`SessionShown`'s `shown`, a `ShownView`): a row under
   the header, Chat, Shell (while the server runs shell commands, or in
   shell mode) and Screen (where the server drives screens), with
   Search at its right end in Chat; a lone Chat tab is
-  left out, and a subagent's view has no row. The hub works the view out
-  from the core's composer mode and its own app-screen flag (D65), so
-  there is one source: `ShowView` sets them (Chat and Shell through
-  `SetComposerMode`, which also closes the app screen). The Now strip and
+  left out, and a subagent's view has no row: it is `ShownView::Subagent`,
+  with its header, opened by `ViewSubagent`. The session page
+  (`session/views.rs`) works the view out from the core's composer mode and
+  from whether it has the app screen open (D65), so there is one source:
+  `SessionIntent::ShowView` sets them (Chat and Shell through
+  `SetComposerMode`, which also closes the app screen), and a tab not offered
+  changes nothing. A session and its subagent's views share the channel, so
+  each Dart page drops a screen of another's view. Until Rust's first answer
+  the session's page shows no view and keeps the row's height. The Now strip and
   the composer stay in every tab; Ctrl+X stops the shell in Shell and
   interrupts otherwise. In Shell the prompt (cwd, condition chip, sigil)
   sits inside the composer's input box on the text's first line, no
@@ -2239,8 +2244,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   pill hides in shell mode. They come by the session page's own
   channel, `SessionIntent` and `SessionShown`
   (`skywave_pages::pages::session::SessionPage`, mapped in
-  `worker/session.rs`), as do the header, the session panel with the
-  contexts, and the Now strip; the rest of the page is still `Head`'s
+  `worker/session.rs`), as do the header, the view tabs, the session panel
+  with the contexts, and the Now strip; the rest of the page is still `Head`'s
   (`SessionScreen`). The page decides whether a pick switches anything: one
   that asks for what the agent already is, or will be once a waiting switch
   lands, queues nothing, so the current option takes a waiting switch back
@@ -2249,8 +2254,11 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   the composer until the next one. A session and its subagents' views are
   Dart pages of their own over the one controller: the page on top opens it,
   under a new `visit` each time it comes back there.
-- **App screen** (D65): opened from the Screen tab (`ShowView`). The
-  GUI keeps the timeline unmounted while it is open. The hub sends
+- **App screen** (D65): opened from the Screen tab
+  (`SessionIntent::ShowView`). The session page holds that it is open while it
+  stays on the session, a subagent's view included, and asks for the devices.
+  The GUI keeps the timeline unmounted while it is open. What it shows is still
+  the head's: the hub sends
   `AppScreenUpdate` only when it differs from the last one sent, and again on
   `AppReady`.
 - **Workdir text** is part of the workdir page's screen (`WorkdirShown`), for
@@ -2566,7 +2574,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   the newest row. `HistorySearchMove`, `HistorySearchAccept` (fills the
   field, caret at the end, never runs it), `HistorySearchPick` (a row tap)
   and `HistorySearchClose` (Esc, keeps the text) are the other intents;
-  leaving shell mode (`ShowView`) and `ComposerSubmit` close it.
+  leaving shell mode (the head sees it in the core's snapshot) and
+  `ComposerSubmit` close it.
   `ComposerView::history_search` carries at most 100 rows, the selected row,
   a `matching/total` count and an empty label, each row's matched chars as
   `Utf16Range`s. Dart only

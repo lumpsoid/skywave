@@ -281,11 +281,13 @@ BackgroundWorkView workWith({
 );
 
 /// Rust's side of the session page's channel: it answers each `Open` with
-/// [frame], [contexts], [now], [work], [agent] and [safetyCheck] once the frame
-/// that sent it is over, and records what the page [sent].
+/// [frame], [shown], [contexts], [now], [ask], [work], [agent] and
+/// [safetyCheck] once the frame that sent it is over, and records what the
+/// page [sent].
 class FakeSession {
   FakeSession({
     SessionFrameView? frame,
+    ShownView? shown,
     ContextsView? contexts,
     NowStrip? now,
     this.ask,
@@ -293,12 +295,14 @@ class FakeSession {
     AgentSettingsView? agent,
     this.safetyCheck = safetyCheckOff,
   }) : frame = frame ?? frameWith(),
+       shown = shown ?? tabsWith(),
        contexts = contexts ?? contextsWith(),
        now = now ?? nowWith(),
        work = work ?? workWith(),
        agent = agent ?? askAgent;
 
   SessionFrameView frame;
+  ShownView shown;
   ContextsView contexts;
   NowStrip now;
 
@@ -307,6 +311,9 @@ class FakeSession {
   BackgroundWorkView work;
   AgentSettingsView agent;
   SafetyCheckView safetyCheck;
+
+  /// False for a Rust that has not answered `Open` yet; [show] still does.
+  bool answers = true;
 
   final sent = <SessionIntent>[];
   final epoch = ValueNotifier(0);
@@ -326,6 +333,7 @@ class FakeSession {
 
   void _onSent(SessionIntent intent) {
     sent.add(intent);
+    if (!answers) return;
     if (intent case SessionIntentOpen(:final sessionId)) {
       scheduleMicrotask(() => _show(sessionId));
     }
@@ -334,6 +342,7 @@ class FakeSession {
   /// Sends the page as it changes; what is not given stays.
   void show({
     SessionFrameView? frame,
+    ShownView? shown,
     ContextsView? contexts,
     NowStrip? now,
     BackgroundWorkView? work,
@@ -342,6 +351,7 @@ class FakeSession {
     String sessionId = 's1',
   }) {
     this.frame = frame ?? this.frame;
+    this.shown = shown ?? this.shown;
     this.contexts = contexts ?? this.contexts;
     this.now = now ?? this.now;
     this.work = work ?? this.work;
@@ -356,6 +366,7 @@ class FakeSession {
     SessionShownPage(
       sessionId: sessionId,
       frame: frame,
+      shown: shown,
       contexts: contexts,
       now: now,
       ask: ask,
@@ -411,43 +422,46 @@ SessionApprovalView approvalWith({
   answer: answer,
 );
 
-/// A session screen. Its view is the composer's mode's unless [view] says
-/// (the hub's rule), and its tabs follow [shellEnabled] and [screenEnabled];
-/// none in a subagent's view.
+/// A session screen; in the view of the subagent of the call [subagent], if
+/// given.
 SessionScreen screenWith({
   ComposerView composer = composerAt1,
   List<SnippetView> snippets = const [],
   CreatePrompt? create,
-  bool shellEnabled = false,
-  bool screenEnabled = false,
-  SessionViewKind? view,
-  SubagentHeaderView? subagent,
+  String? subagent,
 }) => SessionScreen(
   sessionId: 's1',
   composer: composer,
   snippets: snippets,
   subagent: subagent,
   create: create,
-  view: subagent != null
-      ? SessionViewKind.chat
-      : view ??
-            (composer.mode == ComposerModeView.shell
-                ? SessionViewKind.shell
-                : SessionViewKind.chat),
+);
+
+/// The session's own view on [view], with Shell and Screen offered as the
+/// server's; Shell too while it is on, as Rust does.
+ShownViewSession tabsWith({
+  SessionViewKind view = SessionViewKind.chat,
+  bool shell = false,
+  bool screen = false,
+}) => ShownViewSession(
+  view: view,
   tabs: [
-    if (subagent == null) ...[
-      const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
-      if (shellEnabled || composer.mode == ComposerModeView.shell)
-        const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
-      if (screenEnabled)
-        const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
-    ],
+    const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
+    if (shell || view == SessionViewKind.shell)
+      const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
+    if (screen) const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
   ],
 );
 
+/// A subagent's own view, headed by [header].
+ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
+    ShownViewSubagent(subagent: header);
+
 /// The session page over [timeline], [shell] and [search], recording what
 /// it sends. A test that changes what the page's channel shows, or looks at
-/// what it asked for, gives its own [session].
+/// what it asked for, gives its own [session]; the page listens to the one it
+/// was mounted with. Without one the tab shown is the composer's mode's, as
+/// Rust does.
 Future<void> pumpSession(
   WidgetTester tester, {
   required SessionScreen screen,
@@ -461,13 +475,23 @@ Future<void> pumpSession(
   VoidCallback? onWorkdir,
   void Function(BlobTargetView target)? onCrop,
 }) async {
+  final from =
+      session ??
+      FakeSession(
+        shown: tabsWith(
+          view: screen.composer.mode == ComposerModeView.shell
+              ? SessionViewKind.shell
+              : SessionViewKind.chat,
+        ),
+      );
   await tester.pumpWidget(
     MaterialApp(
       home: SessionPage(
-        channel: (session ?? FakeSession()).channel,
+        channel: from.channel,
         onTop: true,
         link: silentLink(),
         screen: screen,
+        subagent: screen.subagent,
         timeline: timeline,
         shell: shell,
         search: search,

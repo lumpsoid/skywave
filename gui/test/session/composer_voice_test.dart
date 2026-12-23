@@ -95,6 +95,7 @@ void main() {
           onTop: true,
           link: silentLink(),
           screen: screenWith(composer: draft),
+          subagent: null,
           timeline: _holding(),
           send: sent.add,
           onSearch: () {},

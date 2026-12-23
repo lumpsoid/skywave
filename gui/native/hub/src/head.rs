@@ -25,8 +25,8 @@ use skywave_replica::model::{AttachedFile, AttachedImage};
 use skywave_replica::searched_text;
 use skywave_replica::{
     Action, BlobState, BlobView, CallId, CommandId, ComposerMode, ContentHash, Entry, Outgoing,
-    RunWhen, Screen, ScreenAction, Seq, SessionId, SessionView, SnippetId, TimelineItem,
-    TranscriptionState, ViewState,
+    RunWhen, Screen, Seq, SessionId, SessionView, SnippetId, TimelineItem, TranscriptionState,
+    ViewState,
 };
 
 use crate::attach::{AttachSource, Prepared};
@@ -42,8 +42,8 @@ use crate::screen::{RecreateUi, Ui};
 use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, GuiIntent, HistoryRowView,
-    HistorySearchView, NotifyKind, PlatformEffect, ScreenUpdate, SearchUpdate, SessionViewKind,
-    ShellRunRow, ShellUpdate, TimelineRow, TimelineUpdate, Utf16Range,
+    HistorySearchView, NotifyKind, PlatformEffect, ScreenUpdate, SearchUpdate, ShellRunRow,
+    ShellUpdate, TimelineRow, TimelineUpdate, Utf16Range,
 };
 
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -226,9 +226,6 @@ struct SessionHead {
     /// The shell runs whose rows carry their whole output.
     shell_expanded: HashSet<CommandId>,
     outputs: shell::Outputs,
-    /// The app screen is shown in place of the timeline (D65). Kept here,
-    /// not in the core: a session's head only.
-    app_screen: bool,
     /// The device the app screen shows, as the user picked it; `None` for
     /// the default device.
     app_screen_device: Option<String>,
@@ -261,7 +258,6 @@ impl SessionHead {
             candidates: RuleCandidates::default(),
             shell_expanded: HashSet::new(),
             outputs: shell::Outputs::default(),
-            app_screen: false,
             app_screen_device: None,
             sending: None,
             transcript_taken: false,
@@ -522,8 +518,8 @@ impl Head {
             .zip(self.session.as_ref())
             .is_some_and(|(view, session)| view.mode != session.mode);
         if switched {
-            // What was typed while the switch was on its way is the old
-            // mode's: saved under it before the composer swaps.
+            // The session page switches the core itself. What was typed until
+            // then is the old mode's: saved under it before the composer swaps.
             self.save_draft(clock, true, &mut out);
         }
         if let (Some(view), Some(session)) = (open_session(&self.view), &mut self.session) {
@@ -531,6 +527,7 @@ impl Head {
             // its condition. Both drafts stay in the core.
             if view.mode != session.mode {
                 session.mode = view.mode;
+                session.history_search = None;
                 self.revs += 1;
                 session.load(view, self.revs);
             }
@@ -810,9 +807,6 @@ impl Head {
                 if let Some(session) = self.session.as_mut() {
                     session.history_search = None;
                 }
-            }
-            GuiIntent::ShowView { session_id, view } => {
-                self.show_view(&session_id, view, clock, out);
             }
             GuiIntent::CycleCondition { session_id } => {
                 if let Some(session) = self.open_head(&session_id).filter(|s| s.shell()) {
@@ -1555,7 +1549,6 @@ impl Head {
         let ui = Ui {
             recreate: self.recreate.as_ref(),
             composer: composer.as_ref(),
-            app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),
         };
         let shown = screen::update(view, ui);
         if self.sent.screen.as_ref() != Some(&shown) {
@@ -1632,12 +1625,10 @@ impl Head {
         // The app screen goes out whole, when it changed; a head with no
         // session open sends the empty screen.
         let mut app = match (open, &self.session) {
-            (Some(view), Some(session)) => app_screen::update(
-                Some(view),
-                session.app_screen,
-                session.app_screen_device.as_deref(),
-            ),
-            _ => app_screen::update(None, false, None),
+            (Some(view), Some(session)) => {
+                app_screen::update(Some(view), session.app_screen_device.as_deref())
+            }
+            _ => app_screen::update(None, None),
         };
         app.text_result = self.app_screen_text;
         if self.sent.app_screen.as_ref() != Some(&app) {
@@ -1674,68 +1665,6 @@ impl Head {
         self.session
             .as_mut()
             .filter(|s| s.id.0.to_string() == session_id)
-    }
-
-    /// Shows `shown`, one of the open session's views (`ShowView`): the app
-    /// screen, or the timeline or shell runs with the composer in their
-    /// mode. Leaving the app screen for Chat or Shell closes it; the mode
-    /// stays as it was under the app screen.
-    fn show_view(
-        &mut self,
-        session_id: &str,
-        shown: SessionViewKind,
-        clock: Clock,
-        out: &mut Vec<Out>,
-    ) {
-        let Some(view) = open_session(&self.view) else {
-            return;
-        };
-        let (shell_enabled, screen_enabled) = (view.shell.enabled, view.screen_enabled);
-        // The devices are asked for once: not while listed, nor while a
-        // listing waits.
-        let listing = view.app_screen.devices.is_empty()
-            && !view
-                .app_screen
-                .requests
-                .iter()
-                .any(|r| matches!(r.action, ScreenAction::Devices) && present::waiting(r));
-        let devices = listing.then(|| present::devices(view));
-        let Some(session) = self.open_head(session_id) else {
-            return;
-        };
-        let mode = match shown {
-            SessionViewKind::Screen => {
-                if screen_enabled {
-                    session.app_screen = true;
-                    if let Some(devices) = devices {
-                        self.dispatch_user(devices, Purpose::Plain, clock, out);
-                    }
-                }
-                return;
-            }
-            SessionViewKind::Chat => ComposerMode::Agent,
-            SessionViewKind::Shell => ComposerMode::Shell,
-        };
-        session.app_screen = false;
-        if session.mode == mode {
-            return;
-        }
-        // Into shell mode only while the server runs shell commands; back
-        // out always, should it have stopped since.
-        if mode == ComposerMode::Shell && !shell_enabled {
-            out.push(Out::Effect(PlatformEffect::Notice {
-                text: "shell commands are off on this server".to_owned(),
-            }));
-            return;
-        }
-        session.history_search = None;
-        // Saves the draft under the mode it was written in first; the
-        // composer swaps once the core switched (`on_view`).
-        let action = Action::SetComposerMode {
-            session_id: session.id,
-            mode,
-        };
-        self.dispatch_user(action, Purpose::Plain, clock, out);
     }
 
     /// An input to the app screen's device of the open session, aimed at

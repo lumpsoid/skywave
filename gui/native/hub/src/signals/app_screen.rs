@@ -7,8 +7,6 @@ pub struct AppScreenUpdate {
     /// The session the screen is of; `None`, and everything empty, when
     /// no session is open.
     pub session_id: Option<String>,
-    /// Shown in place of the timeline.
-    pub open: bool,
     /// The devices the server last listed.
     pub devices: Vec<AppScreenDevice>,
     /// The device shown, by serial: the one the user picked, else the

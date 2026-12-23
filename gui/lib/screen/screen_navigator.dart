@@ -150,7 +150,7 @@ class ScreenNavigator extends StatelessWidget {
           if (subagent != null)
             MaterialPage(
               key: ValueKey((at, kind, subagent)),
-              child: _page(link, route, top: top),
+              child: _page(link, route, top: top, subagent: subagent),
             ),
         ];
       case ApprovalsRoute():
@@ -339,14 +339,19 @@ class ScreenNavigator extends StatelessWidget {
 
   /// The `Agent` call of the subagent whose view is shown, if one is.
   static String? _subagentCall(ScreenUpdate update) => switch (update.screen) {
-    ScreenViewSession(:final session) => session.subagent?.call,
+    ScreenViewSession(:final session) => session.subagent,
     _ => null,
   };
 
   /// The page for a screen of Rust's. One under the [top] page is kept for
   /// its state and sends nothing.
-  Widget _page(AppBarLink link, CoreRoute route, {required bool top}) =>
-      _pageFor(link, route, top ? send : _quiet, top: top);
+  Widget _page(
+    AppBarLink link,
+    CoreRoute route, {
+    required bool top,
+    String? subagent,
+  }) =>
+      _pageFor(link, route, top ? send : _quiet, top: top, subagent: subagent);
 
   static void _quiet(GuiIntent _) {}
 
@@ -355,6 +360,7 @@ class ScreenNavigator extends StatelessWidget {
     CoreRoute route,
     SendIntent send, {
     required bool top,
+    required String? subagent,
   }) {
     final update = route.update;
     return switch (update.screen) {
@@ -384,6 +390,7 @@ class ScreenNavigator extends StatelessWidget {
         onTop: top,
         link: link,
         screen: session,
+        subagent: subagent,
         timeline: holders.timeline,
         shell: holders.shell,
         appScreen: holders.appScreen,

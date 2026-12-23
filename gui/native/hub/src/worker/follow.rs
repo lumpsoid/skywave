@@ -249,6 +249,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         Request::Session(
             SessionIntent::StopAgent { .. }
             | SessionIntent::StopTask { .. }
+            | SessionIntent::ShowView { .. }
             | SessionIntent::Interrupt { .. },
         ) => Followers {
             link: true,
@@ -354,6 +355,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::Close { .. }
             | SessionIntent::RetryLink { .. }
             | SessionIntent::ViewContext { .. }
+            | SessionIntent::ViewSubagent { .. }
             | SessionIntent::WriteAnswer { .. },
         )
         | Request::SessionInfo(SessionInfoIntent::Close { .. })

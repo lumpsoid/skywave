@@ -33,6 +33,7 @@ Future<void> _pumpOnce(
         onTop: true,
         link: silentLink(),
         screen: screen,
+        subagent: null,
         timeline: timeline,
         send: sent.add,
         onSearch: () {},

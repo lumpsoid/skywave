@@ -41,6 +41,7 @@ class TimelineView extends StatefulWidget {
     required this.timeline,
     required this.search,
     required this.send,
+    required this.onSubagent,
     required this.onCrop,
     this.highlight,
     super.key,
@@ -51,6 +52,9 @@ class TimelineView extends StatefulWidget {
   final TimelineHolder timeline;
   final SearchHolder search;
   final SendIntent send;
+
+  /// Shows the steps of the subagent that a call started.
+  final ValueChanged<String> onSubagent;
 
   /// Opens the crop page on an output.
   final void Function(BlobTargetView target) onCrop;
@@ -481,6 +485,7 @@ class TimelineViewState extends State<TimelineView> {
                             sessionId: widget.sessionId,
                             row: row,
                             send: widget.send,
+                            onSubagent: widget.onSubagent,
                             onCrop: widget.onCrop,
                             timeline: widget.timeline,
                             hit: searching

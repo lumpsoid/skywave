@@ -204,27 +204,21 @@ SettingsShownSettings settingsShown({
   version: '0.1.0 (abc1234)',
 );
 
-/// The main view's one tab while the server runs no shell nor screens.
-const _chatTab = ViewTab(kind: SessionViewKind.chat, label: 'Chat');
-
-/// The session [sessionId], in the view of [subagent] if given; its composer
+/// The session [sessionId], in the view of the subagent of the
+/// call [subagent] if given; its composer
 /// is always the one it opened with (rev 1, empty).
-ScreenUpdate sessionScreen({
-  String sessionId = 's1',
-  SubagentHeaderView? subagent,
-}) => ScreenUpdate(
-  screen: ScreenViewSession(
-    session: SessionScreen(
-      sessionId: sessionId,
-      view: SessionViewKind.chat,
-      tabs: subagent == null ? const [_chatTab] : const [],
-      composer: _composer,
-      snippets: const [],
-      subagent: subagent,
-    ),
-  ),
-  canGoBack: true,
-);
+ScreenUpdate sessionScreen({String sessionId = 's1', String? subagent}) =>
+    ScreenUpdate(
+      screen: ScreenViewSession(
+        session: SessionScreen(
+          sessionId: sessionId,
+          composer: _composer,
+          snippets: const [],
+          subagent: subagent,
+        ),
+      ),
+      canGoBack: true,
+    );
 
 /// A subagent's header: its `Agent` call is [call].
 SubagentHeaderView subagentHeader(

@@ -2628,13 +2628,12 @@ fn upserts(outs: &[Out]) -> usize {
 
 impl Rig {
     fn view_subagent(&mut self, call: Option<skywave_proto::CallId>) -> Vec<Out> {
-        self.intent(GuiIntent::Act {
-            action: ActionIntent::ViewSubagent {
-                session_id: self.session.0.to_string(),
-                call: call.map(|call| call.0.to_string()),
-            },
-        });
-        self.results();
+        self.core
+            .dispatch(Action::ViewSubagent {
+                session_id: self.session,
+                call,
+            })
+            .unwrap();
         self.view()
     }
 
@@ -2703,8 +2702,11 @@ fn the_session_shows_its_context_fill_and_a_finished_subagent_its_own_figures() 
         "{usage:?}"
     );
     rig.view_subagent(Some(agent));
-    let header = rig.open_session().subagent.expect("a subagent's view");
-    assert_eq!(header.status_label, status);
+    let shown = rig.core.session_scope(rig.session).unwrap().subagent;
+    assert_eq!(
+        skywave_present::format::subagent_status(&shown.unwrap().status),
+        status
+    );
 }
 
 #[test]
@@ -2739,15 +2741,7 @@ fn a_subagent_row_opens_its_view_and_switching_views_sends_a_snapshot() {
     );
     assert_eq!(shown[0].len(), 1, "its one step: {shown:?}");
     assert_eq!(rig.tool_row("Bash").opens, None);
-    let session = rig.open_session();
-    let header = session.subagent.expect("a subagent's view");
-    assert_eq!(header.call, agent.0.to_string());
-    assert_eq!(header.title, "Explore sync");
-    assert_eq!(header.trail, "work");
-    assert_eq!(header.status_label, "running · 1 step · ls src");
-    assert!(header.live);
-    // A foreground subagent has no task to stop.
-    assert_eq!(header.task_id, None);
+    assert_eq!(rig.open_session().subagent, Some(agent.0.to_string()));
     // The subagent page's new field takes the text under a new rev.
     let composer = rig.composer();
     assert_eq!(composer.text, "half a thought");
@@ -2840,9 +2834,6 @@ fn a_background_subagent_runs_on_after_its_launch_and_has_a_task_to_stop() {
         launch.status.as_deref(),
         Some("running · 1 step · src/sync.rs")
     );
-    rig.view_subagent(Some(agent));
-    let session = rig.open_session();
-    assert_eq!(session.subagent.unwrap().task_id.as_deref(), Some("t1"));
 }
 
 #[test]
@@ -2974,11 +2965,6 @@ impl Rig {
         self.hello(shell, false, false);
     }
 
-    /// The server says whether it drives screens, as its `hello` does.
-    fn screen_enabled(&mut self, screen: bool) {
-        self.hello(false, false, screen);
-    }
-
     /// The server's `hello`: whether it runs shell commands, whether
     /// it allows bypass mode and whether it drives screens.
     fn hello(&mut self, shell: bool, bypass: bool, screen: bool) {
@@ -3006,26 +2992,22 @@ impl Rig {
         self.view();
     }
 
-    /// Shows the open session's `view`, its tab.
-    fn show(&mut self, view: SessionViewKind) -> Vec<Out> {
-        self.intent(GuiIntent::ShowView {
-            session_id: self.session.0.to_string(),
-            view,
-        })
-    }
-
-    /// The open session's tabs, as the page lists them.
-    fn tabs(&self) -> Vec<SessionViewKind> {
-        self.open_session().tabs.iter().map(|t| t.kind).collect()
+    /// The session page puts the core in `mode`; what the head sent Dart then.
+    fn set_mode(&mut self, mode: ComposerMode) -> Vec<Out> {
+        self.core
+            .dispatch(Action::SetComposerMode {
+                session_id: self.session,
+                mode,
+            })
+            .unwrap();
+        self.view()
     }
 
     /// Switches the open session's composer into shell mode, as the core
     /// takes it.
     fn switch_to_shell(&mut self) {
         self.shell_enabled(true);
-        self.show(SessionViewKind::Shell);
-        self.results();
-        self.view();
+        self.set_mode(ComposerMode::Shell);
         assert_eq!(self.composer().mode, ComposerModeView::Shell);
         self.actions.clear();
     }
@@ -3083,85 +3065,7 @@ fn shell_updates(outs: &[Out]) -> Vec<String> {
 }
 
 #[test]
-fn shell_mode_is_refused_while_the_server_runs_no_shell_commands() {
-    let mut rig = Rig::new();
-    assert_eq!(
-        rig.tabs(),
-        [SessionViewKind::Chat],
-        "no Shell tab until a server said so"
-    );
-    let outs = rig.show(SessionViewKind::Shell);
-    assert!(rig.actions.is_empty(), "{:?}", rig.actions);
-    assert!(outs.iter().any(|o| matches!(
-        o,
-        Out::Effect(PlatformEffect::Notice { text }) if text == "shell commands are off on this server"
-    )));
-    // Positive control: on once the server says so.
-    rig.shell_enabled(true);
-    assert_eq!(rig.tabs(), [SessionViewKind::Chat, SessionViewKind::Shell]);
-    rig.show(SessionViewKind::Shell);
-    assert_eq!(rig.kinds(), ["set mode"]);
-}
-
-#[test]
-fn the_screen_tab_shows_only_where_the_server_drives_screens() {
-    let mut rig = Rig::new();
-    assert_eq!(
-        rig.tabs(),
-        [SessionViewKind::Chat],
-        "off until a server said so"
-    );
-    rig.show(SessionViewKind::Screen);
-    assert_eq!(rig.open_session().view, SessionViewKind::Chat);
-    assert!(screen_actions(&rig).is_empty(), "{:?}", rig.actions);
-    rig.screen_enabled(true);
-    assert_eq!(rig.tabs(), [SessionViewKind::Chat, SessionViewKind::Screen]);
-    let labels: Vec<_> = rig
-        .open_session()
-        .tabs
-        .into_iter()
-        .map(|t| t.label)
-        .collect();
-    assert_eq!(labels, ["Chat", "Screen"]);
-    rig.screen_enabled(false);
-    assert_eq!(rig.tabs(), [SessionViewKind::Chat]);
-}
-
-#[test]
-fn the_view_follows_the_tab_shown() {
-    let mut rig = Rig::new();
-    rig.hello(true, false, true);
-    assert_eq!(rig.open_session().view, SessionViewKind::Chat);
-
-    rig.show(SessionViewKind::Shell);
-    rig.results();
-    rig.view();
-    assert_eq!(rig.open_session().view, SessionViewKind::Shell);
-
-    // The app screen over shell mode: the composer keeps its mode.
-    rig.show(SessionViewKind::Screen);
-    rig.results();
-    rig.view();
-    assert_eq!(rig.open_session().view, SessionViewKind::Screen);
-    assert_eq!(rig.composer().mode, ComposerModeView::Shell);
-
-    // Shell again closes the app screen and sets no mode: it is on.
-    rig.actions.clear();
-    rig.show(SessionViewKind::Shell);
-    assert!(!rig.kinds().contains(&"set mode"), "{:?}", rig.actions);
-    assert_eq!(rig.open_session().view, SessionViewKind::Shell);
-
-    // Chat leaves shell mode.
-    rig.show(SessionViewKind::Chat);
-    assert!(rig.kinds().contains(&"set mode"), "{:?}", rig.actions);
-    rig.results();
-    rig.view();
-    assert_eq!(rig.open_session().view, SessionViewKind::Chat);
-    assert_eq!(rig.composer().mode, ComposerModeView::Agent);
-}
-
-#[test]
-fn toggling_saves_the_agent_draft_first_and_loads_the_shell_draft_once_switched() {
+fn a_mode_switch_saves_what_was_typed_under_the_old_mode_and_loads_the_other_draft() {
     let mut rig = Rig::new();
     rig.shell_enabled(true);
     rig.core
@@ -3177,28 +3081,8 @@ fn toggling_saves_the_agent_draft_first_and_loads_the_shell_draft_once_switched(
     rig.edit("half a message");
     assert!(rig.actions.is_empty(), "still within the debounce");
     let rev = rig.composer().rev;
-    rig.show(SessionViewKind::Shell);
-    assert_eq!(rig.kinds(), ["save draft", "set mode"]);
-    assert!(matches!(
-        &rig.actions[0],
-        Action::SaveDraft { mode: ComposerMode::Agent, text, .. } if text == "half a message"
-    ));
-    assert!(matches!(
-        &rig.actions[1],
-        Action::SetComposerMode {
-            mode: ComposerMode::Shell,
-            ..
-        }
-    ));
-    // Not swapped on the intent: the core has not switched yet.
-    assert_eq!(rig.composer().mode, ComposerModeView::Agent);
-    assert_eq!(rig.text(), "half a message");
-    // Typed while the switch is on its way: still the agent's.
     rig.edit("half a message, more");
-
-    rig.results();
-    rig.actions.clear();
-    rig.view();
+    rig.set_mode(ComposerMode::Shell);
     assert!(
         matches!(
             rig.actions.as_slice(),
@@ -3207,6 +3091,7 @@ fn toggling_saves_the_agent_draft_first_and_loads_the_shell_draft_once_switched(
         "{:?}",
         rig.actions
     );
+    rig.results();
     let composer = rig.composer();
     assert_eq!(composer.mode, ComposerModeView::Shell);
     assert_eq!(
@@ -3231,14 +3116,7 @@ fn toggling_saves_the_agent_draft_first_and_loads_the_shell_draft_once_switched(
     // Back out works with the server's shell off, and swaps back.
     rig.shell_enabled(false);
     rig.actions.clear();
-    rig.show(SessionViewKind::Chat);
-    assert!(matches!(
-        rig.last_action(),
-        Action::SetComposerMode {
-            mode: ComposerMode::Agent,
-            ..
-        }
-    ));
+    rig.set_mode(ComposerMode::Agent);
     rig.results();
     rig.view();
     let composer = rig.composer();
@@ -3446,9 +3324,7 @@ fn history_search_needs_shell_mode() {
     rig.switch_to_shell();
     rig.intent(GuiIntent::HistorySearchOpen);
     assert!(picker(&rig).is_some());
-    rig.show(SessionViewKind::Chat);
-    rig.results();
-    rig.view();
+    rig.set_mode(ComposerMode::Agent);
     assert!(picker(&rig).is_none());
 }
 
@@ -3921,9 +3797,7 @@ fn shell_mode_lists_and_saves_shell_snippets_and_a_long_press_runs_one() {
     );
 
     // Back in agent mode, the agent's.
-    rig.show(SessionViewKind::Chat);
-    rig.results();
-    rig.view();
+    rig.set_mode(ComposerMode::Agent);
     let snippets = rig.open_session().snippets;
     assert_eq!(
         snippets
@@ -4242,56 +4116,6 @@ fn screen_actions(rig: &Rig) -> Vec<ScreenAction> {
             _ => None,
         })
         .collect()
-}
-
-/// This device's device listings still in the outbox.
-fn pending_device_listings(rig: &Rig) -> usize {
-    rig.seam
-        .pending_outbox()
-        .unwrap()
-        .into_iter()
-        .filter(|entry| {
-            matches!(
-                entry.command.kind,
-                CommandKind::Screen {
-                    action: ScreenAction::Devices,
-                    ..
-                }
-            )
-        })
-        .count()
-}
-
-#[test]
-fn opening_the_app_screen_lists_the_devices_once() {
-    let mut rig = Rig::new();
-    rig.screen_enabled(true);
-    let session = rig.session.0.to_string();
-
-    let outs = rig.show(SessionViewKind::Screen);
-    let updates = app_screens(&outs);
-    assert_eq!(updates.len(), 1, "{outs:?}");
-    assert!(updates[0].open);
-    assert_eq!(updates[0].session_id.as_deref(), Some(session.as_str()));
-    rig.results();
-    rig.view();
-    assert_eq!(pending_device_listings(&rig), 1);
-
-    // Closed: the screen goes out closed, and nothing is asked for.
-    let outs = rig.show(SessionViewKind::Chat);
-    let updates = app_screens(&outs);
-    assert_eq!(updates.len(), 1, "{outs:?}");
-    assert!(!updates[0].open);
-    rig.results();
-    rig.view();
-
-    // Open again while the listing still waits: no second one.
-    let outs = rig.show(SessionViewKind::Screen);
-    assert!(app_screens(&outs)[0].open);
-    rig.results();
-    rig.view();
-    assert_eq!(pending_device_listings(&rig), 1);
-    assert_eq!(screen_actions(&rig).len(), 1, "{:?}", rig.actions);
 }
 
 /// Logs a 1080x2400 capture of `emulator-5554`, asked for and done, and
@@ -4696,8 +4520,7 @@ fn an_input_before_any_capture_asks_for_one() {
 #[test]
 fn the_app_screen_goes_out_only_when_it_changes() {
     let mut rig = Rig::new();
-    rig.screen_enabled(true);
-    let outs = rig.show(SessionViewKind::Screen);
+    let (_, outs) = log_capture(&mut rig);
     assert_eq!(app_screens(&outs).len(), 1, "{outs:?}");
     let outs = rig.intent(GuiIntent::FollowingChanged { following: false });
     assert!(app_screens(&outs).is_empty(), "{outs:?}");
@@ -5016,9 +4839,7 @@ fn the_microphone_shows_in_agent_mode_when_the_server_transcribes() {
     assert!(!rig.composer().microphone, "not before the server says so");
     rig.transcribing_server();
     assert!(rig.composer().microphone);
-    rig.show(SessionViewKind::Shell);
-    rig.results();
-    rig.view();
+    rig.set_mode(ComposerMode::Shell);
     assert!(!rig.composer().microphone, "not for a shell command");
 }
 

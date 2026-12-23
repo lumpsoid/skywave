@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -11,7 +10,6 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 class BackgroundWork extends StatelessWidget {
   const BackgroundWork({
     required this.page,
-    required this.send,
     required this.sendSession,
     this.onLeave,
     super.key,
@@ -19,10 +17,7 @@ class BackgroundWork extends StatelessWidget {
 
   final SessionShownPage page;
 
-  /// For Open: Rust still shows a subagent's steps itself.
-  final SendIntent send;
-
-  /// Sends the page's own intents: a task's Stop.
+  /// Sends the page's own intents: a task's Stop and Open.
   final ValueChanged<SessionIntent> sendSession;
 
   /// Runs before Open leaves for a subagent's steps: a sheet closes.
@@ -48,8 +43,8 @@ class BackgroundWork extends StatelessWidget {
             onOpen: switch (task.call) {
               final call? => () {
                 onLeave?.call();
-                send.act(
-                  ActionIntentViewSubagent(sessionId: sessionId, call: call),
+                sendSession(
+                  SessionIntentViewSubagent(sessionId: sessionId, call: call),
                 );
               },
               null => null,

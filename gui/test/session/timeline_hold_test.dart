@@ -505,6 +505,7 @@ void main() {
         ..physicalSize = const Size(1000, 600)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      final session = FakeSession();
       final holders = fakeHolders();
       final sent = <GuiIntent>[];
       holders.timeline.apply(
@@ -515,7 +516,7 @@ void main() {
         MaterialApp(
           home: ScreenNavigator(
             holders: holders,
-            channels: silentChannels(),
+            channels: silentChannels(session: session.channel),
             send: sent.add,
           ),
         ),
@@ -531,13 +532,15 @@ void main() {
           items: [for (var i = 100; i < 120; i++) row('s:$i', 'row $i')],
         ),
       );
-      holders.screen.apply(sessionScreen(subagent: subagentHeader('call-1')));
+      session.shown = shownSubagent(subagentHeader('call-1'));
+      holders.screen.apply(sessionScreen(subagent: 'call-1'));
       await tester.pumpAndSettle();
       expect(find.text('Explore sync'), findsOneWidget);
 
       holders.timeline.apply(
         TimelineUpdateSnapshot(sessionId: 's1', items: sixty()),
       );
+      session.shown = tabsWith();
       holders.screen.apply(sessionScreen());
       await tester.pumpAndSettle();
 

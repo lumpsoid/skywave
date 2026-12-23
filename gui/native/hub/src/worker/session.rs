@@ -4,7 +4,7 @@
 use skywave_pages::pages::session::{
     AgentSettings, ApprovalAsk, Ask, BackgroundWork, ContextRow as PageContextRow, Contexts, Frame,
     GivenAnswer, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck, SessionModules,
-    SessionPage, SessionScreen, StopTarget as PageStopTarget,
+    SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
 };
 use skywave_present::sections::ItemKey;
 use skywave_replica::{Seq, TaskId};
@@ -20,7 +20,8 @@ use crate::signals::{
     EffortOption, GivenAnswerView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
     NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, QuestionChoiceView, QuestionPartView,
     SafetyCheckView, SectionLine, SectionView, SessionApprovalView, SessionFrameView,
-    SessionIntent, SessionQuestionView, SessionShown, StopHeadings, StopTarget, TaskRow, count,
+    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShownView, StopHeadings,
+    StopTarget, SubagentHeaderView, TaskRow, ViewTab, count,
 };
 
 impl PageIntent for SessionIntent {
@@ -42,6 +43,8 @@ impl PageIntent for SessionIntent {
             | SessionIntent::MoveContext { .. }
             | SessionIntent::DiscardMove { .. }
             | SessionIntent::ViewContext { .. }
+            | SessionIntent::ShowView { .. }
+            | SessionIntent::ViewSubagent { .. }
             | SessionIntent::Interrupt { .. }
             | SessionIntent::RetryLink { .. }
             | SessionIntent::Resolve { .. }
@@ -134,6 +137,12 @@ fn screen(
             context_id.as_deref().map(context).transpose()?,
             modules,
         ),
+        SessionIntent::ShowView { session_id, view } => {
+            page.show_view(session(&session_id)?, view.into(), modules)
+        }
+        SessionIntent::ViewSubagent { session_id, call } => {
+            page.view_subagent(session(&session_id)?, intents::id("call", &call)?, modules)
+        }
         SessionIntent::Interrupt { session_id } => page.interrupt(session(&session_id)?, modules),
         SessionIntent::RetryLink { session_id } => page.retry_link(session(&session_id)?, modules),
         SessionIntent::Resolve {
@@ -208,12 +217,58 @@ fn shown(screen: SessionScreen) -> SessionShown {
     SessionShown::Page {
         session_id: screen.session.0.to_string(),
         frame: Box::new(frame_view(screen.frame)),
+        shown: Box::new(shown_view(screen.shown)),
         contexts: Box::new(contexts_view(screen.contexts)),
         now: Box::new(now_strip(screen.now)),
         ask: screen.ask.map(ask_view),
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: safety_check_view(screen.safety_check),
+    }
+}
+
+fn shown_view(shown: Shown) -> ShownView {
+    match shown {
+        Shown::Session { view, tabs } => ShownView::Session {
+            view: view.into(),
+            tabs: tabs
+                .into_iter()
+                .map(|tab| ViewTab {
+                    kind: tab.kind.into(),
+                    label: tab.label.to_owned(),
+                })
+                .collect(),
+        },
+        Shown::Subagent(subagent) => ShownView::Subagent {
+            subagent: SubagentHeaderView {
+                call: subagent.call.0.to_string(),
+                title: subagent.title,
+                trail: subagent.trail,
+                status_label: subagent.status_label,
+                live: subagent.live,
+                task_id: subagent.task.map(|task| task.0),
+            },
+        },
+    }
+}
+
+impl From<ViewKind> for SessionViewKind {
+    fn from(view: ViewKind) -> SessionViewKind {
+        match view {
+            ViewKind::Chat => SessionViewKind::Chat,
+            ViewKind::Shell => SessionViewKind::Shell,
+            ViewKind::Screen => SessionViewKind::Screen,
+        }
+    }
+}
+
+impl From<SessionViewKind> for ViewKind {
+    fn from(view: SessionViewKind) -> ViewKind {
+        match view {
+            SessionViewKind::Chat => ViewKind::Chat,
+            SessionViewKind::Shell => ViewKind::Shell,
+            SessionViewKind::Screen => ViewKind::Screen,
+        }
     }
 }
 
@@ -513,8 +568,8 @@ fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{
-        CommandKind, DeviceId, Effort, Event, EventBatch, EventKind, PermissionMode, RuleScope,
-        RuleSuggestion, SessionState,
+        CallId, CommandKind, DeviceId, Effort, Event, EventBatch, EventKind, HelloResponse,
+        PermissionMode, RuleScope, RuleSuggestion, SessionState, ToolCall, ToolDisplay, ToolKind,
     };
     use skywave_replica::{
         Action, ApprovalId, BackgroundTask, ContextId, Decision, LinkReport, PairedLink, Question,
@@ -821,6 +876,79 @@ mod tests {
             message: "not a context id: \"c1\"".into(),
         });
         assert_eq!(answer(&mut synced, unknown), [failed]);
+    }
+
+    /// The view shown, of a page that is the first of `outs`.
+    fn view(outs: &[Out]) -> &ShownView {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { shown, .. })) => shown,
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    /// The tab shown, of a page that is the first of `outs`, and those offered.
+    fn tabs(outs: &[Out]) -> (SessionViewKind, Vec<SessionViewKind>) {
+        match view(outs) {
+            ShownView::Session { view, tabs } => (*view, tabs.iter().map(|tab| tab.kind).collect()),
+            ShownView::Subagent { .. } => panic!("expected the session's view, got {outs:?}"),
+        }
+    }
+
+    #[test]
+    fn the_views_are_changed_from_the_page() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        synced.report(LinkReport::Hello(HelloResponse {
+            shell: true,
+            ..hello()
+        }));
+        let agent = CallId::new();
+        let launch = EventKind::ToolCall(ToolCall {
+            call: Some(agent),
+            parent: None,
+            name: "Agent".into(),
+            display: ToolDisplay {
+                kind: ToolKind::Subagent,
+                title: "Explore sync".into(),
+                detail: None,
+                body: None,
+            },
+            input: None,
+        });
+        synced.report(logged(session, 2, launch));
+        synced
+            .replica
+            .core
+            .dispatch(Action::OpenSession(session))
+            .unwrap();
+        answer(&mut synced, open(session));
+
+        let show = |view| SessionIntent::ShowView {
+            session_id: session_id.clone(),
+            view,
+        };
+        let chat = SessionViewKind::Chat;
+        let shell = SessionViewKind::Shell;
+        let outs = answer(&mut synced, show(SessionViewKind::Screen));
+        assert_eq!(tabs(&outs), (chat, vec![chat, shell]), "not offered");
+        let outs = answer(&mut synced, show(shell));
+        assert_eq!(tabs(&outs), (shell, vec![chat, shell]));
+
+        let steps = |call: String| SessionIntent::ViewSubagent {
+            session_id: session_id.clone(),
+            call,
+        };
+        let outs = answer(&mut synced, steps(agent.0.to_string()));
+        let ShownView::Subagent { subagent } = view(&outs) else {
+            panic!("expected the subagent's view, got {outs:?}");
+        };
+        assert_eq!(subagent.call, agent.0.to_string());
+        assert_eq!(subagent.title, "Explore sync");
+
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a call id: \"c1\"".into(),
+        });
+        assert_eq!(answer(&mut synced, steps("c1".into())), [failed]);
     }
 
     /// The Now strip, of a page that is the first of `outs`.

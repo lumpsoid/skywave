@@ -52,7 +52,7 @@ void main() {
             notifications: silentChannel(),
             pairing: silentChannel(),
             workdir: silentChannel(),
-            session: silentChannel(),
+            session: FakeSession().channel,
             sessionInfo: silentChannel(),
             sessions: SessionsChannel(
               shown: sessions.stream,
@@ -241,13 +241,14 @@ void main() {
 
   testWidgets('a subagent\'s view is a page over its session\'s, which '
       'keeps the text typed in its composer', (tester) async {
+    final session = FakeSession();
     final holders = fakeHolders();
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       MaterialApp(
         home: ScreenNavigator(
           holders: holders,
-          channels: silentChannels(),
+          channels: silentChannels(session: session.channel),
           send: sent.add,
         ),
       ),
@@ -260,7 +261,8 @@ void main() {
 
     // Nothing comes back from a hub: every update carries the composer the
     // session opened with, so only a page that stayed still has the text.
-    holders.screen.apply(sessionScreen(subagent: subagentHeader('call-1')));
+    session.shown = shownSubagent(subagentHeader('call-1'));
+    holders.screen.apply(sessionScreen(subagent: 'call-1'));
     await tester.pumpAndSettle();
     expect(find.text('Explore sync'), findsOneWidget);
     final top = tester.state(find.byType(SessionPage));
@@ -272,11 +274,13 @@ void main() {
     );
 
     // Another subagent is another page.
-    holders.screen.apply(sessionScreen(subagent: subagentHeader('call-2')));
+    session.shown = shownSubagent(subagentHeader('call-2'));
+    holders.screen.apply(sessionScreen(subagent: 'call-2'));
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(SessionPage)), isNot(same(top)));
 
     sent.clear();
+    session.shown = tabsWith();
     holders.screen.apply(sessionScreen());
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(SessionPage)), same(main));
@@ -306,13 +310,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ask · Sonnet · medium'), findsOneWidget);
 
-    holders.screen.apply(sessionScreen(subagent: subagentHeader('call-1')));
+    session.shown = shownSubagent(subagentHeader('call-1'));
+    holders.screen.apply(sessionScreen(subagent: 'call-1'));
     await tester.pumpAndSettle();
     session.show(agent: running('plan · Sonnet · medium'));
     await tester.pumpAndSettle();
     expect(find.text('plan · Sonnet · medium'), findsOneWidget);
 
     session.sent.clear();
+    session.shown = tabsWith();
     holders.screen.apply(sessionScreen());
     await tester.pumpAndSettle();
     final [open, close] = session.sent;

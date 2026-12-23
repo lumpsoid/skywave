@@ -21,7 +21,6 @@ AppScreenUpdate screenUpdate({
   AppScreenTextResult? textResult,
 }) => AppScreenUpdate(
   sessionId: 's1',
-  open: true,
   devices: devices,
   device: device,
   capture: capture,

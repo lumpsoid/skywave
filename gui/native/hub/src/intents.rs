@@ -13,10 +13,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
     Ok(match intent {
         ActionIntent::Discard { command_id } => Action::Discard(id("command", &command_id)?),
         ActionIntent::EditQueued { command_id } => Action::EditQueued(id("command", &command_id)?),
-        ActionIntent::ViewSubagent { session_id, call } => Action::ViewSubagent {
-            session_id: id("session", &session_id)?,
-            call: call.map(|call| id("call", &call)).transpose()?,
-        },
         ActionIntent::SafetyCheckFeedback {
             session_id,
             call,
@@ -190,34 +186,6 @@ mod tests {
                 session_id: "nope".into(),
             }),
             Err("not a session id: \"nope\"".to_owned())
-        );
-        let call = skywave_replica::CallId::new();
-        assert_eq!(
-            action(ActionIntent::ViewSubagent {
-                session_id: session.0.to_string(),
-                call: Some(call.0.to_string()),
-            }),
-            Ok(Action::ViewSubagent {
-                session_id: session,
-                call: Some(call)
-            })
-        );
-        assert_eq!(
-            action(ActionIntent::ViewSubagent {
-                session_id: session.0.to_string(),
-                call: None,
-            }),
-            Ok(Action::ViewSubagent {
-                session_id: session,
-                call: None
-            })
-        );
-        assert!(
-            action(ActionIntent::ViewSubagent {
-                session_id: session.0.to_string(),
-                call: Some("nope".into()),
-            })
-            .is_err()
         );
         assert_eq!(rule(Some(2)), Ok(Some(2)));
         assert_eq!(rule(Some(300)), Err("no rule 300".to_owned()));

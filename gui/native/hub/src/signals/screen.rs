@@ -1,5 +1,5 @@
 use rinf::{RustSignal, SignalPiece};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::search::Utf16Range;
 use super::session_list::CreatePrompt;
@@ -34,60 +34,16 @@ pub enum ScreenView {
 #[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
 pub struct SessionScreen {
     pub session_id: String,
-    /// The subagent whose own steps the timeline shows; `None` in the main
-    /// view.
-    pub subagent: Option<SubagentHeaderView>,
+    /// The `Agent` call of the subagent whose page Rust is on, over the
+    /// session's; `None` on the session's own. Only which page it is: what it
+    /// says comes by `SessionShown`.
+    pub subagent: Option<String>,
     pub composer: ComposerView,
     /// This device's snippets for the composer's picker, the most recently
     /// used or saved first.
     pub snippets: Vec<SnippetView>,
     /// The create prompt, while recreating this refused session.
     pub create: Option<CreatePrompt>,
-    /// What the page's body shows (`ShowView` switches it); always `Chat`
-    /// in a subagent's view.
-    pub view: SessionViewKind,
-    /// The tabs under the header, in order: Chat, then Shell while the
-    /// server runs shell commands (or shell mode is on), then Screen where
-    /// it drives screens. None in a subagent's view.
-    pub tabs: Vec<ViewTab>,
-}
-
-/// One of the session page's views.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
-pub enum SessionViewKind {
-    /// The timeline, with the agent composer.
-    Chat,
-    /// This session's shell runs, with the shell composer.
-    Shell,
-    /// The app screen the server drives.
-    Screen,
-}
-
-/// A tab of the session page: `Chat`, `Shell`, `Screen`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct ViewTab {
-    pub kind: SessionViewKind,
-    pub label: String,
-}
-
-/// The subagent a session view shows, for its header.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct SubagentHeaderView {
-    /// Its `Agent` call: which subagent this is.
-    pub call: String,
-    /// As its call's title.
-    pub title: String,
-    /// Where it is: the session, then the subagents it runs under,
-    /// outermost first: `work › outer`.
-    pub trail: String,
-    /// `running · 14 steps · Write src/sync.rs`, `finished · 14 steps`.
-    pub status_label: String,
-    /// Still at work.
-    pub live: bool,
-    /// The task to stop with `SessionIntent::StopTask` while it runs as one; `None` for
-    /// a finished subagent and for a foreground one, which has no task
-    /// (Interrupt ends it with the turn).
-    pub task_id: Option<String>,
 }
 
 /// A saved prompt, as the composer's picker lists it.
@@ -121,7 +77,7 @@ pub struct ComposerView {
     /// of its own.
     pub to_label: Option<String>,
     /// What the composer writes: a message to the agent, or a shell
-    /// command (the Shell tab, `ShowView`). Its text is that mode's draft.
+    /// command (the Shell tab). Its text is that mode's draft.
     pub mode: ComposerModeView,
     /// In shell mode, the prompt at the start of the field.
     pub prompt: Option<ShellPromptView>,

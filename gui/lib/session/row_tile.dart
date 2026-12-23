@@ -29,6 +29,7 @@ class RowTile extends StatelessWidget {
     required this.sessionId,
     required this.row,
     required this.send,
+    required this.onSubagent,
     required this.onCrop,
     required this.timeline,
     this.hit,
@@ -42,6 +43,9 @@ class RowTile extends StatelessWidget {
   final String sessionId;
   final TimelineRow row;
   final SendIntent send;
+
+  /// Shows the steps of the subagent that a call started.
+  final ValueChanged<String> onSubagent;
 
   /// Opens the crop page on an output.
   final void Function(BlobTargetView target) onCrop;
@@ -277,9 +281,7 @@ class RowTile extends StatelessWidget {
         hit: hit,
         mark: mark,
         onOpen: switch (row.tool?.opens) {
-          final call? => () => send.act(
-            ActionIntentViewSubagent(sessionId: sessionId, call: call),
-          ),
+          final call? => () => onSubagent(call),
           null => null,
         },
       ),

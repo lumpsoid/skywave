@@ -2,7 +2,6 @@ use rinf::{DartSignal, SignalPiece};
 use serde::Deserialize;
 
 use super::app_screen::AppScreenKeyView;
-use super::screen::SessionViewKind;
 use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
 
@@ -87,15 +86,6 @@ pub enum GuiIntent {
     CopyShellOutput {
         session_id: String,
         run_id: String,
-    },
-    /// Show one of the open session's views (its tab). Chat and Shell set
-    /// the composer's mode, whose text stays as that mode's draft; Shell
-    /// only while the server runs shell commands. Screen only where it
-    /// drives screens, and it lists the devices unless they are listed or
-    /// being listed.
-    ShowView {
-        session_id: String,
-        view: SessionViewKind,
     },
     /// List the attached devices again.
     AppScreenDevices {
@@ -319,13 +309,6 @@ pub enum ActionIntent {
     /// the shell draft, with its condition.
     EditQueued {
         command_id: String,
-    },
-    /// Show the steps of the subagent the call `call` (a row's `opens`, a
-    /// task's `call`) starts; `None` shows the main view. Messages still
-    /// go to the main agent.
-    ViewSubagent {
-        session_id: String,
-        call: Option<String>,
     },
     /// Tell the server the safety check judged shell call `call` (a row's
     /// `feedback.call`) wrong, with an optional note.

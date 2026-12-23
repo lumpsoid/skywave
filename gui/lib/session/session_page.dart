@@ -45,9 +45,10 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// count opens the background work alone, in a sheet on every width.
 ///
 /// The session's name and place, what the panel says of it and does to it,
-/// its contexts and background work, the Now strip with what the agent asks,
-/// and how the agent is set come and go by [channel]; a subagent's header, the
-/// composer and the views still by [screen] and [send]. A session and its
+/// its contexts and background work, the view shown with its tabs or the
+/// subagent's header, the Now strip with what the agent asks, and how the agent
+/// is set come and go by [channel]; the composer and what the views hold still
+/// by [screen] and [send]. A session and its
 /// subagents' views, each a page of its own, share the channel: the one
 /// [onTop] opens it.
 ///
@@ -62,6 +63,7 @@ class SessionPage extends StatefulWidget {
     required this.onTop,
     required this.link,
     required this.screen,
+    required this.subagent,
     required this.timeline,
     required this.send,
     required this.onSearch,
@@ -81,6 +83,10 @@ class SessionPage extends StatefulWidget {
   final AppBarLink link;
 
   final SessionScreen screen;
+
+  /// The `Agent` call of the subagent whose page this is; null on the
+  /// session's own.
+  final String? subagent;
   final TimelineHolder timeline;
   final SendIntent send;
 
@@ -159,9 +165,25 @@ class _SessionPageState extends State<SessionPage> {
     _ => null,
   };
 
-  bool get _shell => _screen.view == SessionViewKind.shell;
+  /// The tab shown; a subagent's page has its timeline only. Null before Rust
+  /// answers.
+  SessionViewKind? get _view => widget.subagent != null
+      ? SessionViewKind.chat
+      : switch (_page?.shown) {
+          ShownViewSession(:final view) => view,
+          _ => null,
+        };
 
-  bool get _chat => _screen.view == SessionViewKind.chat;
+  bool get _shell => _view == SessionViewKind.shell;
+
+  bool get _chat => _view == SessionViewKind.chat;
+
+  /// The subagent [page] is of; null for the session's own view.
+  static SubagentHeaderView? _subagentOf(SessionShownPage? page) =>
+      switch (page?.shown) {
+        ShownViewSubagent(:final subagent) => subagent,
+        _ => null,
+      };
 
   /// The screen for the page's sheets, which stay open across updates.
   late final _work = ValueNotifier<SessionScreen>(widget.screen);
@@ -177,8 +199,6 @@ class _SessionPageState extends State<SessionPage> {
     widget.channel.epoch.addListener(_open);
     _open();
     _listenToSearch();
-    // The hub sends the session with its open search: it is open at mount.
-    if (_searchOpen) _focusTimelineAfterFrame();
   }
 
   /// Opens the channel on this session, if the page is on top. A covered page
@@ -201,8 +221,13 @@ class _SessionPageState extends State<SessionPage> {
         if (widget.onTop) setState(() => _failure = message);
       case final SessionShownPage page:
         if (page.sessionId != _screen.sessionId) return;
+        // Of the session's other page: this one is covered by it, or going.
+        if (_subagentOf(page)?.call != widget.subagent) return;
         final before = _page;
         setState(() => _shown.value = page);
+        // The hub sends the session with its open search: it is open before
+        // the timeline is there.
+        if (before == null && _searchOpen) _focusTimelineAfterFrame();
         // Those of the first answer were not news here.
         if (before != null) {
           _announceRefusals(_refusals(before), _refusals(page));
@@ -361,7 +386,7 @@ class _SessionPageState extends State<SessionPage> {
       case StopTargetInterrupt():
         _interrupt();
       case StopTargetTask(:final taskId):
-        if (_screen.subagent case final subagent?) {
+        if (_subagentOf(_page) case final subagent?) {
           _stopSubagent(subagent, taskId);
         }
     }
@@ -378,7 +403,6 @@ class _SessionPageState extends State<SessionPage> {
   Widget _panel(SessionShownPage page, {VoidCallback? onLeave}) {
     return SessionPanel(
       page: page,
-      send: widget.send,
       sendSession: _send,
       onRename: () => setState(() => _renaming = page),
       stopping: _stopping,
@@ -394,7 +418,7 @@ class _SessionPageState extends State<SessionPage> {
   /// Shows [view], a tab; the Shell tab hands the keyboard to its
   /// composer, to type a command.
   void _showView(SessionViewKind view) {
-    widget.send(GuiIntentShowView(sessionId: _screen.sessionId, view: view));
+    _send(SessionIntentShowView(sessionId: _screen.sessionId, view: view));
     if (view == SessionViewKind.shell) _composerFocus.requestFocus();
   }
 
@@ -412,12 +436,8 @@ class _SessionPageState extends State<SessionPage> {
   /// sheet on every width, the side panel's other sections being no
   /// answer to the count.
   void _openWork() => _openSheet(
-    (page, leave) => BackgroundWorkSheet(
-      page: page,
-      send: widget.send,
-      sendSession: _send,
-      onLeave: leave,
-    ),
+    (page, leave) =>
+        BackgroundWorkSheet(page: page, sendSession: _send, onLeave: leave),
   );
 
   /// Opens the agent settings in a sheet; a setting's dialog opens over
@@ -718,7 +738,7 @@ class _SessionPageState extends State<SessionPage> {
                   onTap: _openPanel,
                   child: _Title(
                     frame: shown?.frame,
-                    subagent: screen.subagent,
+                    subagent: _subagentOf(shown),
                     compact: compact,
                     link: widget.link,
                   ),
@@ -751,12 +771,18 @@ class _SessionPageState extends State<SessionPage> {
             child: LayoutBuilder(
               builder: (context, constraints) => Column(
                 children: [
-                  if (screen.tabs.isNotEmpty)
-                    _ViewTabs(
-                      screen: screen,
-                      onShow: _showView,
-                      onSearch: widget.onSearch,
-                    ),
+                  // Its height is kept until Rust answers: nothing under it
+                  // moves then.
+                  if (widget.subagent == null)
+                    switch (shown?.shown) {
+                      ShownViewSession(:final view, :final tabs) => _ViewTabs(
+                        view: view,
+                        tabs: tabs,
+                        onShow: _showView,
+                        onSearch: widget.onSearch,
+                      ),
+                      _ => const SizedBox(height: viewTabsHeight),
+                    },
                   if (shown?.frame.archivedLabel case final archived?)
                     Material(
                       color: theme.colorScheme.secondaryContainer,
@@ -830,13 +856,19 @@ class _SessionPageState extends State<SessionPage> {
                     },
                   ),
                   Expanded(
-                    child: switch (screen.view) {
+                    child: switch (_view) {
                       SessionViewKind.chat => TimelineView(
                         key: _timelineView,
                         sessionId: screen.sessionId,
                         timeline: widget.timeline,
                         search: _search,
                         send: widget.send,
+                        onSubagent: (call) => _send(
+                          SessionIntentViewSubagent(
+                            sessionId: screen.sessionId,
+                            call: call,
+                          ),
+                        ),
                         onCrop: widget.onCrop,
                         highlight: _highlight,
                       ),
@@ -852,6 +884,7 @@ class _SessionPageState extends State<SessionPage> {
                         holder: _appScreenHolder,
                         send: widget.send,
                       ),
+                      null => const SizedBox.shrink(),
                     },
                   ),
                   ConstrainedBox(
@@ -992,12 +1025,14 @@ const viewTabsHeight = 40.0;
 /// tab is left out: there is nothing to switch to.
 class _ViewTabs extends StatelessWidget {
   const _ViewTabs({
-    required this.screen,
+    required this.view,
+    required this.tabs,
     required this.onShow,
     required this.onSearch,
   });
 
-  final SessionScreen screen;
+  final SessionViewKind view;
+  final List<ViewTab> tabs;
   final ValueChanged<SessionViewKind> onShow;
   final VoidCallback onSearch;
 
@@ -1029,23 +1064,23 @@ class _ViewTabs extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
             child: Row(
               children: [
-                if (screen.tabs.length > 1)
+                if (tabs.length > 1)
                   SegmentedButton<SessionViewKind>(
                     key: const Key('view-tabs'),
                     showSelectedIcon: false,
                     segments: [
-                      for (final tab in screen.tabs)
+                      for (final tab in tabs)
                         ButtonSegment(
                           value: tab.kind,
                           icon: Icon(_icon(tab.kind), size: 18),
                           label: Text(tab.label),
                         ),
                     ],
-                    selected: {screen.view},
+                    selected: {view},
                     onSelectionChanged: (selected) => onShow(selected.first),
                   ),
                 const Spacer(),
-                if (screen.view == SessionViewKind.chat)
+                if (view == SessionViewKind.chat)
                   IconButton(
                     tooltip: 'Search (Ctrl+F)',
                     onPressed: onSearch,

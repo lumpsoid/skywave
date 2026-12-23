@@ -22,13 +22,11 @@ pub fn shown_device(view: &SessionView, selected: Option<&str>) -> Option<String
 }
 
 /// The app screen of `view`, the open session (`None`: no session is open,
-/// and everything is empty), `open` as the head toggled it, and `device`
-/// the device the user picked, if any.
-pub fn update(view: Option<&SessionView>, open: bool, device: Option<&str>) -> AppScreenUpdate {
+/// and everything is empty), and `device` the device the user picked, if any.
+pub fn update(view: Option<&SessionView>, device: Option<&str>) -> AppScreenUpdate {
     let Some(view) = view else {
         return AppScreenUpdate {
             session_id: None,
-            open: false,
             devices: Vec::new(),
             device: None,
             capture: None,
@@ -54,7 +52,6 @@ pub fn update(view: Option<&SessionView>, open: bool, device: Option<&str>) -> A
     let skip = mine.len().saturating_sub(MAX_REQUESTS);
     AppScreenUpdate {
         session_id: Some(view.id.0.to_string()),
-        open,
         devices: app.devices.iter().map(device_row).collect(),
         device: shown,
         capture,

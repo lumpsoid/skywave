@@ -110,22 +110,21 @@ void main() {
     );
     expect(find.text('Shell'), findsNothing);
     // Positive control: the same page with the server's shell on.
+    await tester.pumpWidget(const SizedBox());
+    final session = FakeSession(shown: tabsWith(shell: true));
     await pumpSession(
       tester,
-      screen: screenWith(
-        composer: shellComposer(mode: ComposerModeView.agent),
-        shellEnabled: true,
-      ),
+      screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
+      session: session,
       timeline: timelineOf('hello'),
       sent: sent,
     );
     // The shell is a tab now, not a composer mode.
     expect(find.text(r'$'), findsNothing);
     await tester.tap(find.text('Shell'));
-    expect(
-      sent.whereType<GuiIntentShowView>().single,
-      const GuiIntentShowView(sessionId: 's1', view: SessionViewKind.shell),
-    );
+    expect(session.asked, [
+      const SessionIntentShowView(sessionId: 's1', view: SessionViewKind.shell),
+    ]);
   });
 
   testWidgets('the agent settings pill hides in shell mode', (tester) async {
@@ -198,6 +197,7 @@ void main() {
     expect((discard as ActionIntentDiscard).commandId, 'r2');
 
     // Positive control: agent mode shows the timeline.
+    await tester.pumpWidget(const SizedBox());
     await pumpSession(
       tester,
       screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
@@ -438,13 +438,20 @@ void main() {
   testWidgets('the field and the row under it keep their place across '
       'Chat and Shell', (tester) async {
     final timeline = timelineOf('hello');
-    Future<(Rect, Rect)> measure(ComposerModeView mode) async {
+    final session = FakeSession();
+    Future<(Rect, Rect)> measure(
+      ComposerModeView mode,
+      SessionViewKind view,
+    ) async {
       await pumpSession(
         tester,
         screen: screenWith(composer: shellComposer(mode: mode)),
+        session: session,
         timeline: timeline,
         sent: [],
       );
+      session.show(shown: tabsWith(view: view, shell: true));
+      await tester.pumpAndSettle();
       return (
         tester.getRect(
           find.descendant(
@@ -456,8 +463,14 @@ void main() {
       );
     }
 
-    final (chatField, chatMenu) = await measure(ComposerModeView.agent);
-    final (shellField, shellMenu) = await measure(ComposerModeView.shell);
+    final (chatField, chatMenu) = await measure(
+      ComposerModeView.agent,
+      SessionViewKind.chat,
+    );
+    final (shellField, shellMenu) = await measure(
+      ComposerModeView.shell,
+      SessionViewKind.shell,
+    );
     expect(shellField.height, chatField.height);
     expect(shellMenu, chatMenu);
   });

@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/field_rows.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -32,7 +31,6 @@ typedef Stopping = Future<void> Function(
 class SessionPanel extends StatelessWidget {
   const SessionPanel({
     required this.page,
-    required this.send,
     required this.sendSession,
     required this.onRename,
     required this.stopping,
@@ -44,9 +42,6 @@ class SessionPanel extends StatelessWidget {
   });
 
   final SessionShownPage page;
-
-  /// For a subagent's steps.
-  final SendIntent send;
 
   /// Sends the page's own intents.
   final ValueChanged<SessionIntent> sendSession;
@@ -129,7 +124,6 @@ class SessionPanel extends StatelessWidget {
           _Heading('Background work', detail: work.label),
           BackgroundWork(
             page: page,
-            send: send,
             sendSession: sendSession,
             onLeave: onLeave,
           ),
@@ -241,7 +235,6 @@ class SessionPanel extends StatelessWidget {
 class BackgroundWorkSheet extends StatelessWidget {
   const BackgroundWorkSheet({
     required this.page,
-    required this.send,
     required this.sendSession,
     this.onLeave,
     super.key,
@@ -249,10 +242,7 @@ class BackgroundWorkSheet extends StatelessWidget {
 
   final SessionShownPage page;
 
-  /// For Open: Rust still shows a subagent's steps itself.
-  final SendIntent send;
-
-  /// Sends the page's own intents: a task's Stop.
+  /// Sends the page's own intents: a task's Stop and Open.
   final ValueChanged<SessionIntent> sendSession;
 
   /// Runs before Open leaves for a subagent's steps: the sheet closes.
@@ -269,7 +259,6 @@ class BackgroundWorkSheet extends StatelessWidget {
           _Heading('Background work', detail: page.work.label),
           BackgroundWork(
             page: page,
-            send: send,
             sendSession: sendSession,
             onLeave: onLeave,
           ),
