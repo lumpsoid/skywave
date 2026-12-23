@@ -39,6 +39,11 @@ pub(super) fn logged_item(key: &str) -> Result<Option<Seq>, String> {
     })
 }
 
+/// The timeline item a row key Dart sent names, logged or on its way.
+pub(super) fn item(key: &str) -> Result<ItemKey, String> {
+    parse_key(key)
+}
+
 /// The run of steps a `Steps` row's key names.
 pub(super) fn steps_run(key: &str) -> Result<Seq, String> {
     parse_steps_key(key)

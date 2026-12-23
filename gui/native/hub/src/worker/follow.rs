@@ -123,7 +123,9 @@ pub(crate) struct Followers {
 ///   leaves the queue, and can be a session's create (the session list), a
 ///   switch (the info page) or a delete or crop (the storage and crop pages).
 ///   A resend and safety feedback join the queue; a trusted command too, and
-///   the settings page lists it.
+///   the settings page lists it. A message taken back to edit leaves the queue
+///   for the draft, as a send the other way. A row's text kept as a snippet
+///   shows in the session page's composer alone, as the composer's own.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -152,11 +154,13 @@ pub(crate) fn followers(request: &Request) -> Followers {
             sessions: true,
             ..Followers::default()
         },
-        Request::Session(SessionIntent::Send { .. }) => Followers {
-            link: true,
-            sessions: true,
-            ..Followers::default()
-        },
+        Request::Session(SessionIntent::Send { .. } | SessionIntent::EditQueued { .. }) => {
+            Followers {
+                link: true,
+                sessions: true,
+                ..Followers::default()
+            }
+        }
         Request::Session(SessionIntent::InsertSnippet { .. }) => Followers {
             sessions: true,
             ..Followers::default()
@@ -442,6 +446,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::CloseHistorySearch { .. }
             | SessionIntent::CycleCondition { .. }
             | SessionIntent::SaveAsSnippet { .. }
+            | SessionIntent::SaveSnippet { .. }
             | SessionIntent::ExpandItem { .. }
             | SessionIntent::CollapseItem { .. }
             | SessionIntent::UnfoldSteps { .. }

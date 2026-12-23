@@ -337,6 +337,20 @@ pub enum SessionIntent {
         session_id: String,
         words: Vec<String>,
     },
+    /// Take the row's message on its way (`command_id`, while `discardable`
+    /// on a `PendingMessage` row) back into the composer, before what is
+    /// written there.
+    EditQueued {
+        session_id: String,
+        command_id: String,
+    },
+    /// Keep the text of the message the row `key` names (a `UserMessage` or
+    /// `PendingMessage` row's) as a snippet named `name`, blank for none.
+    SaveSnippet {
+        session_id: String,
+        key: String,
+        name: String,
+    },
 }
 
 /// An image as pasted. `Debug` prints its size: a picture can be megabytes.

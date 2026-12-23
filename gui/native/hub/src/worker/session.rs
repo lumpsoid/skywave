@@ -90,7 +90,9 @@ impl PageIntent for SessionIntent {
             | SessionIntent::Discard { .. }
             | SessionIntent::ResendReplacing { .. }
             | SessionIntent::SafetyCheckFeedback { .. }
-            | SessionIntent::TrustCommand { .. } => None,
+            | SessionIntent::TrustCommand { .. }
+            | SessionIntent::EditQueued { .. }
+            | SessionIntent::SaveSnippet { .. } => None,
         }
     }
 }
@@ -384,6 +386,15 @@ fn screen(
         SessionIntent::TrustCommand { session_id, words } => {
             page.trust_command(session(&session_id)?, words, modules)
         }
+        SessionIntent::EditQueued {
+            session_id,
+            command_id,
+        } => page.edit_queued(session(&session_id)?, command(&command_id)?, now, modules),
+        SessionIntent::SaveSnippet {
+            session_id,
+            key,
+            name,
+        } => page.save_snippet(session(&session_id)?, rows::item(&key)?, name, modules),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -2317,5 +2328,98 @@ mod tests {
         };
         answer(&mut synced, discard);
         assert_eq!(queued(&synced).len(), 2, "no row takes that back");
+    }
+
+    #[test]
+    fn a_queued_message_is_kept_as_a_snippet_and_taken_back_into_the_composer() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        // Online, the link page has no word of what is queued.
+        synced.report(LinkReport::Shown(PairedLink::CatchingUp {
+            have: Seq(1),
+            server: Seq(9),
+        }));
+        synced
+            .worker
+            .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
+        let rev = composer(&answer(&mut synced, open(session))).rev;
+        answer(&mut synced, edited(session, rev, "hi"));
+        let send = SessionIntent::Send {
+            session_id: session_id.clone(),
+            rev,
+        };
+        let outs = answer(&mut synced, send);
+        let pending = rows(&outs)
+            .iter()
+            .find(|row| row.kind == RowKind::PendingMessage)
+            .unwrap()
+            .clone();
+        let rev = composer(&outs).rev;
+        answer(&mut synced, edited(session, rev, "more"));
+
+        let save = |key: &str| SessionIntent::SaveSnippet {
+            session_id: session_id.clone(),
+            key: key.into(),
+            name: "greeting".into(),
+        };
+        assert!(matches!(
+            &answer(&mut synced, save("x1"))[..],
+            [Out::Session(SessionShown::Failed { .. })]
+        ));
+        let outs = answer(&mut synced, save(&pending.key));
+        assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
+        let snippets: Vec<_> = composer(&outs)
+            .snippets
+            .iter()
+            .map(|snippet| (snippet.label.as_str(), snippet.text.as_str()))
+            .collect();
+        assert_eq!(snippets, [("greeting", "hi")]);
+
+        let edit = |command_id: &str| SessionIntent::EditQueued {
+            session_id: session_id.clone(),
+            command_id: command_id.into(),
+        };
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a command id: \"c1\"".into(),
+        });
+        assert_eq!(answer(&mut synced, edit("c1")), [failed]);
+        let command_id = pending.command_id.unwrap();
+        let outs = answer(&mut synced, edit(&command_id));
+        assert_eq!(composer(&outs).text, "hi\n\nmore");
+        assert!(composer(&outs).rev > rev, "the field is set");
+        assert!(
+            outs[1..].iter().any(|out| matches!(out, Out::Link(_))),
+            "{outs:?}"
+        );
+        assert_eq!(queued(&synced), [], "taken back");
+    }
+
+    #[test]
+    fn a_refused_take_back_goes_out_as_failed() {
+        let (mut synced, session) = synced();
+        let session_id = session.0.to_string();
+        let rev = composer(&answer(&mut synced, open(session))).rev;
+        answer(&mut synced, edited(session, rev, "hi"));
+        let send = SessionIntent::Send {
+            session_id: session_id.clone(),
+            rev,
+        };
+        let outs = answer(&mut synced, send);
+        let command_id = rows(&outs)
+            .iter()
+            .find_map(|row| row.command_id.clone())
+            .unwrap();
+
+        synced.replica.core.db().refuse_writes().unwrap();
+        let edit = SessionIntent::EditQueued {
+            session_id,
+            command_id,
+        };
+        let message = SessionPageError::NotEdited.to_string();
+        assert_eq!(
+            answer(&mut synced, edit),
+            [Out::Session(SessionShown::Failed { message })]
+        );
+        assert_eq!(queued(&synced).len(), 1, "still on its way");
     }
 }

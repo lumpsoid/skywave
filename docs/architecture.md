@@ -2251,7 +2251,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `UnfoldSteps` on `SessionIntent`, and a row's core actions (`DownloadItem`,
   `DownloadBlob`, `DeleteBlob`, `Discard`, `ResendReplacing`,
   `SafetyCheckFeedback`, `TrustCommand`), each refused unless the last
-  screen's rows offer it; Dart still sends them to `Head` until
+  screen's rows offer it, and the two that write what the composer owns:
+  `EditQueued` (the page saves what is typed first, then the field takes
+  the message back under a new `rev`) and `SaveSnippet` (the text read by
+  the page from the row's message); Dart still sends them to `Head` until
   corehead-55. And the search through them (`search`,
   marks named by row key), with `StepSearch` and `CloseSearch`; a jump
   expands and unfolds through the page's own rows. Dart still draws the
