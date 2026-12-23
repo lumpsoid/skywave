@@ -5783,7 +5783,11 @@ fn searched(rig: &mut Rig, outs: Vec<Out>) -> Vec<Out> {
                 query,
                 scope,
             } => {
-                let found = rig.core.search(&query, scope);
+                let found = rig
+                    .core
+                    .searcher()
+                    .search(&skywave_replica::Query::new(&query), scope)
+                    .unwrap();
                 let more = rig.head.on_searched(asked, found, rig.clock);
                 rest.extend(rig.apply(more));
             }

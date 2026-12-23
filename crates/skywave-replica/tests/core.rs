@@ -18,10 +18,10 @@ use skywave_replica::{
     Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
     ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
     FullView, ImageType, Link, OutboxStatus, Outgoing, PairedCredentials, PairedLink,
-    PairingStatus, Pause, Request, Route, RunWhen, Screen, ScreenAction, ScreenDevice, ScreenImage,
-    ScreenOutcome, ScreenRequestState, ScreenShot, Seam, ServerAddress, SessionView, SettingsView,
-    ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store, StoreError, TimelineItem,
-    ViewState,
+    PairingStatus, Pause, Query, Request, Route, RunWhen, Screen, ScreenAction, ScreenDevice,
+    ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, ServerAddress, SessionView,
+    SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store, StoreError,
+    TimelineItem, ViewState,
 };
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
@@ -3274,12 +3274,29 @@ fn two_sessions_with_fox(seam: &Seam, device: DeviceId) -> (SessionId, SessionId
     (a, b)
 }
 
+fn search(core: &Core, text: &str, scope: Option<SessionId>) -> SessionsFound {
+    core.searcher().search(&Query::new(text), scope).unwrap()
+}
+
+#[test]
+fn a_search_after_the_core_closed_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, seam, _requests, _device) = paired_core(dir.path());
+    let searcher = core.searcher();
+    drop(seam);
+    core.close().unwrap();
+    assert!(matches!(
+        searcher.search(&Query::new("fox"), None),
+        Err(StoreError::Closed)
+    ));
+}
+
 #[test]
 fn search_finds_items_across_sessions_newest_first() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, _requests, device) = paired_core(dir.path());
     let (a, b) = two_sessions_with_fox(&seam, device);
-    let found = core.search("fox", None);
+    let found = search(&core, "fox", None);
     assert_eq!(found.hits.len(), 3, "{found:?}");
     assert!(!found.more);
     assert_eq!(
@@ -3336,7 +3353,7 @@ fn search_finds_a_session_by_its_name() {
         ],
     })
     .unwrap();
-    let found = core.search("fox", None);
+    let found = search(&core, "fox", None);
     // The session hit comes first. The rename is also a timeline item that
     // names the session, so it is an item hit after the session hit.
     assert_eq!(found.hits.len(), 2, "{found:?}");
@@ -3370,7 +3387,7 @@ fn an_unnamed_session_is_not_a_session_hit() {
     })
     .unwrap();
     // The session's title is its first prompt, so the prompt is the only hit.
-    let found = core.search("fox", None);
+    let found = search(&core, "fox", None);
     assert_eq!(found.hits.len(), 1, "{found:?}");
     assert_eq!(
         found.hits[0].item.as_ref().map(|item| item.kind.clone()),
@@ -3383,7 +3400,7 @@ fn a_scoped_search_skips_other_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, _requests, device) = paired_core(dir.path());
     let (a, _b) = two_sessions_with_fox(&seam, device);
-    let found = core.search("fox", Some(a));
+    let found = search(&core, "fox", Some(a));
     assert_eq!(found.hits.len(), 2, "{found:?}");
     assert!(
         found
@@ -3424,7 +3441,7 @@ fn search_skips_subagent_items() {
     })
     .unwrap();
     // The main timeline's message is found; the subagent's is not.
-    let found = core.search("fox", None);
+    let found = search(&core, "fox", None);
     assert_eq!(found.hits.len(), 1, "{found:?}");
     assert_eq!(
         found.hits[0].item.as_ref().map(|item| item.line.as_str()),
@@ -3437,7 +3454,7 @@ fn an_empty_query_finds_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, _requests, device) = paired_core(dir.path());
     two_sessions_with_fox(&seam, device);
-    assert_eq!(core.search("", None), SessionsFound::default());
+    assert_eq!(search(&core, "", None), SessionsFound::default());
 }
 
 #[test]
@@ -3471,7 +3488,7 @@ fn search_stops_at_its_hit_limit() {
         events,
     })
     .unwrap();
-    let found = core.search("fox", None);
+    let found = search(&core, "fox", None);
     assert_eq!(found.hits.len(), SEARCH_HITS_MAX);
     assert!(found.more);
     let lines: Vec<&str> = found
@@ -3506,7 +3523,7 @@ fn a_long_line_is_cut_round_its_match() {
         ],
     })
     .unwrap();
-    let found = core.search("fox", None);
+    let found = search(&core, "fox", None);
     assert_eq!(found.hits.len(), 1, "{found:?}");
     let line = found.hits[0].item.as_ref().map(|item| item.line.as_str());
     let line = line.unwrap_or_default();

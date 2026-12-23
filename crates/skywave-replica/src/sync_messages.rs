@@ -24,6 +24,7 @@ use skywave_proto::{
 };
 
 use crate::engine::downloads::{BlobFacts, BlobQueueChange};
+use crate::engine::search::SessionsFound;
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobLease, BlobRecord, BlobRefusal, BlobStatus, CropSource, OutboxFile,
@@ -175,6 +176,8 @@ pub enum PageAnswer {
     /// To [`Request::ReadLines`](crate::Request::ReadLines): each line's text
     /// ([`LineIndex::texts`]).
     LinesRead(Result<Vec<String>, String>),
+    /// To [`Request::Search`](crate::Request::Search).
+    Searched(Result<SessionsFound, String>),
 }
 
 /// What one connection of the link brings or asks.

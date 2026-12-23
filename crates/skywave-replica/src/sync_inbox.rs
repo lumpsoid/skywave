@@ -138,6 +138,10 @@ impl SyncInbox {
             PageAnswer::LinesRead(_) => {
                 tracing::debug!(req, "lines nobody asked for dropped");
             }
+            // The search page takes it before it gets here.
+            PageAnswer::Searched(_) => {
+                tracing::debug!(req, "a search nobody asked for dropped");
+            }
         }
         Ok(())
     }

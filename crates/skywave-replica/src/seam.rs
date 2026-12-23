@@ -27,12 +27,14 @@ use crate::client::{Core, CoreError, State, lock};
 use crate::engine::downloads::Queue;
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
+use crate::engine::search::Query;
 use crate::identity::{PairedCredentials, Pairing};
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
+use crate::searcher::Searcher;
 use crate::store::{Applied, DeviceReader, LogCheck, Reclaim, StoreError};
 use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
@@ -176,6 +178,15 @@ pub enum Request {
         index: Arc<LineIndex>,
         window: Range<u32>,
     },
+    /// Search every session for `query`, or only `scope`, for the search page,
+    /// off the owner's thread: it reads whole histories. Needs no server.
+    /// Reported as a `SyncReport::Answer` to `req`, which goes to the page and
+    /// is not stored.
+    Search {
+        req: u64,
+        query: Query,
+        scope: Option<SessionId>,
+    },
     /// Stage the recording at `recording` and ask for its words, trying again
     /// over a bad link until the server settles it
     /// ([`engine::transcription`](crate::engine::transcription)). Reported as
@@ -217,6 +228,8 @@ pub struct EngineStart {
     pub downloads: Queue,
     /// Reads this device's storage report ([`Request::DeviceStorage`]).
     pub device: DeviceReader,
+    /// Searches the sessions ([`Request::Search`]).
+    pub searcher: Searcher,
 }
 
 impl Seam {
@@ -246,6 +259,7 @@ impl Seam {
             server: self.link_server(),
             downloads,
             device: self.device_reader(),
+            searcher: self.core.searcher(),
         }
     }
 

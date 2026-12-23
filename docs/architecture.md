@@ -1917,7 +1917,7 @@ no longer decodes rather than failing.
 - **Search page** (`Action::OpenSearch(scope)`, `Screen::Search(SearchView)`,
   D66): not a `Route`. The scope is every session (`None`) or one session
   (`SearchScope`); an id the replica does not hold opens nothing, and a scope
-  that has since gone searches every session. `Core::search(text, scope)`
+  that has since gone searches every session. `Searcher::search(query, scope)`
   finds the hits. Each session's timeline is built under the state lock, one
   session at a time; matching and reading downloaded outputs happen outside
   it, so sync is not stalled by a long search. One hit per item, from the main
@@ -2560,7 +2560,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
 - **Search page** (D66). The hub's `GlobalSearch`
   (`gui/native/hub/src/global_search.rs`) holds the page's query, scope and
   newest answer. A search runs 250 ms after typing pauses (`SEARCH_AFTER`), off
-  the hub task (`Out::SearchSessions`, `Core::search` in `spawn_blocking`,
+  the hub task (`Out::SearchSessions`, `Core::searcher` in `spawn_blocking`,
   then `Head::on_searched`); only the newest answer is kept (`asked`). It runs
   again when the page opens or its scope changes. Hits travel in `ScreenUpdate`
   (`ScreenView::Search`, a `SearchRowView` each), not in `SearchUpdate`, which

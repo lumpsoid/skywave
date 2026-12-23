@@ -25,8 +25,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
-use skywave_replica::SessionId;
 use skywave_replica::engine::search::SessionsFound;
+use skywave_replica::{Query, SessionId};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::{Instant as TokioInstant, sleep, sleep_until};
@@ -643,14 +643,18 @@ fn perform(
                 query,
                 scope,
             } => {
-                let (core, done) = (hub.core.clone(), searched.clone());
+                let (searcher, done) = (hub.core.searcher(), searched.clone());
                 tokio::spawn(async move {
-                    let found = tokio::task::spawn_blocking(move || core.search(&query, scope))
-                        .await
-                        .unwrap_or_else(|err| {
-                            tracing::error!("the search could not run: {err}");
-                            SessionsFound::default()
-                        });
+                    let found = tokio::task::spawn_blocking(move || {
+                        searcher
+                            .search(&Query::new(&query), scope)
+                            .unwrap_or_default()
+                    })
+                    .await
+                    .unwrap_or_else(|err| {
+                        tracing::error!("the search could not run: {err}");
+                        SessionsFound::default()
+                    });
                     // Nothing waits for the answer once the loop has ended.
                     let _ = done.send((asked, found));
                 });

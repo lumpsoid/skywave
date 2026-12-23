@@ -46,6 +46,7 @@ mod login;
 pub mod model;
 pub mod pairing;
 pub mod seam;
+mod searcher;
 mod shell_history;
 mod snippets;
 mod state_machine;
@@ -81,6 +82,7 @@ pub use model::{
 };
 pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_fingerprint, parse_pair_uri};
 pub use seam::{EngineStart, LinkServer, Request, Seam};
+pub use searcher::Searcher;
 pub use skywave_proto::PROTOCOL_VERSION;
 pub use skywave_proto::{
     CaptureFormat, ContentHash, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenImage,
