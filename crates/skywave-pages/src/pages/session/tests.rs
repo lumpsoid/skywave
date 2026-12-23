@@ -2938,7 +2938,7 @@ fn a_copy_puts_the_rows_content_in_the_screen_until_the_next_intent() {
 
     let doc = item_of(row_of(&f.unfold(run, true), "cargo doc").unwrap());
     let waits = f.copy(test, CopyTarget::Main).unwrap();
-    assert_eq!(waits.number, 2);
+    assert_eq!(waits.number, 1, "counted anew since `rows` opened the page");
     assert!(
         matches!(&waits.kind, RowEffectKind::Note(note) if note.contains("copy again")),
         "{waits:?}"
