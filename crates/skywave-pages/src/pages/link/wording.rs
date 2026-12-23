@@ -4,6 +4,7 @@ use skywave_present::link::repair_notice;
 use skywave_replica::{Link, LinkRejection};
 
 use crate::link::offline_label;
+use crate::text::sentence_case;
 
 /// The app bar's status line while the link is on its way: `Connecting…`,
 /// `Syncing · 4/9 · 2 queued`, `Offline · server unreachable`. `None` while
@@ -90,15 +91,6 @@ fn queued_part(queued: usize) -> String {
 /// The re-pair reason: `server identity changed`.
 fn repair_short(rejection: LinkRejection) -> &'static str {
     repair_notice(rejection).map_or("", |notice| notice.short)
-}
-
-/// `text` with its first letter upper case.
-fn sentence_case(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 #[cfg(test)]

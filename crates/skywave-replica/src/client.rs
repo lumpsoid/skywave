@@ -5,6 +5,7 @@
 use std::any::Any;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -18,11 +19,12 @@ use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
+use crate::pairing::PairUri;
 use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::store::{Db, Store, StoreError};
-use crate::view::{BlobId, SessionId, ViewState};
+use crate::view::{BlobId, PairingView, SessionId, ViewState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -291,6 +293,25 @@ impl Core {
     /// The link and what else is said on every page, as of now.
     pub fn link_facts(&self) -> LinkFacts {
         lock(&self.shared.state).model.link_facts()
+    }
+
+    /// The device's pairing, and how the last attempt to pair went.
+    pub fn pairing(&self) -> PairingView {
+        lock(&self.shared.state).model.pairing_view()
+    }
+
+    /// Starts an attempt to pair with `to`, unless one is under way. What it
+    /// comes to is in [`pairing`](Core::pairing) once the engine's
+    /// [`SyncReport::Pairing`](crate::SyncReport::Pairing) is taken. For a
+    /// head with a pairing page of its own: unlike [`Action::Pair`], it moves
+    /// no screen.
+    pub fn pair(&self, to: PairUri) {
+        self.shared
+            .update::<(), Infallible>(|state, requests| {
+                requests.extend(state.model.begin_pairing(to));
+                Ok(())
+            })
+            .unwrap_or_else(|never| match never {});
     }
 
     /// Asks the engine for `request`, behind what earlier changes asked. For

@@ -77,7 +77,7 @@ pub use model::{
     ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage, Settings, Snippet,
     SnippetId, TurnRecord, WorktreeSession,
 };
-pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_pair_uri};
+pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_fingerprint, parse_pair_uri};
 pub use seam::{EngineStart, LinkServer, Request, Seam};
 pub use search::Query;
 pub use skywave_proto::PROTOCOL_VERSION;

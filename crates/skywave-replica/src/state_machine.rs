@@ -33,6 +33,7 @@ use crate::model::{
     OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts,
     SessionSummary, Settings, TurnRecord, WorktreeSession, first_line,
 };
+use crate::pairing::PairUri;
 use crate::seam::Request;
 use crate::shell_history::ShellHistory;
 use crate::snippets::Snippets;
@@ -1921,14 +1922,30 @@ impl Model {
                 return Vec::new();
             }
         };
-        self.pairing = PairingStatus::InProgress {
-            address: address.clone(),
-        };
-        vec![Effect::Request(Request::Pair {
+        self.begin_pairing(PairUri {
             address,
             code,
             fingerprint,
-        })]
+        })
+        .map(Effect::Request)
+        .into_iter()
+        .collect()
+    }
+
+    /// Starts an attempt to pair with `to`: what to ask of the engine. `None`
+    /// while one is under way. The screen stays.
+    pub(crate) fn begin_pairing(&mut self, to: PairUri) -> Option<Request> {
+        if matches!(self.pairing, PairingStatus::InProgress { .. }) {
+            return None;
+        }
+        self.pairing = PairingStatus::InProgress {
+            address: to.address.clone(),
+        };
+        Some(Request::Pair {
+            address: to.address,
+            code: to.code,
+            fingerprint: to.fingerprint,
+        })
     }
 
     /// The create command of session `session_id` in `workdir` (trimmed by
@@ -3735,7 +3752,7 @@ impl Model {
             .collect()
     }
 
-    fn pairing_view(&self) -> PairingView {
+    pub(crate) fn pairing_view(&self) -> PairingView {
         PairingView {
             paired: self.paired.as_ref().map(|paired| PairedInfo {
                 device_id: paired.device,
@@ -6685,6 +6702,20 @@ mod tests {
                 conversations: None,
             })
         );
+
+        // A head that shows its own pairing page starts an attempt without
+        // the screen moving.
+        model.dispatch(Action::Navigate(Route::Settings));
+        let to = PairUri {
+            address: addr("host:7443"),
+            code: "ABCDE12345".into(),
+            fingerprint: "AB:CD".into(),
+        };
+        assert!(model.begin_pairing(to.clone()).is_some());
+        assert_eq!(model.pairing_view().status, in_progress);
+        assert!(matches!(model.view().screen, Screen::Settings(_)));
+        assert_eq!(model.begin_pairing(to), None, "one at a time");
+        model.pairing_failed("bad code".into());
 
         // Re-pair screen shows the current pairing.
         model.dispatch(Action::Navigate(Route::Pairing));
