@@ -36,6 +36,9 @@ mod usage_limits;
 mod workdir;
 mod worktrees;
 
+#[doc(hidden)]
+pub use session::shown_bytes;
+
 use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 

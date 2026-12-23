@@ -37,6 +37,9 @@ mod signals;
 mod timeline;
 mod worker;
 
+#[doc(hidden)]
+pub use worker::shown_bytes;
+
 use rinf::{dart_shutdown, write_interface};
 use tokio::sync::oneshot;
 

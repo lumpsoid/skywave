@@ -394,6 +394,13 @@ fn shown(screen: SessionScreen) -> SessionShown {
     }
 }
 
+/// The bytes Dart gets for `screen`: [`shown`], then rinf's serialization. For
+/// the `session_cost` probe only (`examples/session_cost.rs`).
+#[doc(hidden)]
+pub fn shown_bytes(screen: SessionScreen) -> Result<Vec<u8>, String> {
+    rinf::serialize(&shown(screen)).map_err(|error| error.to_string())
+}
+
 fn attachments_view(attachments: Attachments) -> AttachmentsView {
     AttachmentsView {
         images: attachments
