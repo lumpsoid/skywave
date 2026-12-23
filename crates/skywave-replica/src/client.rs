@@ -25,11 +25,12 @@ use crate::pairing::PairUri;
 use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
+use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     BlobId, Completion, ConversationPicker, ListKind, PairingView, SessionId, SessionListView,
-    UsageLimitsView, UsageView, ViewState,
+    StorageView, UsageLimitsView, UsageView, ViewState,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -329,6 +330,12 @@ impl Core {
     /// Every turn that reported usage and the sessions they ran in, as of now.
     pub fn usage(&self) -> UsageView {
         lock(&self.shared.state).model.usage_view()
+    }
+
+    /// What `storage` was answered, with what the replica knows of the sessions
+    /// and blobs it names, as of now.
+    pub fn storage_view(&self, storage: &Storage) -> StorageView {
+        lock(&self.shared.state).model.storage_view(storage)
     }
 
     /// The agent account's usage limits as last read, and where a read of them

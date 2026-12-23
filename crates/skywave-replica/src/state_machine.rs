@@ -262,6 +262,9 @@ enum CropFrom {
     Session(SessionId),
     /// The storage page, with where back from it goes.
     Storage(Up),
+    /// The list last shown (`last_list`): the GUI's storage page is its own,
+    /// over the list the core stays on.
+    List,
 }
 
 /// Where back goes from a page opened from both the session list and
@@ -1561,6 +1564,7 @@ impl Model {
                     Place::Session { id, .. } => CropFrom::Session(*id),
                     // Reopened over itself, it keeps where back goes.
                     Place::Crop(page) => page.from,
+                    Place::SessionList(_) | Place::Archived | Place::All => CropFrom::List,
                     _ => CropFrom::Session(session),
                 };
                 self.place = Place::Crop(Box::new(CropPage {
@@ -1634,7 +1638,7 @@ impl Model {
                     Place::Usage(up) | Place::Storage(up) => *up,
                     Place::Crop(page) => match page.from {
                         CropFrom::Storage(up) => up,
-                        CropFrom::Session(_) => Up::SessionList,
+                        CropFrom::Session(_) | CropFrom::List => Up::SessionList,
                     },
                     _ => Up::SessionList,
                 };
@@ -1759,11 +1763,7 @@ impl Model {
             }
             Place::Session { id, .. } => {
                 self.session_or_creating(*id)?;
-                match self.last_list {
-                    ListKind::Active => Route::SessionList,
-                    ListKind::Archived => Route::ArchivedSessions,
-                    ListKind::All => Route::AllSessions,
-                }
+                self.last_list_route()
             }
             Place::Workdir { id, pane, .. } => {
                 self.summary(*id)?;
@@ -1787,10 +1787,19 @@ impl Model {
                     CropFrom::Session(_) => Action::Navigate(Route::SessionList),
                     // Asked again: the crop may have changed it.
                     CropFrom::Storage(_) => Action::Navigate(Route::Storage),
+                    CropFrom::List => Action::Navigate(self.last_list_route()),
                 });
             }
         };
         Some(Action::Navigate(route))
+    }
+
+    fn last_list_route(&self) -> Route {
+        match self.last_list {
+            ListKind::Active => Route::SessionList,
+            ListKind::Archived => Route::ArchivedSessions,
+            ListKind::All => Route::AllSessions,
+        }
     }
 
     /// Whether the device is paired and the server may answer it now.
@@ -3147,6 +3156,10 @@ impl Model {
         self.storage.device_read(req, result);
     }
 
+    pub(crate) fn device_reclaim_failed(&mut self, req: u64, error: String) {
+        self.storage.device_reclaim_failed(req, error);
+    }
+
     pub(crate) fn storage_reclaimed(
         &mut self,
         req: u64,
@@ -3531,7 +3544,7 @@ impl Model {
             Place::Archived => Screen::SessionList(self.session_list(ListKind::Archived, None)),
             Place::All => Screen::SessionList(self.session_list(ListKind::All, None)),
             Place::Usage(_) => Screen::Usage(self.usage_view()),
-            Place::Storage(_) => Screen::Storage(self.storage_view()),
+            Place::Storage(_) => Screen::Storage(self.storage_view(&self.storage)),
             Place::Approvals => Screen::Approvals(self.approvals_view()),
             Place::UsageLimits(_) => Screen::UsageLimits(self.usage_limits.view()),
             Place::Session { id, open, scope } => {
@@ -3924,8 +3937,9 @@ impl Model {
         })
     }
 
-    fn storage_view(&self) -> StorageView {
-        let (status, report, device) = self.storage.shown();
+    /// What `storage` was answered, with what the replica knows of it.
+    pub(crate) fn storage_view(&self, storage: &Storage) -> StorageView {
+        let (status, report, device) = storage.shown();
         let sessions = report
             .iter()
             .flat_map(|report| report.sessions.iter().map(|s| s.session))
@@ -3960,7 +3974,7 @@ impl Model {
             pending: self.blob_pendings(),
             gone,
             device,
-            device_reclaiming: self.storage.device_reclaiming(),
+            device_status: storage.device_status().clone(),
         }
     }
 
@@ -15107,7 +15121,8 @@ mod tests {
     }
 
     use crate::view::{
-        ConversationsStatus, ConversationsUnavailable, StorageStatus, StorageUnavailable,
+        ConversationsStatus, ConversationsUnavailable, DeviceStatus, StorageStatus,
+        StorageUnavailable,
     };
     use skywave_proto::OutsideConversation;
 
@@ -15455,7 +15470,7 @@ mod tests {
         f.model
             .device_storage_read(device, Ok(device_storage(4096)));
         let reclaim = device_reclaim_req(&f.dispatch(Action::ReclaimDeviceSpace)).unwrap();
-        assert!(storage_view(&f).device_reclaiming);
+        assert_eq!(storage_view(&f).device_status, DeviceStatus::Reclaiming);
         // Nothing else is asked while it runs.
         assert_eq!(
             device_reclaim_req(&f.dispatch(Action::ReclaimDeviceSpace)),
@@ -15465,7 +15480,7 @@ mod tests {
         f.model
             .device_storage_read(reclaim, Ok(device_storage(2048)));
         assert_eq!(storage_view(&f).device, Some(device_storage(2048)));
-        assert!(!storage_view(&f).device_reclaiming);
+        assert_eq!(storage_view(&f).device_status, DeviceStatus::Ready);
 
         // Elsewhere a reclaim asks nothing.
         f.dispatch(Action::Navigate(Route::Settings));
@@ -19841,6 +19856,32 @@ mod tests {
 
                 live.core.dispatch(Action::Back).unwrap();
                 assert!(matches!(live.core.view().screen, Screen::Storage(_)));
+            }
+
+            /// The GUI's storage page is its own, over the list the core is on:
+            /// back returns to that list, never to the blob's session.
+            #[test]
+            fn crop_page_opened_from_a_list_goes_back_to_it() {
+                let live = Live::new();
+                let output = blob(16);
+                opened(&live, &output);
+                live.core
+                    .dispatch(Action::Navigate(Route::ArchivedSessions))
+                    .unwrap();
+                live.core
+                    .dispatch(Action::OpenCrop {
+                        blob: output.id,
+                        session: live.session,
+                        holds: BlobUse::ToolOutput,
+                        title: "Bash ls".into(),
+                    })
+                    .unwrap();
+                page(&live);
+                live.core.dispatch(Action::Back).unwrap();
+                match live.core.view().screen {
+                    Screen::SessionList(list) => assert_eq!(list.kind, ListKind::Archived),
+                    other => panic!("expected the archived list, got {other:?}"),
+                }
             }
 
             /// A crop of the page's blob, once queued, leaves the page as

@@ -1761,9 +1761,10 @@ no longer decodes rather than failing.
   seconds. A database needs `auto_vacuum = INCREMENTAL` for this: a new one is
   created with it, and one of an older build is rewritten by one `VACUUM` when
   it is opened (`Db::open`). If that fails the replica works as before, a
-  reclaim says so, and the next open tries again. `device_reclaiming` is true meanwhile: a refresh
-  asks no device report and a second reclaim nothing. Opening the screen
-  forgets a reclaim in flight; a failure keeps the report before it.
+  reclaim says so, and the next open tries again. `StorageView::device_status` is
+  `Reclaiming` meanwhile: a refresh asks no device report and a second reclaim
+  nothing. Opening the screen forgets a reclaim in flight; a failed read or
+  reclaim keeps the report before it, and `device_status` says why it failed.
   `skywave_present::storage` words the
   totals and the three lists (by session, largest blobs, shell runs) for
   both heads. The by-session list joins the server's sessions with this
@@ -2009,7 +2010,7 @@ no longer decodes rather than failing.
   run's output to keep. The head opening it names the blob as `CropBlob`
   will (a view's current blob) with its session, what it holds and the
   title to show; back returns to the session on screen, or to the storage
-  screen (asked again) if it was opened there. Opening downloads nothing:
+  screen (asked again) or the session list if it was opened there. Opening downloads nothing:
   `CropContent::NotHere(BlobState)` offers `DownloadBlob` and shows its
   progress. Once the blob is held the core asks `Request::CountLines`
   once (checked after every core update, so a download, a local crop or

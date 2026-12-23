@@ -24,9 +24,9 @@ use skywave_present::sections::{
 use skywave_present::session_info;
 use skywave_present::storage::{self, Grouping as StorageGrouping};
 use skywave_replica::{
-    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, Effort, Entry,
-    Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen, SessionId,
-    SessionInfoView, SessionState, SessionView, Snippet, StorageStatus, StorageView,
+    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, DeviceStatus,
+    Effort, Entry, Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen,
+    SessionId, SessionInfoView, SessionState, SessionView, Snippet, StorageStatus, StorageView,
     SubagentHeader, TimelineItem, UsageLimitsView, ViewState, WaitingApproval,
 };
 
@@ -939,7 +939,7 @@ fn storage_view(view: &StorageView, grouping: StorageGrouping) -> ScreenView {
         .as_ref()
         .filter(|report| report.reclaimable > 0 && !server_reclaiming)
         .map(|report| bytes(report.reclaimable));
-    let device_reclaiming = view.device_reclaiming;
+    let device_reclaiming = view.device_status == DeviceStatus::Reclaiming;
     let device_reclaimable = view
         .device
         .as_ref()

@@ -11,10 +11,13 @@ use skywave_proto::StorageReport;
 
 use crate::seam::Request;
 use crate::transport::TransportError;
-use crate::view::{DeviceStorage, StorageStatus, StorageUnavailable};
+use crate::view::{DeviceStatus, DeviceStorage, StorageStatus, StorageUnavailable};
 
+/// The reports and what is asked for, held by whoever shows them: the model
+/// for the TUI, the GUI's storage page. What they show now is
+/// [`Core::storage_view`](crate::Core::storage_view).
 #[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct Storage {
+pub struct Storage {
     /// Id of the latest [`Request::Storage`] or [`Request::ReclaimStorage`];
     /// never reused.
     req: u64,
@@ -29,21 +32,27 @@ pub(crate) struct Storage {
     /// flight.
     device_waiting: Option<u64>,
     device: Option<DeviceStorage>,
-    /// A `ReclaimDeviceStorage` is the request `device_waiting` names.
-    device_reclaiming: bool,
+    /// `Reclaiming` while the request `device_waiting` names is a
+    /// `ReclaimDeviceStorage`.
+    device_status: DeviceStatus,
 }
 
 impl Storage {
     /// The screen opened: forget the last reports and any reclaim in flight,
     /// and ask again.
-    pub(crate) fn open(&mut self, online: bool) -> Vec<Request> {
-        self.report = None;
-        self.device = None;
-        // Cleared so that `refresh` is not held back by a reclaim, of the
-        // server or of this device.
-        self.status = None;
-        self.device_reclaiming = false;
+    pub fn open(&mut self, online: bool) -> Vec<Request> {
+        self.forget();
         self.refresh(online)
+    }
+
+    /// The screen closed: forget the reports, and wait for nothing asked. The
+    /// ids handed out are kept, so a late answer fits no later request.
+    pub fn forget(&mut self) {
+        *self = Storage {
+            req: self.req,
+            device_req: self.device_req,
+            ..Storage::default()
+        };
     }
 
     /// Asks the server again, and this device for its report, keeping the
@@ -51,7 +60,7 @@ impl Storage {
     /// once. Nothing while a server reclaim runs. This device's report is not
     /// asked while its own reclaim runs: its answer would supersede the
     /// reclaim's.
-    pub(crate) fn refresh(&mut self, online: bool) -> Vec<Request> {
+    pub fn refresh(&mut self, online: bool) -> Vec<Request> {
         if self.reclaiming() {
             return Vec::new();
         }
@@ -65,7 +74,7 @@ impl Storage {
             self.waiting = None;
             self.status = Some(StorageStatus::Unavailable(StorageUnavailable::Offline));
         }
-        if !self.device_reclaiming {
+        if !self.reclaiming_device() {
             asked.push(self.ask_device());
         }
         asked
@@ -74,7 +83,7 @@ impl Storage {
     /// Asks the server to reclaim its space, keeping the report shown until
     /// the answer. Nothing while a reclaim runs. Offline it is unavailable
     /// at once.
-    pub(crate) fn reclaim(&mut self, online: bool) -> Option<Request> {
+    pub fn reclaim(&mut self, online: bool) -> Option<Request> {
         if self.reclaiming() {
             return None;
         }
@@ -92,20 +101,20 @@ impl Storage {
     /// Asks this device to reclaim its database's space, keeping the device
     /// report shown until the answer, which is this device's report read
     /// again. Nothing while a device reclaim runs.
-    pub(crate) fn reclaim_device(&mut self) -> Option<Request> {
-        if self.device_reclaiming {
+    pub fn reclaim_device(&mut self) -> Option<Request> {
+        if self.reclaiming_device() {
             return None;
         }
         self.device_req += 1;
         self.device_waiting = Some(self.device_req);
-        self.device_reclaiming = true;
+        self.device_status = DeviceStatus::Reclaiming;
         Some(Request::ReclaimDeviceStorage {
             req: self.device_req,
         })
     }
 
     /// The server's answer to request `req`; a stale one is ignored.
-    pub(crate) fn reported(&mut self, req: u64, result: Result<StorageReport, TransportError>) {
+    pub fn reported(&mut self, req: u64, result: Result<StorageReport, TransportError>) {
         if self.waiting != Some(req) {
             return;
         }
@@ -130,7 +139,7 @@ impl Storage {
     /// The server's answer to reclaim request `req`; a stale one is ignored.
     /// A `507` means its free disk is below what a reclaim needs: nothing
     /// was done, and the report shown stays.
-    pub(crate) fn reclaimed(&mut self, req: u64, result: Result<StorageReport, TransportError>) {
+    pub fn reclaimed(&mut self, req: u64, result: Result<StorageReport, TransportError>) {
         if matches!(result, Err(TransportError::BadStatus(507))) && self.waiting == Some(req) {
             self.waiting = None;
             self.status = Some(StorageStatus::Unavailable(
@@ -142,17 +151,32 @@ impl Storage {
     }
 
     /// This device's answer to device request `req`; a stale one is ignored.
-    /// A failed read is logged and keeps the report before it.
-    pub(crate) fn device_read(&mut self, req: u64, result: Result<DeviceStorage, String>) {
+    /// A failed read keeps the report before it.
+    pub fn device_read(&mut self, req: u64, result: Result<DeviceStorage, String>) {
         if self.device_waiting != Some(req) {
             return;
         }
         self.device_waiting = None;
-        self.device_reclaiming = false;
-        match result {
-            Ok(device) => self.device = Some(device),
-            Err(error) => tracing::debug!(%error, "device storage report failed"),
+        self.device_status = match result {
+            Ok(device) => {
+                self.device = Some(device);
+                DeviceStatus::Ready
+            }
+            Err(error) => {
+                tracing::warn!(%error, "device storage report failed");
+                DeviceStatus::ReadFailed(error)
+            }
+        };
+    }
+
+    /// This device's reclaim `req` could not go on; a stale one is ignored.
+    /// The report before it is kept.
+    pub fn device_reclaim_failed(&mut self, req: u64, error: String) {
+        if self.device_waiting != Some(req) {
+            return;
         }
+        self.device_waiting = None;
+        self.device_status = DeviceStatus::ReclaimFailed(error);
     }
 
     /// What the screen shows: its status, the latest server report and this
@@ -170,6 +194,7 @@ impl Storage {
     fn ask_device(&mut self) -> Request {
         self.device_req += 1;
         self.device_waiting = Some(self.device_req);
+        self.device_status = DeviceStatus::Reading;
         Request::DeviceStorage {
             req: self.device_req,
         }
@@ -179,9 +204,13 @@ impl Storage {
         matches!(self.status, Some(StorageStatus::Reclaiming))
     }
 
-    /// Whether this device's database is being reclaimed.
-    pub(crate) fn device_reclaiming(&self) -> bool {
-        self.device_reclaiming
+    fn reclaiming_device(&self) -> bool {
+        self.device_status == DeviceStatus::Reclaiming
+    }
+
+    /// Where this device's report stands.
+    pub(crate) fn device_status(&self) -> &DeviceStatus {
+        &self.device_status
     }
 }
 
@@ -335,6 +364,11 @@ mod tests {
         let second = device_req(storage.refresh(true));
         storage.device_read(second, Err("corrupt".to_owned()));
         assert_eq!(storage.shown().2, Some(device(1)));
+        let failed = DeviceStatus::ReadFailed("corrupt".to_owned());
+        assert_eq!(storage.device_status(), &failed);
+        // The next try starts clean.
+        storage.refresh(true);
+        assert_eq!(storage.device_status(), &DeviceStatus::Reading);
     }
 
     #[test]
@@ -343,7 +377,7 @@ mod tests {
         let first = device_req(storage.open(true));
         storage.device_read(first, Ok(device(1)));
         let reclaim = device_reclaim_req(storage.reclaim_device());
-        assert!(storage.device_reclaiming());
+        assert_eq!(storage.device_status(), &DeviceStatus::Reclaiming);
         assert_eq!(storage.reclaim_device(), None);
         // The server is still asked; this device's report is not, as its
         // answer would supersede the reclaim's.
@@ -358,7 +392,7 @@ mod tests {
         assert_eq!(storage.shown().2, Some(device(1)));
         storage.device_read(reclaim, Ok(device(2)));
         assert_eq!(storage.shown().2, Some(device(2)));
-        assert!(!storage.device_reclaiming());
+        assert_eq!(storage.device_status(), &DeviceStatus::Ready);
     }
 
     #[test]
@@ -367,9 +401,12 @@ mod tests {
         let first = device_req(storage.open(true));
         storage.device_read(first, Ok(device(1)));
         let reclaim = device_reclaim_req(storage.reclaim_device());
-        storage.device_read(reclaim, Err("corrupt".to_owned()));
+        storage.device_reclaim_failed(first, "stale".to_owned());
+        assert_eq!(storage.device_status(), &DeviceStatus::Reclaiming);
+        storage.device_reclaim_failed(reclaim, "corrupt".to_owned());
         assert_eq!(storage.shown().2, Some(device(1)));
-        assert!(!storage.device_reclaiming());
+        let failed = DeviceStatus::ReclaimFailed("corrupt".to_owned());
+        assert_eq!(storage.device_status(), &failed);
         assert!(storage.reclaim_device().is_some());
     }
 
@@ -380,7 +417,7 @@ mod tests {
         let reclaim = device_reclaim_req(storage.reclaim_device());
         let reopened = device_req(storage.open(true));
         assert_ne!(reopened, reclaim);
-        assert!(!storage.device_reclaiming());
+        assert_eq!(storage.device_status(), &DeviceStatus::Reading);
         // The reclaim's answer is no longer waited on.
         storage.device_read(reclaim, Ok(device(9)));
         assert_eq!(storage.shown().2, None);

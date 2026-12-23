@@ -87,6 +87,7 @@ pub use skywave_proto::{
     CaptureFormat, ContentHash, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenImage,
     ScreenKey, ScreenOutcome, ScreenShot,
 };
+pub use storage::Storage;
 pub use store::{Applied, Db, DeviceReader, LogCheck, Reclaim, Snapshot, Store, StoreError};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
@@ -120,8 +121,9 @@ pub use view::{
     WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
 };
 pub use view::{
-    BlobStorage, BlobUse, DeviceSessionStorage, DeviceStorage, LineSpan, SessionStorage,
-    ShellRunStorage, StorageReport, StorageSession, StorageStatus, StorageUnavailable, StorageView,
+    BlobStorage, BlobUse, DeviceSessionStorage, DeviceStatus, DeviceStorage, LineSpan,
+    SessionStorage, ShellRunStorage, StorageReport, StorageSession, StorageStatus,
+    StorageUnavailable, StorageView,
 };
 pub use view::{
     ChangeSet, ChangedFile, ChangesResult, DiffBody, DirEntry, EntryKind, FileBody, FileChange,

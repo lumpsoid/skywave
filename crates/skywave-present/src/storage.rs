@@ -9,8 +9,8 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use skywave_replica::{
-    BlobId, BlobPending, BlobUse, DeviceSessionStorage, DeviceStorage, SessionId, SessionStorage,
-    StorageReport, StorageStatus, StorageUnavailable, StorageView,
+    BlobId, BlobPending, BlobUse, DeviceSessionStorage, DeviceStatus, DeviceStorage, SessionId,
+    SessionStorage, StorageReport, StorageStatus, StorageUnavailable, StorageView,
 };
 
 use crate::blob_actions::{BlobAction, BlobTarget, offers_for};
@@ -171,14 +171,25 @@ pub fn status_line(view: &StorageView) -> Option<String> {
 }
 
 /// What the screen says above this device's storage while it has no fresh
-/// answer; `None` once it has one.
+/// answer; `None` once it has one, and while it reads it again, which takes
+/// a moment.
 pub fn device_status_line(view: &StorageView) -> Option<String> {
-    if view.device_reclaiming {
-        Some("Reclaiming this device's space…".to_owned())
-    } else if view.device.is_none() {
-        Some("Reading this device's storage…".to_owned())
-    } else {
-        None
+    let have = view.device.is_some();
+    match &view.device_status {
+        DeviceStatus::Ready => None,
+        DeviceStatus::Reading if have => None,
+        DeviceStatus::Reading => Some("Reading this device's storage…".to_owned()),
+        DeviceStatus::Reclaiming => Some("Reclaiming this device's space…".to_owned()),
+        DeviceStatus::ReadFailed(reason) if have => Some(format!(
+            "Could not read this device's storage again ({reason}); these numbers may be out of \
+             date."
+        )),
+        DeviceStatus::ReadFailed(reason) => {
+            Some(format!("Could not read this device's storage: {reason}"))
+        }
+        DeviceStatus::ReclaimFailed(reason) => {
+            Some(format!("Could not reclaim this device's space: {reason}"))
+        }
     }
 }
 
@@ -542,7 +553,7 @@ mod tests {
             pending: HashMap::new(),
             gone: HashSet::new(),
             device: None,
-            device_reclaiming: false,
+            device_status: DeviceStatus::Reading,
         }
     }
 
@@ -658,10 +669,33 @@ mod tests {
         );
         view.device = Some(device(Vec::new()));
         assert_eq!(device_status_line(&view), None);
-        view.device_reclaiming = true;
+        view.device_status = DeviceStatus::Ready;
+        assert_eq!(device_status_line(&view), None);
+        view.device_status = DeviceStatus::Reclaiming;
         assert_eq!(
             device_status_line(&view).unwrap(),
             "Reclaiming this device's space…"
+        );
+    }
+
+    #[test]
+    fn device_status_line_says_what_failed() {
+        let mut view = view(None, StorageStatus::Ready);
+        view.device_status = DeviceStatus::ReadFailed("disk I/O error".into());
+        assert_eq!(
+            device_status_line(&view).unwrap(),
+            "Could not read this device's storage: disk I/O error"
+        );
+        view.device = Some(device(Vec::new()));
+        assert_eq!(
+            device_status_line(&view).unwrap(),
+            "Could not read this device's storage again (disk I/O error); these numbers may be out \
+             of date."
+        );
+        view.device_status = DeviceStatus::ReclaimFailed("disk I/O error".into());
+        assert_eq!(
+            device_status_line(&view).unwrap(),
+            "Could not reclaim this device's space: disk I/O error"
         );
     }
 

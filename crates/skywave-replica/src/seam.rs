@@ -780,6 +780,19 @@ impl Seam {
             .unwrap_or_else(|never| match never {});
     }
 
+    /// The reclaim [`Request::ReclaimDeviceStorage`] `req` could not go on.
+    /// Kept in memory only; one older than the latest device request is
+    /// ignored.
+    pub fn device_reclaim_failed(&self, req: u64, error: String) {
+        self.core
+            .shared
+            .update::<(), Infallible>(|state, _| {
+                state.model.device_reclaim_failed(req, error);
+                Ok(())
+            })
+            .unwrap_or_else(|never| match never {});
+    }
+
     /// Gives a few of this device's database's free pages back to the disk for
     /// the reclaim `req`, then asks the engine for the next step, or after the
     /// last one for the report `req` waits on. The next step comes back

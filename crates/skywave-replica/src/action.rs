@@ -563,7 +563,7 @@ pub enum Action {
     /// naming it: `blob` as [`Action::CropBlob`] names it, the `session`
     /// and what it `holds`, and the `title` the page shows. Downloads
     /// nothing. Back returns to the session on screen, or to the storage
-    /// screen if it was opened there.
+    /// screen or session list if it was opened there.
     OpenCrop {
         blob: BlobId,
         session: SessionId,

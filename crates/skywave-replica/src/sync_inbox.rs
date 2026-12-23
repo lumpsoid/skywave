@@ -158,7 +158,7 @@ impl SyncInbox {
     fn reclaim_device_space(&self, req: u64) {
         if let Err(error) = self.seam.reclaim_step(req) {
             tracing::warn!(%error, "cannot reclaim this device's storage");
-            self.seam.device_storage_read(req, Err(error.to_string()));
+            self.seam.device_reclaim_failed(req, error.to_string());
         }
     }
 

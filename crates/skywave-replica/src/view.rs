@@ -1061,9 +1061,26 @@ pub struct StorageView {
     /// What this device keeps on its disk, read when the screen asks; `None`
     /// until the first answer.
     pub device: Option<DeviceStorage>,
-    /// A reclaim of this device's database is running; its answer replaces
-    /// [`Self::device`].
-    pub device_reclaiming: bool,
+    pub device_status: DeviceStatus,
+}
+
+/// Where this device's own storage report ([`StorageView::device`]) stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DeviceStatus {
+    /// Asked for; the report shown, if any, is the one before.
+    #[default]
+    Reading,
+    /// The report is the latest answer.
+    Ready,
+    /// This device's database is being reclaimed; its answer replaces the
+    /// report shown.
+    Reclaiming,
+    /// The last read failed, as the text says; the report shown, if any, is
+    /// older.
+    ReadFailed(String),
+    /// The last reclaim stopped halfway, as the text says; the report shown,
+    /// if any, is from before it.
+    ReclaimFailed(String),
 }
 
 /// What this device keeps on its disk, read when the storage screen asks.
