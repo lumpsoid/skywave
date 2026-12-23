@@ -1,10 +1,17 @@
-//! The session page. So far how the session's agent is set, with the switches
-//! of it; the rest of the page is still the head's.
+//! The session page. So far its header, the session panel and how the session's
+//! agent is set, with what the user can do in each; the rest of the page is
+//! still the head's.
 
+mod frame;
 mod settings;
 
-use skywave_replica::{Action, AgentView, Core, Effort, PermissionMode, SessionId};
+use skywave_present::text::clean_line;
+use skywave_replica::{
+    Action, AgentView, Core, Effort, PermissionMode, SessionFrameView, SessionId, TaskId,
+};
 
+pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
+use frame::{background_work, frame};
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
 
@@ -12,15 +19,33 @@ use settings::{agent_settings, safety_check, switches_effort, switches_mode, swi
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionScreen {
     pub session: SessionId,
+    pub frame: Frame,
+    pub work: BackgroundWork,
     pub agent: AgentSettings,
     pub safety_check: SafetyCheck,
 }
 
 /// Why an intent was not carried out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SessionPageError {
     #[error("The switch could not be saved on this device. Make it again.")]
     NotSaved,
+    /// Quotes what the user typed, which the page no longer shows.
+    #[error(
+        "“{title}” keeps its name: this device could not save the new one, “{name}”. Rename it \
+         again."
+    )]
+    NotRenamed { title: String, name: String },
+    #[error("“{title}” was not archived: this device could not save the change. Try again.")]
+    NotArchived { title: String },
+    #[error("“{title}” stays archived: this device could not save the change. Try again.")]
+    NotUnarchived { title: String },
+    #[error("No session was started in {workdir}: this device could not save it. Try again.")]
+    NotCreated { workdir: String },
+    #[error("The agent was not stopped: this device could not save the stop. Try again.")]
+    AgentNotStopped,
+    #[error("“{task}” was not stopped: this device could not save the stop. Try again.")]
+    TaskNotStopped { task: String },
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -142,10 +167,103 @@ impl SessionPage {
     ) -> Answer {
         self.run(session, modules, || {
             let settings = modules.core.session_settings(session)?;
-            (safety_check(&settings).turn_on == on).then_some(Action::SetSafetyCheck {
+            let action = Action::SetSafetyCheck {
                 session_id: session,
                 on,
-            })
+            };
+            (safety_check(&settings).turn_on == on).then_some((action, SessionPageError::NotSaved))
+        })
+    }
+
+    /// Queues renaming `session` to `name`, stored before this returns; a blank
+    /// one restores the default title. Changes nothing for a session the page
+    /// is not open on.
+    pub fn rename(
+        &mut self,
+        session: SessionId,
+        name: &str,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.change(session, modules, |frame| {
+            let action = Action::RenameSession {
+                session_id: session,
+                name: name.to_owned(),
+            };
+            let failure = SessionPageError::NotRenamed {
+                title: clean_line(&frame.title),
+                name: clean_line(name),
+            };
+            Some((action, failure))
+        })
+    }
+
+    /// Queues archiving `session`, or bringing it back, stored before this
+    /// returns. One that already is where the tap wants it changes nothing, as
+    /// for a session the page is not open on.
+    pub fn set_archived(
+        &mut self,
+        session: SessionId,
+        archived: bool,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.change(session, modules, |frame| {
+            let action = Action::SetSessionArchived {
+                session_id: session,
+                archived,
+            };
+            let title = clean_line(&frame.title);
+            let failure = if archived {
+                SessionPageError::NotArchived { title }
+            } else {
+                SessionPageError::NotUnarchived { title }
+            };
+            (frame.archived != archived).then_some((action, failure))
+        })
+    }
+
+    /// Queues a new session in `session`'s workdir, which the replica then
+    /// opens. One with no workdir changes nothing, and so does a second tap:
+    /// the new session is open by then.
+    pub fn create_like(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        self.change(session, modules, |frame| {
+            let workdir = clean_line(frame.workdir.as_deref()?);
+            let failure = SessionPageError::NotCreated { workdir };
+            Some((Action::CreateSessionLike(session), failure))
+        })
+    }
+
+    /// Queues stopping `session`'s agent, stored before this returns. One
+    /// already stopped, or whose stop is on its way (a second tap), changes
+    /// nothing, as for a session the page is not open on.
+    pub fn stop_agent(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        self.change(session, modules, |view| {
+            let action = Action::StopSession {
+                session_id: session,
+            };
+            frame(view, false)
+                .can_stop
+                .then_some((action, SessionPageError::AgentNotStopped))
+        })
+    }
+
+    /// Queues stopping `task`, one of `session`'s background tasks, stored
+    /// before this returns. One that ended, or whose stop is on its way (a
+    /// second tap), changes nothing, as for a session the page is not open on.
+    pub fn stop_task(
+        &mut self,
+        session: SessionId,
+        task: &TaskId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.change(session, modules, |view| {
+            let work = background_work(view);
+            let row = work.tasks.into_iter().find(|row| row.id == *task)?;
+            let action = Action::StopTask {
+                session_id: session,
+                task: row.id,
+            };
+            let failure = SessionPageError::TaskNotStopped { task: row.title };
+            row.can_stop.then_some((action, failure))
         })
     }
 
@@ -172,17 +290,32 @@ impl SessionPage {
         action: impl FnOnce(&AgentView) -> Option<Action>,
     ) -> Answer {
         self.run(session, modules, || {
-            action(&modules.core.session_settings(session)?.agent)
+            let action = action(&modules.core.session_settings(session)?.agent)?;
+            Some((action, SessionPageError::NotSaved))
+        })
+    }
+
+    /// [`SessionPage::run`] with what `action` makes of the session's frame as
+    /// it is now.
+    fn change(
+        &mut self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+        action: impl FnOnce(&SessionFrameView) -> Option<(Action, SessionPageError)>,
+    ) -> Answer {
+        self.run(session, modules, || {
+            action(&modules.core.session_frame(session)?)
         })
     }
 
     /// Dispatches `action`, if there is one and the page is open on `session`,
-    /// and shows what follows.
+    /// and shows what follows. The error beside it is what a refused write
+    /// answers.
     fn run(
         &mut self,
         session: SessionId,
         modules: SessionModules<'_>,
-        action: impl FnOnce() -> Option<Action>,
+        action: impl FnOnce() -> Option<(Action, SessionPageError)>,
     ) -> Answer {
         let State::Open {
             session: open,
@@ -193,11 +326,11 @@ impl SessionPage {
             return Ok(None);
         };
         if *open == session
-            && let Some(action) = action()
+            && let Some((action, failure)) = action()
         {
             modules.core.dispatch(action).map_err(|error| {
-                tracing::warn!(session = %session.0, %error, "session setting not switched");
-                SessionPageError::NotSaved
+                tracing::warn!(session = %session.0, %error, "session not changed");
+                failure
             })?;
         }
         **shown = look(*open, modules);
@@ -207,8 +340,11 @@ impl SessionPage {
 
 fn look(session: SessionId, modules: SessionModules<'_>) -> Option<SessionScreen> {
     let settings = modules.core.session_settings(session)?;
+    let view = modules.core.session_frame(session)?;
     Some(SessionScreen {
         session,
+        frame: frame(&view, settings.agent.model.is_none()),
+        work: background_work(&view),
         agent: agent_settings(&settings.agent),
         safety_check: safety_check(&settings),
     })

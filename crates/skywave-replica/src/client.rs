@@ -29,8 +29,9 @@ use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind,
-    PairingView, SessionId, SessionInfoView, SessionListView, SessionSettingsView, StorageView,
-    UsageLimitsView, UsageView, ViewState, WorkdirPane, WorkdirView,
+    PairingView, SessionFrameView, SessionId, SessionInfoView, SessionListView,
+    SessionSettingsView, StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane,
+    WorkdirView,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -353,6 +354,15 @@ impl Core {
     /// and reads no events.
     pub fn session_settings(&self, id: SessionId) -> Option<SessionSettingsView> {
         lock(&self.shared.state).model.session_settings(id)
+    }
+
+    /// Session `id`'s name, place, usage and background work, with this device's
+    /// changes on their way, as of now; `None` for one the replica does not
+    /// hold. It moves no screen and reads no events from the store: the granted
+    /// rules, and a refused stop of a task, come from those the core's screen
+    /// has loaded.
+    pub fn session_frame(&self, id: SessionId) -> Option<SessionFrameView> {
+        lock(&self.shared.state).model.session_frame(id)
     }
 
     /// What session `id` is called now; `None` for one the replica does not

@@ -305,6 +305,15 @@ pub fn outgoing_label(outgoing: &Outgoing) -> String {
     }
 }
 
+/// A rename on its way, `queued`, or why it failed; `None` once settled.
+pub fn rename_label(rename: &Outgoing) -> Option<String> {
+    match rename {
+        Outgoing::Accepted(_) => None,
+        Outgoing::Failed(_) => Some(format!("rename {}", outgoing_label(rename))),
+        Outgoing::Queued | Outgoing::Sending => Some(outgoing_label(rename)),
+    }
+}
+
 /// Why a command failed, in words.
 pub fn fail_reason(reason: FailReason) -> &'static str {
     match reason {

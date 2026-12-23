@@ -53,13 +53,13 @@ use crate::view::{
     PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
-    ScreenRequestState, Seq, SessionId, SessionInfoView, SessionListView, SessionRef, SessionRow,
-    SessionSettingsView, SessionState, SessionView, SettingChange, SettingsView, ShellAlert,
-    ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StorageReport, StorageSession,
-    StorageView, SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem, ToolApproval,
-    ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView,
-    UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody, WorkdirDownload,
-    WorkdirFetch, WorkdirPane, WorkdirView,
+    ScreenRequestState, Seq, SessionFrameView, SessionId, SessionInfoView, SessionListView,
+    SessionRef, SessionRow, SessionSettingsView, SessionState, SessionView, SettingChange,
+    SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView, Snippet, SnippetId,
+    StorageReport, StorageSession, StorageView, SubagentHeader, SubagentStatus, SubagentUsage,
+    TimelineItem, ToolApproval, ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable,
+    UsageLimitsView, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
+    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -4114,9 +4114,7 @@ impl Model {
                 |kind| matches!(kind, CommandKind::Interrupt { session_id } if *session_id == id),
             )
             .filter(|outgoing| interrupt_matters(*outgoing, &state));
-        let stop = self.latest_outgoing(
-            |kind| matches!(kind, CommandKind::StopSession { session_id } if *session_id == id),
-        );
+        let stop = self.session_stop(id);
         let clear = self.latest_outgoing(
             |kind| matches!(kind, CommandKind::ClearContext { session_id, .. } if *session_id == id),
         );
@@ -4625,6 +4623,36 @@ impl Model {
             .find(|e| is(&e.command.kind))
             .map(|e| (e.command.kind.clone(), Outgoing::from(&e.status)))
             .filter(|(_, outgoing)| !self.in_replica(*outgoing))
+    }
+
+    /// This device's latest stop of session `id`, until its effect is in the
+    /// replica.
+    fn session_stop(&self, id: SessionId) -> Option<Outgoing> {
+        self.latest_outgoing(
+            |kind| matches!(kind, CommandKind::StopSession { session_id } if *session_id == id),
+        )
+    }
+
+    /// Session `id`'s frame, wherever the head is; its granted rules only from
+    /// loaded events.
+    pub(crate) fn session_frame(&self, id: SessionId) -> Option<SessionFrameView> {
+        let summary = self.session_or_creating(id)?;
+        let events = self.events(id);
+        let title = self.title(&summary);
+        Some(SessionFrameView {
+            title: title.text,
+            named: title.named,
+            rename: title.rename,
+            archived: self.archived(&summary),
+            workdir: summary.workdir.clone(),
+            stopped: self.creating(id).is_none()
+                && matches!(session_state(&summary), SessionState::Stopped),
+            stop: self.session_stop(id),
+            usage: summary.usage.clone(),
+            work: summary.work.clone(),
+            task_stops: self.task_stops(&summary, events),
+            rules: granted_rules(events),
+        })
     }
 
     /// Session `id`'s agent settings and safety check, wherever the head is.
@@ -6120,6 +6148,27 @@ struct ToolIndex {
     offered: HashMap<ApprovalId, Vec<RuleSuggestion>>,
     /// The rules granted so far, in log order.
     granted: Vec<RuleSuggestion>,
+}
+
+/// The rules granted in `events`, in log order, as the timeline notes them.
+fn granted_rules(events: &[(Seq, Event)]) -> Vec<RuleSuggestion> {
+    let mut tools = ToolIndex::default();
+    for (_, event) in events {
+        match &event.kind {
+            EventKind::ApprovalRequested {
+                id, suggestions, ..
+            } => {
+                tools.offer(*id, suggestions);
+            }
+            EventKind::ApprovalResolved {
+                id, decision, rule, ..
+            } => {
+                tools.grant(*id, *decision, *rule);
+            }
+            _ => {}
+        }
+    }
+    tools.granted
 }
 
 impl ToolIndex {
@@ -7956,6 +8005,7 @@ mod tests {
             ]
         );
         assert_eq!(view.rules, [edits, ls]);
+        assert_eq!(f.model.session_frame(sid).unwrap().rules, view.rules);
     }
 
     fn work_task(id: &str) -> skywave_proto::BackgroundTask {

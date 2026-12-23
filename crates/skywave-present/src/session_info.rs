@@ -18,7 +18,7 @@ use crate::format::{
 use crate::usage::{NO_MODEL, Totals};
 
 /// One labelled figure: `Tokens in` `153k`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub label: String,
     pub value: String,

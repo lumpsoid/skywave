@@ -1,5 +1,8 @@
 use skywave_proto::{CommandKind, ContextId, Event, EventBatch, EventKind, ModelChoice};
-use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Seam, Seq};
+use skywave_replica::{
+    BackgroundTask, DeviceId, PairedCredentials, PairedLink, Schedule, ScheduleId, Seam, Seq,
+    TaskKind,
+};
 
 use super::*;
 
@@ -481,4 +484,186 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     let answer = f.call(|page, modules| page.set_safety_check(session, true, modules));
     assert_eq!(answer, Ok(None));
     assert_eq!(f.queued(), []);
+}
+
+fn task(id: &str, parent: Option<&str>, ambient: bool) -> BackgroundTask {
+    BackgroundTask {
+        call: None,
+        id: TaskId(id.into()),
+        kind: TaskKind::Shell,
+        title: format!("run {id}"),
+        parent: parent.map(|p| TaskId(p.into())),
+        ambient,
+    }
+}
+
+fn schedule(id: &str, recurring: bool, outlives_agent: Option<bool>) -> Schedule {
+    Schedule {
+        id: ScheduleId(id.into()),
+        when: "*/5 * * * *".into(),
+        recurring,
+        prompt: "check".into(),
+        outlives_agent,
+    }
+}
+
+#[test]
+fn a_rename_waits_beside_the_new_title_and_a_blank_one_restores_the_default() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    let shown = f.open().frame;
+    assert_eq!(shown.rename_initial, "");
+    assert_eq!(shown.workdir.as_deref(), Some("/srv/work"));
+    assert_eq!(shown.workdir_name.as_deref(), Some("work"));
+    let default = shown.title;
+
+    let rename = |f: &mut Fixture, name: &str| {
+        f.call(|page, modules| page.rename(session, name, modules))
+            .unwrap()
+            .unwrap()
+            .frame
+    };
+    let shown = rename(&mut f, "better");
+    assert_eq!(shown.title, "better");
+    assert_eq!(shown.rename_initial, "better");
+    assert_eq!(shown.rename.unwrap().label, "queued");
+
+    f.undeliverable();
+    let shown = f.synced().unwrap().frame;
+    assert_eq!(shown.title, default);
+    let note = shown.rename.unwrap();
+    assert!(note.failed && note.label.starts_with("rename failed: "));
+
+    assert_eq!(rename(&mut f, " ").title, default);
+}
+
+#[test]
+fn archiving_twice_queues_once() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    assert_eq!(f.open().frame.archived_label, None);
+    for _ in 0..2 {
+        let answer = f.call(|page, modules| page.set_archived(session, true, modules));
+        assert!(answer.unwrap().unwrap().frame.archived_label.is_some());
+    }
+    assert_eq!(f.queued().len(), 1);
+}
+
+#[test]
+fn a_new_session_starts_in_the_same_workdir_and_a_second_tap_starts_none() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.core.dispatch(Action::OpenSession(session)).unwrap();
+    assert!(f.open().frame.can_create_here);
+    for _ in 0..2 {
+        f.call(|page, modules| page.create_like(session, modules))
+            .unwrap();
+    }
+    assert!(matches!(
+        &f.queued()[..],
+        [CommandKind::CreateSession { workdir, .. }] if workdir == "/srv/work"
+    ));
+}
+
+#[test]
+fn a_stop_on_its_way_is_not_asked_again_and_a_stopped_agent_has_none() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.log(EventKind::SessionStateChanged(
+        skywave_proto::SessionState::Idle,
+    ));
+    assert!(f.open().frame.can_stop);
+    for _ in 0..2 {
+        let answer = f.call(|page, modules| page.stop_agent(session, modules));
+        let shown = answer.unwrap().unwrap().frame;
+        assert_eq!(shown.stop_label.as_deref(), Some("stop queued"));
+        assert!(!shown.can_stop);
+    }
+    assert_eq!(f.queued().len(), 1);
+    // One that was never taken can be asked again.
+    f.undeliverable();
+    assert!(f.synced().unwrap().frame.can_stop);
+
+    f.log(EventKind::SessionStopped);
+    let shown = f.synced().unwrap().frame;
+    assert!(!shown.can_stop);
+    assert!(shown.stop_label.unwrap().starts_with("Already stopped"));
+}
+
+#[test]
+fn background_work_lists_tasks_under_their_parents_and_loops() {
+    let mut f = Fixture::new();
+    let work = f.open().work;
+    assert_eq!((work.label, work.stop_warning), (None, None));
+    assert_eq!(work.loops_note, None);
+
+    // A watcher alone is listed, and needs no confirmation.
+    f.log(EventKind::BackgroundTasksChanged {
+        tasks: vec![task("watch", None, true)],
+    });
+    let work = f.synced().unwrap().work;
+    assert_eq!((work.label, work.stop_warning), (None, None));
+    assert_eq!(work.tasks[0].ambient_label, Some("watcher"));
+
+    f.log(EventKind::BackgroundTasksChanged {
+        tasks: vec![
+            task("child", Some("top"), false),
+            task("top", None, false),
+            task("watch", None, true),
+        ],
+    });
+    f.log(EventKind::SchedulesChanged {
+        schedules: vec![
+            schedule("s1", true, Some(true)),
+            schedule("s2", false, None),
+        ],
+    });
+    let work = f.synced().unwrap().work;
+    assert_eq!(work.label.as_deref(), Some("2 background tasks · 2 loops"));
+    let warning = work.stop_warning.unwrap();
+    assert!(warning.starts_with("Stopping ends 2 background tasks and pauses 2 loops."));
+    let shape: Vec<_> = work.tasks.iter().map(|t| (&*t.id.0, t.depth)).collect();
+    assert_eq!(shape, [("top", 0), ("child", 1), ("watch", 0)]);
+    let loops: Vec<_> = work
+        .loops
+        .iter()
+        .map(|l| (l.repeat_label, l.saved_label))
+        .collect();
+    assert_eq!(
+        loops,
+        [("repeats", Some("saved in this folder")), ("once", None)]
+    );
+    assert!(work.loops_note.is_some());
+}
+
+#[test]
+fn a_task_is_stopped_once_and_one_that_ended_not_at_all() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.log(EventKind::BackgroundTasksChanged {
+        tasks: vec![task("t1", None, false)],
+    });
+    f.open();
+    for id in ["gone", "t1", "t1"] {
+        f.call(|page, modules| page.stop_task(session, &TaskId(id.into()), modules))
+            .unwrap();
+    }
+    assert_eq!(f.queued().len(), 1);
+    let shown = f.open().work;
+    assert_eq!(shown.tasks[0].stop_label.as_deref(), Some("queued"));
+    assert!(!shown.tasks[0].can_stop);
+}
+
+#[test]
+fn a_change_that_can_t_be_saved_names_what_it_left() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.open();
+    f.core.db().refuse_writes().unwrap();
+    let refused = f.call(|page, modules| page.rename(session, "better", modules));
+    assert!(matches!(
+        refused,
+        Err(SessionPageError::NotRenamed { name, .. }) if name == "better"
+    ));
+    assert_eq!(f.synced(), None);
 }

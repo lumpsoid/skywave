@@ -1783,6 +1783,34 @@ pub struct SessionSettingsView {
     pub safety_check_change: Option<SettingChange<bool>>,
 }
 
+/// What a session is called, where it stands and what its agent runs outside a
+/// turn, for a head's page of its own: a [`SessionView`] without its timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionFrameView {
+    /// As [`SessionRow::title`].
+    pub title: String,
+    /// As [`SessionRow::named`].
+    pub named: bool,
+    /// As [`SessionRow::rename`].
+    pub rename: Option<Outgoing>,
+    /// As [`SessionView::archived`].
+    pub archived: bool,
+    pub workdir: Option<String>,
+    /// The agent is stopped; false while the session is still being created.
+    pub stopped: bool,
+    /// As [`SessionView::stop`].
+    pub stop: Option<Outgoing>,
+    /// As [`SessionView::usage`].
+    pub usage: Option<SessionUsage>,
+    /// As [`SessionView::work`].
+    pub work: AgentWork,
+    /// As [`SessionView::task_stops`].
+    pub task_stops: Vec<(TaskId, Outgoing)>,
+    /// As [`SessionView::rules`]; empty until the core's screen has loaded the
+    /// session's events.
+    pub rules: Vec<RuleSuggestion>,
+}
+
 /// A switch of a setting not yet answered.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingChange<T> {

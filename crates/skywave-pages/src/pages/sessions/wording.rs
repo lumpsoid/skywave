@@ -1,6 +1,6 @@
 //! What the session list says.
 
-use skywave_present::format::{adopting_note, dir_name, fail_reason, outgoing_label};
+use skywave_present::format::{adopting_note, dir_name, fail_reason, outgoing_label, rename_label};
 use skywave_present::text::clean_line;
 use skywave_replica::{
     Candidate, CandidateSource, CompletionStatus, Link, ListKind, Outgoing, PendingSession,
@@ -35,17 +35,10 @@ pub(super) fn group_name(key: &str) -> String {
 
 /// A rename on its way, `queued`, or why it failed; `None` once settled.
 pub(super) fn rename_note(rename: &Outgoing) -> Option<Note> {
-    match rename {
-        Outgoing::Accepted(_) => None,
-        Outgoing::Failed(reason) => Some(Note {
-            label: format!("rename failed: {}", fail_reason(*reason)),
-            failed: true,
-        }),
-        Outgoing::Queued | Outgoing::Sending => Some(Note {
-            label: outgoing_label(rename),
-            failed: false,
-        }),
-    }
+    Some(Note {
+        label: rename_label(rename)?,
+        failed: matches!(rename, Outgoing::Failed(_)),
+    })
 }
 
 /// `1 approval pending`; `None` for none.
