@@ -126,7 +126,7 @@ mod tests {
         SyncReport, TransportError,
     };
 
-    use super::super::tests::{Replica, Synced, linked};
+    use super::super::tests::{Replica, Synced, hello, linked};
     use super::super::{ClockError, Request, Worker};
     use super::*;
     use crate::signals::UsageLimitsIntent;
@@ -160,6 +160,7 @@ mod tests {
     /// An online worker with one session, and no page open.
     fn synced() -> (Synced, SessionId) {
         let mut synced = Synced::new();
+        synced.report(LinkReport::Hello(hello()));
         synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
         let session = SessionId::new();
         let created = EventKind::SessionCreated {
