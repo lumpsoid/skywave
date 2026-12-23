@@ -30,7 +30,8 @@ use crate::login::AgentLogin;
 use crate::model::{
     AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus,
     FIRST_PROMPT_MAX_CHARS, OutboxEntry, OutboxFile, OutboxStatus, ReadMark, SafetyRule,
-    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, Settings, TurnRecord, first_line,
+    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, Settings, TurnRecord,
+    WorktreeSession, first_line,
 };
 use crate::seam::Request;
 use crate::shell_history::ShellHistory;
@@ -57,7 +58,7 @@ use crate::view::{
     SnippetId, StorageReport, StorageSession, StorageView, SubagentHeader, SubagentStatus,
     SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView, UsageLimitsResult,
     UsageLimitsUnavailable, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
-    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView, WorktreeSession, WorktreesView,
+    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView, WorktreesView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 use crate::worktrees::Worktrees;
@@ -1803,6 +1804,11 @@ impl Model {
             }
         };
         Some(Action::Navigate(route))
+    }
+
+    /// Whether the device is paired and the server may answer it now.
+    pub(crate) fn reachable(&self) -> bool {
+        self.device().is_some() && self.online()
     }
 
     /// Whether the link may answer a request now, as far as the model
@@ -3917,6 +3923,30 @@ impl Model {
         }
     }
 
+    /// Every session, in the replica's order, as the worktrees page needs it.
+    pub(crate) fn worktree_sessions(&self) -> Vec<WorktreeSession> {
+        let removal = |summary: &SessionSummary| {
+            if summary.worktree.is_none() || summary.worktree_removed {
+                return None;
+            }
+            self.latest_outgoing(|kind| {
+                matches!(kind, CommandKind::RemoveWorktree { session_id } if *session_id == summary.id)
+            })
+        };
+        self.sessions
+            .iter()
+            .map(|summary| WorktreeSession {
+                id: summary.id,
+                title: self.title(summary).text,
+                workdir: summary.workdir.clone(),
+                archived: self.archived(summary),
+                worktree: summary.worktree.is_some(),
+                worktree_removed: summary.worktree_removed,
+                removal: removal(summary),
+            })
+            .collect()
+    }
+
     fn worktrees_view(&self) -> WorktreesView {
         let (status, list) = self.worktrees.shown();
         let paths = list
@@ -3928,22 +3958,13 @@ impl Model {
             })
             .flatten()
             .map(|entry| entry.path.as_str());
+        let all = self.worktree_sessions();
         let sessions: HashMap<String, Vec<WorktreeSession>> = paths
             .filter_map(|path| {
-                let running: Vec<WorktreeSession> = self
-                    .sessions
+                let running: Vec<WorktreeSession> = all
                     .iter()
                     .filter(|s| s.workdir.as_deref() == Some(path))
-                    .map(|s| WorktreeSession {
-                        id: s.id,
-                        title: self.title(s).text,
-                        archived: self.archived(s),
-                        worktree: s.worktree.is_some(),
-                        worktree_removed: s.worktree_removed,
-                        removal: self.latest_outgoing(|kind| {
-                            matches!(kind, CommandKind::RemoveWorktree { session_id } if *session_id == s.id)
-                        }),
-                    })
+                    .cloned()
                     .collect();
                 (!running.is_empty()).then(|| (path.to_owned(), running))
             })

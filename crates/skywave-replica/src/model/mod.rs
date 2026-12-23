@@ -30,6 +30,7 @@ mod settings;
 mod snippet;
 mod snippet_id;
 mod turn_record;
+mod worktree_session;
 
 pub use attached_file::AttachedFile;
 pub use attached_image::AttachedImage;
@@ -60,3 +61,4 @@ pub use settings::Settings;
 pub use snippet::Snippet;
 pub use snippet_id::SnippetId;
 pub use turn_record::TurnRecord;
+pub use worktree_session::WorktreeSession;

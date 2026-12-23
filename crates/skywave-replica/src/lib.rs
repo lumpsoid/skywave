@@ -76,6 +76,7 @@ pub use model::{
     BlobStatus, ComposerMode, ContextFill, CropSource, DEFAULT_PORT, Draft, OutboxEntry,
     OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerAddress, ServerAddresses,
     ServerFacts, SessionSummary, SessionUsage, Settings, Snippet, SnippetId, TurnRecord,
+    WorktreeSession,
 };
 pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_pair_uri};
 pub use seam::{EngineStart, LinkServer, Request, Seam};
@@ -131,4 +132,4 @@ pub use view::{
 };
 pub use view::{LoginCodeRefused, LoginFlowView, LoginNoAnswer, LoginOutcome, LoginView};
 pub use view::{SearchScope, SearchView};
-pub use view::{WorktreeSession, WorktreesStatus, WorktreesUnavailable, WorktreesView};
+pub use view::{WorktreesStatus, WorktreesUnavailable, WorktreesView};

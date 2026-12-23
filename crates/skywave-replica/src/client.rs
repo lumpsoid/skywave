@@ -16,7 +16,7 @@ use crate::action::Action;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
-use crate::model::{BlobLease, BlobPolicy, ServerAddresses};
+use crate::model::{BlobLease, BlobPolicy, ServerAddresses, WorktreeSession};
 use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
@@ -264,6 +264,25 @@ impl Core {
     /// stays open after the data dir's lock is released.
     pub fn db(&self) -> Db {
         lock(&self.shared.state).store.db()
+    }
+
+    /// Whether the device is paired and the server may answer a request now:
+    /// the link neither waits to reconnect nor was refused.
+    pub fn online(&self) -> bool {
+        lock(&self.shared.state).model.reachable()
+    }
+
+    /// Every session in the replica's order, most recently active first, with
+    /// what this device's own commands on their way change of it.
+    pub fn worktree_sessions(&self) -> Vec<WorktreeSession> {
+        lock(&self.shared.state).model.worktree_sessions()
+    }
+
+    /// Asks the engine for `request`, behind what earlier changes asked. For
+    /// a page's own reads; what must survive a crash goes through
+    /// [`dispatch`](Core::dispatch).
+    pub fn request(&self, request: Request) {
+        self.shared.request(request);
     }
 
     /// The current snapshot, for heads that poll instead of subscribing.

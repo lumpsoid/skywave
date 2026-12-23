@@ -2025,6 +2025,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "skywave-pages"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "skywave-present",
+ "skywave-proto",
+ "skywave-replica",
+ "tempfile",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "skywave-present"
 version = "0.6.0"
 dependencies = [

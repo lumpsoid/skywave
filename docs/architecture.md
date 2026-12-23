@@ -47,6 +47,7 @@ Android app; the Kotlin head it replaced is gone (D28).
 | `skywave-sync`     | The sync engine, on a tokio runtime of its own: the link, the outbox sender, blob downloads, uploads and transcriptions. Depends on `skywave-replica`, never the reverse, and holds no handle to a replica; only the heads that open the core, and tests, depend on it |
 | `skywave-replica-https` | The connection to the server: mutual TLS, the connection pool, zstd, the pairing client. Implements the replica's `Connector` and `Transport`; only the heads that open the core, and tests, depend on it |
 | `skywave-present`  | Head-side presentation every head shares: timeline sections, neutral wording, UTF-16 cursors, the display filter for agent content (control characters dropped, bidi controls escaped visibly); pure, on `skywave-replica` only |
+| `skywave-pages`    | The GUI's page controllers (D72): per page its state, what each intent does and the screen it answers with; above `skywave-replica` and `skywave-present`, with no runtime. The hub maps signals to them |
 | `skywave-safety`   | The safety check (D59): proves a shell command read-only and inside a workdir, on a parsed AST. No side effects (reads only file metadata); used by `skywaved` |
 | `skywave-version`  | The build's version with its commit, `0.1.0 (2391c1d)`, from a `build.rs`; a leaf, so a new commit rebuilds only it and what prints it (`skywaved`, `skywave-tui`, `hub`) |
 | `skywave-tui`      | First head |

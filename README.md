@@ -543,6 +543,7 @@ proxy, and adb helpers. `run.sh` without arguments prints how to use it.
 | `skywave-tui` | Terminal head built on ratatui; renders the replica's view state and nothing else |
 | `skywave-proto` | Versioned, agent-agnostic wire types |
 | `skywave-present` | Head-side presentation the TUI and the GUI share: timeline sections, wording, draft, read-mark and alert policies |
+| `skywave-pages` | The GUI's page controllers: what each page shows and what its intents do |
 | `skywave-safety` | The safety check: proves a shell command read-only and inside a workdir, so the server can approve it unasked |
 | `skywave-version` | The version and commit every binary and the app show |
 | `gui/` | Flutter GUI head (desktop and Android) over rinf; its Rust bridge `hub` is in `gui/native/hub` |

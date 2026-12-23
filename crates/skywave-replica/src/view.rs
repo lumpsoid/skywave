@@ -1151,20 +1151,7 @@ pub struct WorktreesView {
     pub list: Option<WorktreeList>,
     /// The sessions running in each listed worktree, by its path, in the
     /// replica's session order; a worktree no session runs in has no key.
-    pub sessions: std::collections::HashMap<String, Vec<WorktreeSession>>,
-}
-
-/// A session running in a listed worktree.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WorktreeSession {
-    pub id: SessionId,
-    pub title: String,
-    pub archived: bool,
-    /// Created in a skywave worktree, so `RemoveWorktree` applies.
-    pub worktree: bool,
-    pub worktree_removed: bool,
-    /// The latest `RemoveWorktree` for this session, until its effect is in the replica.
-    pub removal: Option<Outgoing>,
+    pub sessions: std::collections::HashMap<String, Vec<crate::model::WorktreeSession>>,
 }
 
 /// The search page ([`Screen::Search`]).
