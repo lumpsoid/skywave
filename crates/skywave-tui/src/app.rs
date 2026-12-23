@@ -2248,7 +2248,7 @@ impl App {
                 KeyCode::Char('r') => Some(Action::RefreshUsageLimits),
                 _ => None,
             },
-            Screen::Approvals(_) | Screen::Search(_) => match key.code {
+            Screen::Approvals(_) => match key.code {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Esc => Some(Action::Back),
                 _ => None,

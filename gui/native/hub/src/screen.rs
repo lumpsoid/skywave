@@ -83,8 +83,7 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         | Screen::SessionInfo(_)
         | Screen::Workdir(_)
         | Screen::Crop(_)
-        | Screen::Approvals(_)
-        | Screen::Search(_) => ScreenView::SessionList,
+        | Screen::Approvals(_) => ScreenView::SessionList,
     };
     ScreenUpdate {
         screen,

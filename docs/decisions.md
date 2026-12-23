@@ -1938,8 +1938,8 @@ search marks the matches there, so the results only lead into a session.
   not pending ones.
 - **Dart waits for typing to pause.** The search runs 250 ms after. The worker
   keeps no timers, so the wait lives in the page.
-- **GUI only for now.** The TUI keeps its `/` search and has inert arms for
-  the page. It gets the page when someone needs it.
+- **GUI only for now.** The TUI keeps its `/` search. It gets the page when
+  someone needs it.
 
 ## D67. A device's defaults for new sessions (v44)
 

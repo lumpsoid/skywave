@@ -1068,7 +1068,7 @@ D9. The server owns a CA; every device holds a certificate it signed.
 ## Client core
 
 `skywave-replica`. `Core::open(data_dir, requests)`, `dispatch(Action)`,
-`subscribe(ViewState)` and `search(text, scope)` (blocking, see **Search page**
+`subscribe(ViewState)` and `searcher()` (its search blocks, see **Search**
 below). The core runs nothing itself: no runtime, no thread. The state machine
 (`Model`) does no I/O: the network tasks receive `Request`s and report
 results as `SyncReport`s to the replica's owner, `SyncInbox` (see **Sync
@@ -1914,11 +1914,10 @@ no longer decodes rather than failing.
   failed answer shows on the page until the user's next one. Open on an item
   goes to its session, and back from there returns to the page, unless that
   session lay under it.
-- **Search page** (`Action::OpenSearch(scope)`, `Screen::Search(SearchView)`,
-  D66): not a `Route`, and no head opens it: the GUI's page is Dart's. The scope is every session (`None`) or one session
-  (`SearchScope`); an id the replica does not hold opens nothing, and a scope
-  that has since gone searches every session. `Searcher::search(query, scope)`
-  finds the hits. Each session's timeline is built under the state lock, one
+- **Search** (`Searcher::search(query, scope)`, D66) finds the hits in every
+  session (`None`) or in one. The core has no screen for it: the GUI's page is
+  on the worker (**Search page** below), and the TUI has only its own `/`
+  search of a timeline. Each session's timeline is built under the state lock, one
   session at a time; matching and reading downloaded outputs happen outside
   it, so sync is not stalled by a long search. One hit per item, from the main
   timeline's `Logged` items only (no subagent items, no pending ones); a
@@ -1928,9 +1927,7 @@ no longer decodes rather than failing.
   recently written first. A long matching line is cut to a window of
   `LINE_MAX_BYTES` (2 KiB, `crates/skywave-replica/src/engine/search.rs`) round its first
   match, with `…` marking each cut. Session hits come first, items newest
-  first. Back returns to the
-  scoped session, else the session list. The TUI has inert arms for the
-  screen and keeps its own `/` search.
+  first.
 - **Agent login** (`ViewState::login_expires`, on every screen): Settings
   always say when the agent's login expires, once paired
   (`skywave_present::login::expiry_label`: `expires in 12 days ·

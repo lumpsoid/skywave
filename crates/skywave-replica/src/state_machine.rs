@@ -53,13 +53,12 @@ use crate::view::{
     PairedInfo, PairedLink, PairingStatus, PairingView, Pause, PendingApprovalRef, PendingChange,
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
-    ScreenRequestState, SearchScope, SearchView, Seq, SessionId, SessionInfoView, SessionListView,
-    SessionRef, SessionRow, SessionState, SessionView, SettingChange, SettingsView, ShellAlert,
-    ShellRun, ShellRunState, ShellView, Snippet, SnippetId, StorageReport, StorageSession,
-    StorageView, SubagentHeader, SubagentStatus, SubagentUsage, TimelineItem, ToolApproval,
-    ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView,
-    UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody, WorkdirDownload,
-    WorkdirFetch, WorkdirPane, WorkdirView,
+    ScreenRequestState, Seq, SessionId, SessionInfoView, SessionListView, SessionRef, SessionRow,
+    SessionState, SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState,
+    ShellView, Snippet, SnippetId, StorageReport, StorageSession, StorageView, SubagentHeader,
+    SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView,
+    UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView, ViewState,
+    WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -168,10 +167,6 @@ enum Place {
     /// The usage limits page, opened from the session on screen, if any:
     /// back returns there.
     UsageLimits(Option<SessionId>),
-    /// The search page; `scope` its one session, if any.
-    Search {
-        scope: Option<SessionId>,
-    },
     Session {
         id: SessionId,
         /// Its events, once loaded from the replica.
@@ -1386,13 +1381,6 @@ impl Model {
                 self.place = Place::session(id);
                 vec![Effect::LoadSession(id)]
             }
-            Action::OpenSearch(scope) => {
-                if self.device().is_none() || scope.is_some_and(|id| self.summary(id).is_none()) {
-                    return Vec::new();
-                }
-                self.place = Place::Search { scope };
-                Vec::new()
-            }
             Action::OpenNextApproval => match self.next_approval() {
                 Some(id) => self.dispatch(Action::OpenSession(id)),
                 None => Vec::new(),
@@ -1763,12 +1751,6 @@ impl Model {
             Place::Usage(Up::Settings) | Place::Storage(Up::Settings) => Route::Settings,
             Place::UsageLimits(from) => {
                 return Some(match from.filter(|id| self.summary(*id).is_some()) {
-                    Some(id) => Action::OpenSession(id),
-                    None => Action::Navigate(Route::SessionList),
-                });
-            }
-            Place::Search { scope } => {
-                return Some(match scope.filter(|id| self.summary(*id).is_some()) {
                     Some(id) => Action::OpenSession(id),
                     None => Action::Navigate(Route::SessionList),
                 });
@@ -3627,15 +3609,6 @@ impl Model {
                 None => Screen::SessionList(self.session_list(ListKind::Active, None)),
             },
             Place::Crop(page) => Screen::Crop(self.crop_view(page)),
-            // A scope whose session is gone searches every session's page.
-            Place::Search { scope } => Screen::Search(SearchView {
-                scope: scope.and_then(|id| {
-                    self.summary(id).map(|summary| SearchScope {
-                        id,
-                        title: self.title(summary).text,
-                    })
-                }),
-            }),
         }
     }
 
@@ -16343,7 +16316,6 @@ mod tests {
             Screen::Usage(_) => "usage",
             Screen::Storage(_) => "storage",
             Screen::Approvals(_) => "approvals",
-            Screen::Search(_) => "search",
             Screen::UsageLimits(_) => "usage limits",
             Screen::SessionInfo(_) => "session info",
             Screen::Workdir(_) => "workdir",
