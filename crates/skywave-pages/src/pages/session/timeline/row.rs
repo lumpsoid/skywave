@@ -1036,3 +1036,701 @@ fn target_view(target: &BlobTarget) -> BlobTargetView {
         title: clean_line(&target.title),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+pub(in crate::pages::session) mod tests {
+    use chrono::{TimeZone, Utc};
+    use skywave_present::sections::CONTENT_LOST;
+    use skywave_replica::model::AttachedFile;
+    use skywave_replica::{
+        AgentSetting, CommandId, ContentHash, ContextId, DeviceId, FullView, ImageType, Pause,
+        PermissionMode, SessionId,
+    };
+
+    use skywave_replica::SessionTimelineView;
+
+    use super::*;
+
+    pub(in crate::pages::session) fn session(timeline: Vec<TimelineItem>) -> SessionTimelineView {
+        SessionTimelineView {
+            timeline,
+            creating: None,
+            unread_from: None,
+        }
+    }
+
+    pub(in crate::pages::session) fn agent(seq: u64, minute: u32, text: &str) -> TimelineItem {
+        TimelineItem::Logged {
+            parent: None,
+            seq: Seq(seq),
+            at: Utc.with_ymd_and_hms(2026, 10, 31, 12, minute, 0).unwrap(),
+            context: ContextId::new(),
+            entry: Entry::AgentMessage {
+                text: text.into(),
+                full: None,
+            },
+        }
+    }
+
+    fn pending(id: CommandId, text: &str) -> TimelineItem {
+        TimelineItem::Pending {
+            command_id: id,
+            context: ContextId::new(),
+            text: text.into(),
+            images: Vec::new(),
+            files: Vec::new(),
+            outgoing: Outgoing::Queued,
+            discardable: true,
+            delivery: None,
+        }
+    }
+
+    pub(in crate::pages::session) fn logged_message(
+        seq: u64,
+        id: CommandId,
+        text: &str,
+    ) -> TimelineItem {
+        TimelineItem::Logged {
+            parent: None,
+            seq: Seq(seq),
+            at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 5, 0).unwrap(),
+            context: ContextId::new(),
+            entry: Entry::UserMessage {
+                command_id: id,
+                text: text.into(),
+                images: Vec::new(),
+                from: DeviceRef {
+                    id: DeviceId::new(),
+                    name: None,
+                    me: true,
+                },
+                outgoing: Some(Outgoing::Accepted(Seq(seq))),
+                delivery: None,
+            },
+        }
+    }
+
+    /// Each item of `view`'s timeline as its row on its own, in order,
+    /// with no list's placement.
+    fn rows(
+        view: &SessionTimelineView,
+        expanded: &HashSet<Seq>,
+        heads: &mut BlobHeads,
+        candidates: &mut RuleCandidates,
+        data_dir: &Path,
+    ) -> Vec<TimelineRow> {
+        let session = SessionId::new();
+        view.timeline
+            .iter()
+            .map(|item| {
+                let open = is_expanded(item, expanded);
+                row(item, session, open, heads, candidates, data_dir)
+            })
+            .collect()
+    }
+
+    fn rows_of(timeline: Vec<TimelineItem>) -> Vec<TimelineRow> {
+        rows(
+            &session(timeline),
+            &HashSet::new(),
+            &mut BlobHeads::default(),
+            &mut RuleCandidates::default(),
+            Path::new("/data"),
+        )
+    }
+
+    #[test]
+    fn a_pending_message_carries_the_command_id_discard_takes() {
+        let id = CommandId::new();
+        let pending = rows_of(vec![pending(id, "hi")]);
+        assert_eq!(pending[0].command_id, Some(id));
+        assert!(pending[0].discardable);
+        let logged = rows_of(vec![logged_message(2, id, "hi")]);
+        assert_eq!(logged[0].command_id, None);
+    }
+
+    #[test]
+    fn a_setting_change_is_a_note_and_a_refusal_a_warning() {
+        let logged = |seq, setting, by, refused: Option<&str>| TimelineItem::Logged {
+            parent: None,
+            seq: Seq(seq),
+            at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 0, 0).unwrap(),
+            context: ContextId::new(),
+            entry: Entry::AgentSetting {
+                setting,
+                by,
+                refused: refused.map(str::to_owned),
+            },
+        };
+        let laptop = DeviceRef {
+            id: DeviceId::new(),
+            name: Some("laptop".into()),
+            me: false,
+        };
+        let rows = rows_of(vec![
+            logged(1, AgentSetting::Mode(PermissionMode::Plan), None, None),
+            logged(
+                2,
+                AgentSetting::Model("big".into()),
+                Some(laptop),
+                Some("no model named"),
+            ),
+        ]);
+        let got: Vec<_> = rows.iter().map(|r| (r.kind, r.text.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (RowKind::AgentSetting, "mode → plan"),
+                (
+                    RowKind::SettingRefused,
+                    "model big refused: no model named by laptop"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_switch_on_its_way_is_its_divider_or_setting_row_with_a_state() {
+        let (clear, mode) = (CommandId::new(), CommandId::new());
+        let rows = rows_of(vec![
+            TimelineItem::Change {
+                command_id: clear,
+                change: PendingChange::NewContext {
+                    name: "velvet walrus".into(),
+                },
+                outgoing: Some(Outgoing::Sending),
+                discardable: false,
+            },
+            TimelineItem::Change {
+                command_id: mode,
+                change: PendingChange::Setting(AgentSetting::Mode(PermissionMode::Plan)),
+                outgoing: None,
+                discardable: false,
+            },
+        ]);
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.key,
+                    r.kind,
+                    r.text.as_str(),
+                    r.outgoing.as_ref().map(|o| (o.state, o.label.as_str())),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    RowKey::Item(ItemKey::Pending(clear)),
+                    RowKind::ContextDivider,
+                    "New context · velvet walrus",
+                    Some((OutgoingState::Sending, "sending")),
+                ),
+                (
+                    RowKey::Item(ItemKey::Pending(mode)),
+                    RowKind::AgentSetting,
+                    "mode → plan",
+                    Some((OutgoingState::Sending, "waiting for the agent")),
+                ),
+            ]
+        );
+        for (row, id) in rows.iter().zip([clear, mode]) {
+            assert!(row.own, "{:?}", row.key);
+            assert!(!row.discardable, "{:?}", row.key);
+            assert_eq!(row.command_id, Some(id), "{:?}", row.key);
+        }
+    }
+
+    #[test]
+    fn a_failed_switch_row_can_be_discarded() {
+        let clear = CommandId::new();
+        let rows = rows_of(vec![TimelineItem::Change {
+            command_id: clear,
+            change: PendingChange::NewContext {
+                name: "velvet walrus".into(),
+            },
+            outgoing: Some(Outgoing::Failed(FailReason::Undeliverable)),
+            discardable: true,
+        }]);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert!(row.discardable, "{:?}", row.key);
+        assert_eq!(row.command_id, Some(clear), "{:?}", row.key);
+    }
+
+    /// The input an approval asked about, other than its call's, shows
+    /// labelled once the call is expanded, and not before.
+    #[test]
+    fn an_approvals_own_input_shows_labelled_when_expanded() {
+        let asked = FullView::Blob(BlobView {
+            id: BlobId::new(),
+            state: BlobState::NotDownloaded { size: 2048 },
+            change: None,
+            pending: None,
+        });
+        let view = session(vec![TimelineItem::Logged {
+            parent: None,
+            seq: Seq(1),
+            at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 0, 0).unwrap(),
+            context: ContextId::new(),
+            entry: Entry::Tool(Box::new(ToolView {
+                call: skywave_replica::CallId::new(),
+                name: "Bash".into(),
+                kind: skywave_replica::ToolKind::Shell,
+                title: "$ make".into(),
+                detail: None,
+                body: None,
+                input: None,
+                approval: Some(skywave_replica::ToolApproval {
+                    id: skywave_replica::ApprovalId::new(),
+                    question: false,
+                    status: skywave_replica::ApprovalStatus::Pending,
+                    answer: None,
+                    input: Some(asked),
+                }),
+                safety_check: None,
+                safety_feedback: None,
+                shell: None,
+                outcome: ToolOutcome::Running { since: Utc::now() },
+                subagent: None,
+            })),
+        }]);
+        let labels = |expanded: &HashSet<Seq>| {
+            let rows = rows(
+                &view,
+                expanded,
+                &mut BlobHeads::default(),
+                &mut RuleCandidates::default(),
+                Path::new("/data"),
+            );
+            rows[0]
+                .sections
+                .iter()
+                .map(|s| (s.label.clone(), s.blob.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&HashSet::new()), []);
+        assert_eq!(
+            labels(&HashSet::from([Seq(1)])),
+            [(
+                Some("approval input: differs from the call's".to_owned()),
+                true
+            )]
+        );
+    }
+
+    #[test]
+    fn a_note_says_what_is_left_out_and_the_label_where_the_blob_stands() {
+        let blob = |state| BlobView {
+            id: BlobId::new(),
+            state,
+            change: None,
+            pending: None,
+        };
+        let text = (1..=10).map(|i| format!("line {i}\n")).collect::<String>();
+        let shown = |state, expanded| {
+            let blob = FullView::Blob(blob(state));
+            let section = Section {
+                text: &text,
+                lines: Some(40),
+                format: BodyFormat::Text,
+                numbered: false,
+                error: false,
+                full: Some(&blob),
+                hidden: false,
+                input: false,
+                message: false,
+                asked: false,
+            };
+            let view = section_view(&section, expanded, &mut BlobHeads::default()).unwrap();
+            (view.note, view.blob.unwrap().label)
+        };
+        let size = 70 * 1024;
+        assert_eq!(
+            shown(BlobState::NotDownloaded { size }, false),
+            (
+                Some("… +32 lines".to_owned()),
+                "not downloaded · 70.0 KiB".to_owned()
+            )
+        );
+        for (state, label) in [
+            (
+                BlobState::NotDownloaded { size },
+                "not downloaded · 70.0 KiB",
+            ),
+            (
+                BlobState::Requested { size },
+                "requested · waiting for a slot · 70.0 KiB",
+            ),
+            (
+                BlobState::Downloading {
+                    got: size / 2,
+                    size,
+                    paused: Some(Pause::Offline),
+                },
+                "downloading · 35.0 KiB of 70.0 KiB (50%) · paused, offline",
+            ),
+            (
+                BlobState::Downloading {
+                    got: size / 2,
+                    size,
+                    paused: Some(Pause::DiskFull),
+                },
+                "downloading · 35.0 KiB of 70.0 KiB (50%) · paused, device disk full",
+            ),
+            (
+                BlobState::Failed {
+                    size,
+                    reason: "gone".into(),
+                },
+                "download failed: gone · 70.0 KiB",
+            ),
+        ] {
+            assert_eq!(shown(state, true), (None, label.to_owned()));
+        }
+    }
+
+    #[test]
+    fn an_agent_message_comes_as_markdown_and_others_do_not() {
+        let id = CommandId::new();
+        let rows = rows_of(vec![
+            agent(1, 0, "**Done**: see `a.rs`"),
+            logged_message(2, id, "**not** markdown"),
+        ]);
+        let span = |text: &str, bold, code| MarkdownSpan {
+            text: text.to_owned(),
+            bold,
+            italic: false,
+            code,
+            strike: false,
+            link: None,
+        };
+        assert_eq!(
+            rows[0].markdown,
+            [MarkdownBlock {
+                kind: MarkdownKind::Paragraph {
+                    spans: vec![
+                        span("Done", true, false),
+                        span(": see ", false, false),
+                        span("a.rs", false, true),
+                    ]
+                },
+                depth: 0,
+                quote: 0,
+                marker: None,
+            }]
+        );
+        // The raw text stays, for a copy and for a search's marks.
+        assert_eq!(rows[0].text, "**Done**: see `a.rs`");
+        assert_eq!(rows[1].markdown, []);
+    }
+
+    #[test]
+    fn a_structured_agent_message_is_readable_and_others_are_not() {
+        let id = CommandId::new();
+        let rows = rows_of(vec![
+            agent(1, 0, "plain"),
+            agent(2, 0, "# Plan\n\nstep"),
+            logged_message(3, id, "# not an agent's"),
+        ]);
+        assert_eq!(
+            rows.iter().map(|r| r.readable).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+    }
+
+    #[test]
+    fn a_long_messages_whole_is_markdown_only_when_expanded() {
+        let whole = FullView::Inline("# Title\n\nbody".to_owned());
+        let section = Section {
+            text: "",
+            lines: None,
+            format: BodyFormat::Text,
+            numbered: false,
+            error: false,
+            full: Some(&whole),
+            hidden: false,
+            input: false,
+            message: true,
+            asked: false,
+        };
+        let expanded = section_view(&section, true, &mut BlobHeads::default()).unwrap();
+        assert_eq!(
+            expanded
+                .markdown
+                .iter()
+                .map(|b| &b.kind)
+                .collect::<Vec<_>>(),
+            [
+                &MarkdownKind::Heading {
+                    level: 1,
+                    spans: vec![MarkdownSpan {
+                        text: "Title".to_owned(),
+                        bold: false,
+                        italic: false,
+                        code: false,
+                        strike: false,
+                        link: None,
+                    }]
+                },
+                &MarkdownKind::Paragraph {
+                    spans: vec![MarkdownSpan {
+                        text: "body".to_owned(),
+                        bold: false,
+                        italic: false,
+                        code: false,
+                        strike: false,
+                        link: None,
+                    }]
+                },
+            ]
+        );
+        let collapsed = section_view(&section, false, &mut BlobHeads::default()).unwrap();
+        assert_eq!(collapsed.markdown, []);
+    }
+
+    #[test]
+    fn a_section_the_server_could_not_keep_says_so_and_has_no_blob() {
+        let text = (1..=10).map(|i| format!("line {i}\n")).collect::<String>();
+        let lost = FullView::Lost;
+        let section = |full| Section {
+            text: &text,
+            lines: Some(40),
+            format: BodyFormat::Text,
+            numbered: false,
+            error: false,
+            full,
+            hidden: false,
+            input: false,
+            message: false,
+            asked: false,
+        };
+        let view = |full, expanded| {
+            section_view(&section(full), expanded, &mut BlobHeads::default()).unwrap()
+        };
+        let collapsed = view(Some(&lost), false);
+        assert_eq!(
+            collapsed.note.as_deref(),
+            Some(format!("… +32 lines · {CONTENT_LOST}").as_str())
+        );
+        assert_eq!(collapsed.blob, None);
+        assert_eq!(view(Some(&lost), true).note.as_deref(), Some(CONTENT_LOST));
+        // Control: a preview that holds it all says nothing of the kind.
+        assert_eq!(view(None, true).note, None);
+    }
+
+    /// A logged message carrying `images`.
+    fn logged_images(images: Vec<MessageImage>) -> TimelineItem {
+        TimelineItem::Logged {
+            parent: None,
+            seq: Seq(2),
+            at: Utc.with_ymd_and_hms(2026, 10, 31, 12, 5, 0).unwrap(),
+            context: ContextId::new(),
+            entry: Entry::UserMessage {
+                command_id: CommandId::new(),
+                text: "look".into(),
+                images,
+                from: DeviceRef {
+                    id: DeviceId::new(),
+                    name: None,
+                    me: true,
+                },
+                outgoing: None,
+                delivery: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_queued_message_image_is_its_own_file_on_this_device() {
+        let sha256 = ContentHash::of(b"png");
+        let item = TimelineItem::Pending {
+            command_id: CommandId::new(),
+            context: ContextId::new(),
+            text: "look".into(),
+            images: vec![AttachedImage {
+                sha256,
+                media_type: ImageType::Png,
+                size: 348_160,
+                width: 1,
+                height: 1,
+            }],
+            files: Vec::new(),
+            outgoing: Outgoing::Queued,
+            discardable: true,
+            delivery: None,
+        };
+        let rows = rows(
+            &session(vec![item]),
+            &HashSet::new(),
+            &mut BlobHeads::default(),
+            &mut RuleCandidates::default(),
+            Path::new("/data"),
+        );
+        assert_eq!(
+            rows[0].images,
+            [RowImage {
+                blob_id: None,
+                path: Some(attachment_path(Path::new("/data"), sha256)),
+                label: bytes(348_160),
+                can_download: false,
+            }]
+        );
+    }
+
+    /// A queued message of `files`, in `outgoing` state.
+    fn queued_files(files: Vec<OutboxFile>, outgoing: Outgoing) -> TimelineItem {
+        TimelineItem::Pending {
+            command_id: CommandId::new(),
+            context: ContextId::new(),
+            text: "files".into(),
+            images: Vec::new(),
+            files,
+            outgoing,
+            discardable: true,
+            delivery: None,
+        }
+    }
+
+    /// A file of a queued message called `name` of `size` bytes, with the
+    /// sender's `existing` file at that name when it found one.
+    fn file_named(name: &str, size: u64, existing: Option<ContentHash>) -> OutboxFile {
+        OutboxFile {
+            file: AttachedFile {
+                sha256: ContentHash::of(name.as_bytes()),
+                name: name.into(),
+                size,
+                replace: None,
+            },
+            existing,
+        }
+    }
+
+    #[test]
+    fn a_queued_message_lists_its_files() {
+        let item = queued_files(
+            vec![
+                file_named("notes.pdf", 2_048, None),
+                file_named("data.csv", 512, None),
+            ],
+            Outgoing::Queued,
+        );
+        let row = rows_of(vec![item]).remove(0);
+        assert_eq!(
+            row.files,
+            [
+                RowFile {
+                    name: "notes.pdf".into(),
+                    size_label: bytes(2_048),
+                    found: false,
+                },
+                RowFile {
+                    name: "data.csv".into(),
+                    size_label: bytes(512),
+                    found: false,
+                },
+            ]
+        );
+        assert!(!row.can_resend_replacing);
+    }
+
+    #[test]
+    fn a_message_refused_for_a_found_file_can_be_resent_replacing() {
+        let file_exists =
+            Outgoing::Failed(FailReason::AttachmentRefused(AttachmentRefusal::FileExists));
+        let old = ContentHash::of(b"old");
+        let found = rows_of(vec![queued_files(
+            vec![file_named("notes.pdf", 4_096, Some(old))],
+            file_exists,
+        )])
+        .remove(0);
+        assert!(found.files[0].found);
+        assert!(found.can_resend_replacing);
+
+        // Control: the same refusal, with nothing found at the name.
+        let nothing_found = rows_of(vec![queued_files(
+            vec![file_named("notes.pdf", 4_096, None)],
+            Outgoing::Failed(FailReason::AttachmentRefused(AttachmentRefusal::FileExists)),
+        )])
+        .remove(0);
+        assert!(!nothing_found.files[0].found);
+        assert!(!nothing_found.can_resend_replacing);
+
+        // Control: a file found, but refused for another reason.
+        let missing = rows_of(vec![queued_files(
+            vec![file_named("notes.pdf", 4_096, Some(old))],
+            Outgoing::Failed(FailReason::AttachmentRefused(AttachmentRefusal::Missing)),
+        )])
+        .remove(0);
+        assert!(missing.files[0].found);
+        assert!(!missing.can_resend_replacing);
+    }
+
+    #[test]
+    fn a_logged_message_image_shows_its_blob_as_it_stands() {
+        let id = BlobId::new();
+        let blob = |state| BlobView {
+            id,
+            state,
+            change: None,
+            pending: None,
+        };
+        let not_downloaded = blob(BlobState::NotDownloaded { size: 70 * 1024 });
+        let facts = blob_facts(&not_downloaded);
+        let rows = rows_of(vec![logged_images(vec![
+            MessageImage {
+                media_type: ImageType::Png,
+                content: FullView::Blob(not_downloaded),
+            },
+            MessageImage {
+                media_type: ImageType::Png,
+                content: FullView::Blob(blob(BlobState::Available {
+                    path: std::path::PathBuf::from("/data/image"),
+                })),
+            },
+            MessageImage {
+                media_type: ImageType::Png,
+                content: FullView::Deleted {
+                    by: DeviceRef {
+                        id: DeviceId::new(),
+                        name: Some("laptop".into()),
+                        me: false,
+                    },
+                },
+            },
+        ])]);
+        let blob_id = Some(id);
+        assert_eq!(rows[0].images[0].label, facts.label);
+        assert_eq!(
+            rows[0].images,
+            [
+                RowImage {
+                    blob_id,
+                    path: None,
+                    label: "not downloaded · 70.0 KiB".to_owned(),
+                    can_download: true,
+                },
+                RowImage {
+                    blob_id,
+                    path: Some("/data/image".into()),
+                    label: "downloaded".to_owned(),
+                    can_download: false,
+                },
+                RowImage {
+                    blob_id: None,
+                    path: None,
+                    label: "image deleted".to_owned(),
+                    can_download: false,
+                },
+            ]
+        );
+        // Control: a message with no images has none.
+        assert_eq!(
+            rows_of(vec![logged_message(3, CommandId::new(), "hi")])[0].images,
+            []
+        );
+    }
+}
