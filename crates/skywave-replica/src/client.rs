@@ -17,7 +17,7 @@ use crate::action::Action;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
-use crate::model::{BlobLease, BlobPolicy, ServerAddresses, WorktreeSession};
+use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
 use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::search::{BlobText, Query, SEARCH_HITS_MAX, SessionHit, SessionsFound, find, item_hit};
 use crate::state_machine::{Effect, Model, Paired};
@@ -286,6 +286,11 @@ impl Core {
     /// what this device's own commands on their way change of it.
     pub fn worktree_sessions(&self) -> Vec<WorktreeSession> {
         lock(&self.shared.state).model.worktree_sessions()
+    }
+
+    /// The link and what else is said on every page, as of now.
+    pub fn link_facts(&self) -> LinkFacts {
+        lock(&self.shared.state).model.link_facts()
     }
 
     /// Asks the engine for `request`, behind what earlier changes asked. For

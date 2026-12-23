@@ -2,5 +2,8 @@
 //! [`pages`] keeps its state, runs the story of each user intent on it and
 //! answers with the whole screen. The hub maps signals to these calls; no
 //! rule is there or in Dart.
+//!
+//! [`link`] is a shared concept: what more than one page says of the link.
 
+pub mod link;
 pub mod pages;

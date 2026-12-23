@@ -28,10 +28,10 @@ use crate::identity::{Identity, Pairing, cert_fingerprint};
 use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
 use crate::model::{
-    AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus,
-    FIRST_PROMPT_MAX_CHARS, OutboxEntry, OutboxFile, OutboxStatus, ReadMark, SafetyRule,
-    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, Settings, TurnRecord,
-    WorktreeSession, first_line,
+    ApprovalsElsewhere, AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy,
+    BlobRecord, BlobStatus, FIRST_PROMPT_MAX_CHARS, LinkFacts, OutboxEntry, OutboxFile,
+    OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts,
+    SessionSummary, Settings, TurnRecord, WorktreeSession, first_line,
 };
 use crate::seam::Request;
 use crate::shell_history::ShellHistory;
@@ -3339,11 +3339,7 @@ impl Model {
     pub(crate) fn view(&self) -> ViewState {
         ViewState {
             link: self.link(),
-            queued: self
-                .outbox
-                .iter()
-                .filter(|e| !e.status.is_settled())
-                .count(),
+            queued: self.unsettled(),
             attention: self.attention(),
             screen: self.screen(),
             can_go_back: self.shown_subagent().is_some() || self.back().is_some(),
@@ -3353,6 +3349,34 @@ impl Model {
             agent_login_offered: self.settings.server.agent_login_offered,
             agent_logged_out: self.settings.server.agent_logged_out,
         }
+    }
+
+    /// The link and what else is said on every page.
+    pub(crate) fn link_facts(&self) -> LinkFacts {
+        let open = self.open_session();
+        let count = self
+            .waiting_approvals()
+            .iter()
+            .filter(|(session, _)| Some(*session) != open)
+            .count();
+        LinkFacts {
+            link: self.link(),
+            queued: self.unsettled(),
+            elsewhere: self
+                .next_approval()
+                .map(|next| ApprovalsElsewhere { count, next }),
+            login_expires: self.settings.server.login_expires,
+            login_offered: self.settings.server.agent_login_offered,
+            logged_out: self.settings.server.agent_logged_out,
+        }
+    }
+
+    /// Own commands the server neither answered nor were given up on.
+    fn unsettled(&self) -> usize {
+        self.outbox
+            .iter()
+            .filter(|e| !e.status.is_settled())
+            .count()
     }
 
     fn attention(&self) -> Attention {
@@ -14774,10 +14798,13 @@ mod tests {
 
         let mut visited = Vec::new();
         for _ in 0..4 {
+            let elsewhere = f.model.link_facts().elsewhere.unwrap();
+            assert_eq!(elsewhere.count, f.model.view().attention.elsewhere);
             let effects = f.dispatch(Action::OpenNextApproval);
             let [Effect::LoadSession(id)] = effects[..] else {
                 panic!("expected a session to load, got {effects:?}");
             };
+            assert_eq!(id, elsewhere.next);
             f.open(id);
             visited.push(id);
         }
@@ -14789,6 +14816,7 @@ mod tests {
         f.log(s3, vec![resolved(ids[2])]);
         assert!(f.dispatch(Action::OpenNextApproval).is_empty());
         assert_eq!(f.model.view().attention.elsewhere, 0);
+        assert_eq!(f.model.link_facts().elsewhere, None);
         assert_eq!(f.session_view().id, s1);
     }
 

@@ -71,11 +71,11 @@ pub use lines::LineIndex;
 pub use lock::LockError;
 pub use login::LoginCode;
 pub use model::{
-    AddressError, AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobRefusal,
-    BlobStatus, ComposerMode, ContextFill, CropSource, DEFAULT_PORT, Draft, OutboxEntry,
-    OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerAddress, ServerAddresses,
-    ServerFacts, SessionSummary, SessionUsage, Settings, Snippet, SnippetId, TurnRecord,
-    WorktreeSession,
+    AddressError, ApprovalsElsewhere, AttachmentRefusal, BlobFate, BlobLease, BlobPolicy,
+    BlobRecord, BlobRefusal, BlobStatus, ComposerMode, ContextFill, CropSource, DEFAULT_PORT,
+    Draft, LinkFacts, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
+    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage, Settings, Snippet,
+    SnippetId, TurnRecord, WorktreeSession,
 };
 pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_pair_uri};
 pub use seam::{EngineStart, LinkServer, Request, Seam};
