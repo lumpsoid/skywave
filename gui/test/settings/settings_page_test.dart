@@ -18,16 +18,13 @@ void main() {
   late StreamController<SettingsShown> shown;
   late ValueNotifier<int> epoch;
 
-  /// What went on the page's own channel, and what to the pages Rust opens.
   late List<SettingsIntent> asked;
-  late List<GuiIntent> sent;
   late List<String> opened;
 
   setUp(() {
     shown = StreamController.broadcast(sync: true);
     epoch = ValueNotifier(3);
     asked = [];
-    sent = [];
     opened = [];
   });
   tearDown(() {
@@ -44,11 +41,11 @@ void main() {
           epoch: epoch,
         ),
         link: silentLink(),
-        send: sent.add,
         onBack: () => opened.add('back'),
         onNotifications: () => opened.add('notifications'),
         onRepair: () => opened.add('pairing'),
         onServerAddresses: () => opened.add('server addresses'),
+        onStorage: () => opened.add('storage'),
         onUsage: () => opened.add('usage'),
       ),
     ),
@@ -112,11 +109,11 @@ void main() {
               epoch: epoch,
             ),
             link: silentLink(),
-            send: sent.add,
             onBack: () {},
             onNotifications: () {},
             onRepair: () {},
             onServerAddresses: () {},
+            onStorage: () {},
             onUsage: () {},
           ),
         },
@@ -200,7 +197,6 @@ void main() {
     expect(asked, const [
       SettingsIntentSetBlobPolicy(policy: BlobPolicyView.eager),
     ]);
-    expect(sent, isEmpty);
   });
 
   testWidgets('the version shows under About', (tester) async {
@@ -286,12 +282,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
     }
-    expect(opened, ['usage']);
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentNavigate(route: RouteView.storage),
-      ),
-    ]);
+    expect(opened, ['usage', 'storage']);
   });
 
   testWidgets('an unpaired device has no address to change', (tester) async {

@@ -93,7 +93,7 @@ class ShellOutputView extends StatelessWidget {
                 icon: const Icon(Icons.copy),
               ),
               if (run?.target case final target?)
-                BlobMenu(
+                BlobMenu.sending(
                   target: target,
                   send: send,
                   // This view is a dialog over the session: it would

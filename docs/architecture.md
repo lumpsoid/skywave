@@ -1704,8 +1704,7 @@ no longer decodes rather than failing.
   `skywave_pages::pages::usage::UsagePage`, `UsageIntent` and `UsageShown`
   (`signals/usage.rs`), mapped in `worker/usage.rs`. The span and the grouping
   are picked by an intent each, and the page keeps both over a close, until
-  the app ends. The storage screen is still Rust's: back from it the core goes
-  to its session list, on which Dart keeps Settings open.
+  the app ends.
 - **Context fill and subagent figures** (D46): two separate numbers, never
   added. The session's `SessionUsage::context` is the newest `TurnUsage`'s
   `context_tokens` of the context's limit, set at each turn's end; a turn
@@ -1727,8 +1726,9 @@ no longer decodes rather than failing.
   4.3s · ctx 12k`): its own context at its end, not what it spent. A
   stopped subagent has none.
 
-- **Storage screen** (`Route::Storage`; the TUI's `S` on the session list,
-  the GUI's Settings): opening it asks
+- **Storage screen** (the TUI's `Route::Storage` and `Screen::Storage`, `S` on
+  the session list; the GUI has a page of its own, below, over the same
+  `Storage` and `StorageView`): opening it asks
   `GET /v1/storage` on the side transport within `STORAGE_TIMEOUT` (12 s,
   above the server's 10 s), and `RefreshStorage` asks again, as does this
   device's own `DeleteBlob` or `CropBlob` settling accepted while the
@@ -1783,7 +1783,14 @@ no longer decodes rather than failing.
   delete or crop by any device), since the report may predate it: another
   device's delete pulled while the screen is open, or this device's own
   settled in the log before the refresh it asked for answers. The fate
-  decides the row; nothing asks the server again for it.
+  decides the row; in the core nothing asks the server again for it.
+  In the GUI it is a page on the worker, over Settings (`StorageRoute`):
+  `skywave_pages::pages::storage::StoragePage`, `StorageIntent` and
+  `StorageShown` (`signals/storage.rs`), mapped in `worker/storage.rs`. The
+  page keeps the list picked over a close, and which sessions are ticked while
+  it is open. It asks for both reports again when a blob they list is deleted
+  or cropped, by this device or another. The worker takes the steps of this
+  device's reclaim with the page closed too, so one asked for goes on.
 - **Worktrees page** (GUI only, D52, D72): a page of its own on the hub's
   worker, not a core route. Its controller is
   `skywave_pages::pages::worktrees::WorktreesPage`, which reads the replica
@@ -2010,7 +2017,9 @@ no longer decodes rather than failing.
   run's output to keep. The head opening it names the blob as `CropBlob`
   will (a view's current blob) with its session, what it holds and the
   title to show; back returns to the session on screen, or to the storage
-  screen (asked again) or the session list if it was opened there. Opening downloads nothing:
+  screen (asked again) or the session list if it was opened there. The GUI's
+  storage page is Dart's, over the core's session list, so from it back goes to
+  that list and the page shows again. Opening downloads nothing:
   `CropContent::NotHere(BlobState)` offers `DownloadBlob` and shows its
   progress. Once the blob is held the core asks `Request::CountLines`
   once (checked after every core update, so a download, a local crop or
@@ -2224,12 +2233,14 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   one. Timeline rows, shell runs and storage rows carry a
   `BlobTargetView` (present's `BlobTarget`, worded), so Dart's delete and
   crop menu decides nothing; every delete or crop goes through an
-  `AlertDialog` with present's question first. On the storage page the
-  sessions' ticks are Dart-local state; each bulk action (archive, remove
-  from this device, delete everywhere) acts only on the ticked rows whose
-  flags (`here`/`archived`, `deletable`, `deletableEverywhere`) allow it,
-  and the two deletes ask first. A tap on a session row whose session is
-  `here` opens it (`OpenSession`); one only on the server does nothing.
+  `AlertDialog` with present's question first. The menu (`BlobMenu`) takes a
+  callback each for crop, delete and discard: on the timeline and the shell
+  they send `GuiIntent`s, on the storage page the last two go on its own
+  channel. That page's ticks are Rust's too: a tick is an intent, and the
+  screen's `selection` names the sessions each bulk action (archive, remove
+  from this device, delete everywhere) may take, with the question to ask
+  before the two deletes. A tap on a session row opens it (`OpenSession`) where
+  the row says it `opens`; one only on the server does nothing.
 - **Agent messages are markdown** (D48). The hub parses an agent message's
   text, live or imported, into flat blocks (present's `markdown::blocks`)
   sent as `TimelineRow.markdown` beside the raw `text`; an expanded long
@@ -2461,9 +2472,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   worker, over `SettingsIntent` and `SettingsShown`
   (`skywave_pages::pages::settings`, mapped in `worker/settings.rs`), and
   `SettingsRoute` in the `RouteStack`, opened over the session list. The
-  server addresses page is `ServerAddressesRoute` and the usage page
-  `UsageRoute`, over it. Storage is still a screen of Rust's, which goes over
-  it too. The TUI has its own
+  server addresses page is `ServerAddressesRoute`, the storage page
+  `StorageRoute` and the usage page `UsageRoute`, over it. The TUI has its own
   `Screen::Settings`.
 - **Settings → Notifications** (`gui/lib/settings/notifications_page.dart`):
   four switches, Notifications, Approvals, Agent idle and Long shell runs; the

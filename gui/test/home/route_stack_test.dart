@@ -8,10 +8,7 @@ import '../fakes.dart';
 const worktrees = WorktreesRoute();
 const pairing = PairingRoute();
 
-const approvals = ScreenUpdate(
-  screen: ScreenViewApprovals(items: []),
-  canGoBack: true,
-);
+final approvals = approvalsScreen();
 
 void main() {
   late RouteStack stack;
@@ -96,15 +93,21 @@ void main() {
     expect(shown(), [ScreenViewSessionList, worktrees]);
   });
 
-  test('storage opened over Settings comes back to Settings', () {
+  test("a screen of Rust's over two pages Dart opened comes back to both", () {
     const settings = SettingsRoute();
+    const storage = StorageRoute();
     stack.show(listScreen());
     stack.open(settings, from: stack.live!);
-    stack.show(storageScreen());
-    expect(shown(), [ScreenViewSessionList, settings, ScreenViewStorage]);
-    // Rust's Back from storage is its session list.
+    stack.open(storage, from: settings);
+    stack.show(sessionScreen());
+    expect(shown(), [
+      ScreenViewSessionList,
+      settings,
+      storage,
+      ScreenViewSession,
+    ]);
     stack.show(listScreen());
-    expect(shown(), [ScreenViewSessionList, settings]);
+    expect(shown(), [ScreenViewSessionList, settings, storage]);
   });
 
   test('a page opens only from the page on top', () {

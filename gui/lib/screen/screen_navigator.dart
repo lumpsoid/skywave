@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
+import 'package:skywave_gui/crop/blob_menu.dart' show openCrop;
 import 'package:skywave_gui/crop/crop_page.dart';
 import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/app_route.dart';
@@ -179,8 +180,6 @@ class ScreenNavigator extends StatelessWidget {
             child: SettingsPage(
               channel: channels.settings,
               link: link,
-              // Rust still opens storage: its screen goes over this page.
-              send: send,
               onBack: close,
               onNotifications: () =>
                   holders.routes.open(const NotificationsRoute(), from: route),
@@ -190,8 +189,25 @@ class ScreenNavigator extends StatelessWidget {
                 const ServerAddressesRoute(),
                 from: route,
               ),
+              onStorage: () =>
+                  holders.routes.open(const StorageRoute(), from: route),
               onUsage: () =>
                   holders.routes.open(const UsageRoute(), from: route),
+            ),
+          ),
+        ];
+      case StorageRoute():
+        return [
+          MaterialPage(
+            key: ValueKey((at, StorageRoute)),
+            child: StoragePage(
+              channel: channels.storage,
+              link: link,
+              onBack: close,
+              // Rust still opens both: their screens go over this page.
+              onOpenSession: (sessionId) =>
+                  send.act(ActionIntentOpenSession(sessionId: sessionId)),
+              onCrop: (target) => send.act(openCrop(target)),
             ),
           ),
         ];
@@ -284,12 +300,6 @@ class ScreenNavigator extends StatelessWidget {
         shell: holders.shell,
         appScreen: holders.appScreen,
         search: holders.search,
-        send: send,
-      ),
-      final ScreenViewStorage screen => StoragePage(
-        link: link,
-        screen: screen,
-        canGoBack: update.canGoBack,
         send: send,
       ),
       final ScreenViewApprovals screen => ApprovalsPage(

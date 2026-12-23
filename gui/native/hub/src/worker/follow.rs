@@ -5,14 +5,14 @@ use skywave_replica::SyncReport;
 
 use crate::signals::{
     CreatePromptIntent, NotificationsIntent, ServerAddressesIntent, SessionsIntent, SettingsIntent,
-    UsageIntent, UsageLimitsIntent, WorktreesIntent,
+    StorageIntent, UsageIntent, UsageLimitsIntent, WorktreesIntent,
 };
 
 #[cfg(test)]
 use super::probe::{self, ProbeIntent};
 use super::{
-    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, sessions, settings, usage,
-    usage_limits, worktrees,
+    Clock, Out, Pages, Request, Shared, link, pairing, server_addresses, sessions, settings,
+    storage, usage, usage_limits, worktrees,
 };
 use crate::head::HeadPreferences;
 
@@ -27,6 +27,7 @@ pub(crate) struct Followers {
     server_addresses: bool,
     sessions: bool,
     settings: bool,
+    storage: bool,
     usage: bool,
     usage_limits: bool,
     worktrees: bool,
@@ -44,6 +45,11 @@ pub(crate) struct Followers {
 ///   how long ago the limits were read and when each resets.
 /// - The usage page names the sessions and marks the archived ones; one deleted
 ///   takes its turns with it.
+/// - The storage page names the sessions and blobs its reports list, and says
+///   what may be done to each: whether a session is archived, busy or in the
+///   replica, and what is on its way for a blob. The sessions it archives,
+///   removes or deletes leave the other lists, and what it queues, the link
+///   page counts.
 /// - What the head dispatches changes the link page (a queued command, the
 ///   open session, whose approvals are not elsewhere) and the session list
 ///   (a draft, what was read, a session just created). The worktrees page
@@ -68,6 +74,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             link: true,
             sessions: true,
             settings: true,
+            storage: true,
             usage: true,
             usage_limits: true,
             ..Followers::default()
@@ -105,13 +112,32 @@ pub(crate) fn followers(request: &Request) -> Followers {
             settings: true,
             ..Followers::default()
         },
+        Request::Storage(
+            StorageIntent::Archive { .. }
+            | StorageIntent::Remove { .. }
+            | StorageIntent::DeleteEverywhere { .. },
+        ) => Followers {
+            link: true,
+            sessions: true,
+            usage: true,
+            worktrees: true,
+            ..Followers::default()
+        },
+        Request::Storage(StorageIntent::DeleteBlob { .. } | StorageIntent::Discard { .. }) => {
+            Followers {
+                link: true,
+                ..Followers::default()
+            }
+        }
         Request::Worktrees(WorktreesIntent::RemoveWorktree { .. }) => Followers {
             link: true,
             sessions: true,
+            storage: true,
             ..Followers::default()
         },
         Request::Sessions(SessionsIntent::RemoveWorktree { .. }) => Followers {
             link: true,
+            storage: true,
             worktrees: true,
             ..Followers::default()
         },
@@ -121,6 +147,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionsIntent::Delete { .. },
         ) => Followers {
             link: true,
+            storage: true,
             usage: true,
             ..Followers::default()
         },
@@ -176,6 +203,16 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SettingsIntent::RetryLogin
             | SettingsIntent::DismissLogin,
         )
+        | Request::Storage(
+            StorageIntent::Open { .. }
+            | StorageIntent::Close { .. }
+            | StorageIntent::Refresh
+            | StorageIntent::ReclaimServer
+            | StorageIntent::ReclaimDevice
+            | StorageIntent::PickGrouping { .. }
+            | StorageIntent::Tick { .. }
+            | StorageIntent::ClearTicks,
+        )
         | Request::Usage(
             UsageIntent::Open { .. }
             | UsageIntent::Close { .. }
@@ -211,13 +248,16 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// shows the server, the trusted commands and that login. The pairing page
 /// shows how an attempt to pair ended, and nothing else sync brings; the server
 /// addresses page the addresses it left. The usage page totals the turns in the
-/// log, and the usage limits page shows what became of the read it asked for.
+/// log, and the usage limits page shows what became of the read it asked for. The
+/// storage page follows the sessions and blobs it lists, and says when the
+/// server can't be asked.
 fn synced(report: &SyncReport) -> Followers {
     match report {
         SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
             link: true,
             sessions: true,
             settings: true,
+            storage: true,
             usage: true,
             usage_limits: true,
             worktrees: true,
@@ -229,6 +269,7 @@ fn synced(report: &SyncReport) -> Followers {
             server_addresses: true,
             sessions: true,
             settings: true,
+            storage: true,
             usage: true,
             usage_limits: true,
             worktrees: true,
@@ -273,6 +314,9 @@ pub(crate) fn refresh(
     }
     if followers.settings {
         outs.extend(settings::refresh(shared, &mut pages.settings, clock));
+    }
+    if followers.storage {
+        outs.extend(storage::refresh(shared, &mut pages.storage));
     }
     if followers.usage {
         outs.extend(usage::refresh(shared, &mut pages.usage, clock));

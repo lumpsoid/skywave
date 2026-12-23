@@ -49,6 +49,11 @@ final class SettingsRoute extends AppRoute {
   const SettingsRoute();
 }
 
+/// What the server and this device keep on disk, over Settings.
+final class StorageRoute extends AppRoute {
+  const StorageRoute();
+}
+
 /// The usage limits, over the usage page.
 final class UsageLimitsRoute extends AppRoute {
   const UsageLimitsRoute();

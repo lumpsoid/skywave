@@ -24,6 +24,7 @@ mod server_addresses;
 mod sessions;
 mod settings;
 mod stay_connected;
+mod storage;
 mod thread;
 mod usage;
 mod usage_limits;
@@ -39,6 +40,7 @@ use skywave_pages::pages::pairing::PairingPage;
 use skywave_pages::pages::server_addresses::ServerAddressesPage;
 use skywave_pages::pages::sessions::SessionsPage;
 use skywave_pages::pages::settings::SettingsPage;
+use skywave_pages::pages::storage::StoragePage;
 use skywave_pages::pages::usage::UsagePage;
 use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
@@ -50,8 +52,8 @@ use crate::head::HeadPreferences;
 use crate::signals::{
     LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
     PlatformEffect, ServerAddressesIntent, ServerAddressesShown, SessionsIntent, SessionsShown,
-    SettingsIntent, SettingsShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown,
-    WorktreesIntent, WorktreesShown,
+    SettingsIntent, SettingsShown, StorageIntent, StorageShown, UsageIntent, UsageLimitsIntent,
+    UsageLimitsShown, UsageShown, WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -81,6 +83,7 @@ pub(crate) enum Request {
     ServerAddresses(ServerAddressesIntent),
     Sessions(SessionsIntent),
     Settings(SettingsIntent),
+    Storage(StorageIntent),
     Usage(UsageIntent),
     UsageLimits(UsageLimitsIntent),
     Worktrees(WorktreesIntent),
@@ -100,6 +103,7 @@ pub(crate) enum Out {
     ServerAddresses(ServerAddressesShown),
     Sessions(SessionsShown),
     Settings(SettingsShown),
+    Storage(StorageShown),
     Usage(UsageShown),
     UsageLimits(UsageLimitsShown),
     Worktrees(WorktreesShown),
@@ -123,6 +127,7 @@ impl Out {
             Out::ServerAddresses(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
             Out::Settings(shown) => shown.send_signal_to_dart(),
+            Out::Storage(shown) => shown.send_signal_to_dart(),
             Out::Usage(shown) => shown.send_signal_to_dart(),
             Out::UsageLimits(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
@@ -160,6 +165,7 @@ pub(crate) struct Pages {
     server_addresses: ServerAddressesPage,
     sessions: SessionsPage,
     settings: SettingsPage,
+    storage: StoragePage,
     usage: UsagePage,
     usage_limits: UsageLimitsPage,
     worktrees: WorktreesPage,
@@ -232,6 +238,21 @@ impl Worker {
                 req,
                 answer: PageAnswer::Worktrees(result),
             }) => worktrees::listed(shared, &mut pages.worktrees, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Storage(result),
+            }) => storage::reported(shared, &mut pages.storage, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::StorageReclaimed(result),
+            }) => storage::reclaimed(shared, &mut pages.storage, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::DeviceStorage(result),
+            }) => storage::device_read(shared, &mut pages.storage, req, result),
+            Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
+                storage::reclaim_step(shared, &mut pages.storage, req)
+            }
             Request::Sync(report) => {
                 self.inbox.take(report);
                 Vec::new()
@@ -251,6 +272,7 @@ impl Worker {
             Request::Settings(intent) => {
                 settings::handle(shared, &mut pages.settings, intent, self.clock)
             }
+            Request::Storage(intent) => storage::handle(shared, &mut pages.storage, intent),
             Request::Usage(intent) => usage::handle(shared, &mut pages.usage, intent, self.clock),
             Request::UsageLimits(intent) => {
                 usage_limits::handle(shared, &mut pages.usage_limits, intent, self.clock)

@@ -150,12 +150,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
             session_id: id("session", &session_id)?,
             archived,
         },
-        ActionIntent::DeleteSessionLocally { session_id } => Action::DeleteSessionLocally {
-            session_id: id("session", &session_id)?,
-        },
-        ActionIntent::DeleteSessionEverywhere { session_id } => Action::DeleteSessionEverywhere {
-            session_id: id("session", &session_id)?,
-        },
         ActionIntent::EditSnippet {
             snippet_id,
             name,
@@ -242,13 +236,9 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         },
         ActionIntent::SetCropKeep { keep } => Action::SetCropKeep(normalise(&spans(&keep))),
         ActionIntent::RetryNow => Action::RetryNow,
-        ActionIntent::RefreshStorage => Action::RefreshStorage,
-        ActionIntent::ReclaimServerSpace => Action::ReclaimServerSpace,
-        ActionIntent::ReclaimDeviceSpace => Action::ReclaimDeviceSpace,
         ActionIntent::RefreshUsageLimits => Action::RefreshUsageLimits,
         ActionIntent::Navigate { route } => Action::Navigate(match route {
             RouteView::SessionList => Route::SessionList,
-            RouteView::Storage => Route::Storage,
             RouteView::Approvals => Route::Approvals,
         }),
         ActionIntent::Back => Action::Back,

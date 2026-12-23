@@ -239,7 +239,7 @@ class ShellRunTile extends StatelessWidget {
                         child: const Text('Download'),
                       ),
                     if (run.target case final target?)
-                      BlobMenu(target: target, send: send),
+                      BlobMenu.sending(target: target, send: send),
                     TextButton(
                       key: Key('shell-show-${run.key}'),
                       onPressed: () => showShellOutput(

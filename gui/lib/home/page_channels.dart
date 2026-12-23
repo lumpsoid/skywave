@@ -4,6 +4,7 @@ import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
+import 'package:skywave_gui/storage/storage_page.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
@@ -18,6 +19,7 @@ class PageChannels {
     required this.serverAddresses,
     required this.sessions,
     required this.settings,
+    required this.storage,
     required this.usage,
     required this.usageLimits,
     required this.worktrees,
@@ -29,6 +31,7 @@ class PageChannels {
   final ServerAddressesChannel serverAddresses;
   final SessionsChannel sessions;
   final SettingsChannel settings;
+  final StorageChannel storage;
   final UsageChannel usage;
   final UsageLimitsChannel usageLimits;
   final WorktreesChannel worktrees;

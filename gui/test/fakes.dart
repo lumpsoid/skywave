@@ -62,6 +62,7 @@ PageChannels silentChannels() => PageChannels(
   serverAddresses: silentChannel(),
   sessions: silentChannel(),
   settings: silentChannel(),
+  storage: silentChannel(),
   usage: silentChannel(),
   usageLimits: silentChannel(),
   worktrees: silentChannel(),
@@ -177,18 +178,9 @@ ScreenUpdate unpairedScreen() =>
 ScreenUpdate listScreen() =>
     const ScreenUpdate(screen: ScreenViewSessionList(), canGoBack: false);
 
-/// The storage page, still a screen of Rust's, before any report.
-ScreenUpdate storageScreen({bool canGoBack = true}) => ScreenUpdate(
-  screen: const ScreenViewStorage(
-    grouping: StorageGroupingView.sessions,
-    totals: [],
-    rows: [],
-    serverKinds: [],
-    serverReclaiming: false,
-    deviceTotals: [],
-    deviceKinds: [],
-    deviceReclaiming: false,
-  ),
+/// The approvals screen, one of Rust's, with nothing waiting.
+ScreenUpdate approvalsScreen({bool canGoBack = true}) => ScreenUpdate(
+  screen: const ScreenViewApprovals(items: []),
   canGoBack: canGoBack,
 );
 

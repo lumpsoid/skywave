@@ -51,6 +51,7 @@ void main() {
             ),
             serverAddresses: silentChannel(),
             settings: silentChannel(),
+            storage: silentChannel(),
             usage: silentChannel(),
             usageLimits: silentChannel(),
             worktrees: silentChannel(),
@@ -110,12 +111,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(
-      const ScreenUpdate(
-        screen: ScreenViewApprovals(items: []),
-        canGoBack: false,
-      ),
-    );
+    holders.screen.apply(approvalsScreen(canGoBack: false));
     await tester.pumpAndSettle();
     expect(find.byType(ApprovalsPage), findsOneWidget);
     expect(find.byType(StartupPage), findsNothing);
@@ -144,6 +140,7 @@ void main() {
               sessions: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
+              storage: silentChannel(),
               usage: silentChannel(),
               usageLimits: silentChannel(),
               worktrees: silentChannel(),
@@ -214,6 +211,7 @@ void main() {
             sessions: silentChannel(),
             serverAddresses: silentChannel(),
             settings: silentChannel(),
+            storage: silentChannel(),
             usage: silentChannel(),
             usageLimits: silentChannel(),
             worktrees: silentChannel(),
@@ -299,7 +297,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(storageScreen());
+    holders.screen.apply(approvalsScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -320,7 +318,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(storageScreen());
+    holders.screen.apply(approvalsScreen());
     await tester.pumpAndSettle();
 
     sent.clear();
@@ -346,13 +344,13 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(storageScreen(canGoBack: false));
+    holders.screen.apply(approvalsScreen(canGoBack: false));
     await tester.pumpAndSettle();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(sent, isEmpty);
-    expect(find.byType(StoragePage), findsOneWidget);
+    expect(find.byType(ApprovalsPage), findsOneWidget);
   });
 
   group('the pairing page', () {
@@ -389,6 +387,7 @@ void main() {
               sessions: silentChannel(),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
+              storage: silentChannel(),
               usage: silentChannel(),
               usageLimits: silentChannel(),
               worktrees: silentChannel(),
@@ -476,6 +475,7 @@ void main() {
               ),
               serverAddresses: silentChannel(),
               settings: silentChannel(),
+              storage: silentChannel(),
               usage: silentChannel(),
               usageLimits: silentChannel(),
               worktrees: silentChannel(),
@@ -577,8 +577,10 @@ void main() {
   group('the settings page', () {
     late Holders holders;
     late StreamController<SettingsShown> shown;
+    late StreamController<StorageShown> stored;
     late List<GuiIntent> sent;
     late List<SettingsIntent> asked;
+    late List<StorageIntent> askedStorage;
 
     /// The session list, with Settings opened from its app bar.
     Future<void> open(WidgetTester tester) async {
@@ -590,8 +592,11 @@ void main() {
       holders = fakeHolders();
       shown = StreamController.broadcast(sync: true);
       addTearDown(shown.close);
+      stored = StreamController.broadcast(sync: true);
+      addTearDown(stored.close);
       sent = [];
       asked = [];
+      askedStorage = [];
       await tester.pumpWidget(
         MaterialApp(
           home: ScreenNavigator(
@@ -605,6 +610,11 @@ void main() {
               settings: SettingsChannel(
                 shown: shown.stream,
                 send: asked.add,
+                epoch: ValueNotifier(0),
+              ),
+              storage: StorageChannel(
+                shown: stored.stream,
+                send: askedStorage.add,
                 epoch: ValueNotifier(0),
               ),
               usage: silentChannel(),
@@ -745,34 +755,113 @@ void main() {
       expectBackOnSettings();
     });
 
-    testWidgets('stays under storage opened from it, and back returns to it as '
-        'it was', (tester) async {
+    /// Storage opened from Settings, with [rows] on it.
+    Future<void> openStorage(
+      WidgetTester tester, {
+      StorageGroupingView grouping = StorageGroupingView.sessions,
+      List<StorageRowView> rows = const [],
+    }) async {
       await open(tester);
-      final page = tester.state(find.byType(SettingsPage));
       await tester.ensureVisible(find.byKey(const Key('storage')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('storage')));
-      expect(sent, [
-        const GuiIntentAct(
-          action: ActionIntentNavigate(route: RouteView.storage),
-        ),
-      ]);
-      holders.screen.apply(storageScreen());
       await tester.pumpAndSettle();
       expect(find.byType(StoragePage), findsOneWidget);
       expect(find.byType(SettingsPage), findsNothing);
+      expect(askedStorage.single, isA<StorageIntentOpen>());
+      expect(sent, isEmpty, reason: 'Rust is not told to go there');
+      stored.add(StorageShownStorage(grouping: grouping, rows: rows));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('stays under storage opened from it, and back returns to it as '
+        'it was, without Rust', (tester) async {
+      await openStorage(tester);
+      final page = tester.state(find.byType(SettingsPage, skipOffstage: false));
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(StoragePage), findsNothing);
+      expect(askedStorage.last, isA<StorageIntentClose>());
+      expect(tester.state(find.byType(SettingsPage)), same(page));
+      expectBackOnSettings();
+    });
+
+    testWidgets('a session opened from storage goes over it, and back returns '
+        'to storage as it was', (tester) async {
+      await openStorage(
+        tester,
+        rows: const [
+          StorageRowView(
+            label: 'fix the build',
+            detail: '',
+            size: '4.0 KiB',
+            session: StorageSessionView(
+              sessionId: 's1',
+              opens: true,
+              ticked: false,
+            ),
+          ),
+        ],
+      );
+      final page = tester.state(find.byType(StoragePage));
+      await tester.tap(find.text('fix the build'));
+      expect(sent, [
+        const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's1')),
+      ]);
+      holders.screen.apply(sessionScreen());
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionPage), findsOneWidget);
+      expect(find.byType(StoragePage), findsNothing);
 
       sent.clear();
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
-      // Rust goes back to its list, on which Settings is open.
+      // Rust goes back to its list, on which both pages are open.
       holders.screen.apply(listScreen());
       await tester.pumpAndSettle();
-      expect(find.byType(StoragePage), findsNothing);
-      expect(tester.state(find.byType(SettingsPage)), same(page));
-      sent.clear();
-      expectBackOnSettings();
+      expect(find.byType(SessionPage), findsNothing);
+      expect(tester.state(find.byType(StoragePage)), same(page));
+      expect(find.text('fix the build'), findsOneWidget);
+      expect(askedStorage, hasLength(1), reason: 'it was never closed');
+    });
+
+    testWidgets('crop on a storage row opens the crop page on its blob', (
+      tester,
+    ) async {
+      await openStorage(
+        tester,
+        grouping: StorageGroupingView.blobs,
+        rows: const [
+          StorageRowView(
+            label: 'fix the build',
+            detail: 'tool output · event 7',
+            size: '4.0 KiB',
+            target: BlobTargetView(
+              blobId: 'b1',
+              canCrop: true,
+              sessionId: 's1',
+              holds: BlobUseView.toolOutput,
+              title: 'fix the build · tool output',
+            ),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const Key('blob-menu-b1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('blob-crop')));
+      await tester.pumpAndSettle();
+      expect(sent, [
+        const GuiIntentAct(
+          action: ActionIntentOpenCrop(
+            blobId: 'b1',
+            sessionId: 's1',
+            holds: BlobUseView.toolOutput,
+            title: 'fix the build · tool output',
+          ),
+        ),
+      ]);
     });
   });
 
@@ -797,6 +886,7 @@ void main() {
           sessions: silentChannel(),
           serverAddresses: silentChannel(),
           settings: silentChannel(),
+          storage: silentChannel(),
           usage: silentChannel(),
           usageLimits: silentChannel(),
           worktrees: WorktreesChannel(

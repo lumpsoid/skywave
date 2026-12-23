@@ -22,12 +22,11 @@ use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
 };
 use skywave_present::session_info;
-use skywave_present::storage::{self, Grouping as StorageGrouping};
 use skywave_replica::{
-    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, DeviceStatus,
-    Effort, Entry, Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen,
-    SessionId, SessionInfoView, SessionState, SessionView, Snippet, StorageStatus, StorageView,
-    SubagentHeader, TimelineItem, UsageLimitsView, ViewState, WaitingApproval,
+    AgentView, ApprovalPrompt, ApprovalStatus, ApprovalsView, Asks, ComposerMode, Effort, Entry,
+    Link, Outgoing, PermissionMode, QuestionPrompt, RuleSuggestion, Screen, SessionId,
+    SessionInfoView, SessionState, SessionView, Snippet, SubagentHeader, TimelineItem,
+    UsageLimitsView, ViewState, WaitingApproval,
 };
 
 use crate::global_search::{self, GlobalSearch};
@@ -37,8 +36,7 @@ use crate::signals::{
     InfoSectionView, LimitRowView, LimitsView, ModeOption, ModelOption, NowBackground, NowOffline,
     NowStep, NowStop, NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel,
     QuestionView, RenamePrompt, RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView,
-    SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, StorageGroupingView,
-    StorageKindView, StorageRowView, StorageSessionView, StorageTotalView, SubagentHeaderView,
+    SessionScreen, SessionViewKind, SnippetView, StopHeadings, StopTarget, SubagentHeaderView,
     SubagentRowView, TaskRow, ToolKindView, ViewTab, count,
 };
 use skywave_present::text::{clean, clean_line};
@@ -56,8 +54,6 @@ pub struct Ui<'a> {
     pub rename: Option<&'a RenamePrompt>,
     /// The open session's composer.
     pub composer: Option<&'a ComposerView>,
-    /// The storage screen's list.
-    pub storage: StorageGrouping,
     /// The wall clock in unix-epoch millis: ages count from it.
     pub wall_ms: i64,
     /// The text of the workdir blob shown ([`workdir::WorkdirText::of`]).
@@ -92,8 +88,9 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
         },
         // The TUI's. The GUI never sends the core there: they are pages of
         // Dart's over the session list.
-        Screen::Settings(_) | Screen::Usage(_) | Screen::UsageLimits(_) => ScreenView::SessionList,
-        Screen::Storage(view) => storage_view(view, ui.storage),
+        Screen::Settings(_) | Screen::Storage(_) | Screen::Usage(_) | Screen::UsageLimits(_) => {
+            ScreenView::SessionList
+        }
         Screen::Search(view) => global_search::screen(view, ui.search, ui.wall_ms),
         Screen::Approvals(view) => approvals_view(view),
         Screen::SessionInfo(view) => session_info_view(view, ui.wall_ms),
@@ -917,110 +914,6 @@ fn question_panel(prompt: &QuestionPrompt, session: &SessionView) -> QuestionPan
     }
 }
 
-fn storage_view(view: &StorageView, grouping: StorageGrouping) -> ScreenView {
-    let rows: Vec<StorageRowView> = storage::rows(view, grouping)
-        .into_iter()
-        .enumerate()
-        .map(|(at, row)| StorageRowView {
-            label: clean_line(&row.label),
-            detail: clean_line(&row.detail),
-            size: row.size,
-            target: row
-                .actions
-                .and_then(|_| storage::row_target(view, grouping, at))
-                .as_ref()
-                .map(crop::target_view),
-            session: row.session.map(storage_session),
-        })
-        .collect();
-    let server_reclaiming = view.status == StorageStatus::Reclaiming;
-    let server_reclaimable = view
-        .report
-        .as_ref()
-        .filter(|report| report.reclaimable > 0 && !server_reclaiming)
-        .map(|report| bytes(report.reclaimable));
-    let device_reclaiming = view.device_status == DeviceStatus::Reclaiming;
-    let device_reclaimable = view
-        .device
-        .as_ref()
-        .filter(|device| device.reclaimable > 0 && !device_reclaiming)
-        .map(|device| bytes(device.reclaimable));
-    ScreenView::Storage {
-        grouping: match grouping {
-            StorageGrouping::Sessions => StorageGroupingView::Sessions,
-            StorageGrouping::Blobs => StorageGroupingView::Blobs,
-            StorageGrouping::ShellRuns => StorageGroupingView::ShellRuns,
-        },
-        status_label: storage::status_line(view),
-        totals: storage_totals(
-            view.report
-                .as_ref()
-                .map(storage::totals)
-                .unwrap_or_default(),
-        ),
-        empty_label: (rows.is_empty() && view.report.is_some())
-            .then(|| grouping.empty_label().to_owned()),
-        rows,
-        server_kinds: storage_kinds(
-            view.report
-                .as_ref()
-                .map(storage::server_kinds)
-                .unwrap_or_default(),
-        ),
-        server_reclaimable,
-        server_reclaiming,
-        device_status_label: storage::device_status_line(view),
-        device_totals: storage_totals(
-            view.device
-                .as_ref()
-                .map(storage::device_totals)
-                .unwrap_or_default(),
-        ),
-        device_kinds: storage_kinds(
-            view.device
-                .as_ref()
-                .map(storage::device_kinds)
-                .unwrap_or_default(),
-        ),
-        device_reclaimable,
-        device_reclaiming,
-    }
-}
-
-fn storage_totals(totals: Vec<storage::Total>) -> Vec<StorageTotalView> {
-    totals
-        .into_iter()
-        .map(|t| StorageTotalView {
-            label: t.label.to_owned(),
-            value: t.value,
-        })
-        .collect()
-}
-
-/// A stacked bar's parts; the bytes cross as `i64`, clamped.
-fn storage_kinds(kinds: Vec<storage::Kind>) -> Vec<StorageKindView> {
-    kinds
-        .into_iter()
-        .map(|kind| StorageKindView {
-            label: kind.label.to_owned(),
-            bytes: i64::try_from(kind.bytes).unwrap_or(i64::MAX),
-            size: bytes(kind.bytes),
-        })
-        .collect()
-}
-
-fn storage_session(facts: storage::SessionFacts) -> StorageSessionView {
-    StorageSessionView {
-        session_id: facts.session.0.to_string(),
-        server_size: facts.server_bytes.map(bytes),
-        device_size: facts.device_bytes.map(bytes),
-        here: facts.here,
-        archived: facts.archived,
-        deletable: facts.deletable,
-        deletable_everywhere: facts.deletable_everywhere,
-    }
-}
-
 /// The approvals screen: each waiting approval with its panel, or the note
 /// that says where a question or an unknown request is answered.
 fn approvals_view(view: &ApprovalsView) -> ScreenView {
@@ -1189,7 +1082,6 @@ mod tests {
             recreate: None,
             rename: None,
             composer: None,
-            storage: Default::default(),
             wall_ms: 0,
             workdir_text: None,
             app_screen: false,

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
@@ -36,26 +35,24 @@ class SettingsPage extends StatefulWidget {
   const SettingsPage({
     required this.channel,
     required this.link,
-    required this.send,
     required this.onBack,
     required this.onNotifications,
     required this.onRepair,
     required this.onServerAddresses,
+    required this.onStorage,
     required this.onUsage,
     super.key,
   });
 
   final SettingsChannel channel;
   final AppBarLink link;
-
-  /// For the storage page, which Rust still opens.
-  final SendIntent send;
   final VoidCallback onBack;
   final VoidCallback onNotifications;
 
   /// Opens the pairing page, which says what pairing again drops.
   final VoidCallback onRepair;
   final VoidCallback onServerAddresses;
+  final VoidCallback onStorage;
   final VoidCallback onUsage;
 
   @override
@@ -278,9 +275,7 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('Server storage'),
         subtitle: const Text("Space the server's data takes on its disk"),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => widget.send.act(
-          const ActionIntentNavigate(route: RouteView.storage),
-        ),
+        onTap: widget.onStorage,
       ),
       ListTile(
         key: const Key('blob-policy'),

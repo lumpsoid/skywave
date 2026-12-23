@@ -22,6 +22,13 @@ String worktreeTagLabel(WorktreeTagView tag) => switch (tag) {
   WorktreeTagView.notMerged => 'not merged',
 };
 
+/// What the storage page lists, as its chip says it.
+String storageGroupingLabel(StorageGroupingView grouping) => switch (grouping) {
+  StorageGroupingView.sessions => 'By session',
+  StorageGroupingView.blobs => 'Largest blobs',
+  StorageGroupingView.shellRuns => 'Shell runs',
+};
+
 /// The days the usage page counts, as its chip says them.
 String usageSpanLabel(UsageSpanView span) => switch (span) {
   UsageSpanView.today => 'Today',

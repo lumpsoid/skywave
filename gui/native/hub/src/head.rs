@@ -19,7 +19,6 @@ use skywave_present::policy::{
 };
 use skywave_present::sections::{ItemKey, call_content, find, main_content, sections, wanted_blob};
 use skywave_present::steps;
-use skywave_present::storage::Grouping as StorageGrouping;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
 use skywave_replica::attachment;
@@ -47,8 +46,8 @@ use crate::signals::{
     AppScreenTextResult, AppScreenUpdate, ComposerFile, ComposerImage, ComposerModeView,
     ComposerTranscription, ComposerView, CopyWhat, CreatePromptIntent, CropLinesUpdate, GuiIntent,
     HistoryRowView, HistorySearchView, NotifyKind, PlatformEffect, RenamePrompt, ScreenUpdate,
-    SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, StorageGroupingView, TimelineRow,
-    TimelineUpdate, Utf16Range, WorkdirTextUpdate,
+    SearchUpdate, SessionViewKind, ShellRunRow, ShellUpdate, TimelineRow, TimelineUpdate,
+    Utf16Range, WorkdirTextUpdate,
 };
 use crate::workdir::{OpenStep, OpenWish, WorkdirText, shown_blob, shown_text};
 use crate::{app_screen, chat, intents, item_row, screen, search, shell};
@@ -403,8 +402,6 @@ pub struct Head {
     recreate: Option<RecreateUi>,
     rename: Option<RenamePrompt>,
     rename_tag: Option<Tag>,
-    /// The storage screen's list (`StorageShow`).
-    storage: StorageGrouping,
     /// The text of the workdir diff or file shown.
     workdir_text: WorkdirText,
     /// The workdir file waiting to open once downloaded afresh
@@ -1392,13 +1389,6 @@ impl Head {
                 self.rename_tag = Some(tag);
             }
             GuiIntent::RenameCancel => self.rename = None,
-            GuiIntent::StorageShow { grouping } => {
-                self.storage = match grouping {
-                    StorageGroupingView::Sessions => StorageGrouping::Sessions,
-                    StorageGroupingView::Blobs => StorageGrouping::Blobs,
-                    StorageGroupingView::ShellRuns => StorageGrouping::ShellRuns,
-                };
-            }
             GuiIntent::CropLines { from, count } => self.crop_lines.ask(from, count),
             GuiIntent::CropToggle { first, last } => {
                 // Off the crop page, a late tap has nothing to toggle.
@@ -1684,7 +1674,6 @@ impl Head {
             recreate: self.recreate.as_ref(),
             rename: self.rename.as_ref(),
             composer: composer.as_ref(),
-            storage: self.storage,
             wall_ms: clock.wall_ms,
             workdir_text,
             app_screen: self.session.as_ref().is_some_and(|s| s.app_screen),

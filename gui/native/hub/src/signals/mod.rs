@@ -22,6 +22,8 @@
 //!   `SessionsShown` out).
 //! - [`settings`]: the settings page's own channel (`SettingsIntent` in,
 //!   `SettingsShown` out).
+//! - [`storage`]: the storage page's own channel (`StorageIntent` in,
+//!   `StorageShown` out).
 //! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
 //! - [`search`]: the timeline search (`SearchUpdate`).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
@@ -52,6 +54,7 @@ mod server_addresses;
 mod session_list;
 mod settings;
 mod shell;
+mod storage;
 mod timeline;
 mod usage;
 mod usage_limits;
@@ -85,7 +88,6 @@ pub use screen::{
     NowStrip, PermissionModeView, QuestionOptionView, QuestionPanel, QuestionView, RenamePrompt,
     RuleOption, SafetyCheckView, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView,
     SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
-    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
     SubagentHeaderView, SubagentRowView, TaskRow, ViewTab,
 };
 pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
@@ -100,6 +102,11 @@ pub use settings::{
     SettingsShown, TrustedCommandView,
 };
 pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
+pub use storage::{
+    StorageGroupingView, StorageIntent, StorageKindView, StorageQuestionView, StorageReclaimView,
+    StorageRowView, StorageSelectionView, StorageSessionView, StorageShown, StorageStoreView,
+    StorageTotalView,
+};
 pub use timeline::{
     BlobFacts, BlobStateKind, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
     MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile, RowImage, RowKind,

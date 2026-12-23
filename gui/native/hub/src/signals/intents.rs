@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use super::app_screen::AppScreenKeyView;
 use super::crop::{BlobUseView, LineSpanView};
-use super::screen::{EffortView, PermissionModeView, SessionViewKind, StorageGroupingView};
+use super::screen::{EffortView, PermissionModeView, SessionViewKind};
 use super::session_list::CreatePromptIntent;
 use super::timeline::SafetyJudgmentView;
 use super::workdir::WorkdirPaneKind;
@@ -309,10 +309,6 @@ pub enum GuiIntent {
         name: String,
     },
     RenameCancel,
-    /// Which list the storage screen shows. Kept while away from it.
-    StorageShow {
-        grouping: StorageGroupingView,
-    },
     /// The crop page's lines `from .. from + count` (0 the first) are
     /// wanted: answered with a `CropLinesUpdate`, and again whenever they
     /// or the selection change, until another window is asked for. At
@@ -462,14 +458,6 @@ pub enum ActionIntent {
         session_id: String,
         archived: bool,
     },
-    DeleteSessionLocally {
-        session_id: String,
-    },
-    /// Delete the session on the server and every device; irreversible.
-    /// Only for a row that is `deletable_everywhere`.
-    DeleteSessionEverywhere {
-        session_id: String,
-    },
     /// Give a snippet `name` (blank for none) and `text`.
     EditSnippet {
         snippet_id: String,
@@ -559,12 +547,6 @@ pub enum ActionIntent {
         keep: Vec<LineSpanView>,
     },
     RetryNow,
-    /// Ask the server for its storage report again (the storage screen).
-    RefreshStorage,
-    /// Compact the server's database (the storage screen).
-    ReclaimServerSpace,
-    /// Compact this device's database (the storage screen).
-    ReclaimDeviceSpace,
     /// Ask the agent for its usage limits again (a session's info page).
     RefreshUsageLimits,
     Navigate {
@@ -597,7 +579,6 @@ pub enum DecisionView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
 pub enum RouteView {
     SessionList,
-    Storage,
     Approvals,
 }
 

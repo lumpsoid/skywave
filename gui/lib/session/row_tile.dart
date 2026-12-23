@@ -386,7 +386,7 @@ class RowTile extends StatelessWidget {
                 : () => send(GuiIntentOpenFull(blobId: section.blob!.blobId)),
             blobMenu: switch (row.blobTarget) {
               final target? when section.blob?.blobId == target.blobId =>
-                BlobMenu(target: target, send: send),
+                BlobMenu.sending(target: target, send: send),
               _ => null,
             },
           ),
