@@ -247,7 +247,8 @@ class _SessionPageState extends State<SessionPage> {
   void _send(SessionIntent intent) {
     // The page may go while a dialog of its is open.
     if (!mounted) return;
-    setState(() => _failure = null);
+    // Not each keystroke rebuilds the page: only one that clears a failure.
+    if (_failure != null) setState(() => _failure = null);
     widget.channel.send(intent);
   }
 
@@ -914,11 +915,10 @@ class _SessionPageState extends State<SessionPage> {
             child: _Column(
               child: Composer(
                 sessionId: screen.sessionId,
-                composer: screen.composer,
+                composer: shown?.composer,
                 attachments: shown?.attachments,
-                send: widget.send,
                 sendPage: _send,
-                snippets: screen.snippets,
+                manageSnippet: widget.send.act,
                 focusNode: _composerFocus,
                 // What is typed now waits for the turn, which waits on
                 // the answer: it does not answer the ask.

@@ -1054,14 +1054,16 @@ void main() {
       text: 'commit this',
     );
     final sent = <GuiIntent>[];
-    final timeline = holding([]);
-    Future<void> show(List<SnippetView> snippets) => pumpSession(
+    final session = FakeSession(
+      composer: composerWith(snippets: const [tests, commit]),
+    );
+    await pumpSession(
       tester,
-      screen: screenWith(snippets: snippets),
-      timeline: timeline,
+      screen: screenWith(),
+      session: session,
+      timeline: holding([]),
       sent: sent,
     );
-    await show([tests, commit]);
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('composer-snippets')));
@@ -1105,20 +1107,25 @@ void main() {
       sent.whereType<GuiIntentAct>().last,
       const GuiIntentAct(action: ActionIntentDeleteSnippet(snippetId: 'b')),
     );
-    // The open sheet follows what the hub sends next.
-    await show([
-      const SnippetView(
-        snippetId: 'a',
-        label: 'run every test',
-        text: 'run every test',
+    // The open sheet follows what Rust sends next.
+    session.show(
+      composer: composerWith(
+        snippets: const [
+          SnippetView(
+            snippetId: 'a',
+            label: 'run every test',
+            text: 'run every test',
+          ),
+        ],
       ),
-    ]);
+    );
+    await tester.pumpAndSettle();
     expect(find.text('commit this'), findsNothing);
     await tester.tap(find.text('run every test'));
     await tester.pumpAndSettle();
     expect(
-      sent.whereType<GuiIntentInsertSnippet>().last,
-      const GuiIntentInsertSnippet(sessionId: 's1', snippetId: 'a'),
+      session.asked.last,
+      const SessionIntentInsertSnippet(sessionId: 's1', snippetId: 'a'),
     );
 
     await tester.enterText(find.byType(TextField), 'ship it');
@@ -1131,8 +1138,8 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(
-      sent.whereType<GuiIntentSaveComposerSnippet>().last,
-      const GuiIntentSaveComposerSnippet(sessionId: 's1', name: ''),
+      session.asked.last,
+      const SessionIntentSaveAsSnippet(sessionId: 's1', name: ''),
     );
   });
 
@@ -1856,22 +1863,80 @@ void main() {
   group('composer', () {
     Finder composer() => find.byType(TextField).last;
 
-    testWidgets('each edit is DraftEdited with a UTF-16 cursor', (
-      tester,
-    ) async {
-      final sent = <GuiIntent>[];
+    IconButton sendButton(WidgetTester tester) => tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byIcon(Icons.arrow_upward),
+        matching: find.byType(IconButton),
+      ),
+    );
+
+    testWidgets('it shows Rust\'s composer, and each edit and Send name the '
+        'rev its field was filled at', (tester) async {
+      final session = await pumpSession(
+        tester,
+        screen: screenWith(),
+        composer: composerWith(
+          text: 'draft',
+          rev: 4,
+          canSend: true,
+          unsavedNote: 'This draft could not be saved on this device.',
+        ),
+        timeline: holding([]),
+        sent: [],
+      );
+      expect(find.text('draft'), findsOneWidget);
+      expect(
+        find.text('This draft could not be saved on this device.'),
+        findsOneWidget,
+      );
+      await tester.enterText(composer(), 'draft 2');
+      expect(
+        session.edits.last,
+        const SessionIntentDraftEdited(
+          sessionId: 's1',
+          rev: 4,
+          text: 'draft 2',
+          cursorUtf16: 7,
+        ),
+      );
+      await tester.tap(byTooltip('Send'));
+      expect(session.asked, [const SessionIntentSend(sessionId: 's1', rev: 4)]);
+    });
+
+    testWidgets('before Rust answers the field takes no typing, and Send is '
+        'off', (tester) async {
+      final session = FakeSession()..answers = false;
       await pumpSession(
         tester,
         screen: screenWith(),
+        session: session,
         timeline: holding([]),
-        sent: sent,
+        sent: [],
       );
-      sent.clear();
+      expect(tester.widget<TextField>(composer()).readOnly, isTrue);
+      expect(sendButton(tester).onPressed, isNull);
+
+      // Control: once Rust answers, it does.
+      session.show();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(composer()).readOnly, isFalse);
+    });
+
+    testWidgets('each edit is DraftEdited with a UTF-16 cursor', (
+      tester,
+    ) async {
+      final session = await pumpSession(
+        tester,
+        screen: screenWith(),
+        timeline: holding([]),
+        sent: [],
+      );
       await tester.enterText(composer(), 'a👋');
       expect(
-        sent.whereType<GuiIntentDraftEdited>().last,
-        const GuiIntentDraftEdited(
+        session.edits.last,
+        const SessionIntentDraftEdited(
           sessionId: 's1',
+          rev: 1,
           text: 'a👋',
           cursorUtf16: 3,
         ),
@@ -1880,9 +1945,10 @@ void main() {
       final field = tester.widget<TextField>(composer()).controller!;
       field.selection = const TextSelection.collapsed(offset: 1);
       expect(
-        sent.last,
-        const GuiIntentDraftEdited(
+        session.sent.last,
+        const SessionIntentDraftEdited(
           sessionId: 's1',
+          rev: 1,
           text: 'a👋',
           cursorUtf16: 1,
         ),
@@ -1914,40 +1980,44 @@ void main() {
       expect(heard.where((n) => n.metrics.extentBefore > 0), isEmpty);
     });
 
-    testWidgets('on desktop Enter sends text and Shift+Enter does not', (
+    testWidgets('on desktop Enter asks Rust to send and Shift+Enter does not', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       try {
-        final sent = <GuiIntent>[];
-        await pumpSession(
+        final session = await pumpSession(
           tester,
           screen: screenWith(),
           timeline: holding([]),
-          sent: sent,
+          sent: [],
         );
-        // A blank field sends nothing, and Enter adds no line to it.
+        // Enter adds no line, blank or not: Rust decides what it sends.
         await tester.tap(composer());
         await tester.enterText(composer(), '  ');
-        sent.clear();
+        session.sent.clear();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(sent.whereType<GuiIntentComposerSubmit>(), isEmpty);
+        expect(session.asked, [
+          const SessionIntentSend(sessionId: 's1', rev: 1),
+        ]);
         expect(tester.widget<TextField>(composer()).controller!.text, '  ');
 
         await tester.enterText(composer(), 'hi');
-        sent.clear();
+        session.sent.clear();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-        expect(sent.whereType<GuiIntentComposerSubmit>(), isEmpty);
+        expect(session.asked, isEmpty);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(sent.whereType<GuiIntentComposerSubmit>(), [
-          const GuiIntentComposerSubmit(sessionId: 's1'),
+        expect(session.asked, [
+          const SessionIntentSend(sessionId: 's1', rev: 1),
         ]);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        expect(sent.last, const GuiIntentHistoryOlder());
+        expect(
+          session.asked.last,
+          const SessionIntentRecall(sessionId: 's1', older: true),
+        );
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -1957,12 +2027,11 @@ void main() {
       'the input menu offers snippets, a file and the previous prompt',
       (tester) async {
         tall(tester);
-        final sent = <GuiIntent>[];
-        await pumpSession(
+        final session = await pumpSession(
           tester,
           screen: screenWith(),
           timeline: holding([]),
-          sent: sent,
+          sent: [],
         );
         await tester.tap(find.byKey(const Key('composer-menu')));
         await tester.pumpAndSettle();
@@ -1973,7 +2042,10 @@ void main() {
 
         await tester.tap(find.byKey(const Key('history-older')));
         await tester.pumpAndSettle();
-        expect(sent.last, const GuiIntentHistoryOlder());
+        expect(
+          session.asked.last,
+          const SessionIntentRecall(sessionId: 's1', older: true),
+        );
       },
     );
 
@@ -1983,12 +2055,11 @@ void main() {
         tester.view.physicalSize = const Size(360, 780);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final sent = <GuiIntent>[];
-        await pumpSession(
+        final session = await pumpSession(
           tester,
           screen: screenWith(),
           timeline: holding([]),
-          sent: sent,
+          sent: [],
         );
         await tester.tap(find.byKey(const Key('composer-menu')));
         await tester.pumpAndSettle();
@@ -1996,7 +2067,10 @@ void main() {
 
         await tester.tap(find.byKey(const Key('history-older')));
         await tester.pumpAndSettle();
-        expect(sent.last, const GuiIntentHistoryOlder());
+        expect(
+          session.asked.last,
+          const SessionIntentRecall(sessionId: 's1', older: true),
+        );
         expect(find.byType(BottomSheet), findsNothing);
       },
     );
@@ -2004,169 +2078,106 @@ void main() {
     testWidgets('while browsing history the note row steps older and newer', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
-      final timeline = holding([]);
-      await pumpSession(
+      final session = await pumpSession(
         tester,
-        screen: screenWith(
-          composer: const ComposerView(
-            text: 'recalled',
-            cursorUtf16: 8,
-            rev: 1,
-            mode: ComposerModeView.agent,
-            microphone: false,
-            historyLabel: '2 of 5',
-          ),
-        ),
-        timeline: timeline,
-        sent: sent,
+        screen: screenWith(),
+        composer: composerWith(text: 'recalled', historyLabel: '2 of 5'),
+        timeline: holding([]),
+        sent: [],
       );
       expect(find.textContaining('2 of 5'), findsOneWidget);
 
-      sent.clear();
       await tester.tap(find.byKey(const Key('history-older-step')));
       await tester.pumpAndSettle();
-      expect(sent.last, const GuiIntentHistoryOlder());
+      expect(
+        session.asked.last,
+        const SessionIntentRecall(sessionId: 's1', older: true),
+      );
 
-      sent.clear();
       await tester.tap(find.byKey(const Key('history-newer-step')));
       await tester.pumpAndSettle();
-      expect(sent.last, const GuiIntentHistoryNewer());
+      expect(
+        session.asked.last,
+        const SessionIntentRecall(sessionId: 's1', older: false),
+      );
 
       // Not browsing, but the note row shows (a to-label): no step buttons.
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          composer: const ComposerView(
-            text: 'recalled',
-            cursorUtf16: 8,
-            rev: 2,
-            mode: ComposerModeView.agent,
-            microphone: false,
-            toLabel: 'to the main agent',
-          ),
+      session.show(
+        composer: composerWith(
+          text: 'recalled',
+          rev: 2,
+          toLabel: 'to the main agent',
         ),
-        timeline: timeline,
-        sent: sent,
       );
+      await tester.pumpAndSettle();
       expect(find.textContaining('to the main agent'), findsOneWidget);
       expect(find.byKey(const Key('history-older-step')), findsNothing);
       expect(find.byKey(const Key('history-newer-step')), findsNothing);
     });
 
-    testWidgets('the send button sends, only once there is text', (
-      tester,
-    ) async {
-      final sent = <GuiIntent>[];
-      final timeline = holding([]);
-      await pumpSession(
+    testWidgets('the send button is on while Rust says it can send, and its '
+        'note says why not', (tester) async {
+      final session = await pumpSession(
         tester,
         screen: screenWith(),
-        timeline: timeline,
-        sent: sent,
+        timeline: holding([]),
+        sent: [],
       );
-      IconButton send() => tester.widget<IconButton>(
-        find.ancestor(
-          of: find.byIcon(Icons.arrow_upward),
-          matching: find.byType(IconButton),
-        ),
-      );
-      expect(send().onPressed, isNull);
-      await tester.enterText(composer(), ' \n\t ');
-      await tester.pump();
-      expect(send().onPressed, isNull, reason: 'whitespace is blank');
+      expect(sendButton(tester).onPressed, isNull);
       await tester.tap(byTooltip('Send'));
-      expect(sent.whereType<GuiIntentComposerSubmit>(), isEmpty);
+      expect(session.asked, isEmpty);
 
-      await tester.enterText(composer(), 'hi');
-      await tester.pump();
-      expect(send().onPressed, isNotNull);
+      // Rust says the text can go.
+      session.show(composer: composerWith(text: 'hi', canSend: true));
+      await tester.pumpAndSettle();
+      expect(sendButton(tester).onPressed, isNotNull);
       await tester.tap(byTooltip('Send'));
-      expect(sent.last, const GuiIntentComposerSubmit(sessionId: 's1'));
+      expect(
+        session.asked.last,
+        const SessionIntentSend(sessionId: 's1', rev: 1),
+      );
 
-      // The hub clears the sent message: off again.
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          composer: const ComposerView(
-            text: '',
-            cursorUtf16: 0,
-            rev: 2,
-            mode: ComposerModeView.agent,
-            microphone: false,
-          ),
+      // Rust says it can't, and why.
+      session.show(
+        composer: composerWith(
+          text: 'hi',
+          canSend: false,
+          sendNote: 'Too long to send: cut it down.',
         ),
-        timeline: timeline,
-        sent: sent,
       );
-      expect(send().onPressed, isNull);
-      // A queued message taken back to edit fills the field: on.
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          composer: const ComposerView(
-            text: 'queued',
-            cursorUtf16: 6,
-            rev: 3,
-            mode: ComposerModeView.agent,
-            microphone: false,
-          ),
-        ),
-        timeline: timeline,
-        sent: sent,
-      );
-      expect(send().onPressed, isNotNull);
+      await tester.pumpAndSettle();
+      expect(sendButton(tester).onPressed, isNull);
+      expect(find.text('Too long to send: cut it down.'), findsOneWidget);
     });
 
     testWidgets('a new rev overwrites the field, the same one does not', (
       tester,
     ) async {
-      final sent = <GuiIntent>[];
-      final timeline = holding([]);
-      await pumpSession(
+      final session = await pumpSession(
         tester,
         screen: screenWith(),
-        timeline: timeline,
-        sent: sent,
+        timeline: holding([]),
+        sent: [],
       );
       await tester.enterText(composer(), 'mine');
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          composer: const ComposerView(
-            text: 'old',
-            cursorUtf16: 0,
-            rev: 1,
-            mode: ComposerModeView.agent,
-            microphone: false,
-          ),
-        ),
-        timeline: timeline,
-        sent: sent,
-      );
+      session.show(composer: composerWith(text: 'old', cursor: 0));
+      await tester.pumpAndSettle();
       expect(find.text('mine'), findsOneWidget);
-      sent.clear();
-      await pumpSession(
-        tester,
-        screen: screenWith(
-          composer: const ComposerView(
-            text: 'recalled 👋',
-            cursorUtf16: 11,
-            rev: 2,
-            mode: ComposerModeView.agent,
-            microphone: false,
-            historyLabel: '2 of 5',
-          ),
+      session.sent.clear();
+      session.show(
+        composer: composerWith(
+          text: 'recalled 👋',
+          rev: 2,
+          historyLabel: '2 of 5',
         ),
-        timeline: timeline,
-        sent: sent,
       );
+      await tester.pumpAndSettle();
       expect(find.text('recalled 👋'), findsOneWidget);
       expect(find.text('2 of 5'), findsOneWidget);
       final field = tester.widget<TextField>(composer()).controller!;
       expect(field.selection.extentOffset, 11);
-      // Taking the hub's text is not an edit to report back.
-      expect(sent.whereType<GuiIntentDraftEdited>(), isEmpty);
+      // Taking Rust's text is not an edit to report back.
+      expect(session.edits, isEmpty);
     });
   });
 
@@ -4969,17 +4980,8 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(
-          subagent: 'call-1',
-          composer: const ComposerView(
-            text: '',
-            cursorUtf16: 0,
-            rev: 1,
-            mode: ComposerModeView.agent,
-            microphone: false,
-            toLabel: 'to the main agent',
-          ),
-        ),
+        screen: screenWith(subagent: 'call-1'),
+        composer: composerWith(toLabel: 'to the main agent'),
         session: session,
         timeline: holding([]),
         sent: sent,
@@ -5055,15 +5057,16 @@ void main() {
         now: nowWith(state: AgentState.working, step: step),
       );
       for (final (composer, view) in [
-        (composerAt1, SessionViewKind.chat),
+        (blankComposer, SessionViewKind.chat),
         (
-          composerAt1.copyWith(mode: ComposerModeView.shell),
+          blankComposer.copyWith(mode: ComposerModeView.shell),
           SessionViewKind.shell,
         ),
       ]) {
         await pumpSession(
           tester,
-          screen: screenWith(composer: composer),
+          screen: screenWith(),
+          composer: composer,
           session: session,
           timeline: holding([row('s:1', 'first row')]),
           sent: [],

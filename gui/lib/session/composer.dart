@@ -4,7 +4,6 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart' hide listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/history_picker.dart';
 import 'package:skywave_gui/session/image_picking.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -32,18 +31,19 @@ bool get _desktop => switch (defaultTargetPlatform) {
 };
 
 /// The composer. Its field is the user's while typing: every change of
-/// text or cursor goes to the hub as `DraftEdited` (UTF-16 cursor, as
-/// Dart strings index), and the hub's `text` overwrites it only when
-/// `rev` changes (the session opened, a prompt was recalled, a sent
-/// message cleared it).
+/// text or cursor goes to Rust as `DraftEdited`, naming the `rev` the field
+/// was filled at (UTF-16 cursor, as Dart strings index), and Rust's `text`
+/// overwrites it only when `rev` changes (the session opened, a prompt was
+/// recalled, a sent message cleared it). Whether it can be sent is Rust's
+/// (`can_send`): Enter and Send always ask, and Rust sends nothing when there
+/// is nothing to send.
 class Composer extends StatefulWidget {
   const Composer({
     required this.sessionId,
     required this.composer,
     required this.attachments,
-    required this.send,
     required this.sendPage,
-    this.snippets = const [],
+    required this.manageSnippet,
     this.focusNode,
     this.settings,
     this.hint,
@@ -51,22 +51,24 @@ class Composer extends StatefulWidget {
   });
 
   final String sessionId;
-  final ComposerView composer;
+
+  /// What Rust says of the composer; null before it answers, while the field
+  /// takes no typing.
+  final ComposerScreenView? composer;
 
   /// What the message carries besides its text; null before Rust answers.
   final AttachmentsView? attachments;
-  final SendIntent send;
 
-  /// Sends on the session page's channel: what attaches and detaches.
+  /// Sends on the session page's channel: everything the composer does.
   final void Function(SessionIntent intent) sendPage;
+
+  /// Edits or deletes a snippet, from the snippet picker.
+  final void Function(ActionIntent action) manageSnippet;
 
   /// Under the field, beside the input menu: how the agent treats the
   /// message (the settings pill). Hidden in shell mode, where it does not
   /// apply.
   final Widget? settings;
-
-  /// What the snippet button offers to put in.
-  final List<SnippetView> snippets;
 
   /// The field's focus, owned by the caller.
   final FocusNode? focusNode;
@@ -86,9 +88,12 @@ class ComposerState extends State<Composer> {
   int? _rev;
   TextEditingValue _sent = TextEditingValue.empty;
 
-  /// The snippets as the hub sent them last, so an open picker follows
-  /// edits and deletions.
-  late final _snippets = ValueNotifier(widget.snippets);
+  /// The snippets as Rust sent them last, so an open picker follows edits
+  /// and deletions.
+  late final _snippets = ValueNotifier(_snippetsOf(widget.composer));
+
+  static List<SnippetView> _snippetsOf(ComposerScreenView? composer) =>
+      composer?.snippets ?? const [];
 
   VoiceRecorder? _recorder;
 
@@ -125,10 +130,11 @@ class ComposerState extends State<Composer> {
       _adoptFocus();
     }
     _take(widget.composer);
-    if (!listEquals(oldWidget.snippets, widget.snippets)) {
+    final snippets = _snippetsOf(widget.composer);
+    if (!listEquals(_snippetsOf(oldWidget.composer), snippets)) {
       // An open picker is another route: it rebuilds after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _snippets.value = widget.snippets;
+        if (mounted) _snippets.value = snippets;
       });
     }
   }
@@ -155,8 +161,8 @@ class ComposerState extends State<Composer> {
   /// on its way to text.
   bool get _microphone =>
       microphoneAvailable &&
-      widget.composer.microphone &&
-      (widget.composer.transcription == null || _recording);
+      (widget.composer?.microphone ?? false) &&
+      (widget.composer?.transcription == null || _recording);
 
   /// Starts recording, or stops and sends the recording for its words.
   Future<void> _toggleRecording() async {
@@ -181,8 +187,8 @@ class ComposerState extends State<Composer> {
         if (!mounted) return;
         setState(() => _recording = false);
         if (path != null) {
-          widget.send(
-            GuiIntentTranscribe(sessionId: widget.sessionId, path: path),
+          widget.sendPage(
+            SessionIntentTranscribe(sessionId: widget.sessionId, path: path),
           );
         }
       }
@@ -207,10 +213,10 @@ class ComposerState extends State<Composer> {
     }
   }
 
-  /// Takes the hub's text when its revision is new; otherwise the field
-  /// stays the user's.
-  void _take(ComposerView composer) {
-    if (composer.rev == _rev) return;
+  /// Takes Rust's text when its revision is new; otherwise the field stays
+  /// the user's.
+  void _take(ComposerScreenView? composer) {
+    if (composer == null || composer.rev == _rev) return;
     _rev = composer.rev;
     final value = TextEditingValue(
       text: composer.text,
@@ -229,13 +235,17 @@ class ComposerState extends State<Composer> {
         value.selection.extentOffset == _sent.selection.extentOffset) {
       return;
     }
+    final rev = _rev;
+    // Before Rust's first answer the field is read-only: nothing to name.
+    if (rev == null) return;
     _sent = value;
     final cursor = value.selection.isValid
         ? value.selection.extentOffset.clamp(0, value.text.length)
         : value.text.length;
-    widget.send(
-      GuiIntentDraftEdited(
+    widget.sendPage(
+      SessionIntentDraftEdited(
         sessionId: widget.sessionId,
+        rev: rev,
         text: value.text,
         cursorUtf16: cursor,
       ),
@@ -244,27 +254,38 @@ class ComposerState extends State<Composer> {
 
   bool get _blank => _field.text.trim().isEmpty;
 
-  bool get _shell => widget.composer.mode == ComposerModeView.shell;
+  bool get _shell => widget.composer?.mode == ComposerModeView.shell;
 
-  /// None in shell mode, whose commands carry none: the mode can be here before
-  /// the page's answer to it.
-  AttachmentsView? get _attachments => _shell ? null : widget.attachments;
-
-  /// Nothing to send: no text, no image and no file. The hub refuses it, so
-  /// the button is off and Enter does nothing.
-  bool get _nothingToSend =>
-      _blank &&
-      (_attachments?.images.isEmpty ?? true) &&
-      (_attachments?.files.isEmpty ?? true);
-
-  /// An attachment is still being prepared: the message would go without it.
-  bool get _preparing => (_attachments?.preparing ?? 0) > 0;
-
-  /// Sends the draft, unless there is nothing to send or it must wait.
+  /// Asks Rust to send what the field holds, as filled at its `rev`: Rust
+  /// sends nothing when there is nothing to send or it must wait. The edits
+  /// typed before it went first on the same channel.
   void submit() {
-    if (_nothingToSend || _preparing) return;
-    widget.send(GuiIntentComposerSubmit(sessionId: widget.sessionId));
+    final rev = _rev;
+    if (rev == null) return;
+    widget.sendPage(SessionIntentSend(sessionId: widget.sessionId, rev: rev));
   }
+
+  void _recall({required bool older}) => widget.sendPage(
+    SessionIntentRecall(sessionId: widget.sessionId, older: older),
+  );
+
+  void _openHistorySearch() => widget.sendPage(
+    SessionIntentOpenHistorySearch(sessionId: widget.sessionId),
+  );
+
+  void _closeHistorySearch() => widget.sendPage(
+    SessionIntentCloseHistorySearch(sessionId: widget.sessionId),
+  );
+
+  void _moveHistorySearch({required bool older}) => widget.sendPage(
+    SessionIntentMoveHistorySearch(sessionId: widget.sessionId, older: older),
+  );
+
+  /// Puts a picker row's command in the field: `row` a tapped one, null the
+  /// selected one.
+  void _acceptHistorySearch(int? row) => widget.sendPage(
+    SessionIntentAcceptHistorySearch(sessionId: widget.sessionId, row: row),
+  );
 
   /// Picks files and attaches each one to the draft, in the order picked.
   Future<void> _attach() async {
@@ -323,7 +344,8 @@ class ComposerState extends State<Composer> {
     snippets: _snippets,
     composerBlank: _blank,
     shell: _shell,
-    send: widget.send,
+    send: widget.sendPage,
+    manage: widget.manageSnippet,
     onInserted: _focus.requestFocus,
   );
 
@@ -338,39 +360,31 @@ class ComposerState extends State<Composer> {
         _field.value.composing.isValid && !_field.value.composing.isCollapsed;
     if (composing) return KeyEventResult.ignored;
 
-    final picking = _shell && widget.composer.historySearch != null;
+    final picking = _shell && widget.composer?.historySearch != null;
     if (ctrl && key == LogicalKeyboardKey.keyR && _shell) {
       // Toggles on the key down only: a held key's repeats would flicker it
       // open and closed. The repeats are still handled, so no R is typed.
       if (event is KeyDownEvent) {
-        widget.send(
-          picking
-              ? const GuiIntentHistorySearchClose()
-              : const GuiIntentHistorySearchOpen(),
-        );
+        picking ? _closeHistorySearch() : _openHistorySearch();
       }
       return KeyEventResult.handled;
     }
     if (picking) {
-      final intent = switch (key) {
+      final VoidCallback? action = switch (key) {
         LogicalKeyboardKey.enter ||
         LogicalKeyboardKey.numpadEnter ||
-        LogicalKeyboardKey.tab => const GuiIntentHistorySearchAccept(),
-        LogicalKeyboardKey.escape => const GuiIntentHistorySearchClose(),
-        LogicalKeyboardKey.arrowUp => const GuiIntentHistorySearchMove(
-          older: true,
-        ),
-        LogicalKeyboardKey.arrowDown => const GuiIntentHistorySearchMove(
-          older: false,
-        ),
+        LogicalKeyboardKey.tab => () => _acceptHistorySearch(null),
+        LogicalKeyboardKey.escape => _closeHistorySearch,
+        LogicalKeyboardKey.arrowUp => () => _moveHistorySearch(older: true),
+        LogicalKeyboardKey.arrowDown => () => _moveHistorySearch(older: false),
         _ when ctrl && key == LogicalKeyboardKey.keyP =>
-          const GuiIntentHistorySearchMove(older: true),
+          () => _moveHistorySearch(older: true),
         _ when ctrl && key == LogicalKeyboardKey.keyN =>
-          const GuiIntentHistorySearchMove(older: false),
+          () => _moveHistorySearch(older: false),
         _ => null,
       };
-      if (intent != null) {
-        widget.send(intent);
+      if (action != null) {
+        action();
         return KeyEventResult.handled;
       }
     }
@@ -393,23 +407,23 @@ class ComposerState extends State<Composer> {
       return KeyEventResult.handled;
     }
     if (ctrl && key == LogicalKeyboardKey.keyP) {
-      widget.send(const GuiIntentHistoryOlder());
+      _recall(older: true);
       return KeyEventResult.handled;
     }
     if (ctrl && key == LogicalKeyboardKey.keyN) {
-      widget.send(const GuiIntentHistoryNewer());
+      _recall(older: false);
       return KeyEventResult.handled;
     }
     final text = _field.text;
     final cursor = _field.selection.extentOffset.clamp(0, text.length);
     if (key == LogicalKeyboardKey.arrowUp &&
         !text.substring(0, cursor).contains('\n')) {
-      widget.send(const GuiIntentHistoryOlder());
+      _recall(older: true);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown &&
         !text.substring(cursor).contains('\n')) {
-      widget.send(const GuiIntentHistoryNewer());
+      _recall(older: false);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -421,8 +435,9 @@ class ComposerState extends State<Composer> {
     final colors = SkyColors.of(context);
     final composer = widget.composer;
     final shell = _shell;
-    final attachments = _attachments;
-    final notes = [?composer.toLabel, ?composer.historyLabel];
+    // None in shell mode: Rust sends none there, in the same answer.
+    final attachments = widget.attachments;
+    final notes = [?composer?.toLabel, ?composer?.historyLabel];
     final settings = shell ? null : widget.settings;
     // One line height in both modes, whatever the font's own metrics: mono
     // runs taller, and the field (with the row under it) would move on a
@@ -442,15 +457,28 @@ class ComposerState extends State<Composer> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (shell && composer.historySearch != null)
-                HistoryPicker(view: composer.historySearch!, send: widget.send),
+              if (composer?.historySearch case final search? when shell)
+                HistoryPicker(view: search, onPick: _acceptHistorySearch),
+              if (composer?.unsavedNote case final note?)
+                FailureNote(message: note),
+              if (composer?.sendNote case final note?)
+                Padding(
+                  key: const Key('send-note'),
+                  padding: const EdgeInsets.only(left: 4, bottom: 4),
+                  child: Text(
+                    note,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.muted,
+                    ),
+                  ),
+                ),
               if (notes.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(left: 4, bottom: 4),
                   child: Row(
                     children: [
                       Icon(
-                        composer.historyLabel != null
+                        composer?.historyLabel != null
                             ? Icons.history
                             : Icons.call_made,
                         size: 14,
@@ -465,14 +493,13 @@ class ComposerState extends State<Composer> {
                           ),
                         ),
                       ),
-                      if (composer.historyLabel != null) ...[
+                      if (composer?.historyLabel != null) ...[
                         IconButton(
                           key: const Key('history-older-step'),
                           tooltip: 'Older prompt',
                           visualDensity: VisualDensity.compact,
                           iconSize: 18,
-                          onPressed: () =>
-                              widget.send(const GuiIntentHistoryOlder()),
+                          onPressed: () => _recall(older: true),
                           icon: const Icon(Icons.keyboard_arrow_up),
                         ),
                         IconButton(
@@ -480,8 +507,7 @@ class ComposerState extends State<Composer> {
                           tooltip: 'Newer prompt',
                           visualDensity: VisualDensity.compact,
                           iconSize: 18,
-                          onPressed: () =>
-                              widget.send(const GuiIntentHistoryNewer()),
+                          onPressed: () => _recall(older: false),
                           icon: const Icon(Icons.keyboard_arrow_down),
                         ),
                       ],
@@ -507,11 +533,11 @@ class ComposerState extends State<Composer> {
               ],
               if (_recording)
                 RecordingBar(onCancel: _cancelRecording)
-              else if (composer.transcription case final transcription?)
+              else if (composer?.transcription case final transcription?)
                 TranscriptionBar(
                   sessionId: widget.sessionId,
                   transcription: transcription,
-                  send: widget.send,
+                  send: widget.sendPage,
                 ),
               // The field, and under it the input menu, the settings pill
               // and the buttons, in one box.
@@ -528,10 +554,10 @@ class ComposerState extends State<Composer> {
                     _Prompted(
                       prompt: shell
                           ? _ShellPrompt(
-                              prompt: composer.prompt,
+                              prompt: composer?.prompt,
                               style: fieldStyle,
-                              onCondition: () => widget.send(
-                                GuiIntentCycleCondition(
+                              onCondition: () => widget.sendPage(
+                                SessionIntentCycleCondition(
                                   sessionId: widget.sessionId,
                                 ),
                               ),
@@ -546,6 +572,9 @@ class ComposerState extends State<Composer> {
                           child: TextField(
                             controller: _field,
                             focusNode: _focus,
+                            // Typing waits for Rust's first answer: an edit
+                            // must name the field's `rev`.
+                            readOnly: composer == null,
                             minLines: 1,
                             maxLines: 8,
                             keyboardType: TextInputType.multiline,
@@ -614,17 +643,14 @@ class ComposerState extends State<Composer> {
                               key: const Key('history-older'),
                               icon: Icons.history,
                               title: 'Previous prompt',
-                              onTap: () =>
-                                  widget.send(const GuiIntentHistoryOlder()),
+                              onTap: () => _recall(older: true),
                             ),
                             if (shell)
                               _InputAction(
                                 key: const Key('history-search'),
                                 icon: Icons.manage_search,
                                 title: 'Search history',
-                                onTap: () => widget.send(
-                                  const GuiIntentHistorySearchOpen(),
-                                ),
+                                onTap: _openHistorySearch,
                               ),
                           ],
                         ),
@@ -648,17 +674,13 @@ class ComposerState extends State<Composer> {
                                     color: theme.colorScheme.error,
                                   ),
                           ),
-                        // Follows the field: typing, the hub's text (a recalled
-                        // prompt, an edited queued message) and a sent clear.
-                        ValueListenableBuilder(
-                          valueListenable: _field,
-                          builder: (context, _, _) => IconButton.filled(
-                            tooltip: shell ? 'Run' : 'Send',
-                            onPressed: _nothingToSend || _preparing
-                                ? null
-                                : submit,
-                            icon: const Icon(Icons.arrow_upward),
-                          ),
+                        IconButton.filled(
+                          key: const Key('composer-send'),
+                          tooltip: shell ? 'Run' : 'Send',
+                          onPressed: (composer?.canSend ?? false)
+                              ? submit
+                              : null,
+                          icon: const Icon(Icons.arrow_upward),
                         ),
                         const SizedBox(width: 4),
                       ],

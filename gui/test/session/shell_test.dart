@@ -10,21 +10,21 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 import '../fakes.dart';
 import 'rows.dart';
 
-ComposerView shellComposer({
+ComposerScreenView shellComposer({
   String text = '',
   int rev = 1,
   String? whenLabel,
   String cwd = 'work',
   ComposerModeView mode = ComposerModeView.shell,
-}) => ComposerView(
+  List<SnippetView> snippets = const [],
+}) => composerWith(
   text: text,
-  cursorUtf16: text.length,
   rev: rev,
   mode: mode,
   prompt: mode == ComposerModeView.shell
       ? ShellPromptView(cwd: cwd, whenLabel: whenLabel, sigil: r'$')
       : null,
-  microphone: false,
+  snippets: snippets,
 );
 
 ShellRunRow shellRun(
@@ -101,7 +101,8 @@ void main() {
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
+      screen: screenWith(),
+      composer: shellComposer(mode: ComposerModeView.agent),
       timeline: timelineOf('hello'),
       sent: sent,
     );
@@ -111,7 +112,8 @@ void main() {
     final session = FakeSession(shown: tabsWith(shell: true));
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
+      screen: screenWith(),
+      composer: shellComposer(mode: ComposerModeView.agent),
       session: session,
       timeline: timelineOf('hello'),
       sent: sent,
@@ -127,7 +129,8 @@ void main() {
   testWidgets('the agent settings pill hides in shell mode', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer()),
+      screen: screenWith(),
+      composer: shellComposer(),
       timeline: timelineOf('hello'),
       sent: [],
     );
@@ -135,7 +138,8 @@ void main() {
     // Positive control: the same composer messaging the agent.
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
+      screen: screenWith(),
+      composer: shellComposer(mode: ComposerModeView.agent),
       timeline: timelineOf('hello'),
       sent: [],
     );
@@ -163,7 +167,8 @@ void main() {
       );
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer()),
+      screen: screenWith(),
+      composer: shellComposer(),
       timeline: timelineOf('from the agent'),
       shell: shell,
       sent: sent,
@@ -197,7 +202,8 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(mode: ComposerModeView.agent)),
+      screen: screenWith(),
+      composer: shellComposer(mode: ComposerModeView.agent),
       timeline: timelineOf('from the agent'),
       shell: shell,
       sent: sent,
@@ -235,7 +241,8 @@ void main() {
       );
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer()),
+      screen: screenWith(),
+      composer: shellComposer(),
       timeline: timelineOf('hello'),
       shell: shell,
       sent: sent,
@@ -311,7 +318,8 @@ void main() {
       final cropped = <BlobTargetView>[];
       await pumpSession(
         tester,
-        screen: screenWith(composer: shellComposer()),
+        screen: screenWith(),
+        composer: shellComposer(),
         timeline: timelineOf('hello'),
         shell: ShellHolder()
           ..apply(
@@ -345,13 +353,12 @@ void main() {
   testWidgets('the condition chip steps, and resets once a run is sent', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
-    final timeline = timelineOf('hello');
-    await pumpSession(
+    final session = await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(text: 'make')),
-      timeline: timeline,
-      sent: sent,
+      screen: screenWith(),
+      composer: shellComposer(text: 'make'),
+      timeline: timelineOf('hello'),
+      sent: [],
     );
     final chip = find.byKey(const Key('shell-condition'));
     expect(
@@ -359,29 +366,23 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(chip);
-    expect(sent.whereType<GuiIntentCycleCondition>(), hasLength(1));
-    // The hub says the condition stepped.
-    await pumpSession(
-      tester,
-      screen: screenWith(
-        composer: shellComposer(text: 'make', whenLabel: 'if ok ✓'),
-      ),
-      timeline: timeline,
-      sent: sent,
+    expect(session.asked, [const SessionIntentCycleCondition(sessionId: 's1')]);
+    // Rust says the condition stepped.
+    session.show(
+      composer: shellComposer(text: 'make', whenLabel: 'if ok ✓'),
     );
+    await tester.pumpAndSettle();
     expect(
       find.descendant(of: chip, matching: find.text('if ok ✓')),
       findsOneWidget,
     );
     await tester.tap(find.byTooltip('Run'));
-    expect(sent.whereType<GuiIntentComposerSubmit>(), hasLength(1));
-    // The hub took the run: cleared, condition back to always.
-    await pumpSession(
-      tester,
-      screen: screenWith(composer: shellComposer(rev: 2)),
-      timeline: timeline,
-      sent: sent,
-    );
+    expect(session.asked.whereType<SessionIntentSend>(), [
+      const SessionIntentSend(sessionId: 's1', rev: 1),
+    ]);
+    // Rust took the run: cleared, condition back to always.
+    session.show(composer: shellComposer(rev: 2));
+    await tester.pumpAndSettle();
     expect(
       find.descendant(of: chip, matching: find.text('always')),
       findsOneWidget,
@@ -393,7 +394,8 @@ void main() {
       'Now strip and it, and no stop of its own', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer()),
+      screen: screenWith(),
+      composer: shellComposer(),
       timeline: timelineOf('hello'),
       sent: [],
     );
@@ -442,7 +444,8 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(composer: shellComposer(mode: mode)),
+        screen: screenWith(),
+        composer: shellComposer(mode: mode),
         session: session,
         timeline: timeline,
         sent: [],
@@ -479,14 +482,12 @@ void main() {
       ..physicalSize = const Size(360, 780)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
-      screen: screenWith(
-        composer: shellComposer(cwd: 'a-very-long-directory-name/' * 6),
-      ),
+      screen: screenWith(),
+      composer: shellComposer(cwd: 'a-very-long-directory-name/' * 6),
       timeline: timelineOf('hello'),
-      sent: sent,
+      sent: [],
     );
     expect(tester.takeException(), isNull);
     final field = find.descendant(
@@ -502,12 +503,14 @@ void main() {
     expect(cwd.didExceedMaxLines, isTrue);
     // The chip still steps.
     await tester.tap(find.byKey(const Key('shell-condition')));
-    expect(sent.whereType<GuiIntentCycleCondition>(), hasLength(1));
+    expect(
+      session.asked.whereType<SessionIntentCycleCondition>(),
+      hasLength(1),
+    );
   });
 
   testWidgets('a saved command is put in with a tap and run with a long '
       'press', (tester) async {
-    final sent = <GuiIntent>[];
     const build = SnippetView(
       snippetId: 'n1',
       label: 'build',
@@ -515,11 +518,12 @@ void main() {
       name: 'build',
       text: 'cargo build',
     );
-    await pumpSession(
+    final session = await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer(), snippets: const [build]),
+      screen: screenWith(),
+      composer: shellComposer(snippets: const [build]),
       timeline: timelineOf('hello'),
-      sent: sent,
+      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -528,8 +532,9 @@ void main() {
     expect(find.text('Saved commands'), findsOneWidget);
     await tester.longPress(find.text('build'));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentRunSnippet>().single.snippetId, 'n1');
-    expect(sent.whereType<GuiIntentInsertSnippet>(), isEmpty);
+    expect(session.asked, [
+      const SessionIntentRunSnippet(sessionId: 's1', snippetId: 'n1'),
+    ]);
 
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -537,7 +542,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('build'));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentInsertSnippet>().single.snippetId, 'n1');
+    expect(
+      session.asked.last,
+      const SessionIntentInsertSnippet(sessionId: 's1', snippetId: 'n1'),
+    );
   });
 
   testWidgets("a run's command saves as a saved command, named or not", (
@@ -566,7 +574,8 @@ void main() {
       );
     await pumpSession(
       tester,
-      screen: screenWith(composer: shellComposer()),
+      screen: screenWith(),
+      composer: shellComposer(),
       timeline: timelineOf('hello'),
       shell: shell,
       sent: sent,

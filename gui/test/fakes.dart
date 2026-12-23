@@ -154,14 +154,6 @@ TimelineRow message(String key, String text, {required bool pending}) =>
       canResendReplacing: false,
     );
 
-const _composer = ComposerView(
-  text: '',
-  cursorUtf16: 0,
-  rev: 1,
-  mode: ComposerModeView.agent,
-  microphone: false,
-);
-
 ScreenUpdate unpairedScreen() =>
     const ScreenUpdate(screen: ScreenViewUnpaired(), canGoBack: false);
 
@@ -207,12 +199,7 @@ SettingsShownSettings settingsShown({
 ScreenUpdate sessionScreen({String sessionId = 's1', String? subagent}) =>
     ScreenUpdate(
       screen: ScreenViewSession(
-        session: SessionScreen(
-          sessionId: sessionId,
-          composer: _composer,
-          snippets: const [],
-          subagent: subagent,
-        ),
+        session: SessionScreen(sessionId: sessionId, subagent: subagent),
       ),
       canGoBack: true,
     );

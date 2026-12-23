@@ -2372,21 +2372,22 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   (`DownloadBlob`) or, once loaded, opens it (`OpenFull`, or the local file
   for a message still queued).
 - **Microphone** (D69, Android only for now, `gui/lib/session/voice.dart`).
-  `ComposerView::microphone` is set in agent mode when the session view says
+  `ComposerScreenView::microphone` is set in agent mode when the session view says
   the server transcribes; Dart shows the mic button then, on Android, while
   no transcription of the session shows. A tap asks for the microphone
   (`record`'s `hasPermission`; a refusal is a snack bar) and records AAC in
   an M4A file in the temporary directory, mono at 16 kHz and 32 kbit/s. A
   bar above the field counts the seconds and has a ✕ that throws the
   recording away; the button, now a stop, sends the file's path as
-  `GuiIntent::Transcribe`, and the hub dispatches `Action::Transcribe` (a
-  session not open has the file removed). `ComposerView::transcription`
-  shows the core's state: a spinner with ✕ (`EndTranscription`) while it is
-  under way, or the reason with Retry (`RetryTranscription`) and ✕. The
-  hub puts a ready transcript into its composer at the cursor, as a
-  snippet goes in, with a space where it would touch a word, under a new
-  `rev`; it then saves the draft and dispatches `EndTranscription`, once
-  (`SessionHead::transcript_taken`). In shell mode the transcript waits.
+  `SessionIntent::Transcribe`, and the session page dispatches
+  `Action::Transcribe` (a session not open has the file removed).
+  `ComposerScreenView::transcription` shows the core's state: a spinner with
+  ✕ (`EndTranscription`) while it is under way, or the reason with Retry
+  (`RetryTranscription`) and ✕. The session page puts a ready transcript into
+  its composer at the cursor, as a snippet goes in, with a space where it
+  would touch a word, under a new `rev`; it then saves the draft and
+  dispatches `EndTranscription`, once (`Composer::transcript_taken`). In
+  shell mode the transcript waits.
 - **Workdir download and push** (D54, D56). The workdir is a page on the
   worker, over its session (`WorkdirRoute`):
   `skywave_pages::pages::workdir::WorkdirPage`, with `WorkdirIntent` and
@@ -2572,17 +2573,15 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   panel has its own buttons.
 - **Platforms:** Linux and Android verified; macOS, iOS and Windows
   scaffolded only; no web (D26).
-- **Shell history picker** (D53). The hub owns its state. In shell mode
-  `HistorySearchOpen` opens it (Ctrl-R toggles it; the input menu's "Search
-  history" opens it too), and the composer text is the query. The hub
-  re-filters on every `DraftEdited` with
-  `skywave_present::policy::search_history`, and the selection goes back to
-  the newest row. `HistorySearchMove`, `HistorySearchAccept` (fills the
-  field, caret at the end, never runs it), `HistorySearchPick` (a row tap)
-  and `HistorySearchClose` (Esc, keeps the text) are the other intents;
-  leaving shell mode (the head sees it in the core's snapshot) and
-  `ComposerSubmit` close it.
-  `ComposerView::history_search` carries at most 100 rows, the selected row,
+- **Shell history picker** (D53). The session page owns its state. In shell
+  mode `SessionIntent::OpenHistorySearch` opens it (Ctrl-R toggles it; the
+  input menu's "Search history" opens it too), and the composer text is the
+  query. The page re-filters on every `DraftEdited`, and the selection goes
+  back to the newest row. `MoveHistorySearch`, `AcceptHistorySearch` (fills
+  the field, caret at the end, never runs it; with a `row` for a tapped one)
+  and `CloseHistorySearch` (Esc, keeps the text) are the other intents;
+  leaving shell mode and `Send` close it.
+  `ComposerScreenView::history_search` carries at most 100 rows, the selected row,
   a `matching/total` count and an empty label, each row's matched chars as
   `Utf16Range`s. Dart only
   draws it: an inline list at the top of the composer, above its input box

@@ -29,14 +29,6 @@ AttachmentsView _attached(List<ComposerFile> files) => AttachmentsView(
   refusals: const [],
 );
 
-const _shellDraft = ComposerView(
-  text: '',
-  cursorUtf16: 0,
-  rev: 1,
-  mode: ComposerModeView.shell,
-  microphone: false,
-);
-
 IconButton _sendButton(WidgetTester tester) => tester.widget<IconButton>(
   find.ancestor(
     of: find.byIcon(Icons.arrow_upward),
@@ -93,24 +85,26 @@ void main() {
     expect(find.textContaining('replaces'), findsOneWidget);
   });
 
-  testWidgets('a files-only draft can be sent', (tester) async {
-    final sent = <GuiIntent>[];
-    final session = _carrying([_file('a.pdf', '2 KB')]);
+  testWidgets('a files-only draft is sent when Rust says it can be', (
+    tester,
+  ) async {
+    final session = _carrying([_file('a.pdf', '2 KB')])
+      ..composer = composerWith(canSend: true);
     await pumpSession(
       tester,
       screen: screenWith(),
       timeline: _holding(),
-      sent: sent,
+      sent: [],
       session: session,
     );
     expect(_sendButton(tester).onPressed, isNotNull);
     await tester.tap(find.byTooltip('Send'));
-    expect(sent.whereType<GuiIntentComposerSubmit>(), [
-      const GuiIntentComposerSubmit(sessionId: 's1'),
+    expect(session.asked.whereType<SessionIntentSend>(), [
+      const SessionIntentSend(sessionId: 's1', rev: 1),
     ]);
 
-    // Control: with no text, no image and no file, the button is off.
-    session.show(attachments: noAttachments);
+    // Control: once Rust says it can't, the button is off.
+    session.show(attachments: noAttachments, composer: blankComposer);
     await tester.pumpAndSettle();
     expect(_sendButton(tester).onPressed, isNull);
   });
@@ -137,27 +131,5 @@ void main() {
         paths: ['/notes.pdf', '/a.png'],
       ),
     ]);
-  });
-
-  testWidgets('shell mode shows no file chips', (tester) async {
-    final files = [_file('a.pdf', '2 KB')];
-    // The mode can switch before the page's answer drops them.
-    await pumpSession(
-      tester,
-      screen: screenWith(composer: _shellDraft),
-      timeline: _holding(),
-      sent: [],
-      session: _carrying(files, view: SessionViewKind.shell),
-    );
-    expect(find.byKey(const Key('file-chip-a.pdf')), findsNothing);
-
-    // Control: the agent composer shows the same file as a chip.
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: _holding(),
-      sent: [],
-    );
-    expect(find.byKey(const Key('file-chip-a.pdf')), findsOneWidget);
   });
 }

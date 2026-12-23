@@ -99,19 +99,46 @@ SectionView lines(
   cutShort: cutShort,
 );
 
-const composerAt1 = ComposerView(
-  text: '',
-  cursorUtf16: 0,
-  rev: 1,
-  mode: ComposerModeView.agent,
-  microphone: false,
-);
-
 const noAttachments = AttachmentsView(
   images: [],
   files: [],
   preparing: 0,
   refusals: [],
+);
+
+/// A composer holding [text], its field filled at [rev], its cursor at the
+/// end unless [cursor] says otherwise. It can be sent when it holds more than
+/// blanks, unless [canSend] says otherwise.
+ComposerScreenView composerWith({
+  String text = '',
+  int? cursor,
+  int rev = 1,
+  ComposerModeView mode = ComposerModeView.agent,
+  String? historyLabel,
+  HistorySearchView? historySearch,
+  String? toLabel,
+  ShellPromptView? prompt,
+  bool microphone = false,
+  ComposerTranscription? transcription,
+  List<SnippetView> snippets = const [],
+  bool? canSend,
+  String? sendNote,
+  String? unsavedNote,
+}) => ComposerScreenView(
+  mode: mode,
+  text: text,
+  cursorUtf16: cursor ?? text.length,
+  rev: rev,
+  historyLabel: historyLabel,
+  historySearch: historySearch,
+  toLabel: toLabel,
+  prompt: prompt,
+  microphone: microphone,
+  transcription: transcription,
+  snippets: snippets,
+  canSend: canSend ?? text.trim().isNotEmpty,
+  sendNote: sendNote,
+  unsavedNote: unsavedNote,
 );
 
 /// An empty agent composer, its field filled at rev 1.
@@ -351,11 +378,19 @@ class FakeSession {
     epoch: epoch,
   );
 
-  /// What the user asked for: all but the page's own `Open` and `Close`.
+  /// What the user asked for: all but the page's own `Open` and `Close`, and
+  /// the `DraftEdited` of each keystroke (those are in [sent], and [edits]).
   List<SessionIntent> get asked => [
     for (final intent in sent)
-      if (intent is! SessionIntentOpen && intent is! SessionIntentClose) intent,
+      if (intent is! SessionIntentOpen &&
+          intent is! SessionIntentClose &&
+          intent is! SessionIntentDraftEdited)
+        intent,
   ];
+
+  /// What the composer's field reported, in order.
+  List<SessionIntentDraftEdited> get edits =>
+      sent.whereType<SessionIntentDraftEdited>().toList();
 
   void _onSent(SessionIntent intent) {
     sent.add(intent);
@@ -456,18 +491,8 @@ SessionApprovalView approvalWith({
 
 /// A session screen; in the view of the subagent of the call [subagent], if
 /// given.
-SessionScreen screenWith({
-  ComposerView composer = composerAt1,
-  List<SnippetView> snippets = const [],
-  CreatePrompt? create,
-  String? subagent,
-}) => SessionScreen(
-  sessionId: 's1',
-  composer: composer,
-  snippets: snippets,
-  subagent: subagent,
-  create: create,
-);
+SessionScreen screenWith({CreatePrompt? create, String? subagent}) =>
+    SessionScreen(sessionId: 's1', subagent: subagent, create: create);
 
 /// The session's own view on [view], with Shell and Screen offered as the
 /// server's; Shell too while it is on, as Rust does.
@@ -490,16 +515,18 @@ ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
     ShownViewSubagent(subagent: header);
 
 /// The session page over [timeline], [shell] and [search], recording what
-/// it sends. A test that changes what the page's channel shows, or looks at
-/// what it asked for, gives its own [session]; the page listens to the one it
-/// was mounted with. Without one the tab shown is the composer's mode's, as
-/// Rust does.
-Future<void> pumpSession(
+/// it sends, and returns Rust's side, which records what the page asked for. A
+/// test that changes what the page's channel shows gives its own [session];
+/// the page listens to the one it was mounted with. Without one Rust answers with [composer] (blank by
+/// default), on the tab of its mode, as Rust does; with one, [composer] (if
+/// given) replaces the session's.
+Future<FakeSession> pumpSession(
   WidgetTester tester, {
   required SessionScreen screen,
   required TimelineHolder timeline,
   required List<GuiIntent> sent,
   FakeSession? session,
+  ComposerScreenView? composer,
   SearchHolder? search,
   ShellHolder? shell,
   VoidCallback? onSearch,
@@ -510,15 +537,22 @@ Future<void> pumpSession(
   final from =
       session ??
       FakeSession(
+        composer: composer ?? blankComposer,
         shown: tabsWith(
-          view: screen.composer.mode == ComposerModeView.shell
+          view: composer?.mode == ComposerModeView.shell
               ? SessionViewKind.shell
               : SessionViewKind.chat,
         ),
       );
+  if (composer != null && session != null) {
+    // A page already on this session takes it now, as from Rust.
+    session.show(composer: composer);
+  }
   await tester.pumpWidget(
     MaterialApp(
       home: SessionPage(
+        // Another session's channel is another page.
+        key: ObjectKey(from),
         channel: from.channel,
         onTop: true,
         link: silentLink(),
@@ -536,6 +570,7 @@ Future<void> pumpSession(
     ),
   );
   await tester.pumpAndSettle();
+  return from;
 }
 
 /// The Now strip, idle unless told otherwise: Stop while there is a turn to

@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -21,7 +20,8 @@ Future<void> pickSnippet(
   required String sessionId,
   required ValueNotifier<List<SnippetView>> snippets,
   required bool composerBlank,
-  required SendIntent send,
+  required void Function(SessionIntent intent) send,
+  required void Function(ActionIntent action) manage,
   required VoidCallback onInserted,
   bool shell = false,
 }) async {
@@ -33,20 +33,22 @@ Future<void> pickSnippet(
       snippets: snippets,
       canSave: !composerBlank,
       shell: shell,
-      send: send,
+      manage: manage,
     ),
   );
   if (!context.mounted) return;
   switch (picked) {
     case _Insert(:final snippetId):
-      send(GuiIntentInsertSnippet(sessionId: sessionId, snippetId: snippetId));
+      send(
+        SessionIntentInsertSnippet(sessionId: sessionId, snippetId: snippetId),
+      );
       onInserted();
     case _Run(:final snippetId):
-      send(GuiIntentRunSnippet(sessionId: sessionId, snippetId: snippetId));
+      send(SessionIntentRunSnippet(sessionId: sessionId, snippetId: snippetId));
     case _SaveComposer():
       final name = await askSnippetName(context);
       if (name == null) return;
-      send(GuiIntentSaveComposerSnippet(sessionId: sessionId, name: name));
+      send(SessionIntentSaveAsSnippet(sessionId: sessionId, name: name));
     case null:
   }
 }
@@ -76,13 +78,13 @@ class _SnippetSheet extends StatelessWidget {
     required this.snippets,
     required this.canSave,
     required this.shell,
-    required this.send,
+    required this.manage,
   });
 
   final ValueNotifier<List<SnippetView>> snippets;
   final bool canSave;
   final bool shell;
-  final SendIntent send;
+  final void Function(ActionIntent action) manage;
 
   Future<void> _edit(BuildContext context, SnippetView snippet) async {
     final edited = await showDialog<(String, String)>(
@@ -90,7 +92,7 @@ class _SnippetSheet extends StatelessWidget {
       builder: (context) => _EditDialog(snippet: snippet),
     );
     if (edited case (final name, final text)) {
-      send.act(
+      manage(
         ActionIntentEditSnippet(
           snippetId: snippet.snippetId,
           name: name,
@@ -183,7 +185,7 @@ class _SnippetSheet extends StatelessWidget {
                       IconButton(
                         tooltip: 'Delete snippet',
                         icon: const Icon(Icons.delete_outline),
-                        onPressed: () => send.act(
+                        onPressed: () => manage(
                           ActionIntentDeleteSnippet(
                             snippetId: snippet.snippetId,
                           ),

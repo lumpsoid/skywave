@@ -257,10 +257,10 @@ void main() {
     await tester.pumpAndSettle();
     final main = tester.state(find.byType(SessionPage));
     await tester.enterText(find.byType(TextField), 'half a thought');
-    expect(sent.whereType<GuiIntentDraftEdited>().last.text, 'half a thought');
+    expect(session.edits.last.text, 'half a thought');
 
-    // Nothing comes back from a hub: every update carries the composer the
-    // session opened with, so only a page that stayed still has the text.
+    // Rust's composer stays at the `rev` the session opened with, so only a
+    // page that stayed still has the text.
     session.shown = shownSubagent(subagentHeader('call-1'));
     holders.screen.apply(sessionScreen(subagent: 'call-1'));
     await tester.pumpAndSettle();

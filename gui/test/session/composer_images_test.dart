@@ -18,17 +18,11 @@ TimelineHolder _holding() =>
 ComposerImage _image(String sha, String name) =>
     ComposerImage(sha256: sha, path: '/no/such/$name', sizeLabel: '1 KB');
 
-ComposerView _draft({
+ComposerScreenView _draft({
   String text = '',
   int rev = 1,
   ComposerModeView mode = ComposerModeView.agent,
-}) => ComposerView(
-  text: text,
-  cursorUtf16: text.length,
-  rev: rev,
-  mode: mode,
-  microphone: false,
-);
+}) => composerWith(text: text, rev: rev, mode: mode);
 
 AttachmentsView _attached({
   List<ComposerImage> images = const [],
@@ -162,42 +156,48 @@ void main() {
   });
 
   testWidgets(
-    'an image-only draft can be sent, but not while one is preparing',
+    'an image-only draft is sent when Rust says it can be, and Send is off '
+    'while Rust says it waits',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       try {
-        final sent = <GuiIntent>[];
         final image = _image('aaa', 'a.png');
-        final session = FakeSession(attachments: _attached(images: [image]));
+        final session = FakeSession(
+          attachments: _attached(images: [image]),
+          composer: composerWith(canSend: true),
+        );
         await pumpSession(
           tester,
           screen: screenWith(),
           timeline: _holding(),
-          sent: sent,
+          sent: [],
           session: session,
         );
         expect(_sendButton(tester).onPressed, isNotNull);
         await tester.tap(find.byTooltip('Send'));
-        expect(sent.whereType<GuiIntentComposerSubmit>(), [
-          const GuiIntentComposerSubmit(sessionId: 's1'),
+        expect(session.asked.whereType<SessionIntentSend>(), [
+          const SessionIntentSend(sessionId: 's1', rev: 1),
         ]);
 
         // Enter sends it too.
-        sent.clear();
+        session.sent.clear();
         await tester.tap(_composer());
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(sent.whereType<GuiIntentComposerSubmit>(), hasLength(1));
+        expect(session.asked.whereType<SessionIntentSend>(), hasLength(1));
 
-        // One still being prepared: off, the spinner shown, and nothing sent.
+        // One still being prepared: off, the spinner shown, and Rust's note.
         // The spinner never settles, so this pumps once rather than settling.
-        sent.clear();
-        session.show(attachments: _attached(images: [image], preparing: 1));
+        session.show(
+          attachments: _attached(images: [image], preparing: 1),
+          composer: composerWith(
+            canSend: false,
+            sendNote: 'Waiting for an attachment',
+          ),
+        );
         await tester.pump();
         expect(_sendButton(tester).onPressed, isNull);
         expect(find.byKey(const ValueKey('image-preparing-0')), findsOneWidget);
-        await tester.tap(find.byTooltip('Send'));
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(sent.whereType<GuiIntentComposerSubmit>(), isEmpty);
+        expect(find.text('Waiting for an attachment'), findsOneWidget);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -205,12 +205,12 @@ void main() {
   );
 
   testWidgets('shell mode shows no attach button', (tester) async {
-    final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(composer: _draft(mode: ComposerModeView.shell)),
+      screen: screenWith(),
+      composer: _draft(mode: ComposerModeView.shell),
       timeline: _holding(),
-      sent: sent,
+      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -221,9 +221,10 @@ void main() {
     await tester.pumpAndSettle();
     await pumpSession(
       tester,
-      screen: screenWith(composer: _draft(rev: 2)),
+      screen: screenWith(),
+      composer: _draft(rev: 2),
       timeline: _holding(),
-      sent: sent,
+      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -234,10 +235,10 @@ void main() {
     'Ctrl+V with an image in the clipboard attaches it',
     (tester) => _asLinux(() async {
       readClipboardImage = () async => Uint8List.fromList([1, 2, 3]);
-      final session = FakeSession();
+      final session = FakeSession(composer: _draft(text: 'look'));
       await pumpSession(
         tester,
-        screen: screenWith(composer: _draft(text: 'look')),
+        screen: screenWith(),
         timeline: _holding(),
         sent: [],
         session: session,
@@ -313,7 +314,8 @@ void main() {
       // Control: in shell mode the drop target is off.
       await pumpSession(
         tester,
-        screen: screenWith(composer: _draft(mode: ComposerModeView.shell)),
+        screen: screenWith(),
+        composer: _draft(mode: ComposerModeView.shell),
         timeline: _holding(),
         sent: [],
       );

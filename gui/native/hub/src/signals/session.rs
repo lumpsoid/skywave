@@ -305,10 +305,6 @@ pub enum SessionShown {
     Failed { message: String },
 }
 
-/// The composer. Dart's text field is the user's while typing (reported with
-/// `DraftEdited`); it takes `text` and `cursor_utf16` only when `rev` changes:
-/// the page opened, the core rewrote the draft, something was recalled or put
-/// in, or a sent message emptied it.
 /// A saved prompt, as the composer's picker lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct SnippetView {
@@ -372,6 +368,10 @@ pub enum ComposerModeView {
     Shell,
 }
 
+/// The composer. Dart's text field is the user's while typing (reported with
+/// `DraftEdited`); it takes `text` and `cursor_utf16` only when `rev` changes:
+/// the page opened, the core rewrote the draft, something was recalled or put
+/// in, or a sent message emptied it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct ComposerScreenView {
     /// What it writes: a message to the agent, or a shell command (the Shell
