@@ -142,13 +142,12 @@ impl Core {
     /// Opens the core over `data_dir`: the replica and, if the device is
     /// paired, its identity. The first snapshot renders from local data
     /// alone. The core reaches no network; the returned [`EngineStart`] is
-    /// what an engine starts from ([`SyncEngine::start`]).
+    /// what an engine starts from (`SyncEngine::start`).
     ///
     /// Every later [`Request`] goes to `requests`, in the order the changes
     /// were made. It is called while the state is locked, so it must only
     /// hand the request on: never block, nor call the core.
     ///
-    /// [`SyncEngine::start`]: crate::SyncEngine::start
     pub fn open(
         data_dir: &Path,
         requests: impl Fn(Request) + Send + Sync + 'static,

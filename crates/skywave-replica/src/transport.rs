@@ -11,6 +11,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use skywave_proto::{
@@ -54,6 +55,31 @@ impl ExpectedRun {
         *self.0.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
+
+/// Longest a directory listing for completion may take, connecting included.
+pub const DIRS_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest a conversation listing for the picker may take, connecting
+/// included: above the server's own 10 s for the scan, so its `503` (or
+/// a truncated listing) arrives before this gives up.
+pub const CONVERSATIONS_TIMEOUT: Duration = Duration::from_secs(12);
+/// Longest a storage report may take, connecting included: above the
+/// server's own 10 s, so its `503` arrives before this gives up.
+pub const STORAGE_TIMEOUT: Duration = Duration::from_secs(12);
+/// Longest a storage reclaim may take, connecting included: above the
+/// server's own 600 s for the `VACUUM`, so its answer arrives before this
+/// gives up.
+pub const RECLAIM_TIMEOUT: Duration = Duration::from_secs(610);
+/// How long the worktrees screen waits for the list: the server runs git in
+/// every worktree.
+pub const WORKTREES_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest a usage limits read may take, connecting included: above the
+/// server's own 20 s, so its `503` arrives before this gives up.
+pub const USAGE_LIMITS_TIMEOUT: Duration = Duration::from_secs(25);
+/// Longest a login start or finish may take, connecting included: above
+/// the server's own 20 s, so its `503` arrives before this gives up. A
+/// finish cut short keeps going on the server; resending it gets its
+/// outcome.
+pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The way to a server. A boundary: the real one, in `skywave-replica-https`,
 /// needs the network. A head opens the core with one; tests and the link

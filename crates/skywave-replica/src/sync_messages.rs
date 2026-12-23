@@ -15,9 +15,6 @@
 //! owner answers every one with a [`Request::Blob`](crate::Request::Blob) of
 //! that number, in the order they were sent.
 
-use std::fmt;
-use std::sync::Arc;
-
 use skywave_proto::{
     Command, CommandResult, ContentHash, ConversationsResult, DirsResult, EventBatch,
     HelloResponse, LoginFinishResult, LoginStartResult, RunId, SessionId, StorageReport,
@@ -172,29 +169,6 @@ pub enum PageAnswer {
     Transcribed(Result<TranscribeResult, TransportError>),
     /// To [`Request::CountLines`](crate::Request::CountLines).
     Lines(Result<u64, String>),
-}
-
-/// Where the engine's reports go: to the replica's owner, in the order they
-/// were sent.
-#[derive(Clone)]
-pub(crate) struct SyncReports(Arc<dyn Fn(SyncReport) + Send + Sync>);
-
-impl SyncReports {
-    /// `deliver` must not wait for the owner: the engine calls it from its
-    /// tasks.
-    pub(crate) fn new(deliver: impl Fn(SyncReport) + Send + Sync + 'static) -> SyncReports {
-        SyncReports(Arc::new(deliver))
-    }
-
-    pub(crate) fn send(&self, report: SyncReport) {
-        (self.0)(report);
-    }
-}
-
-impl fmt::Debug for SyncReports {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SyncReports")
-    }
 }
 
 /// What one connection of the link brings or asks.

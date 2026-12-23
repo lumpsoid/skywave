@@ -2,6 +2,7 @@
 //! and stops it. It owns the runtime every engine task runs on, and holds no
 //! handle to the core: [`Request`]s come in, [`SyncReport`]s go out.
 
+use std::any::Any;
 use std::fmt;
 use std::future::{Future, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -10,20 +11,20 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 
+use skywave_replica::{EngineStart, Request, SyncReport};
 use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::client::{lock, panic_reason};
-use crate::seam::{EngineStart, Request};
+use crate::lock::lock;
+use crate::reports::SyncReports;
 use crate::sync::{Engine, EngineConfig};
-use crate::sync_messages::{SyncReport, SyncReports};
 
 /// The requests of a core that opens before its engine starts; they wait here.
 #[derive(Debug)]
 pub struct EngineRequests(mpsc::UnboundedReceiver<Request>);
 
-/// The way from a core to its engine: what [`Core::open`](crate::Core::open)
+/// The way from a core to its engine: what [`Core::open`](skywave_replica::Core::open)
 /// takes, and what [`SyncEngine::start`] does.
 pub fn engine_requests() -> (impl Fn(Request) + Send + Sync + 'static, EngineRequests) {
     let (requests, waiting) = mpsc::unbounded_channel();
@@ -49,11 +50,11 @@ pub struct SyncEngine {
 
 impl SyncEngine {
     /// Starts an engine tuned by `config` from what the core opened with
-    /// ([`Core::open`](crate::Core::open)). It connects in the background
+    /// ([`Core::open`](skywave_replica::Core::open)). It connects in the background
     /// once the device is paired.
     ///
     /// Each report goes to `reports`, in order, for the caller to pass to a
-    /// [`SyncInbox`](crate::SyncInbox); until it does, the link waits and no
+    /// [`SyncInbox`](skywave_replica::SyncInbox); until it does, the link waits and no
     /// page is answered. `reports` is called on the engine's threads, also
     /// before this returns, and must not block.
     ///
@@ -187,13 +188,22 @@ impl EngineTasks {
     }
 }
 
+/// A panic's message, if it has one.
+fn panic_reason(panic: &(dyn Any + Send)) -> &str {
+    panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("unknown panic")
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
     use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 
     use super::*;
-    use crate::Core;
+    use skywave_replica::Core;
 
     const TIMEOUT: Duration = Duration::from_secs(5);
 

@@ -1,5 +1,5 @@
 //! Which blob is downloaded next ([`Queue`]), and what a try at one that
-//! failed means ([`Tries`]). The downloader ([`crate::blobs`]) carries both
+//! failed means ([`Tries`]). The downloader (`skywave-sync`) carries both
 //! out, and its docs tell the whole story. What a rule needs to know of the
 //! replica comes in as a value ([`BlobFacts`]), and what a change of the queue
 //! means for it goes out as one ([`BlobQueueChange`]).
@@ -139,7 +139,7 @@ impl Waiting {
     }
 
     /// The order and the ids name the same blobs, each once.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "fakes"))]
     fn consistent(&self) -> bool {
         self.order.len() == self.ids.len() && self.order.iter().all(|q| self.ids.contains(&q.id))
     }
@@ -593,21 +593,21 @@ impl Queue {
     }
 
     /// The blobs waiting, in order, each with whether it was asked for.
-    #[cfg(test)]
-    pub(crate) fn waiting(&self) -> Vec<(BlobId, bool)> {
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn waiting(&self) -> Vec<(BlobId, bool)> {
         assert!(self.waiting.consistent(), "order and ids agree");
         self.waiting.iter().map(|q| (q.id, q.wanted)).collect()
     }
 
     /// The blobs workers hold.
-    #[cfg(test)]
-    pub(crate) fn held(&self) -> &HashSet<BlobId> {
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn held(&self) -> &HashSet<BlobId> {
         &self.active
     }
 
     /// Every download waits for space on the device's disk.
-    #[cfg(test)]
-    pub(crate) fn is_paused(&self) -> bool {
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn is_paused(&self) -> bool {
         self.disk_full
     }
 }

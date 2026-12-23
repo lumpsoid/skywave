@@ -95,26 +95,28 @@ pub enum Request {
     /// The user wants the link to stop waiting out its backoff.
     RetryNow,
     /// List the server directory `dir` (empty: the roots) for workdir
-    /// completion, within a short timeout. Answer with
-    /// [`Seam::dirs_listed`], naming `req`.
+    /// completion, within a short timeout. Reported as a `SyncReport::Answer`
+    /// to `req`, written by [`Seam::dirs_listed`].
     ListDirs { req: u64, dir: String },
-    /// List the conversations the server's agent keeps, for the
-    /// conversation picker, within
-    /// [`CONVERSATIONS_TIMEOUT`](crate::CONVERSATIONS_TIMEOUT).
-    /// Answer with [`Seam::conversations_listed`], naming `req`.
+    /// List the conversations the server's agent keeps, for the conversation
+    /// picker, within
+    /// [`CONVERSATIONS_TIMEOUT`](crate::CONVERSATIONS_TIMEOUT). Reported as a
+    /// `SyncReport::Answer` to `req`, written by
+    /// [`Seam::conversations_listed`].
     ListConversations { req: u64 },
-    /// Ask the server for its storage report, for the storage screen,
-    /// within [`STORAGE_TIMEOUT`](crate::STORAGE_TIMEOUT). Answer with
-    /// [`Seam::storage_reported`], naming `req`.
+    /// Ask the server for its storage report, for the storage screen, within
+    /// [`STORAGE_TIMEOUT`](crate::STORAGE_TIMEOUT). Reported as a
+    /// `SyncReport::Answer` to `req`, written by [`Seam::storage_reported`].
     Storage { req: u64 },
     /// Read this device's storage report (what its replica, blobs and
     /// attachments take on its disk), for the storage screen, off the state
-    /// lock. Needs no server. Answer with [`Seam::device_storage_read`],
-    /// naming `req`.
+    /// lock. Needs no server. Reported as a `SyncReport::Answer` to `req`,
+    /// written by [`Seam::device_storage_read`].
     DeviceStorage { req: u64 },
-    /// Ask the server to compact its database and report its storage, for
-    /// the storage screen, within [`RECLAIM_TIMEOUT`](crate::RECLAIM_TIMEOUT).
-    /// Answer with [`Seam::storage_reclaimed`], naming `req`.
+    /// Ask the server to compact its database and report its storage, for the
+    /// storage screen, within [`RECLAIM_TIMEOUT`](crate::RECLAIM_TIMEOUT).
+    /// Reported as a `SyncReport::Answer` to `req`, written by
+    /// [`Seam::storage_reclaimed`].
     ReclaimStorage { req: u64 },
     /// Give this device's database's free pages back to the disk (`VACUUM`
     /// under the state lock, so dispatch waits for it), then read this
@@ -123,17 +125,18 @@ pub enum Request {
     /// [`SyncReport::ReclaimDeviceSpace`](crate::SyncReport::ReclaimDeviceSpace),
     /// naming `req`.
     ReclaimDeviceStorage { req: u64 },
-    /// Ask the server for its worktree list, for the worktrees screen,
-    /// within [`WORKTREES_TIMEOUT`](crate::WORKTREES_TIMEOUT). Answer with
-    /// [`Seam::worktrees_listed`], naming `req`.
+    /// Ask the server for its worktree list, for the worktrees screen, within
+    /// [`WORKTREES_TIMEOUT`](crate::WORKTREES_TIMEOUT). Reported as a
+    /// `SyncReport::Answer` to `req`, written by [`Seam::worktrees_listed`].
     Worktrees { req: u64 },
     /// Read the session's workdir as `ask` says, within
-    /// [`WORKDIR_TIMEOUT`](crate::workdir::WORKDIR_TIMEOUT). Answer with
-    /// [`Seam::workdir_answered`], naming `req`.
+    /// [`WORKDIR_TIMEOUT`](crate::workdir::WORKDIR_TIMEOUT). Reported as a
+    /// `SyncReport::Answer` to `req`, written by [`Seam::workdir_answered`].
     Workdir { req: u64, ask: WorkdirAsk },
     /// Push the device file `source` into the session's workdir at `path`
     /// (see [`Action::PushWorkdirFile`](crate::Action::PushWorkdirFile)).
-    /// Answer with [`Seam::workdir_pushed`], naming `req`.
+    /// Reported as a `SyncReport::Answer` to `req`, written by
+    /// [`Seam::workdir_pushed`].
     PushWorkdirFile {
         req: u64,
         session: SessionId,
@@ -145,27 +148,27 @@ pub enum Request {
     CancelPush { req: u64 },
     /// Ask the server for its agent's usage limits, for the usage limits
     /// page, within [`USAGE_LIMITS_TIMEOUT`](crate::USAGE_LIMITS_TIMEOUT).
-    /// The engine answers with [`Seam::usage_limits_answered`], naming
-    /// `req`.
+    /// Reported as a `SyncReport::Answer` to `req`, written by
+    /// [`Seam::usage_limits_answered`].
     UsageLimits { req: u64 },
-    /// Ask the server to start logging its agent in (or join the login it
-    /// has open), within [`LOGIN_TIMEOUT`](crate::LOGIN_TIMEOUT). The
-    /// engine answers with [`Seam::login_started`], naming `req`.
+    /// Ask the server to start logging its agent in (or join the login it has
+    /// open), within [`LOGIN_TIMEOUT`](crate::LOGIN_TIMEOUT). Reported as a
+    /// `SyncReport::Answer` to `req`, written by [`Seam::login_started`].
     LoginStart { req: u64 },
     /// Send the code the login page showed for the flow `finish` names,
-    /// within [`LOGIN_TIMEOUT`](crate::LOGIN_TIMEOUT). The engine answers
-    /// with [`Seam::login_finished`], naming `req`. The code is a secret:
-    /// [`LoginFinish`]'s `Debug` leaves it out.
+    /// within [`LOGIN_TIMEOUT`](crate::LOGIN_TIMEOUT). Reported as a
+    /// `SyncReport::Answer` to `req`, written by [`Seam::login_finished`].
+    /// The code is a secret: [`LoginFinish`]'s `Debug` leaves it out.
     LoginFinish { req: u64, finish: LoginFinish },
     /// Count the lines of the downloaded blob at `path`, for the crop page,
     /// as a crop counts them ([`skywave_proto::crop::count`]), off the
-    /// model's thread: up to 64 MiB are read. Answer with
-    /// [`Seam::lines_counted`], naming `req`.
+    /// model's thread: up to 64 MiB are read. Reported as a
+    /// `SyncReport::Answer` to `req`, written by [`Seam::lines_counted`].
     CountLines { req: u64, path: PathBuf },
-    /// Stage the recording at `recording` and ask for its words, trying
-    /// again over a bad link until the server settles it
-    /// ([`transcribe_recording`](crate::transcription::transcribe_recording)).
-    /// Answer with [`Seam::transcribed`], naming `req`.
+    /// Stage the recording at `recording` and ask for its words, trying again
+    /// over a bad link until the server settles it
+    /// ([`engine::transcription`](crate::engine::transcription)). Reported as
+    /// a `SyncReport::Answer` to `req`, written by [`Seam::transcribed`].
     Transcribe { req: u64, recording: PathBuf },
     /// Stop transcription `req`: its answer is no longer wanted.
     CancelTranscription { req: u64 },
@@ -233,7 +236,7 @@ impl Seam {
     }
 
     /// The server a link would connect to now; `None` before pairing.
-    pub(crate) fn link_server(&self) -> Option<LinkServer> {
+    pub fn link_server(&self) -> Option<LinkServer> {
         self.with_state(|state| state.link_server())
     }
 
@@ -250,7 +253,7 @@ impl Seam {
     }
 
     /// Asks the engine for `request`, behind what earlier changes asked.
-    pub(crate) fn request(&self, request: Request) {
+    pub fn request(&self, request: Request) {
         self.core.shared.request(request);
     }
 
@@ -319,10 +322,7 @@ impl Seam {
     /// One blob with the lease a download of it holds: its reports through
     /// [`Seam::leased_blob_status`] fail with `UnknownBlob` once the blob
     /// is purged, even if the same id is registered again meanwhile.
-    pub(crate) fn leased_blob(
-        &self,
-        id: BlobId,
-    ) -> Result<Option<(BlobRecord, BlobLease)>, CoreError> {
+    pub fn leased_blob(&self, id: BlobId) -> Result<Option<(BlobRecord, BlobLease)>, CoreError> {
         self.with_state(|state| {
             let Some(record) = state.store.blob(id)? else {
                 return Ok(None);
@@ -995,7 +995,7 @@ impl Seam {
 
     /// [`Seam::blob_status`] for the download holding `lease`
     /// ([`Seam::leased_blob`]).
-    pub(crate) fn leased_blob_status(
+    pub fn leased_blob_status(
         &self,
         id: BlobId,
         lease: BlobLease,
@@ -1211,8 +1211,14 @@ fn own_image_temp(data_dir: &Path, id: BlobId) -> PathBuf {
 mod tests {
     use super::*;
     use crate::action::{Action, Route};
-    use crate::view::Screen;
-    use skywave_proto::EventKind;
+    use crate::attachment::attachment_dir;
+    use crate::model::AttachedImage;
+    use crate::store::Store;
+    use crate::store::schema::*;
+    use crate::view::{Link, Screen};
+    use skywave_proto::{
+        Attachment, BlobId as ProtoBlobId, BlobRef, Command, CommandKind, EventKind, ImageType,
+    };
 
     fn credentials(ca: &str) -> PairedCredentials {
         PairedCredentials {
@@ -1327,5 +1333,348 @@ mod tests {
             b"image"
         );
         assert!(!blob_dir(data_dir).join(id.0.to_string()).exists());
+    }
+
+    fn paired_seam(dir: &Path) -> Seam {
+        let seam = Core::open_detached(dir).unwrap().seam();
+        seam.pairing_succeeded(&"srv:7443".parse().unwrap(), credentials("CA"))
+            .unwrap();
+        seam
+    }
+
+    fn enqueue(seam: &Seam, text: &str) -> Command {
+        let command = Command {
+            id: CommandId::new(),
+            kind: CommandKind::SendMessage {
+                session_id: SessionId::new(),
+                context: skywave_proto::ContextId::first_of(SessionId::new()),
+                text: text.into(),
+                attachments: Vec::new(),
+            },
+        };
+        lock(&seam.core.shared.state)
+            .store
+            .enqueue(&command, &[])
+            .unwrap();
+        command
+    }
+
+    /// Writes `bytes` where this device keeps the image they hash to.
+    fn put_file(dir: &Path, bytes: &[u8]) -> ContentHash {
+        let sha256 = ContentHash::of(bytes);
+        std::fs::create_dir_all(attachment_dir(dir)).unwrap();
+        std::fs::write(attachment_path(dir, sha256), bytes).unwrap();
+        sha256
+    }
+
+    /// Attaches the image `bytes` make to a draft of `session`, as the model
+    /// does when the user attaches it.
+    fn attach_draft_image(seam: &Seam, session: SessionId, bytes: &[u8]) {
+        let image = AttachedImage {
+            sha256: ContentHash::of(bytes),
+            media_type: ImageType::Png,
+            size: bytes.len() as u64,
+            width: 4,
+            height: 3,
+        };
+        lock(&seam.core.shared.state)
+            .store
+            .attach_to_draft(session, &image, Utc::now())
+            .unwrap();
+    }
+
+    /// A link still running for the old server cannot write once the
+    /// device pairs with another one.
+    #[test]
+    fn a_link_bound_to_the_old_server_cannot_write_after_pairing_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let bound = seam.bound_to(seam.link_server().unwrap().replica);
+        let session_id = SessionId::new();
+        let batch = |from| EventBatch {
+            from: Seq(from),
+            events: vec![skywave_proto::Event {
+                session_id,
+                at: Utc::now(),
+                command_id: Some(CommandId::new()),
+                context: skywave_proto::ContextId::first_of(session_id),
+                kind: skywave_proto::EventKind::SessionCreated {
+                    workdir: "/srv".into(),
+                    context_name: "start".into(),
+                    from: None,
+                    worktree: None,
+                },
+            }],
+        };
+        bound.apply_events(&batch(1)).unwrap();
+
+        seam.pairing_succeeded(
+            &"other:7443".parse().unwrap(),
+            PairedCredentials {
+                device_id: DeviceId::new(),
+                device_key_pem: "KEY".into(),
+                device_cert_pem: "CERT".into(),
+                ca_cert_pem: "ANOTHER CA".into(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            bound.apply_events(&batch(1)),
+            Err(CoreError::Superseded)
+        ));
+        bound.set_link(PairedLink::Online { latency_ms: 1 });
+        assert_eq!(seam.cursor().unwrap(), Seq::ZERO);
+        assert_eq!(seam.core.view().link, Link::Connecting);
+
+        let fresh = seam.bound_to(seam.link_server().unwrap().replica);
+        fresh.apply_events(&batch(1)).unwrap();
+        assert_eq!(seam.cursor().unwrap(), Seq(1));
+    }
+
+    /// A row gone from the outbox, or answered, cannot be claimed, so it is
+    /// never handed over.
+    #[test]
+    fn a_row_gone_or_answered_cannot_be_claimed() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+
+        let deleted = enqueue(&seam, "deleted");
+        rusqlite::Connection::open(dir.path().join(crate::store::DB_FILE))
+            .unwrap()
+            .execute(
+                &format!("DELETE FROM {OUTBOX} WHERE {COMMAND_ID} = ?1"),
+                [deleted.id.0.to_string()],
+            )
+            .unwrap();
+        assert!(!seam.command_sending(deleted.id).unwrap());
+
+        let answered = enqueue(&seam, "answered");
+        seam.command_result(answered.id, &CommandResult::Accepted { seq: Seq(1) })
+            .unwrap();
+        assert!(!seam.command_sending(answered.id).unwrap());
+
+        let outbox = seam.with_state(|state| state.store.outbox()).unwrap();
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].tries, 0, "a refused claim counts nothing");
+    }
+
+    /// A batch of a session's creation and one user message carrying an
+    /// image per `(blob, bytes)`, each blob the hash of its bytes.
+    fn message_with_images(session_id: SessionId, images: &[(ProtoBlobId, &[u8])]) -> EventBatch {
+        let attachments = images
+            .iter()
+            .map(|(id, bytes)| Attachment {
+                blob: BlobRef {
+                    id: *id,
+                    size: bytes.len() as u64,
+                    sha256: ContentHash::of(bytes),
+                },
+                media_type: ImageType::Png,
+            })
+            .collect();
+        let event = |kind| skywave_proto::Event {
+            session_id,
+            at: Utc::now(),
+            command_id: None,
+            context: skywave_proto::ContextId::first_of(session_id),
+            kind,
+        };
+        EventBatch {
+            from: Seq(1),
+            events: vec![
+                event(EventKind::SessionCreated {
+                    workdir: "/srv".into(),
+                    context_name: "start".into(),
+                    from: None,
+                    worktree: None,
+                }),
+                event(EventKind::UserMessage {
+                    device_id: DeviceId::new(),
+                    text: "look at these".into(),
+                    attachments,
+                }),
+            ],
+        }
+    }
+
+    /// A message's image this device attached is available from its local
+    /// file as soon as the batch lands, and no download of it is queued. The
+    /// message's other image, which this device never attached, still
+    /// downloads.
+    #[test]
+    fn an_own_image_is_available_without_a_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let session = SessionId::new();
+        let own = b"an image this device attached";
+        let other = b"an image another device attached";
+        put_file(dir.path(), own);
+        attach_draft_image(&seam, session, own);
+        let (own_blob, other_blob) = (ProtoBlobId::new(), ProtoBlobId::new());
+
+        let applied = seam
+            .apply_events(&message_with_images(
+                session,
+                &[(own_blob, own), (other_blob, other)],
+            ))
+            .unwrap();
+
+        let own_path = blob_dir(dir.path()).join(own_blob.0.to_string());
+        let own_record = seam.blob(own_blob).unwrap().unwrap();
+        assert_eq!(
+            own_record.status,
+            BlobStatus::Available {
+                path: own_path.clone()
+            }
+        );
+        assert_eq!(std::fs::read(&own_path).unwrap(), own);
+        let other_record = seam.blob(other_blob).unwrap().unwrap();
+        assert_eq!(other_record.status, BlobStatus::NotDownloaded);
+        assert_eq!(applied.blobs, [other_blob]);
+        assert!(
+            !blob_dir(dir.path())
+                .join(format!("{}.own", own_blob.0))
+                .exists()
+        );
+        assert!(
+            !blob_dir(dir.path())
+                .join(format!("{}.own", other_blob.0))
+                .exists()
+        );
+    }
+
+    /// A blob the replica already knows gets no local file from a batch that
+    /// references it again: the planted file under its `.own` name is left
+    /// alone, and the blob stays available.
+    #[test]
+    fn a_known_blob_gets_no_own_image_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let session = SessionId::new();
+        let own = b"an image this device attached";
+        put_file(dir.path(), own);
+        attach_draft_image(&seam, session, own);
+        let own_blob = ProtoBlobId::new();
+        seam.apply_events(&message_with_images(session, &[(own_blob, own)]))
+            .unwrap();
+        assert!(matches!(
+            seam.blob(own_blob).unwrap().unwrap().status,
+            BlobStatus::Available { .. }
+        ));
+
+        let planted = blob_dir(dir.path()).join(format!("{}.own", own_blob.0));
+        std::fs::write(&planted, b"planted").unwrap();
+        seam.apply_events(&message_with_images(session, &[(own_blob, own)]))
+            .unwrap();
+
+        assert_eq!(std::fs::read(&planted).unwrap(), b"planted");
+        assert!(matches!(
+            seam.blob(own_blob).unwrap().unwrap().status,
+            BlobStatus::Available { .. }
+        ));
+    }
+
+    /// An image this device attached whose local file is gone is no image
+    /// to use: its blob stays not downloaded and is queued as any other.
+    #[test]
+    fn an_own_image_without_its_file_still_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let session = SessionId::new();
+        let gone = b"an image whose file is gone";
+        put_file(dir.path(), gone);
+        attach_draft_image(&seam, session, gone);
+        std::fs::remove_file(attachment_path(dir.path(), ContentHash::of(gone))).unwrap();
+        let blob = ProtoBlobId::new();
+
+        let applied = seam
+            .apply_events(&message_with_images(session, &[(blob, gone)]))
+            .unwrap();
+
+        assert_eq!(
+            seam.blob(blob).unwrap().unwrap().status,
+            BlobStatus::NotDownloaded
+        );
+        assert!(!blob_dir(dir.path()).join(blob.0.to_string()).exists());
+        assert_eq!(applied.blobs, [blob]);
+    }
+
+    /// A batch leaves the file of an image detached from a draft alone: its
+    /// row and file stay until the store opens again, so an attach of the
+    /// same image that lands after the batch still finds both.
+    #[test]
+    fn an_applied_batch_keeps_a_detached_images_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let session = SessionId::new();
+        let image = b"an image attached, then detached";
+        let sha256 = put_file(dir.path(), image);
+        attach_draft_image(&seam, session, image);
+        lock(&seam.core.shared.state)
+            .store
+            .detach_from_draft(session, sha256)
+            .unwrap();
+        let path = attachment_path(dir.path(), sha256);
+
+        seam.apply_events(&message_with_images(session, &[]))
+            .unwrap();
+
+        assert!(path.exists(), "a batch removed the image's file");
+        let rows = lock(&seam.core.shared.state).store.attachments().unwrap();
+        assert!(
+            rows.contains_key(&sha256),
+            "a batch removed the image's row"
+        );
+
+        drop(seam);
+        let store = Store::open(dir.path()).unwrap();
+        assert!(!path.exists(), "opening the store kept the image's file");
+        assert!(!store.attachments().unwrap().contains_key(&sha256));
+    }
+
+    /// An identity whose stored server address does not parse (the
+    /// address schema 29 dropped) is no pairing: the device shows the
+    /// pairing screen, unpaired, rather than `Connecting` with nothing
+    /// trying, and the engine has nothing to connect to.
+    #[test]
+    fn an_identity_without_a_usable_address_is_unpaired() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(crate::Store::open(dir.path()).unwrap());
+        let db = rusqlite::Connection::open(dir.path().join(crate::store::DB_FILE)).unwrap();
+        db.execute(
+            &format!(
+                "INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES ('server_address', 'host:port')"
+            ),
+            [],
+        )
+        .unwrap();
+        db.execute_batch(&format!(
+            "DROP TABLE {SAFETY_RULES};
+             ALTER TABLE {SERVER_FACTS} DROP COLUMN {TRANSCRIBE_OFFERED};
+             ALTER TABLE {SERVER_FACTS} DROP COLUMN {SCREEN_ENABLED};
+             ALTER TABLE {SESSIONS} DROP COLUMN {SAFETY_CHECK};
+             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE_REMOVED};
+             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE};"
+        ))
+        .unwrap();
+        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 11)
+            .unwrap();
+        drop(db);
+        crate::identity::write_legacy_identity(
+            dir.path(),
+            &PairedCredentials {
+                device_id: DeviceId::new(),
+                device_key_pem: "KEY".into(),
+                device_cert_pem: "CERT".into(),
+                ca_cert_pem: "CA".into(),
+            },
+        );
+        let core = Core::open_detached(dir.path()).unwrap();
+        let seam = core.seam();
+        assert!(seam.pairing().is_none());
+        let view = core.view();
+        assert_eq!(view.link, Link::Unpaired);
+        assert!(matches!(view.screen, Screen::Pairing(_)), "{view:?}");
+        assert!(seam.engine_start().server.is_none());
     }
 }

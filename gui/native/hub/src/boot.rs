@@ -11,10 +11,10 @@ use std::thread;
 use std::time::Duration;
 
 use skywave_replica::{
-    Core, CoreError, EngineConfig, InsideRuntime, StillInUse, SubscriptionId, SyncEngine,
-    SyncInbox, SyncReport, ViewState, engine_requests,
+    Core, CoreError, StillInUse, SubscriptionId, SyncInbox, SyncReport, ViewState,
 };
 use skywave_replica_https::HttpsConnector;
+use skywave_sync::{EngineConfig, InsideRuntime, SyncEngine, engine_requests};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 

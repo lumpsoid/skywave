@@ -43,7 +43,8 @@ Android app; the Kotlin head it replaced is gone (D28).
 |--------------------|------|
 | `skywave-proto`    | Versioned wire types shared by daemon and core |
 | `skywaved`         | Server daemon: agent supervisor, event log, HTTPS API, admin CLI |
-| `skywave-replica`  | All client logic: state machine, sync, outbox, local replica. Sync moves to a crate of its own (D72) |
+| `skywave-replica`  | The device's copy of the server's log and its outbox: state machine, storage, and the pure rules sync follows. No runtime, no thread |
+| `skywave-sync`     | The sync engine, on a tokio runtime of its own: the link, the outbox sender, blob downloads, uploads and transcriptions. Depends on `skywave-replica`, never the reverse, and holds no handle to a replica; only the heads that open the core, and tests, depend on it |
 | `skywave-replica-https` | The connection to the server: mutual TLS, the connection pool, zstd, the pairing client. Implements the replica's `Connector` and `Transport`; only the heads that open the core, and tests, depend on it |
 | `skywave-present`  | Head-side presentation every head shares: timeline sections, neutral wording, UTF-16 cursors, the display filter for agent content (control characters dropped, bidi controls escaped visibly); pure, on `skywave-replica` only |
 | `skywave-safety`   | The safety check (D59): proves a shell command read-only and inside a workdir, on a parsed AST. No side effects (reads only file metadata); used by `skywaved` |
@@ -57,7 +58,8 @@ Crates live under `crates/`. Every crate carries the `skywave-` prefix (the
 daemon binary is `skywaved`); a crate named `core` would shadow Rust's
 built-in `core`. Heads depend on `skywave-replica` (and `skywave-present`),
 never on `skywave-proto`. Where a head opens the core it also names
-`skywave-replica-https`, to hand the core its connection.
+`skywave-sync`, to start the engine beside it, and `skywave-replica-https`, to
+hand the engine its connection.
 
 One exception to the prefix: the Flutter head's bridge crate is named `hub`
 and lives at `gui/native/hub`, because rinf's build tooling (cargokit) finds
@@ -71,7 +73,8 @@ core.dispatch(Action)          // intents: SendMessage, Approve(id), OpenSession
 core.subscribe(|ViewState| ..) // immutable per-screen snapshots
 ```
 
-- The core owns all logic and I/O (network, SQLite, internal tokio runtime).
+- The core owns all logic and the storage (SQLite); the network and its tokio
+  runtime are the sync engine's, which the head starts beside it.
 - Heads render `ViewState` and own platform concerns only (notifications,
   key storage, clipboard).
 - Startup always hydrates from the local replica, then reconnects. A cold
@@ -1073,8 +1076,8 @@ engine**); every report is persisted, then pushed as a new `ViewState`.
 The head runs what goes beside the core, and stops it before
 `Core::close`:
 
-- The sync engine, `SyncEngine::start(start, config, requests, reports,
-  failed)`, on a tokio runtime of its own. `Core::open` returns what it starts
+- The sync engine of `skywave-sync`, `SyncEngine::start(start, config,
+  requests, reports, failed)`, on a tokio runtime of its own. `Core::open` returns what it starts
   from as plain values (`EngineStart`: the data dir, the paired server, the
   blobs to download), and `engine_requests()` makes the queue that carries the
   core's `Request`s to it. The engine holds no handle to the core. The
@@ -1209,7 +1212,7 @@ no longer decodes rather than failing.
   workdir (a plain session started in a worktree joins its repo); else the
   workdir. A plain create makes no git call. The worktrees screen (below)
   lists them; the TUI has no worktree UI yet.
-- **Sync engine** (D7): it does the I/O and asks pure rules in
+- **Sync engine** (D7, `skywave-sync`): it does the I/O and asks pure rules in
   `skywave-replica`'s `engine` what to do next: `engine::link` when a
   connection ends (wait, or stop), `engine::outbox` when a send fails (send
   again, give up, or let the log settle it), `engine::upload` when an upload
@@ -2069,7 +2072,7 @@ hub (gui/native/hub, rinf)   maps snapshots to GUI-shaped signals, intents to Ac
    ▲                         │
 skywave-present              sections, wording, policies (shared with the TUI)
    ▲                         │ dispatcher thread (FIFO)
-skywave-replica              all logic, sync, replica
+skywave-replica              all logic, replica; skywave-sync runs beside it
 ```
 
 - **Signals** are per feature: `LinkUpdate`, `ScreenUpdate`, `AppScreenUpdate`, `SearchUpdate`

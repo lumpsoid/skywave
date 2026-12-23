@@ -29,11 +29,12 @@ use skywave_proto::{
     ScreenKey, ScreenOutcome, ScreenShot, SessionId, SessionState,
 };
 use skywave_replica::{
-    Action, AppCapture, ApprovalStatus, BlobState, BlobView, Decision, DeviceRef, EngineConfig,
-    Entry, FailReason, FullView, Link, OutboxStatus, Outgoing, RejectReason, Screen,
+    Action, AppCapture, ApprovalStatus, BlobState, BlobView, Decision, DeviceRef, Entry,
+    FailReason, FullView, Link, OutboxStatus, Outgoing, RejectReason, Screen,
     SessionState as ViewSessionState, TimelineItem, ViewState,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_sync::EngineConfig;
 use skywave_testkit::{LinkProfile, LinkProxy, LinkStats, Rng, seed};
 use skywaved::agent::HistoryRead;
 use skywaved::agent::fake::{FakeAgent, FakeInput, FakeOutside, FakeScript, Gate, Step};

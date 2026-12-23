@@ -12,10 +12,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use skywave_replica::{
-    Action, BlobState, BoxFuture, ChangedFile, ChangesResult, Connector, DiffBody, EngineConfig,
-    ExpectedRun, FileChange, Identity, PairError, Paired, Screen, ServerAddress, Transport,
-    TransportError, ViewState, WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
+    Action, BlobState, BoxFuture, ChangedFile, ChangesResult, Connector, DiffBody, ExpectedRun,
+    FileChange, Identity, PairError, Paired, Screen, ServerAddress, Transport, TransportError,
+    ViewState, WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
 };
+use skywave_sync::EngineConfig;
 use skywaved::agent::fake::{FakeAgent, FakeScript};
 use support::{Client, Daemon, config};
 

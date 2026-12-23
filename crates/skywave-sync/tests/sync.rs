@@ -20,11 +20,12 @@ use skywave_proto::{
     EventKind, EventsQuery, HelloResponse, RejectReason, Seq, SessionId, SessionState,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Core, Decision, EngineConfig,
-    Entry, FailReason, Link, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing,
-    PendingChange, Route, Screen, SessionRow, TimelineItem, Transport, TransportError, ViewState,
+    Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Core, Decision, Entry, FailReason,
+    Link, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing, PendingChange, Route, Screen,
+    SessionRow, TimelineItem, Transport, TransportError, ViewState,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_sync::EngineConfig;
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
 use skywaved::devices;

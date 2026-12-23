@@ -537,7 +537,8 @@ proxy, and adb helpers. `run.sh` without arguments prints how to use it.
 | Crate | Role |
 |-------|------|
 | `skywaved` | Server daemon: agent supervisor, shell runner, event log, blob store, CA, mTLS HTTPS API, admin CLI |
-| `skywave-replica` | All client logic: local replica, outbox, sync engine, blob downloads, view state |
+| `skywave-replica` | All client logic: local replica, outbox, the rules of sync, view state |
+| `skywave-sync` | Sync engine: reconnects, pulls the log, sends the outbox, moves blobs |
 | `skywave-replica-https` | The device's connection to the server: mutual TLS, pairing, compression |
 | `skywave-tui` | Terminal head built on ratatui; renders the replica's view state and nothing else |
 | `skywave-proto` | Versioned, agent-agnostic wire types |

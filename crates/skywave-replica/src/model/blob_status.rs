@@ -19,7 +19,7 @@ pub enum BlobStatus {
     /// stopped when the policy went back to `OnDemand`. The `got` bytes it
     /// paid for stay in the partial file at `path`, so asking for the blob
     /// (or `Eager`) resumes from them; a restart under `OnDemand` leaves
-    /// it (`crate::blobs`, "What gets downloaded"). Stored as
+    /// it (`skywave-sync`'s downloader, "What gets downloaded"). Stored as
     /// `not_downloaded` with `got` and `path` set, which no other status
     /// writes, so the `blobs` CHECK and the schema stay.
     Stopped {

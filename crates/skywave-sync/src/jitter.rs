@@ -1,5 +1,5 @@
 //! The randomness of reconnect delays, drawn at the edge so that
-//! [`Backoff`](crate::Backoff) stays a pure rule.
+//! [`Backoff`](skywave_replica::Backoff) stays a pure rule.
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -7,7 +7,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 
 /// Where the sync engine draws the random value of a
-/// [`Backoff::delay`](crate::Backoff::delay): values in `[0, 1]`. Injectable
+/// [`Backoff::delay`](skywave_replica::Backoff::delay): values in `[0, 1]`. Injectable
 /// so tests see exact delays.
 #[derive(Clone)]
 pub struct Jitter(Arc<dyn Fn() -> f64 + Send + Sync>);

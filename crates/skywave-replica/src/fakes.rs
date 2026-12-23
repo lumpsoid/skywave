@@ -1,82 +1,31 @@
-//! Stands in for the network in this crate's tests.
+//! What the tests of crates above this one do to a core that only its owner
+//! may: play the engine, and look at the store behind the model.
 
-use std::sync::Arc;
+use crate::client::{Core, lock};
+use crate::seam::{Request, Seam};
+use crate::store::Store;
 
-use crate::identity::Identity;
-use crate::model::ServerAddress;
-use crate::pairing::{PairError, Paired};
-use crate::sync::EngineConfig;
-use crate::transport::{BoxFuture, Connector, ExpectedRun, Transport, TransportError};
-
-/// A [`Connector`] whose transports a test makes. It never pairs.
-pub(crate) struct FakeConnector<F>(F);
-
-impl FakeConnector<()> {
-    /// Every connect is answered by `connect`.
-    pub(crate) fn answering<F>(connect: F) -> Arc<dyn Connector>
-    where
-        F: Fn() -> Result<Arc<dyn Transport>, TransportError> + Send + Sync + 'static,
-    {
-        Arc::new(FakeConnector(connect))
+impl Seam {
+    /// The core this handle is to.
+    pub fn core(&self) -> &Core {
+        &self.core
     }
 
-    /// Every connect reaches `server`.
-    pub(crate) fn to(server: Arc<impl Transport + 'static>) -> Arc<dyn Connector> {
-        FakeConnector::answering(move || Ok(server.clone()))
-    }
-}
-
-/// No server to reach.
-pub(crate) struct Offline;
-
-impl Connector for Offline {
-    fn connect(
-        &self,
-        _: &ServerAddress,
-        _: &dyn Identity,
-        _: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
-        Err(TransportError::Unreachable("no network".into()))
+    /// The next request a detached core made, if one waits. The receiver
+    /// stays for the next call, unlike with [`Seam::take_requests`].
+    pub fn next_request(&self) -> Option<Request> {
+        lock(&self.core.shared.request_rx)
+            .as_ref()
+            .and_then(|requests| requests.try_recv().ok())
     }
 
-    fn pair<'a>(
-        &'a self,
-        _: &'a ServerAddress,
-        _: &'a str,
-        _: &'a str,
-        _: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        Box::pin(async { Err(PairError::Unreachable("no network".into())) })
-    }
-}
-
-impl<F> Connector for FakeConnector<F>
-where
-    F: Fn() -> Result<Arc<dyn Transport>, TransportError> + Send + Sync,
-{
-    fn connect(
-        &self,
-        _: &ServerAddress,
-        _: &dyn Identity,
-        _: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
-        (self.0)()
+    /// Reads or changes the store past the model; [`Seam::resync`] shows it.
+    pub fn with_store<R>(&self, access: impl FnOnce(&mut Store) -> R) -> R {
+        access(&mut lock(&self.core.shared.state).store)
     }
 
-    fn pair<'a>(
-        &'a self,
-        address: &'a ServerAddress,
-        code: &'a str,
-        fingerprint: &'a str,
-        device_name: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        Offline.pair(address, code, fingerprint, device_name)
-    }
-}
-
-/// An engine with no server to reach.
-impl Default for EngineConfig {
-    fn default() -> Self {
-        EngineConfig::new(Offline)
+    /// Reloads the model from the store, as opening the core does.
+    pub fn resync(&self) {
+        lock(&self.core.shared.state).resync();
     }
 }

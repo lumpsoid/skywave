@@ -3,10 +3,9 @@
 //! Heads use [`Core::open`], [`Core::dispatch`] with an [`Action`], and
 //! [`Core::subscribe`] to receive [`ViewState`] snapshots (architecture.md "Client core"). They
 //! depend on this crate only, never on `skywave-proto`. The core runs
-//! nothing: the head starts the [`SyncEngine`], which pairs, pulls the log,
-//! drains the outbox and reconnects, from what the core opened with, runs
-//! the [`SyncInbox`] that writes what it reports, and suspends, resumes and
-//! stops it.
+//! nothing: the head starts the sync engine (`skywave-sync`), which pairs,
+//! pulls the log, drains the outbox and reconnects, from what the core opened
+//! with, and runs the [`SyncInbox`] that writes what it reports.
 //!
 //! - [`view`]: the snapshot types heads render.
 //! - [`action`]: the user intents heads dispatch.
@@ -22,8 +21,8 @@
 //! - [`transport`]: the [`Transport`] trait to the server and its typed
 //!   errors, and the [`Connector`] a head opens the core with;
 //!   `skywave-replica-https` implements both.
-//! - blob downloads ([`blob_dir`]) follow the [`BlobPolicy`] apart from
-//!   event sync.
+//! - blob files ([`blob_dir`]): the engine downloads them by the
+//!   [`BlobPolicy`], apart from event sync.
 //! - [`workdir`]: reads of a session's workdir and the answers the replica
 //!   keeps.
 //! - [`search`]: what a search of the open session's timeline matches.
@@ -37,10 +36,9 @@ mod client;
 mod completion;
 mod conversations;
 pub mod engine;
-#[cfg(test)]
+#[cfg(feature = "fakes")]
 mod fakes;
 pub mod identity;
-mod jitter;
 mod limits;
 mod lines;
 pub mod lock;
@@ -54,8 +52,6 @@ mod snippets;
 mod state_machine;
 mod storage;
 pub mod store;
-mod sync;
-mod sync_engine;
 mod sync_inbox;
 mod sync_messages;
 pub mod transcription;
@@ -65,14 +61,13 @@ pub mod workdir;
 mod worktrees;
 
 pub use action::{Action, Route};
-pub use blobs::{blob_dir, read_head};
+pub use blobs::{blob_dir, part_path, read_head, remove_blob_files};
 pub use client::{Core, CoreError, Deliverer, StillInUse, SubscriptionId};
 pub use engine::backoff::Backoff;
 pub use engine::downloads::{BlobFacts, BlobQueueChange};
 pub use engine::link::WALL_CHECK;
 pub use engine::outbox::MAX_SERVER_ERRORS;
 pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
-pub use jitter::Jitter;
 pub use lines::LineIndex;
 pub use lock::LockError;
 pub use login::LoginCode;
@@ -91,19 +86,15 @@ pub use skywave_proto::{
     ScreenKey, ScreenOutcome, ScreenShot,
 };
 pub use store::{Applied, Db, LogCheck, Snapshot, Store, StoreError};
-pub use sync::{
-    CONVERSATIONS_TIMEOUT, DEFAULT_WAIT_SECS, EngineConfig, LOGIN_TIMEOUT, RECLAIM_TIMEOUT,
-    STORAGE_TIMEOUT, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT, WallClock, default_device_name,
-};
-pub use sync_engine::{EngineRequests, InsideRuntime, SyncEngine, engine_requests};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,
     SyncReport,
 };
 pub use transport::{
-    BlobBody, BlobDownload, BoxFuture, Connector, ExpectedRun, StagedUpload, Transport,
-    TransportError, UploadFile,
+    BlobBody, BlobDownload, BoxFuture, CONVERSATIONS_TIMEOUT, Connector, DIRS_TIMEOUT, ExpectedRun,
+    LOGIN_TIMEOUT, RECLAIM_TIMEOUT, STORAGE_TIMEOUT, StagedUpload, Transport, TransportError,
+    USAGE_LIMITS_TIMEOUT, UploadFile, WORKTREES_TIMEOUT,
 };
 pub use view::TranscriptionState;
 pub use view::{

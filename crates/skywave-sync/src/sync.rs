@@ -15,7 +15,7 @@
 //! - `RetryNow` cuts short the link's backoff wait, if it is waiting, to
 //!   [`Backoff::RETRY_NOW_MIN`] after the failure.
 //! - `DownloadBlob` and `BlobPolicyChanged` go to the blob queue; the blob
-//!   downloader (see [`crate::blobs`]) runs beside the link, on its own
+//!   downloader (see [`crate::downloader`]) runs beside the link, on its own
 //!   task and connections, so blobs never hold up the pull or the sender.
 //!   It asks the replica's owner for what it reads and writes there
 //!   ([`SyncReport::Blob`]), and `Blob` is the answer.
@@ -36,13 +36,13 @@
 //!
 //! **The link** runs while the device is paired, not rejected and not
 //! suspended. It never touches the replica: it reports what it brings to the
-//! replica's owner ([`SyncInbox`](crate::sync_inbox::SyncInbox)), which writes
-//! it and answers with orders ([`crate::sync_messages`]). Each connection
+//! replica's owner ([`SyncInbox`](skywave_replica::SyncInbox)), which writes
+//! it and answers with orders ([`LinkOrder`]). Each connection
 //! starts with `hello`, then runs three loops side by side until one fails,
 //! with [`route`] handing each order to the loop it is for:
 //! - the *pull loop* long-polls `GET /v1/events` from the cursor it was
 //!   started at and reports every batch, which the owner applies in one
-//!   transaction ([`Seam::apply_events`](crate::Seam::apply_events)) before the next is asked for;
+//!   transaction ([`Seam::apply_events`](skywave_replica::Seam::apply_events)) before the next is asked for;
 //! - the *outbox sender* sends the command it is handed, which the owner
 //!   claimed on disk first, and reports what became of it. The owner hands
 //!   over one at a time, oldest first, so
@@ -51,7 +51,7 @@
 //!   (4xx), an unreadable reply or a server error (5xx) is an answer about
 //!   one command, so it keeps the connection and the pull going
 //!   ([`send_command`]); after
-//!   [`MAX_SERVER_ERRORS`](crate::MAX_SERVER_ERRORS) server errors in a row
+//!   [`MAX_SERVER_ERRORS`](skywave_replica::MAX_SERVER_ERRORS) server errors in a row
 //!   the command is settled from the log instead of sent again. A failure
 //!   of the command's request alone (a timeout, a broken connection, a
 //!   408: [`TransportError::failed_request`]) is no answer, but it keeps
@@ -70,7 +70,7 @@
 //! head `hello` reported (or a later batch revealed), else
 //! `Online { latency_ms }` with `hello`'s round trip — blob downloads play
 //! no part: metadata synced counts as synced (D6). A `hello` whose log lost
-//! events the replica holds ([`Seam::log_checked`](crate::Seam::log_checked)) shows
+//! events the replica holds ([`Seam::log_checked`](skywave_replica::Seam::log_checked)) shows
 //! `Rejected(HistoryLost)` before anything is pulled or sent, and stops the
 //! link until the user resets the replica. Every later request names the
 //! run that `hello` reached ([`ExpectedRun`]), so a server in another run
@@ -96,13 +96,13 @@
 //! wall clock ([`EngineConfig::wall_clock`]), read once per failure. The
 //! wait ends once either clock says the delay has passed: the monotonic
 //! clock stops while a device sleeps, so the link also checks the wall
-//! clock every [`WALL_CHECK`](crate::WALL_CHECK) and retries soon after the
+//! clock every [`WALL_CHECK`](skywave_replica::WALL_CHECK) and retries soon after the
 //! `retry_at` it showed, and a `RetryNow` after a long sleep retries at once.
 //!
 //! What to do next is decided by pure rules, which the loops here ask and
-//! carry out: [`crate::engine::link`] when a connection ends,
-//! [`crate::engine::outbox`] when a send fails, [`crate::engine::upload`] when
-//! an upload or a workdir write is answered, [`crate::engine::downloads`]
+//! carry out: [`skywave_replica::engine::link`] when a connection ends,
+//! [`skywave_replica::engine::outbox`] when a send fails, [`skywave_replica::engine::upload`] when
+//! an upload or a workdir write is answered, [`skywave_replica::engine::downloads`]
 //! which blob is next and what a failed try at one means.
 //!
 //! [`SyncEngine::suspend`](crate::SyncEngine::suspend) stops the link and the
@@ -112,7 +112,7 @@
 //! again from `Connecting`. Pairing runs regardless.
 //!
 //! Pairing with another server resets the replica
-//! ([`Seam::pairing_succeeded`](crate::Seam::pairing_succeeded)) while a link to the old one may still be
+//! ([`Seam::pairing_succeeded`](skywave_replica::Seam::pairing_succeeded)) while a link to the old one may still be
 //! running. What the link and the downloader report names the server they
 //! were started for ([`ConnectionId::replica`], [`SyncReport::Blob`]): both
 //! have their writes refused from then on, until the `Connect` that follows
@@ -131,59 +131,37 @@ use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
     Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, WriteFileRequest,
 };
+use skywave_replica::attachment::attachment_path;
+use skywave_replica::engine::backoff::Backoff;
+use skywave_replica::engine::link::{Ended, LinkError, Next, Reconnect, synced};
+use skywave_replica::engine::outbox::{AfterFailure, Resends};
+use skywave_replica::engine::upload::{
+    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
+};
+use skywave_replica::identity::Identity;
+use skywave_replica::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
+use skywave_replica::transport::{
+    Connector, ExpectedRun, StagedUpload, Transport, TransportError, UploadFile,
+};
+use skywave_replica::view::{CommandId, LinkRejection, PairedLink};
+use skywave_replica::workdir::{
+    PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
+};
+use skywave_replica::{
+    CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, EngineStart, LOGIN_TIMEOUT, LinkOrder,
+    LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT, SendOutcome,
+    SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
+};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::attachment::attachment_path;
-use crate::blobs::{Downloads, run_downloader};
-use crate::engine::backoff::Backoff;
-use crate::engine::link::{Ended, LinkError, Next, Reconnect, synced};
-use crate::engine::outbox::{AfterFailure, Resends};
-use crate::engine::upload::{
-    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
-};
-use crate::identity::Identity;
+use crate::downloader::{Downloads, run_downloader};
 use crate::jitter::Jitter;
-use crate::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
-use crate::seam::{EngineStart, LinkServer, Request};
+use crate::reports::SyncReports;
 use crate::sync_engine::EngineTasks;
-use crate::sync_messages::{
-    ConnectionId, LinkOrder, LinkReport, PageAnswer, SendOutcome, SyncReport, SyncReports,
-};
-use crate::transport::{
-    Connector, ExpectedRun, StagedUpload, Transport, TransportError, UploadFile,
-};
-use crate::view::{CommandId, LinkRejection, PairedLink};
-use crate::workdir::{
-    PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
-};
 
 /// Long-poll wait the engine asks for by default; the server caps it at 60.
 pub const DEFAULT_WAIT_SECS: u32 = 30;
-/// Longest a directory listing for completion may take, connecting included.
-pub const DIRS_TIMEOUT: Duration = Duration::from_secs(5);
-/// Longest a conversation listing for the picker may take, connecting
-/// included: above the server's own 10 s for the scan, so its `503` (or
-/// a truncated listing) arrives before this gives up.
-pub const CONVERSATIONS_TIMEOUT: Duration = Duration::from_secs(12);
-/// Longest a storage report may take, connecting included: above the
-/// server's own 10 s, so its `503` arrives before this gives up.
-pub const STORAGE_TIMEOUT: Duration = Duration::from_secs(12);
-/// Longest a storage reclaim may take, connecting included: above the
-/// server's own 600 s for the `VACUUM`, so its answer arrives before this
-/// gives up.
-pub const RECLAIM_TIMEOUT: Duration = Duration::from_secs(610);
-/// How long the worktrees screen waits for the list: the server runs git in
-/// every worktree.
-pub const WORKTREES_TIMEOUT: Duration = Duration::from_secs(20);
-/// Longest a usage limits read may take, connecting included: above the
-/// server's own 20 s, so its `503` arrives before this gives up.
-pub const USAGE_LIMITS_TIMEOUT: Duration = Duration::from_secs(25);
-/// Longest a login start or finish may take, connecting included: above
-/// the server's own 20 s, so its `503` arrives before this gives up. A
-/// finish cut short keeps going on the server; resending it gets its
-/// outcome.
-pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// How the sync engine talks to the server; [`EngineConfig::new`] is what
 /// heads use.
@@ -461,7 +439,7 @@ impl Engine {
                 self.read_device(
                     "a device storage report",
                     req,
-                    move || crate::store::read_device_storage(&data_dir),
+                    move || skywave_replica::store::read_device_storage(&data_dir),
                     PageAnswer::DeviceStorage,
                 );
             }
@@ -575,9 +553,10 @@ impl Engine {
             }
             Request::DiscardRecording(path) => {
                 self.tasks.spawn("a recording's removal", async move {
-                    let _ =
-                        tokio::task::spawn_blocking(move || crate::transcription::discard(&path))
-                            .await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        skywave_replica::transcription::discard(&path)
+                    })
+                    .await;
                 });
             }
             Request::CountLines { req, path } => self.read_device(
@@ -1157,7 +1136,7 @@ async fn pull(
 
 /// The outbox sender: sends each command it is handed and reports what became
 /// of it. The owner hands over one at a time, and claims it on disk first
-/// ([`Seam::command_sending`](crate::Seam::command_sending)), so the server never sees a command with
+/// ([`Seam::command_sending`](skywave_replica::Seam::command_sending)), so the server never sees a command with
 /// `tries == 0`.
 ///
 /// Sets `progress` once the server settles a command.
@@ -1683,28 +1662,24 @@ mod tests {
 
     use chrono::TimeDelta;
     use skywave_proto::{
-        Attachment, BlobId as ProtoBlobId, BlobRef, Command, CommandId, CommandKind, CommandResult,
-        ContentHash, EventBatch, EventKind, HelloResponse, ImageType, PROTOCOL_VERSION, ServerId,
-        SessionId, TranscribeRequest, TranscribeResult, UploadResult, WriteFileRequest,
-        WriteFileResult,
+        BlobId as ProtoBlobId, Command, CommandId, CommandKind, CommandResult, ContentHash,
+        EventBatch, HelloResponse, ImageType, PROTOCOL_VERSION, ServerId, SessionId,
+        TranscribeRequest, TranscribeResult, UploadResult, WriteFileRequest, WriteFileResult,
     };
 
     use super::*;
-    use crate::attachment::attachment_dir;
-    use crate::blobs::blob_dir;
-    use crate::client::CoreError;
-    use crate::engine::link::WALL_CHECK;
-    use crate::engine::outbox::MAX_SERVER_ERRORS;
-    use crate::engine::upload::UploadRefusal;
+    use skywave_replica::attachment::attachment_dir;
+    use skywave_replica::engine::link::WALL_CHECK;
+    use skywave_replica::engine::outbox::MAX_SERVER_ERRORS;
+    use skywave_replica::engine::upload::UploadRefusal;
+    use skywave_replica::identity::PairedCredentials;
+    use skywave_replica::model::{AttachedImage, OutboxEntry, OutboxStatus};
+    use skywave_replica::store::schema::*;
+    use skywave_replica::transport::{BlobDownload, BoxFuture};
+    use skywave_replica::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
+    use skywave_replica::{Core, Seam, SyncInbox};
+
     use crate::fakes::FakeConnector;
-    use crate::identity::PairedCredentials;
-    use crate::model::{AttachedImage, BlobStatus, OutboxEntry, OutboxStatus};
-    use crate::store::Store;
-    use crate::store::schema::*;
-    use crate::sync_inbox::SyncInbox;
-    use crate::transport::{BlobDownload, BoxFuture};
-    use crate::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
-    use crate::{Core, Seam};
 
     /// The one log, in one run, every fake server here serves: whatever
     /// run it is asked about is the current one.
@@ -1861,9 +1836,7 @@ mod tests {
         /// dropped.
         fn serve(&self) {
             loop {
-                let next = crate::client::lock(&self.seam.core.shared.request_rx)
-                    .as_ref()
-                    .and_then(|requests| requests.try_recv().ok());
+                let next = self.seam.next_request();
                 match next {
                     Some(request @ (Request::Link { .. } | Request::Blob { .. })) => {
                         (self.engine)(request);
@@ -2021,54 +1994,6 @@ mod tests {
         }
     }
 
-    /// A link still running for the old server cannot write once the
-    /// device pairs with another one.
-    #[test]
-    fn a_link_bound_to_the_old_server_cannot_write_after_pairing_elsewhere() {
-        let dir = tempfile::tempdir().unwrap();
-        let seam = paired_seam(dir.path());
-        let bound = seam.bound_to(seam.link_server().unwrap().replica);
-        let session_id = SessionId::new();
-        let batch = |from| EventBatch {
-            from: Seq(from),
-            events: vec![skywave_proto::Event {
-                session_id,
-                at: chrono::Utc::now(),
-                command_id: Some(CommandId::new()),
-                context: skywave_proto::ContextId::first_of(session_id),
-                kind: skywave_proto::EventKind::SessionCreated {
-                    workdir: "/srv".into(),
-                    context_name: "start".into(),
-                    from: None,
-                    worktree: None,
-                },
-            }],
-        };
-        bound.apply_events(&batch(1)).unwrap();
-
-        seam.pairing_succeeded(
-            &"other:7443".parse().unwrap(),
-            PairedCredentials {
-                device_id: DeviceId::new(),
-                device_key_pem: "KEY".into(),
-                device_cert_pem: "CERT".into(),
-                ca_cert_pem: "ANOTHER CA".into(),
-            },
-        )
-        .unwrap();
-        assert!(matches!(
-            bound.apply_events(&batch(1)),
-            Err(CoreError::Superseded)
-        ));
-        bound.set_link(PairedLink::Online { latency_ms: 1 });
-        assert_eq!(seam.cursor().unwrap(), Seq::ZERO);
-        assert_eq!(seam.core.view().link, Link::Connecting);
-
-        let fresh = seam.bound_to(seam.link_server().unwrap().replica);
-        fresh.apply_events(&batch(1)).unwrap();
-        assert_eq!(seam.cursor().unwrap(), Seq(1));
-    }
-
     /// Reconnect delays double per attempt up to the cap, with the injected
     /// jitter, on tokio's paused clock; a successful pull resets them. The
     /// view's `retry_at` is the wall-clock failure plus that delay and
@@ -2080,7 +2005,7 @@ mod tests {
         let seam = paired_seam(dir.path());
         let links = Arc::new(Mutex::new(Vec::new()));
         let sink = links.clone();
-        seam.core
+        seam.core()
             .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(FlakyServer::default());
@@ -2203,7 +2128,7 @@ mod tests {
         let seam = paired_seam(dir.path());
         let links = Arc::new(Mutex::new(Vec::new()));
         let sink = links.clone();
-        seam.core
+        seam.core()
             .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(FlakyServer::default());
@@ -2255,8 +2180,8 @@ mod tests {
         // Another snapshot later in the same wait (here: a queued command)
         // carries the very same link value.
         let published = links.lock().unwrap().len();
-        seam.core
-            .dispatch(crate::Action::CreateSession {
+        seam.core()
+            .dispatch(skywave_replica::Action::CreateSession {
                 conversation: None,
                 workdir: "/srv".into(),
                 worktree: None,
@@ -2402,7 +2327,7 @@ mod tests {
             .collect();
         let links = Arc::new(Mutex::new(Vec::new()));
         let sink = links.clone();
-        seam.core
+        seam.core()
             .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(CuttingServer::default());
@@ -2544,7 +2469,7 @@ mod tests {
         let seam = paired_seam(dir.path());
         let links = Arc::new(Mutex::new(Vec::new()));
         let sink = links.clone();
-        seam.core
+        seam.core()
             .subscribe(move |view| sink.lock().unwrap().push(view.link));
         let (server, slept, config) = long_waits();
         let engine = TestEngine::spawn(&seam, config);
@@ -2569,50 +2494,11 @@ mod tests {
         engine.task.abort();
     }
 
-    /// An identity whose stored server address does not parse (the
-    /// address schema 29 dropped) is no pairing: the device shows the
-    /// pairing screen, unpaired, rather than `Connecting` with nothing
-    /// trying, and the engine has nothing to connect to.
+    /// Without a pairing the engine has nothing to connect to.
     #[tokio::test(start_paused = true)]
-    async fn an_identity_without_a_usable_address_is_unpaired() {
+    async fn an_unpaired_device_never_connects() {
         let dir = tempfile::tempdir().unwrap();
-        drop(crate::Store::open(dir.path()).unwrap());
-        let db = rusqlite::Connection::open(dir.path().join(crate::store::DB_FILE)).unwrap();
-        db.execute(
-            &format!(
-                "INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES ('server_address', 'host:port')"
-            ),
-            [],
-        )
-        .unwrap();
-        db.execute_batch(&format!(
-            "DROP TABLE {SAFETY_RULES};
-             ALTER TABLE {SERVER_FACTS} DROP COLUMN {TRANSCRIBE_OFFERED};
-             ALTER TABLE {SERVER_FACTS} DROP COLUMN {SCREEN_ENABLED};
-             ALTER TABLE {SESSIONS} DROP COLUMN {SAFETY_CHECK};
-             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE_REMOVED};
-             ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE};"
-        ))
-        .unwrap();
-        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 11)
-            .unwrap();
-        drop(db);
-        crate::identity::write_legacy_identity(
-            dir.path(),
-            &PairedCredentials {
-                device_id: DeviceId::new(),
-                device_key_pem: "KEY".into(),
-                device_cert_pem: "CERT".into(),
-                ca_cert_pem: "CA".into(),
-            },
-        );
         let core = Core::open_detached(dir.path()).unwrap();
-        let seam = core.seam();
-        assert!(seam.pairing().is_none());
-        let view = core.view();
-        assert_eq!(view.link, Link::Unpaired);
-        assert!(matches!(view.screen, Screen::Pairing(_)), "{view:?}");
-
         let connects = Arc::new(AtomicUsize::new(0));
         let counted = connects.clone();
         let config = EngineConfig {
@@ -2622,7 +2508,7 @@ mod tests {
             }),
             ..EngineConfig::default()
         };
-        let engine = TestEngine::spawn(&seam, config);
+        let engine = TestEngine::spawn(&core.seam(), config);
         tokio::time::sleep(Duration::from_secs(600)).await;
         assert_eq!(connects.load(Ordering::SeqCst), 0, "never tried");
         engine.task.abort();
@@ -2695,8 +2581,8 @@ mod tests {
     /// is as `want` says, and returns it.
     async fn login_flow(
         core: &Core,
-        want: impl Fn(&crate::view::LoginFlowView) -> bool,
-    ) -> crate::view::LoginFlowView {
+        want: impl Fn(&skywave_replica::view::LoginFlowView) -> bool,
+    ) -> skywave_replica::view::LoginFlowView {
         loop {
             let flow = match core.view().screen {
                 Screen::Settings(settings) => settings.login.flow,
@@ -2758,12 +2644,12 @@ mod tests {
     /// the code, and each retry sends exactly what the first finish sent.
     #[tokio::test(start_paused = true)]
     async fn a_login_finish_without_an_answer_is_resent_unchanged() {
-        use crate::Action;
-        use crate::view::{LoginFlowView, LoginNoAnswer, LoginOutcome};
+        use skywave_replica::Action;
+        use skywave_replica::view::{LoginFlowView, LoginNoAnswer, LoginOutcome};
 
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let core = seam.core.clone();
+        let core = seam.core();
         let flow = skywave_proto::LoginFlowId::random();
         let server = Arc::new(LoginServer {
             link: FlakyServer::default(),
@@ -2787,11 +2673,7 @@ mod tests {
         // What the core asks of the login goes to this engine.
         let dispatch = |action: Action| {
             core.dispatch(action).unwrap();
-            let asked: Vec<Request> = crate::client::lock(&core.shared.request_rx)
-                .as_ref()
-                .unwrap()
-                .try_iter()
-                .collect();
+            let asked: Vec<Request> = std::iter::from_fn(|| seam.next_request()).collect();
             for request in asked {
                 if matches!(
                     request,
@@ -2802,15 +2684,15 @@ mod tests {
             }
         };
 
-        dispatch(Action::Navigate(crate::Route::Settings));
+        dispatch(Action::Navigate(skywave_replica::Route::Settings));
         dispatch(Action::StartAgentLogin);
-        login_flow(&core, |f| matches!(f, LoginFlowView::Open { .. })).await;
+        login_flow(core, |f| matches!(f, LoginFlowView::Open { .. })).await;
 
         let sent = tokio::time::Instant::now();
         dispatch(Action::FinishAgentLogin {
-            code: crate::LoginCode::new("code#state"),
+            code: skywave_replica::LoginCode::new("code#state"),
         });
-        let stalled = login_flow(&core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
+        let stalled = login_flow(core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
         assert!(sent.elapsed() >= LOGIN_TIMEOUT, "gave up at the bound");
         assert!(matches!(
             stalled,
@@ -2821,7 +2703,7 @@ mod tests {
         ));
 
         dispatch(Action::RetryAgentLogin);
-        let refused = login_flow(&core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
+        let refused = login_flow(core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
         assert_eq!(
             refused,
             LoginFlowView::NoAnswer {
@@ -2831,7 +2713,7 @@ mod tests {
         );
 
         dispatch(Action::RetryAgentLogin);
-        login_flow(&core, |f| *f == LoginFlowView::Done(LoginOutcome::LoggedIn)).await;
+        login_flow(core, |f| *f == LoginFlowView::Done(LoginOutcome::LoggedIn)).await;
         let finishes = server.finishes.lock().unwrap().clone();
         let first = skywave_proto::LoginFinish {
             flow,
@@ -2851,7 +2733,7 @@ mod tests {
     impl RecordingServer {
         fn new(dir: &std::path::Path) -> Self {
             RecordingServer {
-                db: dir.join(crate::store::DB_FILE),
+                db: dir.join(skywave_replica::store::DB_FILE),
                 seen: Mutex::new(Vec::new()),
             }
         }
@@ -2938,10 +2820,7 @@ mod tests {
                 attachments,
             },
         };
-        crate::client::lock(&seam.core.shared.state)
-            .store
-            .enqueue(&command, &files)
-            .unwrap();
+        seam.with_store(|store| store.enqueue(&command, &files).unwrap());
         command
     }
 
@@ -2968,33 +2847,6 @@ mod tests {
             vec![(commands[0].id, 1), (commands[1].id, 1)]
         );
         assert!(seam.pending_outbox().unwrap().is_empty());
-    }
-
-    /// A row gone from the outbox, or answered, cannot be claimed, so it is
-    /// never handed over.
-    #[test]
-    fn a_row_gone_or_answered_cannot_be_claimed() {
-        let dir = tempfile::tempdir().unwrap();
-        let seam = paired_seam(dir.path());
-
-        let deleted = enqueue(&seam, "deleted");
-        rusqlite::Connection::open(dir.path().join(crate::store::DB_FILE))
-            .unwrap()
-            .execute(
-                &format!("DELETE FROM {OUTBOX} WHERE {COMMAND_ID} = ?1"),
-                [deleted.id.0.to_string()],
-            )
-            .unwrap();
-        assert!(!seam.command_sending(deleted.id).unwrap());
-
-        let answered = enqueue(&seam, "answered");
-        seam.command_result(answered.id, &CommandResult::Accepted { seq: Seq(1) })
-            .unwrap();
-        assert!(!seam.command_sending(answered.id).unwrap());
-
-        let outbox = outbox(&seam);
-        assert_eq!(outbox.len(), 1);
-        assert_eq!(outbox[0].tries, 0, "a refused claim counts nothing");
     }
 
     /// Fails the command for `workdir` with `error` and accepts every
@@ -3046,8 +2898,8 @@ mod tests {
     }
 
     fn create(seam: &Seam, workdir: &str) {
-        seam.core
-            .dispatch(crate::Action::CreateSession {
+        seam.core()
+            .dispatch(skywave_replica::Action::CreateSession {
                 conversation: None,
                 workdir: workdir.into(),
                 worktree: None,
@@ -3075,10 +2927,12 @@ mod tests {
         assert!(seam.pending_outbox().unwrap().is_empty());
 
         // Each create opened its session's page: back to the list to read it.
-        seam.core
-            .dispatch(crate::Action::Navigate(crate::Route::SessionList))
+        seam.core()
+            .dispatch(skywave_replica::Action::Navigate(
+                skywave_replica::Route::SessionList,
+            ))
             .unwrap();
-        let Screen::SessionList(list) = seam.core.view().screen else {
+        let Screen::SessionList(list) = seam.core().view().screen else {
             panic!("not on the session list");
         };
         let creating: Vec<_> = list
@@ -3099,10 +2953,7 @@ mod tests {
         drop(link);
         drop(seam);
         let reopened = Core::open_detached(dir.path()).unwrap();
-        let outbox = crate::client::lock(&reopened.shared.state)
-            .store
-            .outbox()
-            .unwrap();
+        let outbox = outbox(&reopened.seam());
         assert_eq!(outbox[0].status, OutboxStatus::Undeliverable);
         assert!(outbox[0].answered_at.is_some());
     }
@@ -3238,7 +3089,7 @@ mod tests {
         create(&seam, "/later");
         let links = Arc::new(Mutex::new(Vec::new()));
         let sink = links.clone();
-        seam.core
+        seam.core()
             .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(StallingServer {
@@ -3599,10 +3450,7 @@ mod tests {
     }
 
     fn outbox(seam: &Seam) -> Vec<OutboxEntry> {
-        crate::client::lock(&seam.core.shared.state)
-            .store
-            .outbox()
-            .unwrap()
+        seam.with_store(|store| store.outbox().unwrap())
     }
 
     fn statuses(seam: &Seam) -> Vec<OutboxStatus> {
@@ -4001,12 +3849,9 @@ mod tests {
         let once = std::sync::Once::new();
         server.on_put = Some(Box::new(move || {
             once.call_once(|| {
-                crate::client::lock(&taker.core.shared.state)
-                    .store
-                    .withdraw(one, None, None, None)
-                    .unwrap();
+                taker.with_store(|store| store.withdraw(one, None, None, None).unwrap());
                 // As the dispatch that takes it back does.
-                taker.core.shared.request(Request::OutboxChanged);
+                taker.request(Request::OutboxChanged);
             });
         }));
 
@@ -4172,11 +4017,11 @@ mod tests {
 
         // This entry went into the store past the model, so the model is
         // reloaded from the store, as opening the core would do.
-        crate::client::lock(&seam.core.shared.state).resync();
+        seam.resync();
         // The user confirms: the write from now on replaces the file.
         server.write_answer = None;
-        seam.core
-            .dispatch(crate::Action::ResendReplacing(command.id))
+        seam.core()
+            .dispatch(skywave_replica::Action::ResendReplacing(command.id))
             .unwrap();
         drain(&seam, &server).await;
 
@@ -4379,187 +4224,7 @@ mod tests {
             width: 4,
             height: 3,
         };
-        crate::client::lock(&seam.core.shared.state)
-            .store
-            .attach_to_draft(session, &image, Utc::now())
-            .unwrap();
-    }
-
-    /// A batch of a session's creation and one user message carrying an
-    /// image per `(blob, bytes)`, each blob the hash of its bytes.
-    fn message_with_images(session_id: SessionId, images: &[(ProtoBlobId, &[u8])]) -> EventBatch {
-        let attachments = images
-            .iter()
-            .map(|(id, bytes)| Attachment {
-                blob: BlobRef {
-                    id: *id,
-                    size: bytes.len() as u64,
-                    sha256: ContentHash::of(bytes),
-                },
-                media_type: ImageType::Png,
-            })
-            .collect();
-        let event = |kind| skywave_proto::Event {
-            session_id,
-            at: Utc::now(),
-            command_id: None,
-            context: skywave_proto::ContextId::first_of(session_id),
-            kind,
-        };
-        EventBatch {
-            from: Seq(1),
-            events: vec![
-                event(EventKind::SessionCreated {
-                    workdir: "/srv".into(),
-                    context_name: "start".into(),
-                    from: None,
-                    worktree: None,
-                }),
-                event(EventKind::UserMessage {
-                    device_id: DeviceId::new(),
-                    text: "look at these".into(),
-                    attachments,
-                }),
-            ],
-        }
-    }
-
-    /// A message's image this device attached is available from its local
-    /// file as soon as the batch lands, and no download of it is queued. The
-    /// message's other image, which this device never attached, still
-    /// downloads.
-    #[test]
-    fn an_own_image_is_available_without_a_download() {
-        let dir = tempfile::tempdir().unwrap();
-        let seam = paired_seam(dir.path());
-        let session = SessionId::new();
-        let own = b"an image this device attached";
-        let other = b"an image another device attached";
-        put_file(dir.path(), own);
-        attach_draft_image(&seam, session, own);
-        let (own_blob, other_blob) = (ProtoBlobId::new(), ProtoBlobId::new());
-
-        let applied = seam
-            .apply_events(&message_with_images(
-                session,
-                &[(own_blob, own), (other_blob, other)],
-            ))
-            .unwrap();
-
-        let own_path = blob_dir(dir.path()).join(own_blob.0.to_string());
-        let own_record = seam.blob(own_blob).unwrap().unwrap();
-        assert_eq!(
-            own_record.status,
-            BlobStatus::Available {
-                path: own_path.clone()
-            }
-        );
-        assert_eq!(std::fs::read(&own_path).unwrap(), own);
-        let other_record = seam.blob(other_blob).unwrap().unwrap();
-        assert_eq!(other_record.status, BlobStatus::NotDownloaded);
-        assert_eq!(applied.blobs, [other_blob]);
-        assert!(
-            !blob_dir(dir.path())
-                .join(format!("{}.own", own_blob.0))
-                .exists()
-        );
-        assert!(
-            !blob_dir(dir.path())
-                .join(format!("{}.own", other_blob.0))
-                .exists()
-        );
-    }
-
-    /// A blob the replica already knows gets no local file from a batch that
-    /// references it again: the planted file under its `.own` name is left
-    /// alone, and the blob stays available.
-    #[test]
-    fn a_known_blob_gets_no_own_image_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let seam = paired_seam(dir.path());
-        let session = SessionId::new();
-        let own = b"an image this device attached";
-        put_file(dir.path(), own);
-        attach_draft_image(&seam, session, own);
-        let own_blob = ProtoBlobId::new();
-        seam.apply_events(&message_with_images(session, &[(own_blob, own)]))
-            .unwrap();
-        assert!(matches!(
-            seam.blob(own_blob).unwrap().unwrap().status,
-            BlobStatus::Available { .. }
-        ));
-
-        let planted = blob_dir(dir.path()).join(format!("{}.own", own_blob.0));
-        std::fs::write(&planted, b"planted").unwrap();
-        seam.apply_events(&message_with_images(session, &[(own_blob, own)]))
-            .unwrap();
-
-        assert_eq!(std::fs::read(&planted).unwrap(), b"planted");
-        assert!(matches!(
-            seam.blob(own_blob).unwrap().unwrap().status,
-            BlobStatus::Available { .. }
-        ));
-    }
-
-    /// An image this device attached whose local file is gone is no image
-    /// to use: its blob stays not downloaded and is queued as any other.
-    #[test]
-    fn an_own_image_without_its_file_still_downloads() {
-        let dir = tempfile::tempdir().unwrap();
-        let seam = paired_seam(dir.path());
-        let session = SessionId::new();
-        let gone = b"an image whose file is gone";
-        put_file(dir.path(), gone);
-        attach_draft_image(&seam, session, gone);
-        std::fs::remove_file(attachment_path(dir.path(), ContentHash::of(gone))).unwrap();
-        let blob = ProtoBlobId::new();
-
-        let applied = seam
-            .apply_events(&message_with_images(session, &[(blob, gone)]))
-            .unwrap();
-
-        assert_eq!(
-            seam.blob(blob).unwrap().unwrap().status,
-            BlobStatus::NotDownloaded
-        );
-        assert!(!blob_dir(dir.path()).join(blob.0.to_string()).exists());
-        assert_eq!(applied.blobs, [blob]);
-    }
-
-    /// A batch leaves the file of an image detached from a draft alone: its
-    /// row and file stay until the store opens again, so an attach of the
-    /// same image that lands after the batch still finds both.
-    #[test]
-    fn an_applied_batch_keeps_a_detached_images_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let seam = paired_seam(dir.path());
-        let session = SessionId::new();
-        let image = b"an image attached, then detached";
-        let sha256 = put_file(dir.path(), image);
-        attach_draft_image(&seam, session, image);
-        crate::client::lock(&seam.core.shared.state)
-            .store
-            .detach_from_draft(session, sha256)
-            .unwrap();
-        let path = attachment_path(dir.path(), sha256);
-
-        seam.apply_events(&message_with_images(session, &[]))
-            .unwrap();
-
-        assert!(path.exists(), "a batch removed the image's file");
-        let rows = crate::client::lock(&seam.core.shared.state)
-            .store
-            .attachments()
-            .unwrap();
-        assert!(
-            rows.contains_key(&sha256),
-            "a batch removed the image's row"
-        );
-
-        drop(seam);
-        let store = Store::open(dir.path()).unwrap();
-        assert!(!path.exists(), "opening the store kept the image's file");
-        assert!(!store.attachments().unwrap().contains_key(&sha256));
+        seam.with_store(|store| store.attach_to_draft(session, &image, Utc::now()).unwrap());
     }
 
     fn words() -> TranscribeResult {
@@ -5122,7 +4787,9 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(40)).await;
         assert_eq!(server.seen.lock().unwrap().len(), 1);
         assert!(seam.pending_outbox().unwrap()[0].tries > 0);
-        seam.core.dispatch(crate::Action::Discard(stuck)).unwrap();
+        seam.core()
+            .dispatch(skywave_replica::Action::Discard(stuck))
+            .unwrap();
         owner.serve();
 
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -5297,8 +4964,8 @@ mod tests {
     }
 
     fn send_message(seam: &Seam, session_id: SessionId, text: &str) -> CommandId {
-        seam.core
-            .dispatch(crate::Action::SendMessage {
+        seam.core()
+            .dispatch(skywave_replica::Action::SendMessage {
                 session_id,
                 text: text.into(),
             })
@@ -5339,10 +5006,7 @@ mod tests {
         assert_eq!(*server.sent.lock().unwrap(), ["lost", "next"]);
         // The connection's, and the head read after the unreadable reply.
         assert_eq!(server.hellos.load(Ordering::SeqCst), 2, "one connection");
-        let outbox = crate::client::lock(&seam.core.shared.state)
-            .store
-            .outbox()
-            .unwrap();
+        let outbox = outbox(&seam);
         let settled: Vec<_> = outbox.iter().map(|e| (e.command.id, &e.status)).collect();
         assert_eq!(
             settled,
@@ -5359,17 +5023,19 @@ mod tests {
         );
         assert!(outbox[0].answered_at.is_some());
 
-        seam.core.dispatch(crate::Action::OpenSession(sid)).unwrap();
-        let Screen::Session(view) = seam.core.view().screen else {
+        seam.core()
+            .dispatch(skywave_replica::Action::OpenSession(sid))
+            .unwrap();
+        let Screen::Session(view) = seam.core().view().screen else {
             panic!("not on the session");
         };
         let outgoing: Vec<_> = view
             .timeline
             .iter()
             .filter_map(|item| match item {
-                crate::view::TimelineItem::Logged {
+                skywave_replica::view::TimelineItem::Logged {
                     entry:
-                        crate::view::Entry::UserMessage {
+                        skywave_replica::view::Entry::UserMessage {
                             command_id,
                             outgoing,
                             ..
@@ -5420,10 +5086,7 @@ mod tests {
         assert_eq!(*server.sent.lock().unwrap(), ["refused", "next"]);
         // The connection's, and the head read after the unreadable reply.
         assert_eq!(server.hellos.load(Ordering::SeqCst), 2, "one connection");
-        let outbox = crate::client::lock(&seam.core.shared.state)
-            .store
-            .outbox()
-            .unwrap();
+        let outbox = outbox(&seam);
         let settled: Vec<_> = outbox.iter().map(|e| (e.command.id, &e.status)).collect();
         assert_eq!(
             settled,
@@ -5464,10 +5127,7 @@ mod tests {
         );
         seam.apply_events(&server.batch(Seq(1))).unwrap();
         assert!(seam.command_unlogged(lost, head).unwrap());
-        let outbox = crate::client::lock(&seam.core.shared.state)
-            .store
-            .outbox()
-            .unwrap();
+        let outbox = outbox(&seam);
         assert_eq!(
             outbox[0].status,
             OutboxStatus::Done(CommandResult::Accepted { seq: Seq(2) })
@@ -5510,9 +5170,8 @@ mod tests {
             assert!(seam.apply_events(&batch).unwrap().settled.is_empty());
             assert!(!seam.command_sending(id).unwrap(), "nothing left to send");
 
-            let state = crate::client::lock(&seam.core.shared.state);
-            let outbox = state.store.outbox().unwrap();
-            let shown = state.model.view().queued;
+            let outbox = outbox(&seam);
+            let shown = seam.core().view().queued;
             let stored: Vec<_> = outbox.iter().map(|e| (e.status.clone(), e.tries)).collect();
             (stored, shown)
         };

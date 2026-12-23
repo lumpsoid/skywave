@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use skywave_replica::{Core, CoreError, EngineConfig};
+use skywave_replica::{Core, CoreError};
 use skywave_replica_https::HttpsConnector;
+use skywave_sync::EngineConfig;
 use skywave_tui::client::OpenError;
 use skywave_tui::notify::VAR as NOTIFY_VAR;
 use skywave_tui::{Client, Notify};

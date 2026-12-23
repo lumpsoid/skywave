@@ -206,7 +206,7 @@ struct Push {
 /// Why a side request (a workdir read, a listing) fails at once while
 /// the link is down, unpaired, suspended or rejected: in the engine and,
 /// for a workdir read the model does not send, in the model.
-pub(crate) fn not_connected() -> TransportError {
+pub fn not_connected() -> TransportError {
     TransportError::Unreachable("not connected".into())
 }
 

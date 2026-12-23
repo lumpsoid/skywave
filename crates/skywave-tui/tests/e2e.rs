@@ -21,8 +21,9 @@ use serde_json::json;
 use skywave_proto::{
     Event, EventKind, Question, QuestionAnswer, QuestionOption, Seq, SessionState,
 };
-use skywave_replica::{Backoff, EngineConfig, Jitter, Link, Screen, Store, ViewState};
+use skywave_replica::{Backoff, Link, Screen, Store, ViewState};
 use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywave_tui::{App, Client, ui};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};

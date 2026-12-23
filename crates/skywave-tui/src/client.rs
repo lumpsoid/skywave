@@ -10,9 +10,8 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{
-    Core, CoreError, EngineConfig, SyncEngine, SyncInbox, SyncReport, engine_requests,
-};
+use skywave_replica::{Core, CoreError, SyncInbox, SyncReport};
+use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 
 /// How long closing waits for engine work in the middle of a step.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);

@@ -11,6 +11,8 @@ publish.workspace = true
 skywave-replica.workspace = true
 # The connection `main` opens the core with.
 skywave-replica-https.workspace = true
+# The sync engine beside the core.
+skywave-sync.workspace = true
 # Timeline sections and wording shared with the other heads.
 skywave-present.workspace = true
 clap.workspace = true

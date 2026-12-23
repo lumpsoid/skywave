@@ -6,7 +6,8 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{Core, EngineConfig, SyncEngine, SyncInbox, engine_requests};
+use skywave_replica::{Core, SyncInbox};
+use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 
 pub struct Running {
     pub engine: SyncEngine,

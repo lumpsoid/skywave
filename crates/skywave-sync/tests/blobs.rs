@@ -22,11 +22,12 @@ use skywave_proto::{
 };
 use skywave_replica::{
     Action, Backoff, BlobBody, BlobChange, BlobDownload, BlobPolicy, BlobState, BlobStatus,
-    BoxFuture, Connector, Core, DeviceRef, EngineConfig, Entry, ExpectedRun, FullView, Identity,
-    Jitter, Link, PairError, Paired, Screen, Seam, ServerAddress, Store, TimelineItem, Transport,
-    TransportError, ViewState, blob_dir,
+    BoxFuture, Connector, Core, DeviceRef, Entry, ExpectedRun, FullView, Identity, Link, PairError,
+    Paired, Screen, Seam, ServerAddress, Store, TimelineItem, Transport, TransportError, ViewState,
+    blob_dir,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::Rng;
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript, Step};
 use skywaved::agent::{AdapterEvent, AgentCallId, HistoryItem, HistoryRead, ResultDisplay};

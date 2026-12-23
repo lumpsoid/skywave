@@ -22,12 +22,13 @@ use skywave_proto::{
     SessionOrigin,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, Backoff, BoxFuture, Connector, Core, DeviceId, DeviceRef, EngineConfig,
-    Entry, ExpectedRun, Identity, Jitter, Link, ListKind, OutboxEntry, OutboxStatus, PairError,
-    Paired, Screen, Seam, ServerAddress, SessionRow, SessionView, TimelineItem, Transport,
-    TransportError, ViewState,
+    Action, ApprovalStatus, Backoff, BoxFuture, Connector, Core, DeviceId, DeviceRef, Entry,
+    ExpectedRun, Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, Paired, Screen,
+    Seam, ServerAddress, SessionRow, SessionView, TimelineItem, Transport, TransportError,
+    ViewState,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::{LinkProxy, Rng};
 use skywaved::agent::fake::{FakeAgent, FakeOutside};
 use skywaved::agent::{AdapterEvent, AgentCallId, HistoryItem, ResultDisplay};
