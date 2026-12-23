@@ -54,12 +54,12 @@ use crate::view::{
     PendingSafetyRule, PendingSession, QUESTION_TOOL, Question, QuestionPrompt, RunWhen,
     SHELL_ALERT_AFTER, SafetyFeedbackView, SafetyRuleView, Screen, ScreenRequest,
     ScreenRequestState, Seq, SessionFrameView, SessionId, SessionInfoView, SessionListView,
-    SessionRef, SessionRow, SessionSettingsView, SessionState, SessionView, SettingChange,
-    SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView, Snippet, SnippetId,
-    StorageReport, StorageSession, StorageView, SubagentHeader, SubagentStatus, SubagentUsage,
-    TimelineItem, ToolApproval, ToolOutcome, ToolView, UsageLimitsResult, UsageLimitsUnavailable,
-    UsageLimitsView, UsageSession, UsageView, ViewState, WaitingApproval, WorkdirBody,
-    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
+    SessionNowView, SessionRef, SessionRow, SessionSettingsView, SessionState, SessionView,
+    SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView, Snippet,
+    SnippetId, StepView, StorageReport, StorageSession, StorageView, SubagentHeader,
+    SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView,
+    UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView, ViewState,
+    WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
 
@@ -4109,11 +4109,7 @@ impl Model {
             })
         });
         let state = session_state(&summary);
-        let interrupt = self
-            .latest_outgoing(
-                |kind| matches!(kind, CommandKind::Interrupt { session_id } if *session_id == id),
-            )
-            .filter(|outgoing| interrupt_matters(*outgoing, &state));
+        let interrupt = self.session_interrupt(id, &state);
         let stop = self.session_stop(id);
         let clear = self.latest_outgoing(
             |kind| matches!(kind, CommandKind::ClearContext { session_id, .. } if *session_id == id),
@@ -4653,6 +4649,102 @@ impl Model {
             task_stops: self.task_stops(&summary, events),
             rules: granted_rules(events),
         })
+    }
+
+    /// What session `id`'s agent does now, in the scope the screen shows of it.
+    /// The timeline is folded for a subagent's view only, and from its call on:
+    /// this is asked for on every event.
+    pub(crate) fn session_now(&self, id: SessionId) -> Option<SessionNowView> {
+        let summary = self.session_or_creating(id)?;
+        let events = self.events(id);
+        let scope = match &self.place {
+            Place::Session {
+                id: shown, scope, ..
+            } if *shown == id => *scope,
+            _ => Scope::default(),
+        };
+        let subagent = scope
+            .subagent
+            .and_then(|call| Some((call, self.subagent_status(id, events, call)?)));
+        let messages = if subagent.is_some() {
+            Vec::new()
+        } else {
+            self.messages_on_their_way(id, events, scope.context)
+        };
+        let state = session_state(&summary);
+        let asked = summary.pending_approval();
+        Some(SessionNowView {
+            creating: self.creating(id).map(|pending| pending.outgoing),
+            question: asked.is_some_and(|asked| {
+                events.iter().rev().any(|(_, event)| {
+                    matches!(&event.kind, EventKind::QuestionAsked { id, .. } if *id == asked)
+                })
+            }),
+            compacting: compacting(events),
+            interrupt: self.session_interrupt(id, &state),
+            // This device's message on its way starts the next turn.
+            step: if messages.is_empty() {
+                current_step(events, subagent.as_ref().map(|(call, _)| *call))
+            } else {
+                None
+            },
+            subagent: subagent.map(|(_, status)| status),
+            waiting: messages
+                .iter()
+                .filter(|outgoing| matches!(outgoing, Outgoing::Queued | Outgoing::Sending))
+                .count(),
+            state,
+        })
+    }
+
+    /// This device's latest interrupt of session `id`, in `state`, until its
+    /// effect is in the replica.
+    fn session_interrupt(&self, id: SessionId, state: &SessionState) -> Option<Outgoing> {
+        self.latest_outgoing(
+            |kind| matches!(kind, CommandKind::Interrupt { session_id } if *session_id == id),
+        )
+        .filter(|outgoing| interrupt_matters(*outgoing, state))
+    }
+
+    /// How the subagent of `call` stands; `None` for a call that runs none, or
+    /// is not in `events`. Nothing before its call says anything of it.
+    fn subagent_status(
+        &self,
+        id: SessionId,
+        events: &[(Seq, Event)],
+        call: CallId,
+    ) -> Option<SubagentStatus> {
+        let start = events.iter().position(|(_, event)| {
+            matches!(&event.kind, EventKind::ToolCall(tool) if tool.call == Some(call))
+        })?;
+        let (items, _) = self.timeline(id, &events[start..]);
+        subagent_item(&items, call)?.1.subagent.clone()
+    }
+
+    /// This device's messages to session `id` that `events` do not hold yet, in
+    /// `context` if one is given.
+    fn messages_on_their_way(
+        &self,
+        id: SessionId,
+        events: &[(Seq, Event)],
+        context: Option<ContextId>,
+    ) -> Vec<Outgoing> {
+        let logged: HashSet<CommandId> = events
+            .iter()
+            .filter(|(_, event)| matches!(event.kind, EventKind::UserMessage { .. }))
+            .filter_map(|(_, event)| event.command_id)
+            .collect();
+        self.outbox
+            .iter()
+            .filter(|e| {
+                matches!(
+                    &e.command.kind,
+                    CommandKind::SendMessage { session_id, context: to, .. }
+                        if *session_id == id && context.is_none_or(|context| context == *to)
+                ) && !logged.contains(&e.command.id)
+            })
+            .map(|e| Outgoing::from(&e.status))
+            .collect()
     }
 
     /// Session `id`'s agent settings and safety check, wherever the head is.
@@ -6534,6 +6626,68 @@ fn compacting(events: &[(Seq, Event)]) -> bool {
             _ => None,
         })
         .unwrap_or(false)
+}
+
+/// The step the agent shown is on, as `events` (log order) tell it: the main
+/// agent, or the subagent of the call `subagent`. A message sent, an interrupt,
+/// a stop or another context ends what the main agent did before; a subagent
+/// has one turn.
+fn current_step(events: &[(Seq, Event)], subagent: Option<CallId>) -> Option<StepView> {
+    let mut step = None;
+    let mut context = None;
+    for (_, event) in events {
+        let turn_over = match &event.kind {
+            EventKind::ToolCall(ToolCall { parent, .. })
+            | EventKind::AgentMessage { parent, .. } => {
+                // A message of blank lines is no step.
+                if *parent == subagent && step_text(&event.kind).is_some() {
+                    step = Some(&event.kind);
+                }
+                false
+            }
+            // Back to where the session already was: nothing changed.
+            EventKind::ContextSwitched { .. } => context != Some(event.context),
+            EventKind::UserMessage { .. }
+            | EventKind::TurnInterrupted
+            | EventKind::SessionStopped
+            | EventKind::SessionCreated { .. }
+            | EventKind::ContextStarted { .. }
+            | EventKind::ContextMoved { .. }
+            | EventKind::Imported { .. }
+            | EventKind::ImportFinished { .. } => true,
+            _ => false,
+        };
+        if matches!(
+            event.kind,
+            EventKind::SessionCreated { .. }
+                | EventKind::ContextStarted { .. }
+                | EventKind::ContextSwitched { .. }
+        ) {
+            context = Some(event.context);
+        }
+        if turn_over && subagent.is_none() {
+            step = None;
+        }
+    }
+    let kind = step?;
+    Some(StepView {
+        tool: match kind {
+            EventKind::ToolCall(tool) => Some(tool.name.clone()),
+            _ => None,
+        },
+        text: step_text(kind)?.to_owned(),
+    })
+}
+
+/// What a step says: a tool call's title, or a message's first line with text.
+fn step_text(kind: &EventKind) -> Option<&str> {
+    match kind {
+        EventKind::ToolCall(tool) => Some(&tool.display.title),
+        EventKind::AgentMessage { text, .. } => {
+            text.lines().map(str::trim).find(|line| !line.is_empty())
+        }
+        _ => None,
+    }
 }
 
 fn session_state(summary: &SessionSummary) -> SessionState {

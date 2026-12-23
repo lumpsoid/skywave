@@ -1,8 +1,9 @@
-//! The session page. So far its header, the session panel and how the session's
-//! agent is set, with what the user can do in each; the rest of the page is
-//! still the head's.
+//! The session page. So far its header, the session panel, the Now strip and how
+//! the session's agent is set, with what the user can do in each; the rest of the
+//! page is still the head's.
 
 mod frame;
+mod now;
 mod settings;
 
 use skywave_present::text::clean_line;
@@ -12,6 +13,8 @@ use skywave_replica::{
 
 pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
 use frame::{background_work, frame};
+pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
+use now::{can_interrupt, now};
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
 
@@ -21,6 +24,7 @@ pub struct SessionScreen {
     pub session: SessionId,
     pub frame: Frame,
     pub work: BackgroundWork,
+    pub now: Now,
     pub agent: AgentSettings,
     pub safety_check: SafetyCheck,
 }
@@ -46,6 +50,10 @@ pub enum SessionPageError {
     AgentNotStopped,
     #[error("“{task}” was not stopped: this device could not save the stop. Try again.")]
     TaskNotStopped { task: String },
+    #[error("The turn was not stopped: this device could not save the stop. Try again.")]
+    TurnNotStopped,
+    #[error("The link was not retried: this device could not read its own data. Try again.")]
+    LinkNotRetried,
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -267,6 +275,27 @@ impl SessionPage {
         })
     }
 
+    /// Queues interrupting the turn of `session`'s agent, stored before this
+    /// returns. An agent with no turn, or an interrupt on its way (a second
+    /// tap), changes nothing, as for a session the page is not open on.
+    pub fn interrupt(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        self.run(session, modules, || {
+            let action = Action::Interrupt {
+                session_id: session,
+            };
+            can_interrupt(&modules.core.session_now(session)?)
+                .then_some((action, SessionPageError::TurnNotStopped))
+        })
+    }
+
+    /// Tries the link again now. One with nothing to retry stays as it is, and
+    /// so it does for a session the page is not open on.
+    pub fn retry_link(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        self.run(session, modules, || {
+            Some((Action::RetryNow, SessionPageError::LinkNotRetried))
+        })
+    }
+
     /// The screen after the replica changed; `None` while closed, and when it
     /// is the one already shown.
     pub fn synced(&mut self, modules: SessionModules<'_>) -> Option<SessionScreen> {
@@ -345,6 +374,11 @@ fn look(session: SessionId, modules: SessionModules<'_>) -> Option<SessionScreen
         session,
         frame: frame(&view, settings.agent.model.is_none()),
         work: background_work(&view),
+        now: now(
+            &modules.core.session_now(session)?,
+            &view,
+            &modules.core.link_facts().link,
+        ),
         agent: agent_settings(&settings.agent),
         safety_check: safety_check(&settings),
     })

@@ -1811,6 +1811,41 @@ pub struct SessionFrameView {
     pub rules: Vec<RuleSuggestion>,
 }
 
+/// What a session's agent does right now, for a head's page of its own. It is
+/// the subagent's that the core's screen shows, if it shows one. What needs
+/// events comes from those the core's screen has loaded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionNowView {
+    pub state: SessionState,
+    /// Its create, while the server has not logged it (or refused it).
+    pub creating: Option<Outgoing>,
+    /// What the agent waits on the user for is a question, not an approval.
+    pub question: bool,
+    /// As [`SessionView::compacting`].
+    pub compacting: bool,
+    /// As [`SessionView::interrupt`].
+    pub interrupt: Option<Outgoing>,
+    /// The subagent shown; `None` in the main agent's view.
+    pub subagent: Option<SubagentStatus>,
+    /// The step the agent shown is on: its newest tool call or message since
+    /// the turn began, whichever the log holds last. Between steps it stays
+    /// the newest one; `None` before the turn's first.
+    pub step: Option<StepView>,
+    /// This device's messages in the view shown that wait for the server:
+    /// queued, or sent and not answered. None in a subagent's view.
+    pub waiting: usize,
+}
+
+/// A step of an agent's: a tool call, or a message it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepView {
+    /// The agent's own tool name (`Bash`); `None` for a message.
+    pub tool: Option<String>,
+    /// The call's title (its argument: a command, a path), or the message's
+    /// first line with text.
+    pub text: String,
+}
+
 /// A switch of a setting not yet answered.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingChange<T> {

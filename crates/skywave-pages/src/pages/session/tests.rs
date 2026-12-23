@@ -1,7 +1,10 @@
-use skywave_proto::{CommandKind, ContextId, Event, EventBatch, EventKind, ModelChoice};
+use skywave_proto::{
+    CommandKind, ContextId, Event, EventBatch, EventKind, ModelChoice, SessionState as LogState,
+    ToolCall, ToolDisplay, ToolKind,
+};
 use skywave_replica::{
-    BackgroundTask, DeviceId, PairedCredentials, PairedLink, Schedule, ScheduleId, Seam, Seq,
-    TaskKind,
+    BackgroundTask, CallId, DeviceId, PairedCredentials, PairedLink, Schedule, ScheduleId, Seam,
+    Seq, TaskKind,
 };
 
 use super::*;
@@ -666,4 +669,241 @@ fn a_change_that_can_t_be_saved_names_what_it_left() {
         Err(SessionPageError::NotRenamed { name, .. }) if name == "better"
     ));
     assert_eq!(f.synced(), None);
+}
+
+impl Fixture {
+    /// The core's screen is on the session, with its events loaded, and the
+    /// page is open on it.
+    fn on_screen(&mut self) -> SessionScreen {
+        self.core
+            .dispatch(Action::OpenSession(self.session))
+            .unwrap();
+        self.open()
+    }
+
+    fn now(&mut self) -> Now {
+        self.open().now
+    }
+
+    fn state_is(&self, state: skywave_proto::SessionState) {
+        self.log(EventKind::SessionStateChanged(state));
+    }
+
+    /// Logs a call of the agent's, or of the subagent of `parent`.
+    fn calls(&self, parent: Option<CallId>, name: &str, kind: ToolKind, title: &str) -> CallId {
+        let call = CallId::new();
+        self.log(EventKind::ToolCall(ToolCall {
+            call: Some(call),
+            parent,
+            name: name.into(),
+            display: ToolDisplay {
+                kind,
+                title: title.into(),
+                detail: None,
+                body: None,
+            },
+            input: None,
+        }));
+        call
+    }
+
+    fn says(&self, text: &str) {
+        self.log(EventKind::AgentMessage {
+            parent: None,
+            text: text.into(),
+            full: None,
+        });
+    }
+
+    fn interrupt(&mut self) -> Answer {
+        let session = self.session;
+        self.call(|page, modules| page.interrupt(session, modules))
+    }
+
+    fn goes_offline(&self) {
+        self.seam.set_link(PairedLink::Reconnecting {
+            attempt: 2,
+            retry_at: chrono::Utc::now(),
+            offline_since: chrono::Utc::now(),
+            reason: skywave_replica::LinkFailure::Unreachable,
+        });
+    }
+}
+
+fn step(tool: Option<&str>, text: &str) -> Option<Step> {
+    Some(Step {
+        tool: tool.map(str::to_owned),
+        text: text.into(),
+    })
+}
+
+#[test]
+fn the_strip_shows_the_newest_step_of_the_turn() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.state_is(LogState::AgentWorking);
+    let now = f.now();
+    assert_eq!((now.state, now.step), (NowState::Working, None));
+
+    f.calls(None, "Read", ToolKind::FileRead, "a.rs");
+    f.calls(None, "Bash", ToolKind::Shell, "cargo test");
+    assert_eq!(f.now().step, step(Some("Bash"), "cargo test"));
+    f.says("\nTests pass.\nNow the docs.");
+    f.says("  \n");
+    assert_eq!(f.now().step, step(None, "Tests pass."));
+
+    f.log(EventKind::ContextCompactionStarted);
+    let now = f.now();
+    assert_eq!(now.state_label, "agent compacting the context");
+    assert_eq!(now.step, None);
+    assert!(now.can_interrupt);
+
+    // The next turn has none of its own yet.
+    f.log(EventKind::TurnInterrupted);
+    f.state_is(LogState::Idle);
+    f.state_is(LogState::AgentWorking);
+    assert_eq!(f.now().step, None);
+}
+
+#[test]
+fn at_rest_the_strip_shows_the_last_turns_figures_and_the_background_count() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.state_is(LogState::AgentWorking);
+    f.calls(None, "Bash", ToolKind::Shell, "ls");
+    f.log(EventKind::TurnUsage(skywave_proto::TurnUsage {
+        duration_ms: Some(161_000),
+        cost_usd: Some(0.82),
+        context_tokens: Some(41_000),
+        ..Default::default()
+    }));
+    assert_eq!(f.now().usage_label, None, "still working");
+    f.state_is(LogState::Idle);
+    let now = f.now();
+    assert_eq!(now.state_label, "agent idle");
+    assert_eq!((now.step, now.stop, now.background), (None, None, None));
+    assert_eq!(now.usage_label.as_deref(), Some("2m 41s · 41k ctx · $0.82"));
+
+    f.log(EventKind::BackgroundTasksChanged {
+        tasks: vec![task("t0", None, false), task("t1", None, false)],
+    });
+    let now = f.now();
+    assert_eq!(now.state, NowState::Working);
+    assert_eq!(now.state_label, "background work running");
+    assert!(now.usage_label.is_some());
+    let background = now.background.unwrap();
+    assert_eq!(
+        (background.count, &*background.label),
+        (2, "2 background tasks")
+    );
+    assert_eq!((now.stop, now.can_interrupt), (None, false));
+}
+
+#[test]
+fn a_turn_is_interrupted_once_and_a_refusal_says_why() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.state_is(LogState::Idle);
+    f.interrupt().unwrap();
+    assert_eq!(f.queued(), [], "no turn");
+
+    f.state_is(LogState::AgentWorking);
+    let stop = f.now().stop.unwrap();
+    assert_eq!(stop.target, StopTarget::Interrupt);
+    assert_eq!(stop.label, "Stop");
+    for _ in 0..2 {
+        let now = f.interrupt().unwrap().unwrap().now;
+        let stop = now.stop.unwrap();
+        assert!(stop.busy && !stop.refused && !now.can_interrupt);
+        assert_eq!(stop.label, "Stopping…");
+    }
+    let session_id = f.session;
+    assert_eq!(f.queued(), [CommandKind::Interrupt { session_id }]);
+
+    f.undeliverable();
+    let now = f.now();
+    let stop = now.stop.unwrap();
+    assert!(stop.refused && !stop.busy && now.can_interrupt);
+    assert_eq!(stop.label, "Stop failed: the server could not take it");
+    assert_eq!(now.interrupt_refusal, Some(stop.label));
+
+    f.core.db().refuse_writes().unwrap();
+    assert_eq!(f.interrupt(), Err(SessionPageError::TurnNotStopped));
+}
+
+#[test]
+fn in_a_subagents_view_the_strip_is_the_subagents() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.state_is(LogState::AgentWorking);
+    let background = f.calls(None, "Agent", ToolKind::Subagent, "Review");
+    f.log(EventKind::BackgroundTasksChanged {
+        tasks: vec![BackgroundTask {
+            call: Some(background),
+            kind: TaskKind::Subagent,
+            ..task("t1", None, false)
+        }],
+    });
+    f.calls(Some(background), "Grep", ToolKind::Search, "Backoff::");
+    let foreground = f.calls(None, "Agent", ToolKind::Subagent, "Explore");
+    f.calls(Some(foreground), "Bash", ToolKind::Shell, "ls src");
+    f.calls(None, "Read", ToolKind::FileRead, "a.rs");
+    assert_eq!(f.now().step, step(Some("Read"), "a.rs"));
+
+    f.core
+        .dispatch(Action::ViewSubagent {
+            session_id: f.session,
+            call: Some(background),
+        })
+        .unwrap();
+    let now = f.now();
+    assert_eq!(now.state, NowState::Working);
+    assert_eq!(now.state_label, "running · 1 step · Backoff::");
+    assert_eq!(now.step, step(Some("Grep"), "Backoff::"));
+    let stop = now.stop.unwrap();
+    assert_eq!(stop.target, StopTarget::Task(TaskId("t1".into())));
+    assert_eq!(stop.label, "Stop subagent");
+    assert!(now.can_interrupt, "the turn goes on beside it");
+
+    // It has no task: it ends with the turn.
+    f.core
+        .dispatch(Action::ViewSubagent {
+            session_id: f.session,
+            call: Some(foreground),
+        })
+        .unwrap();
+    let now = f.now();
+    assert_eq!(now.step, step(Some("Bash"), "ls src"));
+    assert_eq!(now.stop.unwrap().target, StopTarget::Interrupt);
+}
+
+#[test]
+fn offline_the_strip_counts_what_waits_and_retries() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    assert_eq!(f.now().offline, None);
+    f.goes_offline();
+    let offline = f.now().offline.unwrap();
+    assert_eq!(offline.label, "Offline · server unreachable");
+    assert_eq!((offline.queued_label, offline.can_retry), (None, true));
+
+    let session = f.session;
+    for text in ["one", "two"] {
+        f.core
+            .dispatch(Action::SendMessage {
+                session_id: session,
+                text: text.into(),
+            })
+            .unwrap();
+    }
+    let offline = f.now().offline.unwrap();
+    assert_eq!(offline.queued_label.as_deref(), Some("2 queued"));
+
+    while f.seam.next_request().is_some() {}
+    f.call(|page, modules| page.retry_link(session, modules))
+        .unwrap();
+    assert!(matches!(
+        f.seam.next_request(),
+        Some(skywave_replica::Request::RetryNow)
+    ));
 }

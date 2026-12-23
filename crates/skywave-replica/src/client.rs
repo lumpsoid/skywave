@@ -29,7 +29,7 @@ use crate::store::{Db, Store, StoreError};
 use crate::view::SettingsView;
 use crate::view::{
     ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker, ListKind,
-    PairingView, SessionFrameView, SessionId, SessionInfoView, SessionListView,
+    PairingView, SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView,
     SessionSettingsView, StorageView, UsageLimitsView, UsageView, ViewState, WorkdirPane,
     WorkdirView,
 };
@@ -363,6 +363,14 @@ impl Core {
     /// has loaded.
     pub fn session_frame(&self, id: SessionId) -> Option<SessionFrameView> {
         lock(&self.shared.state).model.session_frame(id)
+    }
+
+    /// What session `id`'s agent does now, or the subagent's that the core's
+    /// screen shows; `None` for one the replica does not hold. It moves no
+    /// screen and reads no events from the store: the step, and which messages
+    /// the log already has, come from those the core's screen has loaded.
+    pub fn session_now(&self, id: SessionId) -> Option<SessionNowView> {
+        lock(&self.shared.state).model.session_now(id)
     }
 
     /// What session `id` is called now; `None` for one the replica does not

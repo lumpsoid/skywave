@@ -209,7 +209,7 @@ pub(super) fn background_work(view: &SessionFrameView) -> BackgroundWork {
 
 /// This device's stop is neither refused nor in the log yet: asking again
 /// would only queue a second one.
-fn on_its_way(stop: Option<&Outgoing>) -> bool {
+pub(super) fn on_its_way(stop: Option<&Outgoing>) -> bool {
     match stop {
         Some(Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_)) => true,
         Some(Outgoing::Failed(_)) | None => false,
