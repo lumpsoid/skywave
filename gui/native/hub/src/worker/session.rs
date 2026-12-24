@@ -7,8 +7,8 @@ use skywave_pages::pages::session::{
     AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen,
     ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, GivenAnswer,
     HistorySearch, Now, NowState, Preview, PromptField, QuestionAsk, QuestionPart, Recreate,
-    SafetyCheck, SessionModules, SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget,
-    ViewKind,
+    SafetyCheck, SessionModules, SessionPage, SessionScreen, SessionShow, Shown,
+    StopTarget as PageStopTarget, ViewKind,
 };
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
@@ -119,8 +119,9 @@ impl PageIntent for SessionIntent {
     }
 }
 
-/// Answers one session intent with the page's screen, or its failure. Nothing
-/// while the page is closed or its session is not on this device. `away` says
+/// Answers one session intent with the page's screen, or its failure; an `Open`
+/// on a session not on this device, that it is gone. Nothing while the page is
+/// closed, or to another intent on a session not on this device. `away` says
 /// the app is off screen, where a draft is saved at once.
 pub(crate) fn handle(
     shared: &Shared,
@@ -142,7 +143,7 @@ fn screen(
     intent: SessionIntent,
     now: Instant,
     away: bool,
-) -> Result<Option<SessionScreen>, String> {
+) -> Result<Option<SessionShow>, String> {
     let modules = modules(shared);
     let session = |id: &str| intents::id("session", id);
     let snippet = |id: &str| intents::id::<SnippetId>("snippet", id);
@@ -169,13 +170,13 @@ fn screen(
                 Some(SessionHit { at, query }) => rows::logged_item(&at)?.map(|at| (query, at)),
                 None => None,
             };
-            return Ok(match (subagent, hit) {
+            return Ok(Some(match (subagent, hit) {
                 (Some(call), _) => page.open_subagent(visit, session, call, now, modules),
                 (None, Some((query, at))) => {
                     page.open_at_hit(visit, session, query, at, now, modules)
                 }
                 (None, None) => page.open(visit, session, now, modules),
-            });
+            }));
         }
         SessionIntent::Close { visit } => {
             page.close(visit, now, modules);
@@ -347,7 +348,8 @@ fn screen(
         } => {
             let cursor = utf16_to_chars(&text, cursor_utf16.into());
             let edit = DraftEdit { rev, text, cursor };
-            return Ok(page.edit_draft(session(&session_id)?, edit, away, now, modules));
+            let screen = page.edit_draft(session(&session_id)?, edit, away, now, modules);
+            return Ok(screen.map(on_screen));
         }
         SessionIntent::Send { session_id, rev } => {
             page.send(session(&session_id)?, rev, now, modules)
@@ -550,7 +552,9 @@ fn screen(
             text,
         } => page.type_on_screen(session(&session_id)?, aim(&capture_id)?, rev, text, modules),
     };
-    answer.map_err(|error| error.to_string())
+    answer
+        .map(|screen| screen.map(on_screen))
+        .map_err(|error| error.to_string())
 }
 
 /// A position in a list, as Dart names it.
@@ -583,8 +587,8 @@ pub(crate) fn save_now(shared: &Shared, page: &mut SessionPage, now: Instant) {
     page.save_now(now, modules(shared));
 }
 
-/// The page if the replica's change changed it, for a follow; `None` while
-/// closed.
+/// The page if the replica's change changed it, or that its session is gone,
+/// for a follow; `None` while closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage, now: Instant) -> Option<Out> {
     page.synced(now, modules(shared))
         .map(shown)
@@ -595,7 +599,21 @@ fn modules(shared: &Shared) -> SessionModules<'_> {
     SessionModules { core: &shared.core }
 }
 
-fn shown(screen: SessionScreen) -> SessionShown {
+fn shown(show: SessionShow) -> SessionShown {
+    match show {
+        SessionShow::Screen(screen) => page_shown(*screen),
+        SessionShow::Gone(session) => SessionShown::Gone {
+            session_id: session.0.to_string(),
+        },
+    }
+}
+
+/// An intent's answer, which shows the session as it is.
+fn on_screen(screen: SessionScreen) -> SessionShow {
+    SessionShow::Screen(Box::new(screen))
+}
+
+fn page_shown(screen: SessionScreen) -> SessionShown {
     SessionShown::Page {
         session_id: screen.session.0.to_string(),
         frame: Box::new(frame_view(screen.frame)),
@@ -633,11 +651,11 @@ fn recreate_prompt(prompt: Recreate) -> CreatePrompt {
     }
 }
 
-/// The bytes Dart gets for `screen`: [`shown`], then rinf's serialization. For
+/// The bytes Dart gets for `show`: [`shown`], then rinf's serialization. For
 /// the `session_cost` probe only (`examples/session_cost.rs`).
 #[doc(hidden)]
-pub fn shown_bytes(screen: SessionScreen) -> Result<Vec<u8>, String> {
-    rinf::serialize(&shown(screen)).map_err(|error| error.to_string())
+pub fn shown_bytes(show: SessionShow) -> Result<Vec<u8>, String> {
+    rinf::serialize(&shown(show)).map_err(|error| error.to_string())
 }
 
 fn attachments_view(attachments: Attachments) -> AttachmentsView {
@@ -1258,6 +1276,34 @@ mod tests {
         assert_eq!(mode(&outs), "plan");
         assert_eq!(outs.len(), 1, "{outs:?}");
         assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+    }
+
+    #[test]
+    fn a_session_not_on_this_device_goes_out_as_gone() {
+        let (mut synced, session) = synced();
+        let unknown = SessionId::new();
+        let gone = |session: SessionId| {
+            Out::Session(SessionShown::Gone {
+                session_id: session.0.to_string(),
+            })
+        };
+        assert_eq!(answer(&mut synced, open(unknown)), [gone(unknown)]);
+
+        let archived = EventKind::SessionArchived {
+            archived: true,
+            by: DeviceId::new(),
+        };
+        synced.worker.answer(linked(logged(session, 2, archived)));
+        answer(&mut synced, open(session));
+        synced
+            .replica
+            .core
+            .dispatch(Action::DeleteSessionLocally {
+                session_id: session,
+            })
+            .unwrap();
+        let outs = synced.worker.answer(Request::ReplicaChanged);
+        assert!(outs.contains(&gone(session)), "{outs:?}");
     }
 
     #[test]

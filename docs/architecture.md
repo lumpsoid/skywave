@@ -2540,7 +2540,12 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   elsewhere, a long shell run there alerts, and nothing is marked read. The page's `Open` puts
   the core on its session (`Action::OpenSession`, which changes nothing on the session shown
   and loaded), and its `Close` (gone, also after a cover) takes the core off it
-  (`Action::LeaveSession`), so the core shows the session the user has open. `Head` marks
+  (`Action::LeaveSession`), so the core shows the session the user has open. Once the replica
+  no longer holds the session (removed from this device, deleted everywhere, a reset), the
+  page answers `SessionShown::Gone` instead of its screen, after a sync or to its next `Open`,
+  and Dart drops the session's pages (`RouteStack.dropSession`): its subagent, info, workdir
+  and crop pages too. A creating session is held, so an `Open` never comes before its
+  session. `Head` marks
   what was in view read when a snapshot first shows the session out of view. The re-pair notice covers the whole stack, unless the pairing page
   is on top; back from that brings the notice again. A device never paired is
   on Rust's `ScreenView::Unpaired`, which holds nothing: Dart draws the pairing

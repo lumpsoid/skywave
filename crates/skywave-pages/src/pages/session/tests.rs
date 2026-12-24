@@ -9,6 +9,16 @@ use skywave_replica::{
 
 use super::*;
 
+impl SessionShow {
+    /// The screen, for a test whose session is held.
+    fn screen(self) -> SessionScreen {
+        match self {
+            SessionShow::Screen(screen) => *screen,
+            SessionShow::Gone(session) => panic!("session {} gone", session.0),
+        }
+    }
+}
+
 /// A paired, online core with no engine and one session, which no screen of the
 /// core shows; the page is closed.
 struct Fixture {
@@ -145,11 +155,12 @@ impl Fixture {
     fn open(&mut self) -> SessionScreen {
         let session = self.session;
         self.call(|page, modules| page.open(1, session, Instant::now(), modules))
-            .unwrap()
+            .screen()
     }
 
     fn synced(&mut self) -> Option<SessionScreen> {
         self.call(|page, modules| page.synced(Instant::now(), modules))
+            .map(SessionShow::screen)
     }
 
     fn set_mode(&mut self, mode: PermissionMode) -> SessionScreen {
@@ -468,16 +479,55 @@ fn a_switch_for_a_session_the_page_is_not_on_changes_nothing() {
 }
 
 #[test]
-fn a_session_not_held_yet_shows_once_it_is() {
+fn a_session_not_held_is_gone_and_shows_once_it_is_again() {
     let mut f = Fixture::new();
     let late = SessionId::new();
     assert_eq!(
         f.call(|page, modules| page.open(1, late, Instant::now(), modules)),
-        None
+        SessionShow::Gone(late)
     );
     assert_eq!(f.synced(), None);
     f.create(late);
     assert_eq!(f.synced().unwrap().session, late);
+}
+
+#[test]
+fn a_session_deleted_from_this_device_is_gone_once() {
+    let mut f = Fixture::new();
+    let (session, me) = (f.session, f.me);
+    f.log(EventKind::SessionArchived {
+        archived: true,
+        by: me,
+    });
+    f.open();
+    f.core
+        .dispatch(Action::DeleteSessionLocally {
+            session_id: session,
+        })
+        .unwrap();
+    let gone = f.call(|page, modules| page.synced(Instant::now(), modules));
+    assert_eq!(gone, Some(SessionShow::Gone(session)));
+    assert_eq!(f.synced(), None, "said once");
+}
+
+#[test]
+fn a_session_deleted_under_a_cover_is_gone_back_on_top() {
+    let mut f = Fixture::new();
+    let (session, me) = (f.session, f.me);
+    f.log(EventKind::SessionArchived {
+        archived: true,
+        by: me,
+    });
+    f.open();
+    f.call(|page, modules| page.cover(1, Instant::now(), modules));
+    f.core
+        .dispatch(Action::DeleteSessionLocally {
+            session_id: session,
+        })
+        .unwrap();
+    assert_eq!(f.synced(), None, "closed under the cover");
+    let back = f.call(|page, modules| page.open(2, session, Instant::now(), modules));
+    assert_eq!(back, SessionShow::Gone(session));
 }
 
 #[test]
@@ -554,7 +604,7 @@ fn back_from_a_cover_the_app_screen_shows_again() {
 
     let back = f
         .call(|page, modules| page.open(2, session, Instant::now(), modules))
-        .unwrap();
+        .screen();
     assert!(back.app_screen.is_some(), "{back:?}");
 
     let other = SessionId::new();
@@ -563,7 +613,7 @@ fn back_from_a_cover_the_app_screen_shows_again() {
     f.call(|page, modules| page.open(3, other, Instant::now(), modules));
     let again = f
         .call(|page, modules| page.open(4, session, Instant::now(), modules))
-        .unwrap();
+        .screen();
     assert_eq!(again.app_screen, None);
 }
 
@@ -790,7 +840,7 @@ impl Fixture {
     fn open_subagent_now(&mut self, call: CallId) -> Now {
         let session = self.session;
         self.call(|page, modules| page.open_subagent(2, session, call, Instant::now(), modules))
-            .unwrap()
+            .screen()
             .now
     }
 
@@ -1542,7 +1592,7 @@ impl Fixture {
     fn open_subagent(&mut self, call: CallId) -> Shown {
         let session = self.session;
         self.call(|page, modules| page.open_subagent(2, session, call, Instant::now(), modules))
-            .unwrap()
+            .screen()
             .shown
     }
 
@@ -2480,11 +2530,11 @@ fn opening_another_session_drops_what_was_expanded_and_unfolded() {
     f.create(other);
     f.core.dispatch(Action::OpenSession(other)).unwrap();
     f.call(|page, modules| page.open(2, other, Instant::now(), modules))
-        .unwrap();
+        .screen();
     f.core.dispatch(Action::OpenSession(first)).unwrap();
     let rows = f
         .call(|page, modules| page.open(3, first, Instant::now(), modules))
-        .unwrap()
+        .screen()
         .rows;
     assert!(row_of(&rows, "cargo test").is_none(), "folded again");
     let rows = f.unfold(run, true);
@@ -2621,7 +2671,7 @@ fn an_open_at_a_hit_answers_with_the_search_open_on_it() {
         .call(|page, modules| {
             page.open_at_hit(2, session, "needle".into(), at, Instant::now(), modules)
         })
-        .unwrap();
+        .screen();
 
     assert_eq!(standing(&screen), ("1 of 2", false, Some(one)));
 }
@@ -3923,5 +3973,5 @@ fn a_recreate_prompt_goes_with_its_page() {
     f.start_recreate().unwrap();
     f.call(|page, modules| page.close(1, Instant::now(), modules));
     let reopened = f.call(|page, modules| page.open(2, created, Instant::now(), modules));
-    assert_eq!(reopened.unwrap().recreate, None);
+    assert_eq!(reopened.screen().recreate, None);
 }

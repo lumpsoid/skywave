@@ -310,6 +310,44 @@ void main() {
     expect(sent, [const GuiIntentFollowingChanged(following: true)]);
   });
 
+  testWidgets('a session gone from this device closes its pages, a '
+      'subagent\'s and its info page too', (tester) async {
+    final session = FakeSession();
+    final holders = fakeHolders();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ScreenNavigator(
+          holders: holders,
+          channels: silentChannels(session: session.channel),
+          send: (_) {},
+        ),
+      ),
+    );
+    holders.screen.apply(listScreen());
+    holders.routes.openSession('s1');
+    await tester.pumpAndSettle();
+    session.shown = shownSubagent(subagentHeader('call-1'));
+    const subagent = SubagentRoute('s1', 'call-1');
+    holders.routes.open(subagent, from: holders.routes.routes.last);
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionPage, skipOffstage: false), findsNWidgets(2));
+
+    session.gone('s2');
+    await tester.pumpAndSettle();
+    expect(
+      find.byType(SessionPage, skipOffstage: false),
+      findsNWidgets(2),
+      reason: 'another session\'s',
+    );
+
+    session.gone();
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionPage, skipOffstage: false), findsNothing);
+    expect(holders.routes.routes.whereType<SessionRoute>(), isEmpty);
+    expect(holders.routes.routes.whereType<SubagentRoute>(), isEmpty);
+    expect(find.byType(SessionListPage), findsOneWidget);
+  });
+
   testWidgets('a subagent\'s view opened and closed leaves its session\'s page '
       'with live settings', (tester) async {
     final session = FakeSession();

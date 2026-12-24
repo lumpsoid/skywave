@@ -93,6 +93,7 @@ void main() {
           subagent: null,
           send: (_) {},
           onBack: () {},
+          onGone: () {},
           onOpenSession: (_) {},
           onSubagent: (_) {},
           onSearch: () {},

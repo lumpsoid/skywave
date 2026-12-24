@@ -32,6 +32,23 @@ void main() {
     expect(shown(), [list, worktrees]);
   }
 
+  test("a session gone takes its pages, and no other's", () {
+    stack.show(listScreen());
+    stack.openSession('s1');
+    stack.open(info, from: s1);
+    stack.open(search, from: info);
+    var told = 0;
+    stack.addListener(() => told++);
+    stack.dropSession('s2');
+    expect(told, 0, reason: 'nothing of s2 to take');
+    stack.dropSession('s1');
+    expect(shown(), [
+      list,
+      search,
+    ], reason: 'the search widens to every session');
+    expect(told, 1);
+  });
+
   test('is empty before the first screen', () {
     expect(stack.routes, isEmpty);
     expect(stack.live, isNull);

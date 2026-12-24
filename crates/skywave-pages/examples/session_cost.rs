@@ -11,11 +11,11 @@
 //! times what the worker does with it: the replica applying it, then
 //! `SessionPage::synced`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::time::{Duration, Instant};
 
-use skywave_pages::pages::session::{SessionModules, SessionPage};
+use skywave_pages::pages::session::{SessionModules, SessionPage, SessionShow};
 use skywave_proto::{
     ContextId, Event, EventBatch, EventKind, ToolCall, ToolDisplay, ToolKind, ToolResult,
 };
@@ -76,7 +76,9 @@ fn measure(length: usize) {
     let modules = SessionModules { core: &core };
     core.dispatch(Action::OpenSession(session)).unwrap();
     let opened = Instant::now();
-    let screen = page.open(1, session, Instant::now(), modules).unwrap();
+    let SessionShow::Screen(screen) = page.open(1, session, Instant::now(), modules) else {
+        panic!("the session is held");
+    };
     let open = opened.elapsed();
     let rows = screen.rows.len();
 

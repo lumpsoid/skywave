@@ -116,6 +116,18 @@ pub struct SessionScreen {
     pub opened: Option<SessionId>,
 }
 
+/// What the page answers an `Open` with, and a change of the replica.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionShow {
+    /// The session, as the page shows it.
+    Screen(Box<SessionScreen>),
+    /// The replica does not hold the session: removed from this device,
+    /// deleted everywhere, or gone in a reset. A session being created is
+    /// held, so an `Open` never comes before its session; the head closes
+    /// the page.
+    Gone(SessionId),
+}
+
 /// Why an intent was not carried out.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SessionPageError {
@@ -281,7 +293,8 @@ enum State {
 }
 
 /// The screen, or why the intent failed; `None` while the page is closed or
-/// the replica does not hold its session.
+/// the replica does not hold its session, which [`SessionShow::Gone`] said
+/// already.
 pub type Answer = Result<Option<SessionScreen>, SessionPageError>;
 
 impl SessionPage {
@@ -290,16 +303,15 @@ impl SessionPage {
     /// stays open, and the composer keeps what was typed under a new `rev`, so
     /// the view built anew takes it; back from a cover on the same session, the
     /// app screen shows again if it showed. The replica is put on the session,
-    /// which is in view from then on, by its own view: a subagent's shown until then steps aside. `None`
-    /// while the replica does not hold `session`: the screen comes once it
-    /// does.
+    /// which is in view from then on, by its own view: a subagent's shown until then steps aside.
+    /// [`SessionShow::Gone`] while the replica does not hold `session`.
     pub fn open(
         &mut self,
         visit: u32,
         session: SessionId,
         now: Instant,
         modules: SessionModules<'_>,
-    ) -> Option<SessionScreen> {
+    ) -> SessionShow {
         self.open_with(visit, session, None, None, now, modules)
     }
 
@@ -314,7 +326,7 @@ impl SessionPage {
         call: CallId,
         now: Instant,
         modules: SessionModules<'_>,
-    ) -> Option<SessionScreen> {
+    ) -> SessionShow {
         self.open_with(visit, session, Some(call), None, now, modules)
     }
 
@@ -331,7 +343,7 @@ impl SessionPage {
         at: Seq,
         now: Instant,
         modules: SessionModules<'_>,
-    ) -> Option<SessionScreen> {
+    ) -> SessionShow {
         self.open_with(visit, session, None, Some((query, at)), now, modules)
     }
 
@@ -343,7 +355,7 @@ impl SessionPage {
         hit: Option<(String, Seq)>,
         now: Instant,
         modules: SessionModules<'_>,
-    ) -> Option<SessionScreen> {
+    ) -> SessionShow {
         let kept = self.app_screen_kept.take() == Some(session);
         self.covered = None;
         let app_screen = kept
@@ -371,7 +383,7 @@ impl SessionPage {
         }
         let shown = self.look(session, app_screen, modules);
         self.show(shown.clone());
-        shown
+        show(session, shown)
     }
 
     /// Closes the page if `visit` is the one it was opened for, saves its draft,
@@ -937,15 +949,15 @@ impl SessionPage {
 
     /// Attaches what preparation `req` made to the draft it was asked for, stored
     /// before this returns, or keeps why not for that session's screen. The page
-    /// need not be open on it. The screen if it changed; an answer to nothing
-    /// asked changes nothing.
+    /// need not be open on it. What [`SessionPage::synced`] answers; an answer
+    /// to nothing asked changes nothing.
     pub fn attachment_prepared(
         &mut self,
         req: u64,
         prepared: Result<Attached, String>,
         now: Instant,
         modules: SessionModules<'_>,
-    ) -> Option<SessionScreen> {
+    ) -> Option<SessionShow> {
         let Asked { session, what } = self.preparations.answered(req)?;
         let held = modules.core.draft_attachments(session).unwrap_or_default();
         let done = match prepared {
@@ -1704,8 +1716,9 @@ impl SessionPage {
     }
 
     /// The screen after the replica changed, the composer following the core's
-    /// draft; `None` while closed, and when it is the one already shown.
-    pub fn synced(&mut self, now: Instant, modules: SessionModules<'_>) -> Option<SessionScreen> {
+    /// draft, or [`SessionShow::Gone`] once the replica no longer holds the
+    /// session; `None` while closed, and when it is what was given already.
+    pub fn synced(&mut self, now: Instant, modules: SessionModules<'_>) -> Option<SessionShow> {
         self.follow_composer(now, modules);
         self.settle_move(modules);
         let State::Open {
@@ -1721,7 +1734,7 @@ impl SessionPage {
             return None;
         }
         self.show(next.clone());
-        next
+        Some(show(session, next))
     }
 
     /// [`SessionPage::run`] with what `action` makes of the agent as it is set
@@ -2001,6 +2014,16 @@ fn dispatch_download(action: Action, modules: SessionModules<'_>) {
 fn show_session(session: SessionId, modules: SessionModules<'_>) {
     if let Err(error) = modules.core.dispatch(Action::OpenSession(session)) {
         tracing::warn!(%error, "the session not shown");
+    }
+}
+
+/// What the page shows of `session`, open on it: `screen`, or that the session
+/// is gone once [`SessionPage::look`] finds none, as the replica holds every
+/// session the page can be opened on, a creating one too.
+fn show(session: SessionId, screen: Option<SessionScreen>) -> SessionShow {
+    match screen {
+        Some(screen) => SessionShow::Screen(Box::new(screen)),
+        None => SessionShow::Gone(session),
     }
 }
 

@@ -12,11 +12,11 @@
 //! `SessionPage::synced`, then mapping its screen to `SessionShown` and
 //! serializing that as rinf does.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::time::{Duration, Instant};
 
-use skywave_pages::pages::session::{SessionModules, SessionPage};
+use skywave_pages::pages::session::{SessionModules, SessionPage, SessionShow};
 use skywave_proto::{
     ContextId, Event, EventBatch, EventKind, ToolCall, ToolDisplay, ToolKind, ToolResult,
 };
@@ -75,9 +75,12 @@ fn measure(length: usize) {
     let mut page = SessionPage::default();
     let modules = SessionModules { core: &core };
     core.dispatch(Action::OpenSession(session)).unwrap();
-    let screen = page.open(1, session, Instant::now(), modules).unwrap();
+    let opened = page.open(1, session, Instant::now(), modules);
+    let SessionShow::Screen(screen) = &opened else {
+        panic!("the session is held");
+    };
     let rows = screen.rows.len();
-    let bytes = hub::shown_bytes(screen).unwrap().len();
+    let bytes = hub::shown_bytes(opened).unwrap().len();
 
     let (mut synced, mut sent) = (Vec::new(), Vec::new());
     for n in length..length + TIMED {

@@ -544,6 +544,9 @@ pub enum SessionShown {
         /// each names another. `None` again after the page's next `Open`.
         opened_id: Option<String>,
     },
+    /// This device no longer holds the session (removed from it, deleted
+    /// everywhere, or gone in a reset): its pages close.
+    Gone { session_id: String },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },

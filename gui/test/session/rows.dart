@@ -459,6 +459,10 @@ class FakeSession {
 
   void fail(String message) => _shown.add(SessionShownFailed(message: message));
 
+  /// Rust says this device no longer holds [sessionId].
+  void gone([String sessionId = 's1']) =>
+      _shown.add(SessionShownGone(sessionId: sessionId));
+
   /// Sends [shown] as it is, as Rust would after decoding it.
   void send(SessionShown shown) => _shown.add(shown);
 
@@ -567,6 +571,7 @@ Future<FakeSession> pumpSession(
   ValueChanged<String>? onOpenSession,
   String? subagent,
   VoidCallback? onBack,
+  VoidCallback? onGone,
   ValueChanged<String>? onSubagent,
   List<TimelineRow>? timeline,
   FakeSession? session,
@@ -607,6 +612,7 @@ Future<FakeSession> pumpSession(
         hit: hit,
         send: sent.add,
         onBack: onBack ?? () {},
+        onGone: onGone ?? () {},
         onOpenSession: onOpenSession ?? (_) {},
         onSubagent: onSubagent ?? (_) {},
         onSearch: onSearch ?? () {},

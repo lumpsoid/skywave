@@ -68,6 +68,7 @@ class SessionPage extends StatefulWidget {
     required this.subagent,
     required this.send,
     required this.onBack,
+    required this.onGone,
     required this.onOpenSession,
     required this.onSubagent,
     required this.onSearch,
@@ -94,6 +95,9 @@ class SessionPage extends StatefulWidget {
 
   /// Goes back: out of a subagent's page, or out of the session.
   final VoidCallback onBack;
+
+  /// Closes the session's pages: Rust said this device no longer holds it.
+  final VoidCallback onGone;
 
   /// Opens another session's page: one Rust named for the page to open, or
   /// that of a moved context.
@@ -230,6 +234,8 @@ class _SessionPageState extends State<SessionPage> {
     switch (shown) {
       case SessionShownFailed(:final message):
         if (widget.onTop) setState(() => _failure = message);
+      case SessionShownGone(:final sessionId):
+        if (sessionId == _sessionId) widget.onGone();
       case final SessionShownPage page:
         if (page.sessionId != _sessionId) return;
         // Of the session's other page: this one is covered by it, or going.

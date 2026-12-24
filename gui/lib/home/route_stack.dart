@@ -85,14 +85,23 @@ class RouteStack extends ChangeNotifier {
   }
 
   static bool _isOfAnotherSession(AppRoute route, String session) =>
-      switch (route) {
-        CropRoute(:final sessionId?) ||
-        SessionInfoRoute(:final sessionId) ||
-        SessionRoute(:final sessionId) ||
-        SubagentRoute(:final sessionId) ||
-        WorkdirRoute(:final sessionId) => sessionId != session,
-        _ => false,
+      switch (_sessionOf(route)) {
+        final of? => of != session,
+        null => false,
       };
+
+  static bool _isOfSession(AppRoute route, String session) =>
+      _sessionOf(route) == session;
+
+  /// The session [route] is a page of; null for one of no session.
+  static String? _sessionOf(AppRoute route) => switch (route) {
+    CropRoute(:final sessionId?) ||
+    SessionInfoRoute(:final sessionId) ||
+    SessionRoute(:final sessionId) ||
+    SubagentRoute(:final sessionId) ||
+    WorkdirRoute(:final sessionId) => sessionId,
+    _ => null,
+  };
 
   /// A search page hit asks for [sessionId] at [hit]: the session's page takes
   /// it with its next `Open`, and shows as [openSession] shows it.
@@ -125,6 +134,18 @@ class RouteStack extends ChangeNotifier {
     if (!asked) return;
     _backInside.remove(route);
     _routes = [..._routes.where((open) => open != route), route];
+    notifyListeners();
+  }
+
+  /// Takes the pages of [sessionId] out of the stack, wherever they are: the
+  /// session is gone from this device.
+  void dropSession(String sessionId) {
+    final kept = [
+      for (final open in _routes)
+        if (!_isOfSession(open, sessionId)) open,
+    ];
+    if (kept.length == _routes.length) return;
+    _routes = kept;
     notifyListeners();
   }
 

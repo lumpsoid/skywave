@@ -407,6 +407,7 @@ class ScreenNavigator extends StatelessWidget {
       onHitTaken: holders.routes.takeHit,
       send: send,
       onBack: onBack,
+      onGone: () => holders.routes.dropSession(sessionId),
       onOpenSession: _openSession,
       onSubagent: (call) =>
           holders.routes.open(SubagentRoute(sessionId, call), from: route),
