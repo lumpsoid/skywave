@@ -428,7 +428,7 @@ void main() {
 
       await pumpSession(
         tester,
-        screen: const SessionScreen(sessionId: 's2'),
+        sessionId: 's2',
         session: timeline.session,
         timeline: [for (var i = 200; i < 230; i++) row('s:$i', 'row $i')],
         sent: [],
@@ -526,7 +526,7 @@ void main() {
       final timeline = RowsSent(
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           timeline: [...sixty().take(59), detailed(59, count: 15)],
           sent: sent,
         ),
@@ -667,7 +667,7 @@ void main() {
       final timeline = RowsSent(
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           timeline: mixed(),
           sent: <GuiIntent>[],
         ),
@@ -713,7 +713,7 @@ void main() {
       final timeline = RowsSent(
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           timeline: sixty(),
           sent: <GuiIntent>[],
         ),

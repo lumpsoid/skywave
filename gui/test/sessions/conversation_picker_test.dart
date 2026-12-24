@@ -55,13 +55,14 @@ void main() {
   late ValueNotifier<int> epoch;
 
   /// What went to Rust's screens, and what went on the page's own channel.
-  late List<GuiIntent> sent;
+  /// The sessions the page opened.
+  late List<String> opened;
   late List<SessionsIntent> asked;
 
   setUp(() {
     shown = StreamController.broadcast(sync: true);
     epoch = ValueNotifier(0);
-    sent = [];
+    opened = [];
     asked = [];
   });
   tearDown(() {
@@ -81,7 +82,7 @@ void main() {
           ),
           list: ListKindView.active,
           onList: (_) {},
-          send: sent.add,
+          onOpenSession: opened.add,
           onSearch: () {},
           onSettings: () {},
           onWorktrees: () {},
@@ -129,9 +130,7 @@ void main() {
       const SessionsIntentConversationsOpen(),
       const SessionsIntentCreateClose(),
     ]);
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's-1')),
-    ]);
+    expect(opened, ['s-1']);
   });
 
   testWidgets('Close, Esc, a tap outside and paste-instead close the sheet', (

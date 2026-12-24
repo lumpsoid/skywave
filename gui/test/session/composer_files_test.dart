@@ -45,7 +45,7 @@ void main() {
     final session = _carrying([_file('a.pdf', '2 KB'), _file('b.txt', '1 KB')]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: session,
@@ -69,7 +69,7 @@ void main() {
   testWidgets('a file that replaces says so', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: _carrying([
@@ -90,7 +90,7 @@ void main() {
       ..composer = composerWith(canSend: true);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: session,
@@ -113,7 +113,7 @@ void main() {
     final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: session,

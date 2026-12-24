@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show AgentStateIcon, monoText;
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
@@ -30,7 +29,7 @@ class SessionListPage extends StatefulWidget {
     required this.channel,
     required this.list,
     required this.onList,
-    required this.send,
+    required this.onOpenSession,
     required this.onSearch,
     required this.onSettings,
     required this.onWorktrees,
@@ -50,8 +49,8 @@ class SessionListPage extends StatefulWidget {
   /// field would keep the focus.
   final bool onTop;
 
-  /// For what Rust still does itself: opening its screens.
-  final SendIntent send;
+  /// Opens a session's page: a row's, or the one Rust named after a create.
+  final ValueChanged<String> onOpenSession;
 
   /// Opens the search over every session.
   final VoidCallback onSearch;
@@ -148,8 +147,7 @@ class _SessionListPageState extends State<SessionListPage> {
     widget.channel.send(intent);
   }
 
-  void _openSession(String sessionId) =>
-      widget.send.act(ActionIntentOpenSession(sessionId: sessionId));
+  void _openSession(String sessionId) => widget.onOpenSession(sessionId);
 
   @override
   Widget build(BuildContext context) {

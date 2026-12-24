@@ -1,21 +1,20 @@
 //! The screen as [`ScreenUpdate`]: core's [`Screen`], every label
 //! worded here as the TUI words it without its key hints.
 
-use skywave_replica::{Effort, PermissionMode, Screen, SessionView, ViewState};
+use skywave_replica::{Effort, PermissionMode, Screen, ViewState};
 
-use crate::signals::{EffortView, PermissionModeView, ScreenUpdate, ScreenView, SessionScreen};
+use crate::signals::{EffortView, PermissionModeView, ScreenUpdate, ScreenView};
 
 /// The screen for `view`.
 pub fn update(view: &ViewState) -> ScreenUpdate {
     let screen = match &view.screen {
         Screen::Pairing(_) => ScreenView::Unpaired,
         Screen::SessionList(_) => ScreenView::SessionList,
-        Screen::Session(session) => ScreenView::Session {
-            session: session_view(session),
-        },
-        // The TUI's. The GUI never sends the core there: they are pages of
-        // Dart's, over the session list or a session.
-        Screen::Settings(_)
+        // The GUI's session is a page of Dart's (D72), over the list, whose
+        // `Open` puts the core on it. The rest are the TUI's: the GUI never
+        // sends the core there, as they are pages of Dart's too.
+        Screen::Session(_)
+        | Screen::Settings(_)
         | Screen::Storage(_)
         | Screen::Usage(_)
         | Screen::UsageLimits(_)
@@ -27,12 +26,6 @@ pub fn update(view: &ViewState) -> ScreenUpdate {
     ScreenUpdate {
         screen,
         can_go_back: view.can_go_back,
-    }
-}
-
-fn session_view(session: &SessionView) -> SessionScreen {
-    SessionScreen {
-        session_id: session.id.0.to_string(),
     }
 }
 

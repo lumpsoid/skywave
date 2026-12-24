@@ -74,7 +74,7 @@ void main() {
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(mode: ComposerModeView.agent),
       timeline: timelineOf('hello'),
       sent: sent,
@@ -85,7 +85,7 @@ void main() {
     final session = FakeSession(shown: tabsWith(shell: true));
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(mode: ComposerModeView.agent),
       session: session,
       timeline: timelineOf('hello'),
@@ -102,7 +102,7 @@ void main() {
   testWidgets('the agent settings pill hides in shell mode', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(),
       timeline: timelineOf('hello'),
       sent: [],
@@ -111,7 +111,7 @@ void main() {
     // Positive control: the same composer messaging the agent.
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(mode: ComposerModeView.agent),
       timeline: timelineOf('hello'),
       sent: [],
@@ -138,7 +138,7 @@ void main() {
     ]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: timelineOf('from the agent'),
       sent: [],
@@ -209,7 +209,7 @@ void main() {
     ]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: timelineOf('hello'),
       sent: [],
@@ -268,7 +268,7 @@ void main() {
     final session = shellSession([run()]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: timelineOf('hello'),
       sent: [],
@@ -357,7 +357,7 @@ void main() {
       final cropped = <BlobTargetView>[];
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: shellSession([
           shellRun('r1', 'cargo test', tail: 'line 1', target: target),
         ]),
@@ -387,7 +387,7 @@ void main() {
   ) async {
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(text: 'make'),
       timeline: timelineOf('hello'),
       sent: [],
@@ -426,7 +426,7 @@ void main() {
       'Now strip and it, and no stop of its own', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(),
       timeline: timelineOf('hello'),
       sent: [],
@@ -476,7 +476,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         composer: shellComposer(mode: mode),
         session: session,
         timeline: timeline,
@@ -516,7 +516,7 @@ void main() {
     addTearDown(tester.view.reset);
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(cwd: 'a-very-long-directory-name/' * 6),
       timeline: timelineOf('hello'),
       sent: [],
@@ -552,7 +552,7 @@ void main() {
     );
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: shellComposer(snippets: const [build]),
       timeline: timelineOf('hello'),
       sent: [],
@@ -599,7 +599,7 @@ void main() {
     ]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: timelineOf('hello'),
       sent: [],

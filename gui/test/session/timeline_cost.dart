@@ -63,7 +63,7 @@ Future<RowsSent> pumpRows(WidgetTester tester, List<TimelineRow> rows) async {
   return RowsSent(
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: rows,
       sent: <GuiIntent>[],
     ),

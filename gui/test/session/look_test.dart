@@ -137,7 +137,7 @@ void main() {
             ),
             list: ListKindView.active,
             onList: (_) {},
-            send: (_) {},
+            onOpenSession: (_) {},
             onSearch: () {},
             onSettings: () {},
             onWorktrees: () {},

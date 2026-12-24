@@ -96,7 +96,8 @@ void main() {
   late ValueNotifier<int> epoch;
 
   /// What went to Rust's screens, and what went on the page's own channel.
-  late List<GuiIntent> sent;
+  /// The sessions the page opened.
+  late List<String> opened;
   late List<SessionsIntent> asked;
   late List<ListKindView> picked;
   late int searchOpened;
@@ -106,7 +107,7 @@ void main() {
   setUp(() {
     shown = StreamController.broadcast(sync: true);
     epoch = ValueNotifier(3);
-    sent = [];
+    opened = [];
     asked = [];
     picked = [];
     searchOpened = 0;
@@ -135,7 +136,7 @@ void main() {
         list: tab,
         onList: picked.add,
         onTop: onTop,
-        send: sent.add,
+        onOpenSession: opened.add,
         onSearch: () => searchOpened++,
         onSettings: () => settingsOpened++,
         onWorktrees: () => worktreesOpened++,
@@ -170,20 +171,15 @@ void main() {
 
   testWidgets('a session Rust names to open is opened once', (tester) async {
     await pump(tester, list(rows: [sessionRow('a')]));
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
 
     await show(tester, list(rows: [sessionRow('a')], openedId: 'new'));
     // The same list again, as when a row changes, opens nothing more.
     await show(tester, list(rows: [sessionRow('b')], openedId: 'new'));
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'new')),
-    ]);
+    expect(opened, ['new']);
 
     await show(tester, list(rows: [sessionRow('b')], openedId: 'newer'));
-    expect(
-      sent.last,
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'newer')),
-    );
+    expect(opened.last, 'newer');
   });
 
   testWidgets('it opens on its tab with the epoch, and again when that '
@@ -272,7 +268,7 @@ void main() {
       await tester.tap(find.byType(BackButton));
       expect(picked, [ListKindView.active], reason: '$tab');
     }
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
   });
 
   testWidgets('a covered page shows no prompt and leaves Ctrl+F alone', (
@@ -293,7 +289,7 @@ void main() {
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
 
     // The same prompts once nothing covers it.
     await place(tester);
@@ -313,7 +309,7 @@ void main() {
       const SessionsIntentCreate(intent: CreatePromptIntentAccept()),
       const SessionsIntentConversationsOpen(),
     ]);
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
 
     await show(tester, list());
     expect(find.byKey(const Key('create-workdir')), findsNothing);
@@ -377,9 +373,7 @@ void main() {
     expect(find.textContaining('queued'), findsOneWidget);
 
     await tester.tap(find.textContaining('title a'));
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'a')),
-    ]);
+    expect(opened, ['a']);
   });
 
   testWidgets('rows are grouped under a header per repo', (tester) async {
@@ -671,7 +665,7 @@ void main() {
     await pump(tester, list());
     await tester.tap(find.byTooltip('Worktrees'));
     expect(worktreesOpened, 1);
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
   });
 
   testWidgets('Ctrl+F opens the search over every session', (tester) async {
@@ -749,7 +743,7 @@ void main() {
       await tester.tap(find.text('All'));
       expect(picked, [ListKindView.active, ListKindView.all]);
       // Its parent keeps the tab: the page asks Rust once that changed.
-      expect(sent, isEmpty);
+      expect(opened, isEmpty);
       expect(asked, isEmpty);
     },
   );
@@ -766,7 +760,7 @@ void main() {
     expect(picked, [ListKindView.archived]);
     expect(asked, [const SessionsIntentCreateOpen()]);
     expect(settingsOpened, 1);
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
   });
 
   testWidgets('the creating section dismisses only the dismissable one', (
@@ -820,9 +814,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('/srv/seven'));
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's7')),
-    ]);
+    expect(opened, ['s7']);
   });
 
   testWidgets('the rename dialog starts from the name and submits', (
@@ -839,7 +831,7 @@ void main() {
       const SessionsIntentRename(sessionId: 'b', name: 'new name'),
     ]);
     expect(renameField, findsNothing);
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
   });
 
   testWidgets('cancelling the rename sends nothing', (tester) async {
@@ -862,7 +854,7 @@ void main() {
     await tester.pump();
     expect(renameField, findsNothing);
     expect(asked, isEmpty);
-    expect(sent, isEmpty);
+    expect(opened, isEmpty);
   });
 
   testWidgets('the rename dialog goes when the tab changes', (tester) async {

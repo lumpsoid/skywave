@@ -433,7 +433,7 @@ void main() {
     (tester) async {
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: [
           anyRow(
             's:1',

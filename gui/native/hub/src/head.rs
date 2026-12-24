@@ -198,10 +198,6 @@ impl Head {
                     session.following = following;
                 }
             }
-            GuiIntent::OpenHit { session_id, .. } => {
-                let session = intents::id("session", &session_id)?;
-                self.dispatch_user(Action::OpenSession(session), clock, out);
-            }
             GuiIntent::AppBackgrounded => self.moved(Moved::Backgrounded, clock, out),
             GuiIntent::AppForegrounded => self.moved(Moved::Foregrounded, clock, out),
             GuiIntent::BackgroundService { running } => {

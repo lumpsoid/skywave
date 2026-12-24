@@ -117,7 +117,7 @@ void main() {
       final sent = <GuiIntent>[];
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: timeline,
         sent: sent,
       );
@@ -175,7 +175,7 @@ void main() {
     ]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: <GuiIntent>[],
     );
@@ -204,7 +204,7 @@ void main() {
     ]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: <GuiIntent>[],
     );

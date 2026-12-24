@@ -532,9 +532,6 @@ SessionApprovalView approvalWith({
   answer: answer,
 );
 
-/// A session screen.
-SessionScreen screenWith() => const SessionScreen(sessionId: 's1');
-
 /// The session's own view on [view], with Shell and Screen offered as the
 /// server's; Shell too while it is on, as Rust does.
 ShownViewSession tabsWith({
@@ -555,8 +552,8 @@ ShownViewSession tabsWith({
 ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
     ShownViewSubagent(subagent: header);
 
-/// The session page over [screen] (with [subagent], that subagent's page),
-/// recording what it sends, and returns Rust's
+/// The session page of [sessionId] (with [subagent], that subagent's page),
+/// recording what it sends and, in [onOpenSession], the sessions it opens, and returns Rust's
 /// side, which records what the page asked for and answers with [timeline]'s
 /// rows and [search] (given, they replace [session]'s). A
 /// test that changes what the page's channel shows gives its own [session];
@@ -565,8 +562,9 @@ ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
 /// given) replaces the session's.
 Future<FakeSession> pumpSession(
   WidgetTester tester, {
-  required SessionScreen screen,
+  required String sessionId,
   required List<GuiIntent> sent,
+  ValueChanged<String>? onOpenSession,
   String? subagent,
   VoidCallback? onBack,
   ValueChanged<String>? onSubagent,
@@ -604,11 +602,12 @@ Future<FakeSession> pumpSession(
         channel: from.channel,
         onTop: true,
         link: silentLink(),
-        screen: screen,
+        sessionId: sessionId,
         subagent: subagent,
         hit: hit,
         send: sent.add,
         onBack: onBack ?? () {},
+        onOpenSession: onOpenSession ?? (_) {},
         onSubagent: onSubagent ?? (_) {},
         onSearch: onSearch ?? () {},
         onDetails: onDetails ?? () {},

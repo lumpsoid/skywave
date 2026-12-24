@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::lifecycle::{Holder, Target};
-use crate::signals::{ActionIntent, ScreenView};
+use crate::signals::ActionIntent;
 
 /// The head over a detached, paired core, with one session open.
 /// Dispatches go to the core one by one, in order, as the dispatcher
@@ -24,19 +24,6 @@ struct Rig {
     actions: Vec<Action>,
     /// Results not handed to the head yet.
     done: Vec<Dispatched>,
-}
-
-impl Rig {
-    /// Back to the session list, online.
-    fn online_on_the_list(&mut self) {
-        self.seam
-            .set_link(skywave_replica::PairedLink::Online { latency_ms: 5 });
-        self.intent(GuiIntent::Act {
-            action: ActionIntent::Back,
-        });
-        self.results();
-        self.view();
-    }
 }
 
 impl Rig {
@@ -99,12 +86,8 @@ impl Rig {
             done: Vec::new(),
         };
         rig.view();
-        rig.intent(GuiIntent::Act {
-            action: ActionIntent::OpenSession {
-                session_id: session.0.to_string(),
-            },
-        });
-        rig.results();
+        // As the session page's `Open` tells the core.
+        rig.core.dispatch(Action::OpenSession(session)).unwrap();
         rig.view();
         rig.actions.clear();
         rig
@@ -133,15 +116,6 @@ impl Rig {
     fn intent(&mut self, intent: GuiIntent) -> Vec<Out> {
         let outs = self.head.on_intent(intent, self.clock);
         self.apply(outs)
-    }
-
-    fn results(&mut self) -> Vec<Out> {
-        let mut all = Vec::new();
-        for done in std::mem::take(&mut self.done) {
-            let outs = self.head.on_dispatched(done, self.clock);
-            all.extend(self.apply(outs));
-        }
-        all
     }
 
     fn wait(&mut self, d: Duration) -> Vec<Out> {
@@ -187,11 +161,11 @@ fn errors(outs: &[Out]) -> Vec<String> {
 fn a_malformed_id_is_an_error_not_an_action() {
     let mut rig = Rig::new();
     let outs = rig.intent(GuiIntent::Act {
-        action: ActionIntent::OpenSession {
-            session_id: "not-a-uuid".into(),
+        action: ActionIntent::Discard {
+            command_id: "not-a-uuid".into(),
         },
     });
-    assert_eq!(errors(&outs), ["not a session id: \"not-a-uuid\""]);
+    assert_eq!(errors(&outs), ["not a command id: \"not-a-uuid\""]);
     let outs = rig.intent(GuiIntent::Act {
         action: ActionIntent::DeleteBlob {
             blob_id: "nope".into(),
@@ -348,37 +322,6 @@ impl Rig {
     }
 }
 
-/// The screen the head last sent.
-fn sent_screen(rig: &Rig) -> ScreenView {
-    rig.head.sent.screen.as_ref().unwrap().screen.clone()
-}
-
-impl Rig {
-    /// The worker's session list makes a session of `conversation` in
-    /// `/srv/app`, whose page the replica opens.
-    fn creates(&mut self, conversation: &str) {
-        self.core
-            .dispatch(Action::CreateSession {
-                session_id: SessionId::new(),
-                workdir: "/srv/app".into(),
-                conversation: Some(conversation.into()),
-                worktree: None,
-            })
-            .unwrap();
-        self.view();
-    }
-}
-
-#[test]
-fn a_creating_session_opens_at_once() {
-    let mut rig = Rig::new();
-    rig.creates("");
-    assert!(
-        matches!(sent_screen(&rig), ScreenView::Session { .. }),
-        "the new session's page opens at once"
-    );
-}
-
 /// A call `call` of `kind` titled `title`, made by the subagent `parent`
 /// starts (`None`: the main agent).
 fn a_call(
@@ -526,24 +469,4 @@ fn a_session_left_past_head_is_marked_read_first() {
         .unwrap();
     rig.view();
     assert_eq!(rig.kinds(), ["mark read"], "{:?}", rig.actions);
-}
-
-/// A hit of the search page opens its session; the session page shows the
-/// hit, which Dart hands it with its `Open`.
-#[test]
-fn a_search_page_hit_opens_its_session() {
-    for at in [None, Some("s:1".to_owned())] {
-        let mut rig = Rig::new();
-        rig.online_on_the_list();
-        rig.actions.clear();
-        rig.intent(GuiIntent::OpenHit {
-            session_id: rig.session.0.to_string(),
-            at,
-            query: "work".into(),
-        });
-        rig.results();
-        rig.view();
-        assert_eq!(rig.actions, [Action::OpenSession(rig.session)]);
-        assert!(matches!(sent_screen(&rig), ScreenView::Session { .. }));
-    }
 }

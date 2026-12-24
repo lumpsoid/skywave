@@ -17,16 +17,6 @@ pub enum ScreenView {
     Unpaired,
     /// The session list, which has its own channel.
     SessionList,
-    Session {
-        session: SessionScreen,
-    },
-}
-
-/// The open session, but its timeline and what the session page's own channel
-/// holds (`SessionShown`).
-#[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
-pub struct SessionScreen {
-    pub session_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]

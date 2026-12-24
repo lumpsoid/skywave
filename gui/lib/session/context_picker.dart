@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -8,13 +7,13 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// done to it, sent by [sendSession]. Switch makes one the context messages
 /// go to; View filters the timeline to it, and on the current one shows the
 /// whole session again. Move continues one as a session of its own, after a
-/// confirm; a moved one offers Open on that session, by [send], instead of
-/// Switch.
+/// confirm; a moved one offers Open on that session, by [openSession], instead
+/// of Switch.
 Future<void> pickContext(
   BuildContext context,
   SessionShownPage page, {
   required ValueChanged<SessionIntent> sendSession,
-  required SendIntent send,
+  required ValueChanged<String> openSession,
 }) {
   final SessionShownPage(:sessionId, :contexts, :work) = page;
   return showDialog<void>(
@@ -50,9 +49,7 @@ Future<void> pickContext(
                 },
                 onOpen: () {
                   Navigator.of(context).pop();
-                  send.act(
-                    ActionIntentOpenSession(sessionId: c.movedToSessionId!),
-                  );
+                  openSession(c.movedToSessionId!);
                 },
                 onMove: () async {
                   final ok = await _confirmMove(context, c);

@@ -92,7 +92,7 @@ pub use pairing::{
     PairedWithView, PairingAttemptView, PairingFieldView, PairingFilledView, PairingIntent,
     PairingProblemsView, PairingShown,
 };
-pub use screen::{AgentState, ScreenUpdate, ScreenView, SessionScreen};
+pub use screen::{AgentState, ScreenUpdate, ScreenView};
 pub use search::{LineHit, SearchHit, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};

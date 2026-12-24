@@ -76,7 +76,7 @@ void main() {
     );
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: session,
@@ -98,7 +98,7 @@ void main() {
     final session = FakeSession(attachments: _attached(refusals: [refusal]));
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: session,
@@ -126,7 +126,7 @@ void main() {
     final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: session,
@@ -166,7 +166,7 @@ void main() {
         );
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           timeline: _holding(),
           sent: [],
           session: session,
@@ -205,7 +205,7 @@ void main() {
   testWidgets('shell mode shows no attach button', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(mode: ComposerModeView.shell),
       timeline: _holding(),
       sent: [],
@@ -219,7 +219,7 @@ void main() {
     await tester.pumpAndSettle();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(rev: 2),
       timeline: _holding(),
       sent: [],
@@ -236,7 +236,7 @@ void main() {
       final session = FakeSession(composer: _draft(text: 'look'));
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: _holding(),
         sent: [],
         session: session,
@@ -269,7 +269,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: _holding(),
         sent: [],
         session: session,
@@ -289,7 +289,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: _holding(),
         sent: [],
         session: session,
@@ -312,7 +312,7 @@ void main() {
       // Control: in shell mode the drop target is off.
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         composer: _draft(mode: ComposerModeView.shell),
         timeline: _holding(),
         sent: [],
@@ -328,7 +328,7 @@ void main() {
     final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
       sent: [],
       session: session,

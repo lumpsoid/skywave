@@ -53,7 +53,7 @@ Future<FakeSession> pumpScreen(WidgetTester tester, ScreenPaneView? pane) {
   addTearDown(tester.view.reset);
   return pumpSession(
     tester,
-    screen: screenWith(),
+    sessionId: 's1',
     session: FakeSession(
       shown: tabsWith(view: SessionViewKind.screen, screen: true),
       appScreen: pane,

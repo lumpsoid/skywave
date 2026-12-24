@@ -16,15 +16,6 @@ pub enum GuiIntent {
     /// Whether the newest timeline row is on screen; what reaches the
     /// session while it is counts as read.
     FollowingChanged { following: bool },
-    /// Open the session of a hit of the search page. The hit itself (`at`,
-    /// `query`) reaches the session page by its `Open` (D72); the hub reads
-    /// only `session_id`, and the intent goes once a session is a route of
-    /// Dart's.
-    OpenHit {
-        session_id: String,
-        at: Option<String>,
-        query: String,
-    },
     /// The app went off screen (hidden or paused). Reported, not decided:
     /// the hub knows what that means on this platform.
     AppBackgrounded,
@@ -61,9 +52,6 @@ pub enum ActionIntent {
     },
     DeleteSnippet {
         snippet_id: String,
-    },
-    OpenSession {
-        session_id: String,
     },
     DownloadBlob {
         blob_id: String,

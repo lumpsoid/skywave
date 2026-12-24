@@ -64,10 +64,11 @@ class SessionPage extends StatefulWidget {
     required this.channel,
     required this.onTop,
     required this.link,
-    required this.screen,
+    required this.sessionId,
     required this.subagent,
     required this.send,
     required this.onBack,
+    required this.onOpenSession,
     required this.onSubagent,
     required this.onSearch,
     required this.onDetails,
@@ -84,7 +85,7 @@ class SessionPage extends StatefulWidget {
   final bool onTop;
   final AppBarLink link;
 
-  final SessionScreen screen;
+  final String sessionId;
 
   /// The `Agent` call of the subagent whose page this is; null on the
   /// session's own.
@@ -93,6 +94,10 @@ class SessionPage extends StatefulWidget {
 
   /// Goes back: out of a subagent's page, or out of the session.
   final VoidCallback onBack;
+
+  /// Opens another session's page: one Rust named for the page to open, or
+  /// that of a moved context.
+  final ValueChanged<String> onOpenSession;
 
   /// Opens the page of the subagent that the `Agent` call started, over this
   /// one.
@@ -154,10 +159,10 @@ class _SessionPageState extends State<SessionPage> {
   /// one named is another, so it is never opened twice.
   String? _opened;
 
-  SessionScreen get _screen => widget.screen;
+  String get _sessionId => widget.sessionId;
 
   /// What Rust last said of this session; null before it answers.
-  SessionShownPage? get _page => _pageOf(_screen.sessionId);
+  SessionShownPage? get _page => _pageOf(_sessionId);
 
   SessionShownPage? _pageOf(String sessionId) => switch (_shown.value) {
     final shown? when shown.sessionId == sessionId => shown,
@@ -184,8 +189,8 @@ class _SessionPageState extends State<SessionPage> {
         _ => null,
       };
 
-  /// The screen for the page's sheets, which stay open across updates.
-  late final _work = ValueNotifier<SessionScreen>(widget.screen);
+  /// The session for the page's sheets, which stay open across updates.
+  late final _work = ValueNotifier<String>(widget.sessionId);
 
   /// Whether the session panel shows beside the page, on a window it fits
   /// beside. Held here only: each session page opens with it shown.
@@ -210,7 +215,7 @@ class _SessionPageState extends State<SessionPage> {
       SessionIntentOpen(
         epoch: widget.channel.epoch.value,
         visit: visit,
-        sessionId: _screen.sessionId,
+        sessionId: _sessionId,
         subagent: widget.subagent,
         hit: hit,
       ),
@@ -226,7 +231,7 @@ class _SessionPageState extends State<SessionPage> {
       case SessionShownFailed(:final message):
         if (widget.onTop) setState(() => _failure = message);
       case final SessionShownPage page:
-        if (page.sessionId != _screen.sessionId) return;
+        if (page.sessionId != _sessionId) return;
         // Of the session's other page: this one is covered by it, or going.
         if (_subagentOf(page)?.call != widget.subagent) return;
         final before = _page;
@@ -285,7 +290,7 @@ class _SessionPageState extends State<SessionPage> {
   void _openNamed(String? sessionId) {
     if (sessionId == null || sessionId == _opened) return;
     _opened = sessionId;
-    widget.send.act(ActionIntentOpenSession(sessionId: sessionId));
+    widget.onOpenSession(sessionId);
   }
 
   Future<void> _openFile(String path) async {
@@ -318,7 +323,7 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void didUpdateWidget(SessionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final moved = widget.screen.sessionId != oldWidget.screen.sessionId;
+    final moved = widget.sessionId != oldWidget.sessionId;
     if (moved) _failure = null;
     // The rename goes with what it was asked over.
     if (moved || !widget.onTop) _renaming = null;
@@ -329,7 +334,7 @@ class _SessionPageState extends State<SessionPage> {
     if (moved || (widget.onTop && !oldWidget.onTop) || hit) _open();
     // After the frame: the sheet rebuilds from this, not during our build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _work.value = widget.screen;
+      if (mounted) _work.value = widget.sessionId;
     });
   }
 
@@ -455,8 +460,12 @@ class _SessionPageState extends State<SessionPage> {
       onRename: () => setState(() => _renaming = page),
       stopping: _stopping,
       // The page's context: a sheet's is gone once it closes.
-      onPickContext: () =>
-          pickContext(context, page, sendSession: _send, send: widget.send),
+      onPickContext: () => pickContext(
+        context,
+        page,
+        sendSession: _send,
+        openSession: widget.onOpenSession,
+      ),
       onDetails: widget.onDetails,
       onWorkdir: widget.onWorkdir,
       onSubagent: widget.onSubagent,
@@ -467,7 +476,7 @@ class _SessionPageState extends State<SessionPage> {
   /// Shows [view], a tab; the Shell tab hands the keyboard to its
   /// composer, to type a command.
   void _showView(SessionViewKind view) {
-    _send(SessionIntentShowView(sessionId: _screen.sessionId, view: view));
+    _send(SessionIntentShowView(sessionId: _sessionId, view: view));
     if (view == SessionViewKind.shell) _composerFocus.requestFocus();
   }
 
@@ -539,7 +548,7 @@ class _SessionPageState extends State<SessionPage> {
           ),
           child: ListenableBuilder(
             listenable: Listenable.merge([_work, _shown]),
-            builder: (_, _) => switch (_pageOf(_work.value.sessionId)) {
+            builder: (_, _) => switch (_pageOf(_work.value)) {
               final page? => build(page, () => Navigator.of(sheet).pop()),
               null => const SizedBox.shrink(),
             },
@@ -676,7 +685,7 @@ class _SessionPageState extends State<SessionPage> {
   /// Reveals the call an ask waits on, expanded: Rust unfolds the run of
   /// steps it is folded into, and its answer's row effect scrolls to it.
   void _showCall(String key) =>
-      _send(SessionIntentShowCall(sessionId: _screen.sessionId, key: key));
+      _send(SessionIntentShowCall(sessionId: _sessionId, key: key));
 
   /// Text is selected in the focused field: Ctrl+X cuts it there.
   bool get _textSelected {
@@ -706,7 +715,7 @@ class _SessionPageState extends State<SessionPage> {
     if (ctrl && key == LogicalKeyboardKey.keyX) {
       if (_textSelected) return KeyEventResult.ignored;
       if (_shell) {
-        _send(SessionIntentStopShell(sessionId: _screen.sessionId));
+        _send(SessionIntentStopShell(sessionId: _sessionId));
       } else {
         _interrupt();
       }
@@ -731,7 +740,7 @@ class _SessionPageState extends State<SessionPage> {
     }
     if (key == LogicalKeyboardKey.escape) {
       if (_page?.search != null) {
-        _send(SessionIntentCloseSearch(sessionId: _screen.sessionId));
+        _send(SessionIntentCloseSearch(sessionId: _sessionId));
       } else if (_composerFocus.hasFocus) {
         timeline?.focusNode.requestFocus();
       } else {
@@ -763,7 +772,6 @@ class _SessionPageState extends State<SessionPage> {
 
   @override
   Widget build(BuildContext context) {
-    final screen = _screen;
     final theme = Theme.of(context);
     final shown = _page;
     final compact = isCompact(context);
@@ -895,12 +903,12 @@ class _SessionPageState extends State<SessionPage> {
                       search: search,
                       onStep: (older) => _send(
                         SessionIntentStepSearch(
-                          sessionId: screen.sessionId,
+                          sessionId: _sessionId,
                           older: older,
                         ),
                       ),
                       onClose: () => _send(
-                        SessionIntentCloseSearch(sessionId: screen.sessionId),
+                        SessionIntentCloseSearch(sessionId: _sessionId),
                       ),
                       focusNode: _searchFocus,
                       onEdit: widget.onSearch,
@@ -909,7 +917,7 @@ class _SessionPageState extends State<SessionPage> {
                     child: switch (_view) {
                       SessionViewKind.chat => TimelineView(
                         key: _timelineView,
-                        sessionId: screen.sessionId,
+                        sessionId: _sessionId,
                         rows: shown?.rows,
                         search: shown?.search,
                         send: widget.send,
@@ -927,14 +935,14 @@ class _SessionPageState extends State<SessionPage> {
                       ),
                       SessionViewKind.shell => ShellView(
                         link: widget.link,
-                        sessionId: screen.sessionId,
+                        sessionId: _sessionId,
                         runs: shown?.shell ?? const [],
                         shown: _shown,
                         sendSession: _send,
                         onCrop: widget.onCrop,
                       ),
                       SessionViewKind.screen => AppScreenView(
-                        sessionId: screen.sessionId,
+                        sessionId: _sessionId,
                         pane: shown?.appScreen,
                         sendSession: _send,
                       ),
@@ -951,7 +959,7 @@ class _SessionPageState extends State<SessionPage> {
                         onStop: _stopNow,
                         onBackground: _openWork,
                         onRetry: () => _send(
-                          SessionIntentRetryLink(sessionId: screen.sessionId),
+                          SessionIntentRetryLink(sessionId: _sessionId),
                         ),
                         ask: _ask(shown),
                       ),
@@ -967,7 +975,7 @@ class _SessionPageState extends State<SessionPage> {
             color: theme.colorScheme.surfaceContainer,
             child: _Column(
               child: Composer(
-                sessionId: screen.sessionId,
+                sessionId: _sessionId,
                 composer: shown?.composer,
                 attachments: shown?.attachments,
                 sendPage: _send,

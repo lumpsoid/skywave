@@ -598,7 +598,6 @@ fn screen_kind(update: &ScreenUpdate) -> &'static str {
     match update.screen {
         ScreenView::Unpaired => "unpaired",
         ScreenView::SessionList => "session list",
-        ScreenView::Session { .. } => "session",
     }
 }
 

@@ -1,4 +1,3 @@
-import 'package:skywave_gui/screen/screen_kind.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// One entry of the `RouteStack`. A page that shows one item carries its id,
@@ -7,8 +6,8 @@ sealed class AppRoute {
   const AppRoute();
 }
 
-/// A screen Rust still navigates to: the pages that have not moved to a
-/// channel of their own (D72). Holds what Rust last sent for it.
+/// A screen Rust still navigates to: pairing for a device never paired, and
+/// the session list (D72). Holds what Rust last sent for it.
 final class CoreRoute extends AppRoute {
   const CoreRoute(this.update);
 
@@ -16,22 +15,10 @@ final class CoreRoute extends AppRoute {
 
   /// What tells this screen from another one of Rust's. The same place sent
   /// again is an update of the same page.
-  Object get place => switch (update.screen) {
-    ScreenViewSession(:final session) => (
-      ScreenKind.session,
-      session.sessionId,
-    ),
-    final screen => (screen.kind, null),
-  };
-
-  /// The session shown, if this is a session's screen.
-  String? get sessionId => switch (update.screen) {
-    ScreenViewSession(:final session) => session.sessionId,
-    _ => null,
-  };
+  ScreenView get place => update.screen;
 
   /// The session list, which stays under what Rust opens over it.
-  bool get isList => update.screen is ScreenViewSessionList;
+  bool get isList => update.screen == ScreenView.sessionList;
 }
 
 /// Every waiting approval, over the page its bell was tapped on. It is of no
@@ -105,6 +92,21 @@ final class SessionInfoRoute extends AppRoute {
 
   @override
   int get hashCode => Object.hash(SessionInfoRoute, sessionId);
+}
+
+/// A session's page, over the page it was opened from. A session never lies
+/// over another one.
+final class SessionRoute extends AppRoute {
+  const SessionRoute(this.sessionId);
+
+  final String sessionId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionRoute && other.sessionId == sessionId;
+
+  @override
+  int get hashCode => Object.hash(SessionRoute, sessionId);
 }
 
 /// Settings, over the session list.

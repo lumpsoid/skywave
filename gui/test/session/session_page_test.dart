@@ -136,7 +136,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -215,12 +215,7 @@ void main() {
       ),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: timeline,
-      sent: sent,
-    );
+    await pumpSession(tester, sessionId: 's1', timeline: timeline, sent: sent);
 
     for (final text in [
       'New context · velvet walrus',
@@ -255,7 +250,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -302,7 +297,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -330,7 +325,7 @@ void main() {
     );
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       sent: <GuiIntent>[],
     );
@@ -378,12 +373,7 @@ void main() {
       ),
     ]);
     final sent = <GuiIntent>[];
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: timeline,
-      sent: sent,
-    );
+    await pumpSession(tester, sessionId: 's1', timeline: timeline, sent: sent);
     expect(find.byKey(const Key('dismiss-create')), findsOneWidget);
     expect(find.byKey(const Key('recreate')), findsNothing);
   });
@@ -410,7 +400,7 @@ void main() {
     ]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: <GuiIntent>[],
     );
@@ -463,7 +453,7 @@ void main() {
     ]);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: <GuiIntent>[],
     );
@@ -502,7 +492,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -535,7 +525,7 @@ void main() {
     ]);
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: <GuiIntent>[],
     );
@@ -596,7 +586,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -686,7 +676,7 @@ void main() {
       final sent = <GuiIntent>[];
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: timeline,
         sent: sent,
       );
@@ -795,7 +785,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -916,7 +906,7 @@ void main() {
       final sent = <GuiIntent>[];
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: timeline,
         sent: sent,
       );
@@ -1000,7 +990,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -1031,7 +1021,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([
         anyRow('s:1', RowKind.userMessage, 'run the tests', author: 'you'),
         anyRow('s:2', RowKind.agentMessage, 'done', author: 'agent'),
@@ -1085,7 +1075,7 @@ void main() {
     );
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: sent,
@@ -1175,7 +1165,7 @@ void main() {
     const hint = 'Send a message to start the agent.';
     // No rows sent yet: not known to be empty.
     final session = FakeSession()..answers = false;
-    await pumpSession(tester, screen: screenWith(), session: session, sent: []);
+    await pumpSession(tester, sessionId: 's1', session: session, sent: []);
     expect(find.text(hint), findsNothing);
     // Another session's page, still sent while this one's is on the way.
     session.show(sessionId: 's0');
@@ -1273,7 +1263,7 @@ void main() {
       final session = FakeSession(ask: ask);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1422,7 +1412,7 @@ void main() {
       final session = asking(approvalWith(rules: const ['Bash(rm:*)']));
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1448,7 +1438,7 @@ void main() {
         final session = asking(approvalWith(callKey: 's:1'));
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           session: session,
           timeline: holding([]),
           sent: [],
@@ -1486,7 +1476,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1513,7 +1503,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1545,7 +1535,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1563,7 +1553,7 @@ void main() {
     testWidgets('no trust without a shell command', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(approvalWith(callKey: 's:1')),
         timeline: holding([]),
         sent: [],
@@ -1579,7 +1569,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(
           approvalWith(
             rules: const ['Bash(rm:*) (project)', 'Bash(*) (session)'],
@@ -1606,7 +1596,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(
           approvalWith(
             detail: List.filled(12, 'a long line of what it does').join('\n'),
@@ -1636,7 +1626,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(withPreview(60)),
         timeline: holding([]),
         sent: [],
@@ -1668,7 +1658,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(withPreview(60)),
         timeline: holding([]),
         sent: [],
@@ -1687,7 +1677,7 @@ void main() {
         'the waiting icon, over the composer', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           ask: AskViewApproval(approval: withPreview(1)),
           now: nowWith(
@@ -1734,7 +1724,7 @@ void main() {
       final session = asking(approvalWith(callKey: 's:1'));
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: timeline,
         sent: sent,
@@ -1783,7 +1773,7 @@ void main() {
       final session = asking(approvalWith(callKey: 's:1'));
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1804,7 +1794,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(withPreview(1)),
         timeline: holding([]),
         sent: [],
@@ -1817,7 +1807,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(
           approvalWith(
             answer: const GivenAnswerView(
@@ -1846,7 +1836,7 @@ void main() {
       final session = asking(withLost(lost));
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1871,7 +1861,7 @@ void main() {
       final session = asking(withAsked(asked));
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1900,7 +1890,7 @@ void main() {
         'rev its field was filled at', (tester) async {
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         composer: composerWith(
           text: 'draft',
           rev: 4,
@@ -1934,7 +1924,7 @@ void main() {
       final session = FakeSession()..answers = false;
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -1953,7 +1943,7 @@ void main() {
     ) async {
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -1986,7 +1976,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -2013,7 +2003,7 @@ void main() {
       try {
         final session = await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           timeline: holding([]),
           sent: [],
         );
@@ -2055,7 +2045,7 @@ void main() {
         tall(tester);
         final session = await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           timeline: holding([]),
           sent: [],
         );
@@ -2083,7 +2073,7 @@ void main() {
         addTearDown(tester.view.reset);
         final session = await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           timeline: holding([]),
           sent: [],
         );
@@ -2106,7 +2096,7 @@ void main() {
     ) async {
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         composer: composerWith(text: 'recalled', historyLabel: '2 of 5'),
         timeline: holding([]),
         sent: [],
@@ -2145,7 +2135,7 @@ void main() {
         'note says why not', (tester) async {
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -2181,7 +2171,7 @@ void main() {
     ) async {
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -2211,7 +2201,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([row('s:1', 'héllo 👋 wave'), row('s:2', 'no match')]),
       sent: sent,
     );
@@ -2282,7 +2272,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: timeline,
       sent: sent,
     );
@@ -2331,7 +2321,7 @@ void main() {
     addTearDown(tester.view.reset);
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([for (var i = 0; i < 60; i++) row('s:$i', 'row $i')]),
       sent: [],
     );
@@ -2355,7 +2345,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([for (var i = 0; i < 200; i++) row('s:$i', 'row $i')]),
       sent: sent,
     );
@@ -2381,7 +2371,7 @@ void main() {
     var searches = 0;
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([row('s:1', 'a')]),
       sent: [],
@@ -2403,7 +2393,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([row('s:1', 'row 1')]),
       onSearch: () => searches++,
       sent: sent,
@@ -2433,7 +2423,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([row('s:1', 'row 1')]),
       sent: sent,
     );
@@ -2466,7 +2456,7 @@ void main() {
     final sent = <GuiIntent>[];
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([row('s:1', 'row 1')]),
       search: search,
       sent: sent,
@@ -2483,7 +2473,7 @@ void main() {
     final session = FakeSession(now: nowWith(canInterrupt: false));
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([row('s:1', 'a')]),
       sent: [],
@@ -2541,7 +2531,7 @@ void main() {
     final session = FakeSession(now: nowWith(interruptRefusal: 'old news'));
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -2611,7 +2601,7 @@ void main() {
   testWidgets('no progress bar runs while the agent works', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: FakeSession(now: nowWith(state: AgentState.working)),
       timeline: holding([row('s:1', 'first row')]),
       sent: <GuiIntent>[],
@@ -2625,7 +2615,7 @@ void main() {
     final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -2661,7 +2651,7 @@ void main() {
     final session = FakeSession(frame: frameWith(canCreateHere: false));
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -2682,7 +2672,7 @@ void main() {
         'App screen entry is gone from the panel', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(shown: tabsWith(shell: true)),
         timeline: holding([]),
         sent: [],
@@ -2694,7 +2684,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(shown: tabsWith(shell: true, screen: true)),
         timeline: holding([]),
         sent: [],
@@ -2714,7 +2704,7 @@ void main() {
 
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([row('s:1', 'from the agent')]),
         sent: [],
@@ -2765,7 +2755,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -2776,7 +2766,7 @@ void main() {
     testWidgets('a subagent\'s view has no tab row', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         subagent: 'call-1',
         session: FakeSession(shown: shownSubagent(subagentHeader('call-1'))),
         timeline: holding([]),
@@ -2788,7 +2778,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(shown: tabsWith(shell: true)),
         timeline: holding([]),
         sent: [],
@@ -2805,7 +2795,7 @@ void main() {
       var backs = 0;
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         subagent: 'call-1',
         session: session,
         timeline: holding([]),
@@ -2830,7 +2820,7 @@ void main() {
       Future<void> ctrlX(SessionViewKind view) async {
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           session: session,
           timeline: holding([]),
           sent: sent,
@@ -2870,15 +2860,17 @@ void main() {
     Future<({List<GuiIntent> sent, FakeSession session})> openOn(
       WidgetTester tester, [
       ContextsView? contexts,
+      List<String>? opened,
     ]) async {
       final sent = <GuiIntent>[];
       final session = FakeSession(contexts: contexts);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: sent,
+        onOpenSession: opened?.add,
       );
       await openPanel(tester);
       return (sent: sent, session: session);
@@ -2979,7 +2971,8 @@ void main() {
 
     testWidgets('a moved row names where it went and Open opens that '
         'session; Switch is not offered', (tester) async {
-      final (:sent, :session) = await openOn(
+      final opened = <String>[];
+      final (sent: _, :session) = await openOn(
         tester,
         contextsWith(
           rows: [
@@ -2992,6 +2985,7 @@ void main() {
             contextRow('c2', 'velvet walrus', current: true),
           ],
         ),
+        opened,
       );
       await tapInPanel(tester, 'Switch context…');
       expect(find.text('moved → “forked”'), findsOneWidget);
@@ -2999,9 +2993,7 @@ void main() {
       expect(find.text('Move to new session'), findsOneWidget, reason: 'c2');
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), [
-        const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's2')),
-      ]);
+      expect(opened, ['s2']);
       expect(session.asked, isEmpty);
     });
 
@@ -3078,7 +3070,7 @@ void main() {
   ) async {
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([
         anyRow(
           'g:1',
@@ -3122,7 +3114,7 @@ void main() {
       'of the chevron', (tester) async {
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: holding([
         anyRow(
           'g:1',
@@ -3161,7 +3153,7 @@ void main() {
     final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -3228,7 +3220,7 @@ void main() {
 
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -3275,7 +3267,7 @@ void main() {
       tester,
       onSearch: () {},
       onDetails: () => details++,
-      screen: screenWith(),
+      sessionId: 's1',
       session: FakeSession(
         now: nowWith(
           canInterrupt: false,
@@ -3315,7 +3307,7 @@ void main() {
     final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -3348,7 +3340,7 @@ void main() {
     );
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -3373,7 +3365,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -3416,7 +3408,7 @@ void main() {
       final session = await open(tester);
       await pumpSession(
         tester,
-        screen: screenWith().copyWith(sessionId: 's2'),
+        sessionId: 's2',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -3430,7 +3422,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -3459,7 +3451,7 @@ void main() {
     final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -3496,10 +3488,11 @@ void main() {
           channel: silentChannel(),
           onTop: true,
           link: silentLink(),
-          screen: screenWith(),
+          sessionId: 's1',
           subagent: null,
           send: (_) {},
           onBack: () {},
+          onOpenSession: (_) {},
           onSubagent: (_) {},
           onSearch: () {},
           onDetails: () {},
@@ -3521,7 +3514,7 @@ void main() {
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([row('s:1', 'from the agent')]),
       sent: sent,
@@ -3551,7 +3544,7 @@ void main() {
     final session = FakeSession(shown: tabsWith(shell: true));
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -3577,12 +3570,7 @@ void main() {
 
   testWidgets('the header has no More menu and no Workdir: the title opens '
       'the session panel', (tester) async {
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: holding([]),
-      sent: [],
-    );
+    await pumpSession(tester, sessionId: 's1', timeline: holding([]), sent: []);
     expect(byTooltip('More'), findsNothing);
     expect(byTooltip('Workdir'), findsNothing);
     expect(
@@ -3602,7 +3590,6 @@ void main() {
 
   testWidgets('the panel\'s sections come in order, the same as a sheet and '
       'beside the page', (tester) async {
-    final screen = screenWith();
     final session = FakeSession(
       shown: tabsWith(screen: true),
       frame: frameWith(
@@ -3654,7 +3641,7 @@ void main() {
 
     Future<void> pump() => pumpSession(
       tester,
-      screen: screen,
+      sessionId: 's1',
       session: session,
       timeline: holding([]),
       sent: [],
@@ -3683,7 +3670,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: sent,
         onSearch: () {},
@@ -3731,7 +3718,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -3754,7 +3741,7 @@ void main() {
   group('on a phone', () {
     Future<void> phone(
       WidgetTester tester,
-      SessionScreen screen,
+      String sessionId,
       List<GuiIntent> sent, {
       FakeSession? session,
     }) async {
@@ -3764,7 +3751,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screen,
+        sessionId: sessionId,
         session: session,
         timeline: holding([]),
         sent: sent,
@@ -3773,7 +3760,7 @@ void main() {
 
     testWidgets('the header keeps the title and the workdir name; Stop is '
         'the strip\'s, without a key hint', (tester) async {
-      await phone(tester, screenWith(), <GuiIntent>[]);
+      await phone(tester, 's1', <GuiIntent>[]);
       expect(find.text('work'), findsOneWidget);
       expect(find.text('skywave'), findsOneWidget);
       expect(find.text('/home/me/skywave'), findsNothing);
@@ -3824,7 +3811,7 @@ void main() {
       tester,
     ) async {
       final session = FakeSession();
-      await phone(tester, screenWith(), [], session: session);
+      await phone(tester, 's1', [], session: session);
 
       await openPanel(tester);
       expect(find.byType(BottomSheet), findsOneWidget);
@@ -3875,7 +3862,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -3918,7 +3905,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -3952,7 +3939,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -3996,7 +3983,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -4023,7 +4010,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -4052,7 +4039,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -4082,10 +4069,11 @@ void main() {
             channel: silentChannel(),
             onTop: true,
             link: silentLink(),
-            screen: screenWith(),
+            sessionId: 's1',
             subagent: null,
             send: (_) {},
             onBack: () {},
+            onOpenSession: (_) {},
             onSubagent: (_) {},
             onSearch: () {},
             onDetails: () {},
@@ -4100,7 +4088,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -4130,7 +4118,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -4156,7 +4144,7 @@ void main() {
       const refusal = 'effort max refused: not for this model';
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'ask',
@@ -4230,7 +4218,7 @@ void main() {
       final sent = <GuiIntent>[];
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'ask',
@@ -4287,10 +4275,11 @@ void main() {
                 ).channel,
                 onTop: true,
                 link: silentLink(),
-                screen: screenWith(),
+                sessionId: 's1',
                 subagent: null,
                 send: (_) {},
                 onBack: () {},
+                onOpenSession: (_) {},
                 onSubagent: (_) {},
                 onSearch: () {},
                 onDetails: () {},
@@ -4326,7 +4315,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           frame: frameWith(
             usage: const [
@@ -4377,7 +4366,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'mode unknown',
@@ -4426,10 +4415,11 @@ void main() {
                   .channel,
               onTop: true,
               link: silentLink(),
-              screen: screenWith(),
+              sessionId: 's1',
               subagent: null,
               send: (_) {},
               onBack: () {},
+              onOpenSession: (_) {},
               onSubagent: (_) {},
               onSearch: () {},
               onDetails: () {},
@@ -4459,7 +4449,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           now: nowWith(state: AgentState.working),
           frame: frameWith(canStop: false, stopLabel: 'stop queued'),
@@ -4482,7 +4472,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           frame: frameWith(
             usage: const [InfoFieldView(label: 'Last turn', value: r'$0.04')],
@@ -4508,7 +4498,7 @@ void main() {
     testWidgets('the pill takes taps over 48 dp', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -4523,7 +4513,7 @@ void main() {
         'a phone shows model and effort', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -4548,7 +4538,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([]),
         sent: [],
       );
@@ -4563,7 +4553,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           frame: frameWith(
             rules: const ['Bash(git status)'],
@@ -4591,7 +4581,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           agent: AgentSettingsView(
             modeLabel: 'ask',
@@ -4633,10 +4623,11 @@ void main() {
                 .channel,
             onTop: true,
             link: silentLink(),
-            screen: screenWith(),
+            sessionId: 's1',
             subagent: null,
             send: (_) {},
             onBack: () {},
+            onOpenSession: (_) {},
             onSubagent: (_) {},
             onSearch: () {},
             onDetails: () {},
@@ -4672,7 +4663,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: holding([
           anyRow('a', RowKind.agentMessage, 'hi', unreadRule: true),
         ]),
@@ -4717,7 +4708,7 @@ void main() {
       final session = FakeSession(contexts: contexts, work: work);
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: sent,
@@ -4921,7 +4912,7 @@ void main() {
       final opened = <String>[];
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([
           anyRow('s:1', RowKind.tool, '', tool: agentFacts('call-1')),
@@ -4947,7 +4938,7 @@ void main() {
     testWidgets('its approval says which subagent asks', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(
           approvalWith(
             from: 'from subagent: Explore sync · open it to see the call',
@@ -4966,7 +4957,7 @@ void main() {
     testWidgets('the main agent\'s approval names no subagent', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: asking(approvalWith()),
         timeline: holding([]),
         sent: [],
@@ -5003,7 +4994,7 @@ void main() {
       final opened = <String>[];
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -5033,7 +5024,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         subagent: 'call-1',
         composer: composerWith(toLabel: 'to the main agent'),
         session: session,
@@ -5085,7 +5076,7 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         subagent: 'call-1',
         session: session,
         timeline: holding([]),
@@ -5120,7 +5111,7 @@ void main() {
       ]) {
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           composer: composer,
           session: session,
           timeline: holding([row('s:1', 'first row')]),
@@ -5153,7 +5144,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           now: nowWith(state: AgentState.working),
           frame: frameWith(
@@ -5187,7 +5178,7 @@ void main() {
         'argument in mono, no state label', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           now: nowWith(state: AgentState.working, step: step),
         ),
@@ -5219,7 +5210,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           now: nowWith(
             canInterrupt: false,
@@ -5321,7 +5312,7 @@ void main() {
       final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -5367,7 +5358,7 @@ void main() {
     ) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           now: nowWith(offline: offlineWith(canRetry: false)),
         ),
@@ -5384,7 +5375,7 @@ void main() {
     testWidgets('an approval wins over offline', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: FakeSession(
           now: nowWith(offline: offlineWith(queued: 1)),
           ask: AskViewApproval(approval: approvalWith()),
@@ -5405,7 +5396,7 @@ void main() {
         final session = FakeSession(now: nowWith(state: AgentState.working));
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           session: session,
           timeline: holding([]),
           sent: [],
@@ -5459,7 +5450,7 @@ void main() {
         );
         await pumpSession(
           tester,
-          screen: screenWith(),
+          sessionId: 's1',
           session: session,
           timeline: holding([]),
           sent: sent,
@@ -5525,7 +5516,7 @@ void main() {
       final session = FakeSession(now: nowWith(state: AgentState.working));
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -5553,7 +5544,7 @@ void main() {
       const hit = SessionHit(at: 's:3', query: 'needle');
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         hit: hit,
         sent: [],
       );
@@ -5587,7 +5578,7 @@ void main() {
       );
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: [anyRow('s:1', RowKind.agentMessage, 'hello')],
         sent: [],
       );
@@ -5619,7 +5610,7 @@ void main() {
     ) async {
       final session = await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: [anyRow('s:1', RowKind.agentMessage, 'hello')],
         sent: [],
       );
@@ -5644,17 +5635,19 @@ void main() {
   });
 
   testWidgets('a session Rust names to open is opened once', (tester) async {
-    final sent = <GuiIntent>[];
-    final session = await pumpSession(tester, screen: screenWith(), sent: sent);
-    sent.clear();
+    final opened = <String>[];
+    final session = await pumpSession(
+      tester,
+      sessionId: 's1',
+      sent: [],
+      onOpenSession: opened.add,
+    );
     session.openedId = 'new';
     session.show();
     await tester.pump();
     // Sent again, as any change of the page sends it, it opens nothing more.
     session.show();
     await tester.pump();
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'new')),
-    ]);
+    expect(opened, ['new']);
   });
 }

@@ -28,7 +28,7 @@ void main() {
     _tall(tester);
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         anyRow(
           'm:1',
@@ -59,7 +59,7 @@ void main() {
     _tall(tester);
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         anyRow(
           'm:4',
@@ -96,7 +96,7 @@ void main() {
     _tall(tester);
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         anyRow(
           'm:2',
@@ -124,7 +124,7 @@ void main() {
     openLocalImage = opened.add;
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         anyRow(
           'p:1',
@@ -150,7 +150,7 @@ void main() {
     openLocalImage = opened.add;
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         anyRow(
           'm:3',

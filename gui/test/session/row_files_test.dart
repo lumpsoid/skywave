@@ -35,7 +35,7 @@ void main() {
     final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         anyRow(
           'p:1',
@@ -67,7 +67,7 @@ void main() {
     ];
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([_queued(found)]),
       sent: <GuiIntent>[],
     );
@@ -76,7 +76,7 @@ void main() {
     // Control: the same row, allowed, offers it.
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([_queued(found, allowed: true)]),
       sent: <GuiIntent>[],
     );
@@ -89,7 +89,7 @@ void main() {
     _tall(tester);
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         _queued(const [
           RowFile(name: 'x.txt', sizeLabel: '1 KB', found: true),
@@ -124,7 +124,7 @@ void main() {
     _tall(tester);
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         _queued(const [
           RowFile(name: 'x.txt', sizeLabel: '1 KB', found: true),

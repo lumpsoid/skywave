@@ -23,9 +23,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::DeleteSnippet { snippet_id } => {
             Action::DeleteSnippet(id("snippet", &snippet_id)?)
         }
-        ActionIntent::OpenSession { session_id } => {
-            Action::OpenSession(id("session", &session_id)?)
-        }
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
         ActionIntent::Back => Action::Back,
@@ -76,24 +73,24 @@ pub fn id<T: From<Uuid>>(what: &str, text: &str) -> Result<T, String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_replica::SessionId;
+    use skywave_replica::BlobId;
 
     use super::*;
 
     #[test]
     fn ids_parse_and_malformed_ones_are_errors() {
-        let session = SessionId::new();
+        let blob = BlobId::new();
         assert_eq!(
-            action(ActionIntent::OpenSession {
-                session_id: session.0.to_string(),
+            action(ActionIntent::DownloadBlob {
+                blob_id: blob.0.to_string(),
             }),
-            Ok(Action::OpenSession(session))
+            Ok(Action::DownloadBlob(blob))
         );
         assert_eq!(
-            action(ActionIntent::OpenSession {
-                session_id: "nope".into(),
+            action(ActionIntent::DownloadBlob {
+                blob_id: "nope".into(),
             }),
-            Err("not a session id: \"nope\"".to_owned())
+            Err("not a blob id: \"nope\"".to_owned())
         );
         assert_eq!(rule(Some(2)), Ok(Some(2)));
         assert_eq!(rule(Some(300)), Err("no rule 300".to_owned()));

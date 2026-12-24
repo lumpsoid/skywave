@@ -13,7 +13,6 @@ import 'package:skywave_gui/link/link_repair.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/pairing/qr_scan.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
-import 'package:skywave_gui/screen/screen_kind.dart';
 import 'package:skywave_gui/search/search_page.dart';
 import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/info_page.dart';
@@ -29,7 +28,8 @@ import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// The booted app: the link page's banner over a navigator with the pages of
-/// [RouteStack]. A subagent's view is a route of its own, over its session's.
+/// [RouteStack]. A session is a route of Dart's, and a subagent's view a
+/// route of its own, over its session's.
 /// System back goes back on a page Dart opened, which closes it unless the page
 /// has somewhere to go back to inside, and on the session list goes to its
 /// active tab first; on a screen of Rust's it is `Back` while Rust says it
@@ -103,12 +103,8 @@ class ScreenNavigator extends StatelessWidget {
     );
   }
 
-  /// Shows [sessionId], wherever it is asked for. Rust opens it, over whatever
-  /// is on top; if it is on it already, what Dart opened over it goes.
-  void _openSession(String sessionId) {
-    holders.routes.uncover(sessionId);
-    send.act(ActionIntentOpenSession(sessionId: sessionId));
-  }
+  /// Shows [sessionId], wherever it is asked for (`RouteStack.openSession`).
+  void _openSession(String sessionId) => holders.routes.openSession(sessionId);
 
   /// Shows the session of [hit], at the item it names with the matches of
   /// [query] marked.
@@ -116,9 +112,8 @@ class ScreenNavigator extends StatelessWidget {
     if (hit.at case final at?) {
       holders.routes.openHit(hit.sessionId, SessionHit(at: at, query: query));
     } else {
-      holders.routes.uncover(hit.sessionId);
+      _openSession(hit.sessionId);
     }
-    send(GuiIntentOpenHit(sessionId: hit.sessionId, at: hit.at, query: query));
   }
 
   Widget _repairPage(
@@ -144,8 +139,23 @@ class ScreenNavigator extends StatelessWidget {
       case CoreRoute(:final update):
         return [
           MaterialPage(
-            key: ValueKey((at, update.screen.kind)),
+            key: ValueKey((at, update.screen)),
             child: _page(link, route, top: top),
+          ),
+        ];
+      case SessionRoute(:final sessionId):
+        return [
+          MaterialPage(
+            key: ValueKey((at, route)),
+            child: _sessionPage(
+              link,
+              route,
+              sessionId,
+              top ? send : _quiet,
+              top: top,
+              subagent: null,
+              onBack: close,
+            ),
           ),
         ];
       case SubagentRoute(:final sessionId, :final call):
@@ -157,7 +167,7 @@ class ScreenNavigator extends StatelessWidget {
             child: _sessionPage(
               link,
               route,
-              SessionScreen(sessionId: sessionId),
+              sessionId,
               top ? send : _quiet,
               top: top,
               subagent: call,
@@ -284,9 +294,7 @@ class ScreenNavigator extends StatelessWidget {
               channel: channels.storage,
               link: link,
               onBack: close,
-              // Rust still opens sessions: its screen goes over this page.
-              onOpenSession: (sessionId) =>
-                  send.act(ActionIntentOpenSession(sessionId: sessionId)),
+              onOpenSession: _openSession,
               onCrop: (target) => holders.routes.open(
                 CropRoute(target.blobId, target.title),
                 from: route,
@@ -340,9 +348,7 @@ class ScreenNavigator extends StatelessWidget {
               channel: channels.worktrees,
               link: link,
               onBack: close,
-              // Rust still opens sessions: its screen goes over this page.
-              onOpenSession: (sessionId) =>
-                  send.act(ActionIntentOpenSession(sessionId: sessionId)),
+              onOpenSession: _openSession,
             ),
           ),
         ];
@@ -350,76 +356,58 @@ class ScreenNavigator extends StatelessWidget {
   }
 
   /// The page for a screen of Rust's. One under the [top] page is kept for
-  /// its state and sends nothing.
+  /// its state.
   Widget _page(AppBarLink link, CoreRoute route, {required bool top}) =>
-      _pageFor(link, route, top ? send : _quiet, top: top);
+      switch (route.update.screen) {
+        ScreenView.unpaired => PairingPage(
+          link: link,
+          channel: channels.pairing,
+          onBack: null,
+          // Rust goes to the session list by itself.
+          onPaired: () {},
+          scan: platformScanQr,
+        ),
+        ScreenView.sessionList => SessionListPage(
+          link: link,
+          channel: channels.sessions,
+          list: holders.routes.sessions,
+          onList: (list) => holders.routes.sessions = list,
+          onTop: top,
+          onOpenSession: _openSession,
+          onSearch: () => holders.routes.open(const SearchRoute(), from: route),
+          onSettings: () =>
+              holders.routes.open(const SettingsRoute(), from: route),
+          onWorktrees: () =>
+              holders.routes.open(const WorktreesRoute(), from: route),
+        ),
+      };
 
+  /// What a page under the top one sends: nothing, as it is kept only for
+  /// its state.
   static void _quiet(GuiIntent _) {}
 
-  Widget _pageFor(
-    AppBarLink link,
-    CoreRoute route,
-    SendIntent send, {
-    required bool top,
-  }) {
-    final update = route.update;
-    return switch (update.screen) {
-      ScreenViewUnpaired() => PairingPage(
-        link: link,
-        channel: channels.pairing,
-        onBack: null,
-        // Rust goes to the session list by itself.
-        onPaired: () {},
-        scan: platformScanQr,
-      ),
-      ScreenViewSessionList() => SessionListPage(
-        link: link,
-        channel: channels.sessions,
-        list: holders.routes.sessions,
-        onList: (list) => holders.routes.sessions = list,
-        onTop: top,
-        send: send,
-        onSearch: () => holders.routes.open(const SearchRoute(), from: route),
-        onSettings: () =>
-            holders.routes.open(const SettingsRoute(), from: route),
-        onWorktrees: () =>
-            holders.routes.open(const WorktreesRoute(), from: route),
-      ),
-      ScreenViewSession(:final session) => _sessionPage(
-        link,
-        route,
-        session,
-        send,
-        top: top,
-        subagent: null,
-        onBack: () => send.act(const ActionIntentBack()),
-      ),
-      _ => const SizedBox.shrink(),
-    };
-  }
-
-  /// The page of [screen]'s session, on [route]: the session's own, or with
+  /// The page of [sessionId], on [route]: the session's own, or with
   /// [subagent] that subagent's.
   Widget _sessionPage(
     AppBarLink link,
     AppRoute route,
-    SessionScreen screen,
+    String sessionId,
     SendIntent send, {
     required bool top,
     required String? subagent,
     required VoidCallback onBack,
   }) {
-    final sessionId = screen.sessionId;
     return SessionPage(
       channel: channels.session,
       onTop: top,
       link: link,
-      screen: screen,
+      sessionId: sessionId,
       subagent: subagent,
       hit: subagent == null ? holders.routes.hitFor(sessionId) : null,
       onHitTaken: holders.routes.takeHit,
       send: send,
       onBack: onBack,
+      onOpenSession: _openSession,
       onSubagent: (call) =>
           holders.routes.open(SubagentRoute(sessionId, call), from: route),
       onSearch: () =>

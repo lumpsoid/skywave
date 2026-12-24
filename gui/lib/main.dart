@@ -41,10 +41,7 @@ Future<void> main() async {
   final messenger = GlobalKey<ScaffoldMessengerState>();
   late final Holders holders;
   final notifications = SystemNotifications(
-    onOpenSession: (sessionId) {
-      holders.routes.uncover(sessionId);
-      sendToRust.act(ActionIntentOpenSession(sessionId: sessionId));
-    },
+    onOpenSession: (sessionId) => holders.routes.openSession(sessionId),
   );
   // Listening before runApp: Kotlin may report the service already.
   final background = BackgroundService(sendToRust)..listen();

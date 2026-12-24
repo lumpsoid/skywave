@@ -147,10 +147,10 @@ TimelineRow message(String key, String text, {required bool pending}) =>
     );
 
 ScreenUpdate unpairedScreen() =>
-    const ScreenUpdate(screen: ScreenViewUnpaired(), canGoBack: false);
+    const ScreenUpdate(screen: ScreenView.unpaired, canGoBack: false);
 
 ScreenUpdate listScreen() =>
-    const ScreenUpdate(screen: ScreenViewSessionList(), canGoBack: false);
+    const ScreenUpdate(screen: ScreenView.sessionList, canGoBack: false);
 
 /// What the settings page shows, unpaired and with nothing changed but what
 /// is given.
@@ -183,13 +183,6 @@ SettingsShownSettings settingsShown({
   loginExpiry: loginExpiry,
   login: login,
   version: '0.1.0 (abc1234)',
-);
-
-/// The session [sessionId]; its composer is always the one it opened with
-/// (rev 1, empty).
-ScreenUpdate sessionScreen({String sessionId = 's1'}) => ScreenUpdate(
-  screen: ScreenViewSession(session: SessionScreen(sessionId: sessionId)),
-  canGoBack: true,
 );
 
 /// A subagent's header: its `Agent` call is [call].

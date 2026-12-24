@@ -49,7 +49,7 @@ void main() {
   ) async {
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(
         search: _search(rows: _twoRows, selected: 0, countLabel: '2/5'),
       ),
@@ -73,7 +73,7 @@ void main() {
   testWidgets('the picker sits above the shell prompt', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(
         search: _search(rows: _twoRows, selected: 0, countLabel: '2/5'),
       ),
@@ -92,7 +92,7 @@ void main() {
   testWidgets('matched chars are highlighted', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(
         search: _search(
           rows: const [
@@ -127,7 +127,7 @@ void main() {
   testWidgets('keys drive the open picker', (tester) async {
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(
         search: _search(rows: _twoRows, selected: 0, countLabel: '2/5'),
       ),
@@ -160,7 +160,7 @@ void main() {
   ) async {
     final shell = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(),
       timeline: _holding(),
       sent: [],
@@ -185,7 +185,7 @@ void main() {
     // Open, Ctrl-R closes it.
     final open = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(rev: 2, search: _search()),
       timeline: _holding(),
       sent: [],
@@ -202,7 +202,7 @@ void main() {
     // Control: in agent mode Ctrl-R opens nothing.
     final agent = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(rev: 3, mode: ComposerModeView.agent),
       timeline: _holding(),
       sent: [],
@@ -218,7 +218,7 @@ void main() {
   testWidgets('an empty picker shows its label, and no rows', (tester) async {
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(
         search: _search(countLabel: '0/0', emptyLabel: 'No match'),
       ),
@@ -233,7 +233,7 @@ void main() {
       'action', (tester) async {
     final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(),
       timeline: _holding(),
       sent: [],
@@ -249,7 +249,7 @@ void main() {
     // Control: agent mode's menu has the previous-prompt action, not this.
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       composer: _draft(mode: ComposerModeView.agent),
       timeline: _holding(),
       sent: [],

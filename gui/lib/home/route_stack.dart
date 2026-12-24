@@ -3,8 +3,9 @@ import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The app's pages, bottom first; the last one is on screen. Dart opens and
-/// closes the pages that moved to a channel of their own. Among the others
-/// Rust still navigates, and [show] follows it. Lives as long as the engine,
+/// closes the pages that moved to a channel of their own, a session's too.
+/// Between pairing and the session list Rust still navigates, and [show]
+/// follows it. Lives as long as the engine,
 /// so a new widget tree (another Android Activity, a restart after the hub
 /// failed) opens where the last one was.
 class RouteStack extends ChangeNotifier {
@@ -23,25 +24,19 @@ class RouteStack extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Empty until Rust sent its first screen; the first is a [CoreRoute].
+  /// Empty until Rust sent its first screen, but for a session opened before
+  /// it; the first of Rust's is a [CoreRoute].
   List<AppRoute> get routes => _routes;
 
   /// The screen Rust is on: the topmost of its own. Null before the first.
   CoreRoute? get live => _routes.whereType<CoreRoute>().lastOrNull;
 
-  /// The session a page Dart opened lies over: Rust is on it, but the user
-  /// does not see it. Null when the page on screen is Rust's, or lies over
-  /// another screen.
-  String? get coveredSession =>
-      _routes.lastOrNull is CoreRoute ? null : live?.sessionId;
-
   /// Rust sent [update].
   ///
   /// - A place already in the stack: Rust is back on it, or updated it. What
-  ///   Rust showed over it goes; the pages Dart opened on it stay. On a
-  ///   session Rust comes back to from another screen they go too: the user
-  ///   asked for the session.
-  /// - A session never lies over another one, which goes with its own pages.
+  ///   Rust showed over it goes; the pages Dart opened on it stay.
+  /// - Rust's first screen, the session list, goes under the pages Dart
+  ///   opened before it (a notification's session).
   /// - A screen Rust can't go back from, found nowhere in the stack, is a new
   ///   start: nothing stays under it.
   /// - Any other screen goes over the session list, or over a page Dart
@@ -49,15 +44,6 @@ class RouteStack extends ChangeNotifier {
   ///   it replaces.
   void show(ScreenUpdate update) {
     final next = CoreRoute(update);
-    final session = next.sessionId;
-    if (session != null) {
-      final updated = live?.place == next.place;
-      _routes = [
-        for (final route in _routes)
-          if (!_isOfAnotherSession(route, session)) route,
-      ];
-      if (!updated) _uncover(next.place);
-    }
     final at = _routes.lastIndexWhere(
       (route) => route is CoreRoute && route.place == next.place,
     );
@@ -67,6 +53,8 @@ class RouteStack extends ChangeNotifier {
         next,
         ..._routes.skip(at + 1).takeWhile((route) => route is! CoreRoute),
       ];
+    } else if (live == null && next.isList) {
+      _routes = [next, ..._routes];
     } else if (!update.canGoBack) {
       _routes = [next];
     } else {
@@ -82,21 +70,35 @@ class RouteStack extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Shows [sessionId]'s page, wherever it is asked for. The pages of another
+  /// session go: a session never lies over another one. If the session's page
+  /// is in the stack, what lies over it goes; otherwise it opens on top.
+  void openSession(String sessionId) {
+    final route = SessionRoute(sessionId);
+    _routes = [
+      for (final open in _routes)
+        if (!_isOfAnotherSession(open, sessionId)) open,
+    ];
+    final at = _routes.indexOf(route);
+    _routes = at >= 0 ? _routes.sublist(0, at + 1) : [..._routes, route];
+    notifyListeners();
+  }
+
   static bool _isOfAnotherSession(AppRoute route, String session) =>
       switch (route) {
-        CoreRoute(:final sessionId?) ||
         CropRoute(:final sessionId?) ||
         SessionInfoRoute(:final sessionId) ||
+        SessionRoute(:final sessionId) ||
         SubagentRoute(:final sessionId) ||
         WorkdirRoute(:final sessionId) => sessionId != session,
         _ => false,
       };
 
   /// A search page hit asks for [sessionId] at [hit]: the session's page takes
-  /// it with its next `Open`. What covers the session goes.
+  /// it with its next `Open`, and shows as [openSession] shows it.
   void openHit(String sessionId, SessionHit hit) {
     _hit = (sessionId: sessionId, hit: hit);
-    uncover(sessionId);
+    openSession(sessionId);
   }
 
   ({String sessionId, SessionHit hit})? _hit;
@@ -108,22 +110,6 @@ class RouteStack extends ChangeNotifier {
   /// The session's page sent [hit]: a page opened on it later starts without.
   void takeHit(SessionHit hit) {
     if (identical(_hit?.hit, hit)) _hit = null;
-  }
-
-  /// The user asked for [sessionId]. If Rust is on it already it sends
-  /// nothing new, so the pages Dart opened over it go here.
-  void uncover(String sessionId) {
-    if (coveredSession != sessionId) return;
-    _uncover(live!.place);
-    notifyListeners();
-  }
-
-  /// Takes out what is over [place], if that is in the stack.
-  void _uncover(Object place) {
-    final at = _routes.lastIndexWhere(
-      (route) => route is CoreRoute && route.place == place,
-    );
-    if (at >= 0) _routes = _routes.sublist(0, at + 1);
   }
 
   /// Opens [route] over [from], the page it was asked from. Nothing happens
