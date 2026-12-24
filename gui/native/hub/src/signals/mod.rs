@@ -77,8 +77,8 @@ mod worktrees;
 
 pub use alerts::{AlertShown, NotifyKind};
 pub use approvals::{
-    ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, DecisionView,
-    GivenAnswerView, WaitingApprovalView,
+    AlwaysAllowView, AlwaysRule, ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown,
+    DecisionView, GivenAnswerView, WaitingApprovalView,
 };
 pub use boot::{Boot, BootFailed, Booted, HubFailed, StartPageView};
 pub use crop::{

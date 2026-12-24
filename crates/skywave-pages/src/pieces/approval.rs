@@ -11,7 +11,8 @@ use skywave_present::sections::{
 };
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    ApprovalId, ApprovalPrompt, ApprovalStatus, BodyFormat, Entry, Seq, TimelineItem, ToolView,
+    ApprovalId, ApprovalPrompt, ApprovalStatus, BodyFormat, Entry, RuleSuggestion, Seq,
+    TimelineItem, ToolView,
 };
 
 use super::{BlobFacts, OutgoingView};
@@ -44,13 +45,39 @@ pub struct ApprovalAsk {
     pub can_answer: bool,
     /// The lasting rules to approve with, by index; empty unless `can_answer`.
     pub rules: Vec<String>,
-    /// What approves always: `Always allow <rule> (<scope>)`, or `Always allow…`
-    /// with several to pick from; `None` without `rules`.
-    pub always_label: Option<String>,
+    /// How approving always goes; `None` without `rules`.
+    pub always: Option<AlwaysAllow>,
     /// The simple commands of a shell call, each to trust from its first word on
     /// (D61); empty unless `can_answer`.
     pub commands: Vec<Vec<String>>,
     pub answer: Option<GivenAnswer>,
+}
+
+/// How an approval is approved always, with one of its lasting rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlwaysAllow {
+    /// With the one rule offered, `rules[0]`: `Always allow <rule> (<scope>)`.
+    One { label: String },
+    /// With the one of `rules` the user picks first: `Always allow…`.
+    Pick { label: String },
+}
+
+impl AlwaysAllow {
+    /// What the offer says.
+    pub fn label(&self) -> &str {
+        match self {
+            AlwaysAllow::One { label } | AlwaysAllow::Pick { label } => label,
+        }
+    }
+
+    /// The offer of `offered`, the rules the user may approve with.
+    fn of(offered: &[RuleSuggestion]) -> Option<AlwaysAllow> {
+        let label = always_label(offered)?;
+        Some(match offered {
+            [_] => AlwaysAllow::One { label },
+            _ => AlwaysAllow::Pick { label },
+        })
+    }
 }
 
 /// The first lines of a call's content.
@@ -142,7 +169,7 @@ impl ApprovalAsk {
             lost: approval_lost(prompt, &sections),
             can_answer,
             rules: offered.iter().map(rule_text).collect(),
-            always_label: always_label(offered),
+            always: AlwaysAllow::of(offered),
             commands: prompt
                 .shell
                 .as_deref()
@@ -289,15 +316,22 @@ mod tests {
         let label = |suggestions| {
             let mut prompt = asks("Bash", "git push");
             prompt.suggestions = suggestions;
-            ApprovalAsk::of(&prompt, None).always_label
+            ApprovalAsk::of(&prompt, None).always
         };
-        let one = label(vec![rule("Bash(git push:*)", RuleScope::Project)]).unwrap();
+        let Some(AlwaysAllow::One { label: one }) =
+            label(vec![rule("Bash(git push:*)", RuleScope::Project)])
+        else {
+            panic!("one rule approves with it");
+        };
         assert!(one.starts_with("Always allow Bash(git push:*) ("), "{one}");
         let several = label(vec![
             rule("Bash(git push:*)", RuleScope::Project),
             rule("Bash(*)", RuleScope::Session),
         ]);
-        assert_eq!(several.as_deref(), Some("Always allow…"));
+        let pick = AlwaysAllow::Pick {
+            label: "Always allow…".into(),
+        };
+        assert_eq!(several, Some(pick));
         assert_eq!(label(Vec::new()), None);
     }
 
@@ -322,7 +356,7 @@ mod tests {
                 ask.can_answer,
                 ask.rules.len(),
                 ask.commands.len(),
-                ask.always_label.is_some(),
+                ask.always.is_some(),
             )
         };
         assert_eq!(offers(&prompt), (true, 1, 1, true), "not answered");

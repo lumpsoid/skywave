@@ -7,7 +7,7 @@
 mod approval;
 
 pub(crate) use approval::seq;
-pub use approval::{ApprovalAsk, GivenAnswer, Preview, PreviewLine};
+pub use approval::{AlwaysAllow, ApprovalAsk, GivenAnswer, Preview, PreviewLine};
 
 use skywave_present::blob_actions::{BlobAction, BlobTarget, delete_confirmation, pending_note};
 use skywave_present::format::{download_state, outgoing_label};

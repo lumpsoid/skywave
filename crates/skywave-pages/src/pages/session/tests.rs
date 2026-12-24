@@ -8,7 +8,7 @@ use skywave_replica::{
 };
 
 use super::*;
-use crate::pieces::BlobTargetView;
+use crate::pieces::{AlwaysAllow, BlobTargetView};
 
 impl SessionShow {
     /// The screen, for a test whose session is held.
@@ -1213,7 +1213,7 @@ fn an_approval_shows_its_call_and_a_few_lines_of_it() {
     assert_eq!(preview.note.as_deref(), Some("… +2 lines"));
     // The label the approvals page shows too.
     assert_eq!(
-        ask.always_label.as_deref(),
+        ask.always.as_ref().map(AlwaysAllow::label),
         Some("Always allow Bash(git:*) (this session)")
     );
 }
@@ -1234,7 +1234,7 @@ fn an_approval_is_answered_once() {
         let ask = approval_of(&screen);
         assert!(!ask.can_answer);
         assert_eq!((ask.rules.len(), ask.commands.len()), (0, 0));
-        assert_eq!(ask.always_label, None);
+        assert_eq!(ask.always, None);
         assert!(ask.answer.unwrap().label.starts_with("you approved"));
     }
     let answer = CommandKind::ResolveApproval {

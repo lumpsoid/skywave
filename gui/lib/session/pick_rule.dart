@@ -1,4 +1,16 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart';
+
+/// The rule approving [prompt] always grants: the one offered, or the one
+/// the user picks from several; `null` when dismissed or none is offered.
+Future<int?> ruleToAlwaysAllow(
+  BuildContext context,
+  ApprovalPromptView prompt,
+) async => switch (prompt.always?.rule) {
+  null => null,
+  AlwaysRule.one => 0,
+  AlwaysRule.pick => await pickRule(context, prompt.rules),
+};
 
 /// Asks which of [rules] to approve with always: the position of the one
 /// picked, or `null` when dismissed.

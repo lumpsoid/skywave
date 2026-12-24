@@ -137,10 +137,10 @@ class ApprovalAskView extends StatelessWidget {
     );
 
     final links = [
-      if (approval.alwaysLabel case final always?)
+      if (approval.always case final always?)
         _LinkButton(
           key: const Key('approval-always'),
-          label: always,
+          label: always.label,
           onPressed: onAlways,
         ),
       if (approval.commands.isNotEmpty)

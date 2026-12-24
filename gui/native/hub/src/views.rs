@@ -8,8 +8,9 @@ use skywave_present::sections::{ItemKey, LineStyle as PresentLineStyle};
 use skywave_replica::BodyFormat;
 
 use crate::signals::{
-    ApprovalPromptView, BlobFacts, BlobStateKind, BlobTargetView, GivenAnswerView, LineStyle,
-    OutgoingState, OutgoingView, SectionFormat, SectionLine, SectionView,
+    AlwaysAllowView, AlwaysRule, ApprovalPromptView, BlobFacts, BlobStateKind, BlobTargetView,
+    GivenAnswerView, LineStyle, OutgoingState, OutgoingView, SectionFormat, SectionLine,
+    SectionView,
 };
 
 /// An item's key as the contract carries it: `s:<seq>` or `p:<command id>`.
@@ -114,10 +115,20 @@ impl From<pieces::ApprovalAsk> for ApprovalPromptView {
             lost: ask.lost.map(str::to_owned),
             can_answer: ask.can_answer,
             rules: ask.rules,
-            always_label: ask.always_label,
+            always: ask.always.map(Into::into),
             commands: ask.commands,
             answer: ask.answer.map(Into::into),
         }
+    }
+}
+
+impl From<pieces::AlwaysAllow> for AlwaysAllowView {
+    fn from(always: pieces::AlwaysAllow) -> Self {
+        let (label, rule) = match always {
+            pieces::AlwaysAllow::One { label } => (label, AlwaysRule::One),
+            pieces::AlwaysAllow::Pick { label } => (label, AlwaysRule::Pick),
+        };
+        Self { label, rule }
     }
 }
 

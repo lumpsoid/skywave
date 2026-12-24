@@ -77,6 +77,7 @@ pub(crate) fn refresh(shared: &Shared, page: &mut ApprovalsPage) -> Option<Out> 
 fn shown(screen: ApprovalsScreen) -> ApprovalsShown {
     ApprovalsShown::List {
         items: screen.items.into_iter().map(item_view).collect(),
+        empty_label: screen.empty_label.map(str::to_owned),
     }
 }
 
@@ -173,14 +174,17 @@ mod tests {
     }
 
     fn empty() -> Out {
-        Out::Approvals(ApprovalsShown::List { items: Vec::new() })
+        Out::Approvals(ApprovalsShown::List {
+            items: Vec::new(),
+            empty_label: Some("Nothing waits for you".into()),
+        })
     }
 
     #[test]
     fn it_shows_what_waits_and_follows_what_sync_brings() {
         let (mut synced, session, id) = waiting();
         let outs = answer(&mut synced, OPEN);
-        let [Out::Approvals(ApprovalsShown::List { items })] = &outs[..] else {
+        let [Out::Approvals(ApprovalsShown::List { items, .. })] = &outs[..] else {
             panic!("expected the list, got {outs:?}");
         };
         let [item] = &items[..] else {

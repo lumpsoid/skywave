@@ -637,8 +637,7 @@ class _SessionPageState extends State<SessionPage> {
     String sessionId,
     ApprovalPromptView approval,
   ) async {
-    final rules = approval.rules;
-    final rule = rules.length == 1 ? 0 : await pickRule(context, rules);
+    final rule = await ruleToAlwaysAllow(context, approval);
     if (rule == null) return;
     _resolve(sessionId, approval.approvalId, DecisionView.approve, rule: rule);
   }

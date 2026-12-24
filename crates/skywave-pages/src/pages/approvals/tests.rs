@@ -4,6 +4,7 @@ use skywave_proto::{
 use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Seam, Seq};
 
 use super::*;
+use crate::pieces::AlwaysAllow;
 
 /// A paired, online core with no engine, on its session list, and the page
 /// closed.
@@ -126,9 +127,12 @@ fn it_lists_every_session_s_approvals_oldest_first_and_follows_the_log() {
     let mut f = Fixture::new();
     let [older, newer] = two_ids();
     let (a, b) = (f.session("/srv/a"), f.session("/srv/b"));
+    let nothing = f.open();
+    assert_eq!(nothing.empty_label, Some("Nothing waits for you"));
     f.asks(a, newer, "git status");
     let shown = f.open();
     assert_eq!(waiting(&shown), [newer]);
+    assert_eq!(shown.empty_label, None);
     let prompt = here(&shown.items[0]);
     assert_eq!(prompt.title, "$ git status");
     assert_eq!(prompt.commands, [["git", "status"]]);
@@ -136,7 +140,7 @@ fn it_lists_every_session_s_approvals_oldest_first_and_follows_the_log() {
     assert!(prompt.can_answer);
     assert_eq!(prompt.rules, ["Bash(git:*) (project)"]);
     assert_eq!(
-        prompt.always_label.as_deref(),
+        prompt.always.as_ref().map(AlwaysAllow::label),
         Some("Always allow Bash(git:*) (project)")
     );
     assert_eq!(prompt.answer, None);

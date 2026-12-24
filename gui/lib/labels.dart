@@ -51,3 +51,10 @@ String listKindLabel(ListKindView list) => switch (list) {
   ListKindView.archived => 'Archived',
   ListKindView.all => 'All',
 };
+
+/// The approvals panel's short button for approving always: the rule it
+/// grants is the line above it.
+String alwaysRuleLabel(AlwaysRule rule) => switch (rule) {
+  AlwaysRule.one => 'Always allow',
+  AlwaysRule.pick => 'Always allow…',
+};

@@ -538,10 +538,13 @@ ApprovalPromptView approvalWith({
   lost: lost,
   canAnswer: answer == null,
   rules: rules,
-  alwaysLabel: switch (rules) {
+  always: switch (rules) {
     [] => null,
-    [final rule] => 'Always allow $rule',
-    _ => 'Always allow…',
+    [final rule] => AlwaysAllowView(
+      label: 'Always allow $rule',
+      rule: AlwaysRule.one,
+    ),
+    _ => const AlwaysAllowView(label: 'Always allow…', rule: AlwaysRule.pick),
   },
   commands: commands,
   answer: answer,

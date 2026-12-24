@@ -42,10 +42,16 @@ WaitingApprovalView waiting(
             ),
       canAnswer: true,
       rules: rules,
-      alwaysLabel: switch (rules) {
+      always: switch (rules) {
         [] => null,
-        [final rule] => 'Always allow $rule',
-        _ => 'Always allow…',
+        [final rule] => AlwaysAllowView(
+          label: 'Always allow $rule',
+          rule: AlwaysRule.one,
+        ),
+        _ => const AlwaysAllowView(
+          label: 'Always allow…',
+          rule: AlwaysRule.pick,
+        ),
       },
       commands: commands,
       answer: answer,
@@ -292,8 +298,12 @@ void main() {
     expect(sent, [resolve('a1', DecisionView.deny)]);
   });
 
-  testWidgets('nothing waiting says so', (tester) async {
-    await pump(tester, const []);
+  testWidgets("nothing waiting says so in Rust's words", (tester) async {
+    await tester.pumpWidget(MaterialApp(home: page()));
+    shown.add(
+      const ApprovalsShownList(items: [], emptyLabel: 'Nothing waits for you'),
+    );
+    await tester.pump();
     expect(find.byKey(const Key('approvals-empty')), findsOneWidget);
     expect(find.text('Nothing waits for you'), findsOneWidget);
   });

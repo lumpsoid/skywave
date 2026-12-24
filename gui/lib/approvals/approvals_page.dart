@@ -48,7 +48,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
   late final StreamSubscription<ApprovalsShown> _subscription;
 
   /// The last list Rust sent; null before the answer to `Open`.
-  List<WaitingApprovalView>? _items;
+  ApprovalsShownList? _list;
 
   /// Why the last answer was not given, shown until the user's next one.
   String? _failure;
@@ -77,8 +77,8 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
     switch (shown) {
       case ApprovalsShownFailed(:final message):
         setState(() => _failure = message);
-      case ApprovalsShownList(:final items):
-        setState(() => _items = items);
+      case final ApprovalsShownList list:
+        setState(() => _list = list);
     }
   }
 
@@ -97,8 +97,11 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
       );
 
   /// Approves with the one rule offered, or with the one picked from several.
-  Future<void> _approveAlways(String approvalId, List<String> rules) async {
-    final rule = rules.length == 1 ? 0 : await pickRule(context, rules);
+  Future<void> _approveAlways(
+    String approvalId,
+    ApprovalPromptView prompt,
+  ) async {
+    final rule = await ruleToAlwaysAllow(context, prompt);
     if (!mounted || rule == null) return;
     _resolve(approvalId, DecisionView.approve, rule: rule);
   }
@@ -131,10 +134,12 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
           children: [
             if (_failure case final failure?) FailureNote(message: failure),
             Expanded(
-              child: switch (_items) {
+              child: switch (_list) {
                 null => const SizedBox.shrink(),
-                [] => const _Empty(),
-                final items => ListView.builder(
+                ApprovalsShownList(:final emptyLabel?) => _Empty(
+                  label: emptyLabel,
+                ),
+                ApprovalsShownList(:final items) => ListView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   itemCount: items.length,
                   itemBuilder: (context, i) => _item(items[i]),
@@ -185,7 +190,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
               prompt: prompt,
               onApprove: () => _resolve(id, DecisionView.approve),
               onDeny: () => _resolve(id, DecisionView.deny),
-              onAlways: () => _approveAlways(id, prompt.rules),
+              onAlways: () => _approveAlways(id, prompt),
               onTrust: () => _trust(id, prompt.commands),
             ),
           ),
@@ -207,7 +212,9 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
 }
 
 class _Empty extends StatelessWidget {
-  const _Empty();
+  const _Empty({required this.label});
+
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -218,10 +225,7 @@ class _Empty extends StatelessWidget {
         children: [
           const Icon(Icons.task_alt, size: 48),
           const SizedBox(height: 8),
-          Text(
-            'Nothing waits for you',
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
+          Text(label, style: Theme.of(context).textTheme.bodyLarge),
         ],
       ),
     );

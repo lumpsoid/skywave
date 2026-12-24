@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/section_block.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -140,10 +141,10 @@ class ApprovalPanelView extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: Text(input, style: small),
           ),
-        if (prompt.alwaysLabel case final always?)
+        if (prompt.always case final always?)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(always, style: small),
+            child: Text(always.label, style: small),
           ),
       ],
     );
@@ -174,16 +175,12 @@ class ApprovalPanelView extends StatelessWidget {
             Row(
               spacing: 8,
               children: [
-                if (prompt.rules.isNotEmpty)
+                if (prompt.always case final always?)
                   Expanded(
                     child: TextButton(
                       style: _compact,
                       onPressed: onAlways,
-                      child: _Label(
-                        prompt.rules.length > 1
-                            ? 'Always allow…'
-                            : 'Always allow',
-                      ),
+                      child: _Label(alwaysRuleLabel(always.rule)),
                     ),
                   ),
                 if (prompt.commands.isNotEmpty)

@@ -13,6 +13,8 @@ use crate::pieces::ApprovalAsk;
 pub struct ApprovalsScreen {
     /// Oldest first; empty when nothing waits for the user.
     pub items: Vec<Item>,
+    /// What the page says when `items` is empty; `None` otherwise.
+    pub empty_label: Option<&'static str>,
 }
 
 /// One approval or question, and the session that waits on it.
@@ -163,8 +165,10 @@ impl ApprovalsPage {
 }
 
 fn look(core: &Core) -> ApprovalsScreen {
+    let items: Vec<Item> = core.approvals().items.iter().map(item).collect();
     ApprovalsScreen {
-        items: core.approvals().items.iter().map(item).collect(),
+        empty_label: items.is_empty().then_some("Nothing waits for you"),
+        items,
     }
 }
 

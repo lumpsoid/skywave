@@ -3,6 +3,24 @@ use serde::{Deserialize, Serialize};
 
 use super::timeline::{OutgoingView, SectionView};
 
+/// How an approval is approved always, with one of its lasting rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct AlwaysAllowView {
+    /// `Always allow <rule> (<scope>)` for one rule, `Always allow…` for
+    /// several.
+    pub label: String,
+    pub rule: AlwaysRule,
+}
+
+/// Which rule approving always grants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum AlwaysRule {
+    /// The one offered, `rules[0]`.
+    One,
+    /// The one of `rules` the user picks first.
+    Pick,
+}
+
 /// An answer to an approval, here or on the session page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
 pub enum DecisionView {
@@ -40,8 +58,12 @@ pub enum ApprovalsIntent {
 /// What the approvals page shows, or why an answer was not given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
 pub enum ApprovalsShown {
-    /// Every approval this device can answer, from every session, oldest first.
-    List { items: Vec<WaitingApprovalView> },
+    /// Every approval this device can answer, from every session, oldest
+    /// first; `empty_label` says so when there is none.
+    List {
+        items: Vec<WaitingApprovalView>,
+        empty_label: Option<String>,
+    },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.
     Failed { message: String },
@@ -92,9 +114,8 @@ pub struct ApprovalPromptView {
     pub can_answer: bool,
     /// The lasting rules to approve with, by index; empty unless `can_answer`.
     pub rules: Vec<String>,
-    /// What approves always: `Always allow <rule> (<scope>)`, or `Always
-    /// allow…` with several to pick from; `None` without `rules`.
-    pub always_label: Option<String>,
+    /// How approving always goes; `None` without `rules`.
+    pub always: Option<AlwaysAllowView>,
     /// The simple commands of a shell call, each to trust from its first word
     /// on (D61); empty unless `can_answer`.
     pub commands: Vec<Vec<String>>,
