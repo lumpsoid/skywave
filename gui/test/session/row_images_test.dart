@@ -46,7 +46,6 @@ void main() {
           ],
         ),
       ]),
-      sent: [],
     );
 
     await tester.tap(find.byKey(const Key('row-image-0')));
@@ -77,7 +76,6 @@ void main() {
           ],
         ),
       ]),
-      sent: [],
     );
 
     expect(
@@ -109,7 +107,6 @@ void main() {
           ],
         ),
       ]),
-      sent: [],
     );
 
     expect(find.text('340.0 KiB'), findsOneWidget);
@@ -137,7 +134,6 @@ void main() {
           ],
         ),
       ]),
-      sent: [],
     );
 
     await tester.tap(find.byKey(const Key('row-image-0')));
@@ -161,7 +157,6 @@ void main() {
           images: const [RowImage(label: 'image deleted', canDownload: false)],
         ),
       ]),
-      sent: [],
     );
 
     expect(find.text('image deleted'), findsOneWidget);

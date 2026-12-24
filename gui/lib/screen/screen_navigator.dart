@@ -2,11 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
 import 'package:skywave_gui/crop/crop_page.dart';
-import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/home/route_stack.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/link/link_repair.dart';
@@ -36,50 +34,46 @@ import 'package:skywave_gui/worktrees/worktrees_page.dart';
 /// goes to its active tab first.
 class ScreenNavigator extends StatelessWidget {
   const ScreenNavigator({
-    required this.holders,
+    required this.routes,
     required this.channels,
-    required this.send,
     super.key,
   });
 
-  final Holders holders;
+  /// The pages of the app.
+  final RouteStack routes;
 
-  /// The channels of the pages that left [holders].
+  /// Each page's channel.
   final PageChannels channels;
-  final SendIntent send;
 
   @override
   Widget build(BuildContext context) {
     return LinkPage(
       channel: channels.link,
-      onApprovals: () => holders.routes.open(
-        const ApprovalsRoute(),
-        from: holders.routes.routes.last,
-      ),
+      onApprovals: () =>
+          routes.open(const ApprovalsRoute(), from: routes.routes.last),
       onOpenSession: _openSession,
       builder: (context, link, repair) => ListenableBuilder(
-        listenable: Listenable.merge([holders.routes, repair.notice]),
+        listenable: Listenable.merge([routes, repair.notice]),
         builder: (context, _) {
-          final routes = holders.routes.routes;
-          if (!holders.routes.started) return const StartupPage();
+          final pages = routes.routes;
+          if (!routes.started) return const StartupPage();
           // The notice covers every page but pairing; they come back after it.
           // Back on it is back on the bottom page.
-          final notice = routes.last is PairingRoute
+          final notice = pages.last is PairingRoute
               ? null
               : repair.notice.value;
-          final top = notice != null ? routes.first : routes.last;
-          final bottom = top == routes.first;
+          final top = notice != null ? pages.first : pages.last;
+          final bottom = top == pages.first;
           final otherTab =
-              top is SessionListRoute &&
-              holders.routes.sessions != ListKindView.active;
+              top is SessionListRoute && routes.sessions != ListKindView.active;
           return PopScope(
             canPop: bottom && !otherTab,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop) return;
               if (otherTab) {
-                holders.routes.sessions = ListKindView.active;
+                routes.sessions = ListKindView.active;
               } else {
-                holders.routes.back(top);
+                routes.back(top);
               }
             },
             child: Navigator(
@@ -87,11 +81,11 @@ class ScreenNavigator extends StatelessWidget {
                 if (notice != null)
                   MaterialPage<void>(
                     key: const ValueKey('repair'),
-                    child: _repairPage(notice, repair, over: routes.last),
+                    child: _repairPage(notice, repair, over: pages.last),
                   )
                 else
-                  for (final (at, route) in routes.indexed)
-                    ..._pages(link, at, route, top: at == routes.length - 1),
+                  for (final (at, route) in pages.indexed)
+                    ..._pages(link, at, route, top: at == pages.length - 1),
               ],
               onDidRemovePage: (_) {},
             ),
@@ -102,13 +96,13 @@ class ScreenNavigator extends StatelessWidget {
   }
 
   /// Shows [sessionId], wherever it is asked for (`RouteStack.openSession`).
-  void _openSession(String sessionId) => holders.routes.openSession(sessionId);
+  void _openSession(String sessionId) => routes.openSession(sessionId);
 
   /// Shows the session of [hit], at the item it names with the matches of
   /// [query] marked.
   void _openHit(SearchHitRow hit, String query) {
     if (hit.at case final at?) {
-      holders.routes.openHit(hit.sessionId, SessionHit(at: at, query: query));
+      routes.openHit(hit.sessionId, SessionHit(at: at, query: query));
     } else {
       _openSession(hit.sessionId);
     }
@@ -120,7 +114,7 @@ class ScreenNavigator extends StatelessWidget {
     required AppRoute over,
   }) => RepairPage(
     notice: notice,
-    onRepair: () => holders.routes.open(const PairingRoute(), from: over),
+    onRepair: () => routes.open(const PairingRoute(), from: over),
     onRetry: repair.onRetry,
     onDismiss: () => repair.onDismiss(notice.title),
   );
@@ -132,7 +126,7 @@ class ScreenNavigator extends StatelessWidget {
     AppRoute route, {
     required bool top,
   }) {
-    void close() => holders.routes.close(route);
+    void close() => routes.close(route);
     switch (route) {
       case SessionListRoute():
         return [
@@ -141,16 +135,14 @@ class ScreenNavigator extends StatelessWidget {
             child: SessionListPage(
               link: link,
               channel: channels.sessions,
-              list: holders.routes.sessions,
-              onList: (list) => holders.routes.sessions = list,
+              list: routes.sessions,
+              onList: (list) => routes.sessions = list,
               onTop: top,
               onOpenSession: _openSession,
-              onSearch: () =>
-                  holders.routes.open(const SearchRoute(), from: route),
-              onSettings: () =>
-                  holders.routes.open(const SettingsRoute(), from: route),
+              onSearch: () => routes.open(const SearchRoute(), from: route),
+              onSettings: () => routes.open(const SettingsRoute(), from: route),
               onWorktrees: () =>
-                  holders.routes.open(const WorktreesRoute(), from: route),
+                  routes.open(const WorktreesRoute(), from: route),
             ),
           ),
         ];
@@ -162,7 +154,6 @@ class ScreenNavigator extends StatelessWidget {
               link,
               route,
               sessionId,
-              top ? send : _quiet,
               top: top,
               subagent: null,
               onBack: close,
@@ -179,7 +170,6 @@ class ScreenNavigator extends StatelessWidget {
               link,
               route,
               sessionId,
-              top ? send : _quiet,
               top: top,
               subagent: call,
               onBack: close,
@@ -208,7 +198,7 @@ class ScreenNavigator extends StatelessWidget {
               blobId: blobId,
               title: title,
               onBack: close,
-              onSent: () => holders.routes.drop(route),
+              onSent: () => routes.drop(route),
             ),
           ),
         ];
@@ -231,7 +221,7 @@ class ScreenNavigator extends StatelessWidget {
               channel: channels.pairing,
               // The bottom page of a device never paired has no back.
               onBack: at == 0 ? null : close,
-              onPaired: holders.routes.paired,
+              onPaired: routes.paired,
               scan: platformScanQr,
             ),
           ),
@@ -284,17 +274,12 @@ class ScreenNavigator extends StatelessWidget {
               link: link,
               onBack: close,
               onNotifications: () =>
-                  holders.routes.open(const NotificationsRoute(), from: route),
-              onRepair: () =>
-                  holders.routes.open(const PairingRoute(), from: route),
-              onServerAddresses: () => holders.routes.open(
-                const ServerAddressesRoute(),
-                from: route,
-              ),
-              onStorage: () =>
-                  holders.routes.open(const StorageRoute(), from: route),
-              onUsage: () =>
-                  holders.routes.open(const UsageRoute(), from: route),
+                  routes.open(const NotificationsRoute(), from: route),
+              onRepair: () => routes.open(const PairingRoute(), from: route),
+              onServerAddresses: () =>
+                  routes.open(const ServerAddressesRoute(), from: route),
+              onStorage: () => routes.open(const StorageRoute(), from: route),
+              onUsage: () => routes.open(const UsageRoute(), from: route),
             ),
           ),
         ];
@@ -307,7 +292,7 @@ class ScreenNavigator extends StatelessWidget {
               link: link,
               onBack: close,
               onOpenSession: _openSession,
-              onCrop: (target) => holders.routes.open(
+              onCrop: (target) => routes.open(
                 CropRoute(target.blobId, target.title),
                 from: route,
               ),
@@ -334,7 +319,7 @@ class ScreenNavigator extends StatelessWidget {
               link: link,
               onBack: close,
               onLimits: () =>
-                  holders.routes.open(const UsageLimitsRoute(), from: route),
+                  routes.open(const UsageLimitsRoute(), from: route),
             ),
           ),
         ];
@@ -346,9 +331,9 @@ class ScreenNavigator extends StatelessWidget {
               channel: channels.workdir,
               link: link,
               sessionId: sessionId,
-              onBack: () => holders.routes.back(route),
+              onBack: () => routes.back(route),
               onBackInside: (back, {required active}) =>
-                  holders.routes.setBackInside(route, back, active: active),
+                  routes.setBackInside(route, back, active: active),
             ),
           ),
         ];
@@ -367,17 +352,12 @@ class ScreenNavigator extends StatelessWidget {
     }
   }
 
-  /// What a page under the top one sends: nothing, as it is kept only for
-  /// its state.
-  static void _quiet(GuiIntent _) {}
-
   /// The page of [sessionId], on [route]: the session's own, or with
   /// [subagent] that subagent's.
   Widget _sessionPage(
     AppBarLink link,
     AppRoute route,
-    String sessionId,
-    SendIntent send, {
+    String sessionId, {
     required bool top,
     required String? subagent,
     required VoidCallback onBack,
@@ -388,21 +368,18 @@ class ScreenNavigator extends StatelessWidget {
       link: link,
       sessionId: sessionId,
       subagent: subagent,
-      hit: subagent == null ? holders.routes.hitFor(sessionId) : null,
-      onHitTaken: holders.routes.takeHit,
-      send: send,
+      hit: subagent == null ? routes.hitFor(sessionId) : null,
+      onHitTaken: routes.takeHit,
       onBack: onBack,
-      onGone: () => holders.routes.dropSession(sessionId),
+      onGone: () => routes.dropSession(sessionId),
       onOpenSession: _openSession,
       onSubagent: (call) =>
-          holders.routes.open(SubagentRoute(sessionId, call), from: route),
+          routes.open(SubagentRoute(sessionId, call), from: route),
       onSearch: () =>
-          holders.routes.open(SearchRoute(sessionId: sessionId), from: route),
-      onDetails: () =>
-          holders.routes.open(SessionInfoRoute(sessionId), from: route),
-      onWorkdir: () =>
-          holders.routes.open(WorkdirRoute(sessionId), from: route),
-      onCrop: (target) => holders.routes.open(
+          routes.open(SearchRoute(sessionId: sessionId), from: route),
+      onDetails: () => routes.open(SessionInfoRoute(sessionId), from: route),
+      onWorkdir: () => routes.open(WorkdirRoute(sessionId), from: route),
+      onCrop: (target) => routes.open(
         CropRoute(target.blobId, target.title, sessionId: sessionId),
         from: route,
       ),

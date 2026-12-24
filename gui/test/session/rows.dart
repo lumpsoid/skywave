@@ -563,7 +563,7 @@ ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
     ShownViewSubagent(subagent: header);
 
 /// The session page of [sessionId] (with [subagent], that subagent's page),
-/// recording what it sends and, in [onOpenSession], the sessions it opens, and returns Rust's
+/// recording, in [onOpenSession], the sessions it opens, and returns Rust's
 /// side, which records what the page asked for and answers with [timeline]'s
 /// rows and [search] (given, they replace [session]'s). A
 /// test that changes what the page's channel shows gives its own [session];
@@ -573,7 +573,6 @@ ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
 Future<FakeSession> pumpSession(
   WidgetTester tester, {
   required String sessionId,
-  required List<GuiIntent> sent,
   ValueChanged<String>? onOpenSession,
   String? subagent,
   VoidCallback? onBack,
@@ -616,7 +615,6 @@ Future<FakeSession> pumpSession(
         sessionId: sessionId,
         subagent: subagent,
         hit: hit,
-        send: sent.add,
         onBack: onBack ?? () {},
         onGone: onGone ?? () {},
         onOpenSession: onOpenSession ?? (_) {},

@@ -78,7 +78,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: session,
     );
     expect(find.byTooltip('Remove image'), findsNWidgets(2));
@@ -100,7 +99,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: session,
     );
     expect(find.text(refusal), findsOneWidget);
@@ -128,7 +126,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: session,
     );
     pickAttachments = (_) async => ['/a.png', '/b.jpg'];
@@ -168,7 +165,6 @@ void main() {
           tester,
           sessionId: 's1',
           timeline: _holding(),
-          sent: [],
           session: session,
         );
         expect(_sendButton(tester).onPressed, isNotNull);
@@ -208,7 +204,6 @@ void main() {
       sessionId: 's1',
       composer: _draft(mode: ComposerModeView.shell),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -222,7 +217,6 @@ void main() {
       sessionId: 's1',
       composer: _draft(rev: 2),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -238,7 +232,6 @@ void main() {
         tester,
         sessionId: 's1',
         timeline: _holding(),
-        sent: [],
         session: session,
       );
       await tester.tap(_composer());
@@ -271,7 +264,6 @@ void main() {
         tester,
         sessionId: 's1',
         timeline: _holding(),
-        sent: [],
         session: session,
       );
       await tester.tap(_composer());
@@ -291,7 +283,6 @@ void main() {
         tester,
         sessionId: 's1',
         timeline: _holding(),
-        sent: [],
         session: session,
       );
       tester.widget<DropTarget>(find.byType(DropTarget)).onDragDone!(
@@ -315,7 +306,6 @@ void main() {
         sessionId: 's1',
         composer: _draft(mode: ComposerModeView.shell),
         timeline: _holding(),
-        sent: [],
       );
       expect(
         tester.widget<DropTarget>(find.byType(DropTarget)).enable,
@@ -330,7 +320,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: session,
     );
     final insertion = tester

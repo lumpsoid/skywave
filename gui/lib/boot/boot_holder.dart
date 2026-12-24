@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Where boot stands, as Rust last reported it.
@@ -42,10 +41,6 @@ final class BootError extends BootStatus {
 
 /// Whether Rust has booted. Created at start, lives for the app's lifetime.
 class BootHolder extends ChangeNotifier {
-  /// [send] carries the answer to [HubFailed]; tests record it.
-  BootHolder({this._send = sendToRust});
-
-  final SendIntent _send;
   StreamSubscription<void>? _booted;
   StreamSubscription<void>? _failed;
   StreamSubscription<void>? _crashed;
@@ -97,13 +92,12 @@ class BootHolder extends ChangeNotifier {
       _set(BootError(message, unreadable: unreadable));
 
   /// Rust answered [HubFailed]: its hub panicked with [panic] and closed
-  /// the core; nothing sent reaches it until the next [Boot]. Answers at
-  /// once with the failure's [epoch], before anything else is sent: Rust
-  /// drops every intent sent before that answer, as meant for the hub that
-  /// failed. Off screen with the background service running, Rust reopens
+  /// the core; nothing sent reaches it until the next [Boot]. Each page's
+  /// `Open` carries [epoch] from then on: Rust drops a page's intents until
+  /// an `Open` of the failure's epoch, as meant for the hub that failed.
+  /// Off screen with the background service running, Rust reopens
   /// the core itself and answers [Booted] (or [BootFailed]) unasked.
   void crashed(String panic, {required int epoch}) {
-    _send(GuiIntentHubFailedSeen(epoch: epoch));
     _epoch.value = epoch;
     _set(
       BootError(

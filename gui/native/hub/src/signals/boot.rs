@@ -49,10 +49,10 @@ pub struct BootFailed {
 /// holding the link, the hub reopens the core itself, once, and answers
 /// [`Booted`] (or [`BootFailed`]) unasked.
 ///
-/// `epoch` counts the failures in this process. Dart answers each at once
-/// with `GuiIntent::HubFailedSeen` of the same `epoch`: the intents it sent
-/// before that were meant for the head that failed, and the new head drops
-/// them.
+/// `epoch` counts the failures in this process. Each page's `Open` carries
+/// the last one Dart saw, and each page's channel drops its intents until an
+/// `Open` of the current epoch: those sent before were meant for the hub
+/// that failed.
 #[derive(Debug, Serialize, RustSignal)]
 pub struct HubFailed {
     pub message: String,

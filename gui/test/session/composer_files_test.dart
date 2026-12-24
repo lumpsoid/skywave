@@ -47,7 +47,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: session,
     );
     expect(find.byKey(const Key('file-chip-a.pdf')), findsOneWidget);
@@ -71,7 +70,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: _carrying([
         _file('a.pdf', '2 KB', replaces: true),
         _file('b.txt', '1 KB'),
@@ -92,7 +90,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: session,
     );
     expect(_sendButton(tester).onPressed, isNotNull);
@@ -115,7 +112,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding(),
-      sent: [],
       session: session,
     );
     pickAttachments = (_) async => ['/notes.pdf', '/a.png'];

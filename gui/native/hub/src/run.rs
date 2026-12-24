@@ -14,7 +14,7 @@
 //! and the task waits for the next `Boot` to open the core again with a
 //! fresh worker. Intents Dart sent before it saw `HubFailed` never reach
 //! that worker: each page channel waits for an `Open` of the new epoch
-//! ([`Gate`]). Off screen with the background service holding the
+//! ([`Failures`]). Off screen with the background service holding the
 //! link, nobody would see the Restart page, so the hub reopens the core
 //! itself, once ([`Recovery`]).
 
@@ -34,8 +34,8 @@ use crate::boot::{self, Running};
 use crate::lifecycle::{Awake, Call, Holder, Moved};
 use crate::panics::panic_message;
 use crate::signals::{
-    AlertShown, ApprovalsIntent, Boot, CropIntent, GuiIntent, HubFailed, LifecycleIntent,
-    LinkIntent, NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, SearchIntent,
+    AlertShown, ApprovalsIntent, Boot, CropIntent, HubFailed, LifecycleIntent, LinkIntent,
+    NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, SearchIntent,
     ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
     StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
@@ -56,7 +56,7 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
     // loop, are the only ones. Intents sent before the loop are queued.
     let ins = LoopIntents::receivers();
     let pages = PageIntents::receivers();
-    let mut gate = Gate::default();
+    let mut failures = Failures::default();
     let mut recovery = Recovery::default();
     // A core the hub reopened itself after a failure.
     let mut reopened = None;
@@ -71,14 +71,14 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
                 }
                 Err(message) => {
                     tracing::error!("hub panicked while booting: {message}");
-                    gate.failed(message).send_signal_to_dart();
+                    failures.failed(message).send_signal_to_dart();
                     continue;
                 }
             },
         };
-        match serve(hub, &ins, &pages, &mut gate, &mut recovery, &mut stop).await {
+        match serve(hub, &ins, &pages, failures.epoch, &mut recovery, &mut stop).await {
             Served::Stopped => return,
-            Served::Failed(message) => gate.failed(message).send_signal_to_dart(),
+            Served::Failed(message) => failures.failed(message).send_signal_to_dart(),
         }
         reopened = recover(&mut recovery).await;
     }
@@ -87,7 +87,6 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
 /// The Dart channels the loop takes itself, one field each.
 struct LoopIntents {
     boot: SignalReceiver<DartSignalPack<Boot>>,
-    intents: SignalReceiver<DartSignalPack<GuiIntent>>,
     lifecycle: SignalReceiver<DartSignalPack<LifecycleIntent>>,
 }
 
@@ -95,7 +94,6 @@ impl LoopIntents {
     fn receivers() -> LoopIntents {
         LoopIntents {
             boot: Boot::get_dart_signal_receiver(),
-            intents: GuiIntent::get_dart_signal_receiver(),
             lifecycle: LifecycleIntent::get_dart_signal_receiver(),
         }
     }
@@ -316,12 +314,12 @@ fn give_up() {
 /// sent before it saw the last one: its intents until an `Open` of this
 /// epoch.
 #[derive(Debug, Default)]
-struct Gate {
+struct Failures {
     /// Failures so far in this process; the last one's is the epoch.
     epoch: u32,
 }
 
-impl Gate {
+impl Failures {
     /// The hub failed with `message`: what Dart is told, under a new epoch.
     fn failed(&mut self, message: String) -> HubFailed {
         self.epoch = self.epoch.wrapping_add(1);
@@ -411,17 +409,17 @@ async fn serve(
     mut hub: Running,
     ins: &LoopIntents,
     pages: &PageIntents,
-    gate: &mut Gate,
+    epoch: u32,
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Served {
     // Their clones of the worker's queue go with them, which `close` waits
     // for.
-    let forwarding = pages.forward(gate.epoch, hub.worker.queue());
+    let forwarding = pages.forward(epoch, hub.worker.queue());
     let ticking = tick(hub.worker.queue());
     let ran = catching(async {
         tokio::select! {
-            ran = run(&mut hub, ins, gate, recovery, stop) => ran,
+            ran = run(&mut hub, ins, recovery, stop) => ran,
             never = forwarding => match never {},
             never = ticking => match never {},
         }
@@ -446,7 +444,6 @@ async fn serve(
 async fn run(
     hub: &mut Running,
     ins: &LoopIntents,
-    gate: &mut Gate,
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Result<(), String> {
@@ -465,10 +462,6 @@ async fn run(
             Some(pack) = ins.lifecycle.recv() => {
                 let calls = lifecycle_calls(&mut awake, pack.message);
                 make_calls(calls, hub);
-            }
-            // Nothing acts on it: page channels are fenced by their `Open`.
-            Some(pack) = ins.intents.recv() => {
-                tracing::debug!(intent = ?pack.message, epoch = gate.epoch, "intent");
             }
             // The sync engine panicked: sync may have stopped for good.
             // Closed only with the core, so this branch then just goes
@@ -640,10 +633,9 @@ mod tests {
         let mut recovery = booted_once(dir.path());
         recovery.holders = away(true);
 
-        let mut gate = Gate::default();
         let hub = reopen(dir.path()).await;
         PANIC_NEXT_STEP.with(|asked| asked.set(true));
-        let served = serve(hub, &ins, &pages, &mut gate, &mut recovery, &mut stop).await;
+        let served = serve(hub, &ins, &pages, 0, &mut recovery, &mut stop).await;
         assert!(matches!(served, Served::Failed(_)));
 
         let hub = tokio::time::timeout(Duration::from_secs(10), recover(&mut recovery))
@@ -652,7 +644,7 @@ mod tests {
             .expect("the core reopened");
         assert_eq!(recovery.holders, away(true));
         let mut stop = stopped();
-        let served = serve(hub, &ins, &pages, &mut gate, &mut recovery, &mut stop).await;
+        let served = serve(hub, &ins, &pages, 0, &mut recovery, &mut stop).await;
         assert!(matches!(served, Served::Stopped));
     }
 
@@ -674,18 +666,13 @@ mod tests {
     /// which a phone it holds the link of knew already.
     fn one_step_waiting() -> (impl Sized, LoopIntents) {
         let (boot_dart, boot) = rinf::signal_channel();
-        let (intents_dart, intents) = rinf::signal_channel();
         let (lifecycle_dart, lifecycle) = rinf::signal_channel();
         lifecycle_dart.send(DartSignalPack {
             message: LifecycleIntent::BackgroundService { running: true },
             binary: Vec::new(),
         });
-        let ins = LoopIntents {
-            boot,
-            intents,
-            lifecycle,
-        };
-        ((boot_dart, intents_dart, lifecycle_dart), ins)
+        let ins = LoopIntents { boot, lifecycle };
+        ((boot_dart, lifecycle_dart), ins)
     }
 
     fn boot_in(dir: &Path) -> Boot {
@@ -715,12 +702,11 @@ mod tests {
         // The lifecycle report waiting is the step that panics.
         let hub = reopen(dir.path()).await;
         PANIC_NEXT_STEP.with(|asked| asked.set(true));
-        let mut gate = Gate::default();
         let Served::Failed(message) = serve(
             hub,
             &ins,
             &PageIntents::receivers(),
-            &mut gate,
+            0,
             &mut Recovery::default(),
             &mut stop,
         )
@@ -738,7 +724,7 @@ mod tests {
                 hub,
                 &ins,
                 &PageIntents::receivers(),
-                &mut gate,
+                0,
                 &mut Recovery::default(),
                 &mut stopped()
             )
@@ -770,7 +756,7 @@ mod tests {
                 hub,
                 &ins,
                 &PageIntents::receivers(),
-                &mut Gate::default(),
+                0,
                 &mut Recovery::default(),
                 &mut stop,
             ),
@@ -807,7 +793,7 @@ mod tests {
                 hub,
                 &ins,
                 &PageIntents::receivers(),
-                &mut Gate::default(),
+                0,
                 &mut Recovery::default(),
                 &mut stop,
             ),
@@ -827,7 +813,7 @@ mod tests {
                 hub,
                 &ins,
                 &PageIntents::receivers(),
-                &mut Gate::default(),
+                0,
                 &mut Recovery::default(),
                 &mut stopped()
             )
@@ -954,10 +940,10 @@ mod tests {
 
     #[test]
     fn each_failure_counts_a_new_epoch() {
-        let mut gate = Gate::default();
-        assert_eq!(gate.failed("first".into()).epoch, 1);
-        assert_eq!(gate.failed("second".into()).epoch, 2);
-        assert_eq!(gate.epoch, 2);
+        let mut failures = Failures::default();
+        assert_eq!(failures.failed("first".into()).epoch, 1);
+        assert_eq!(failures.failed("second".into()).epoch, 2);
+        assert_eq!(failures.epoch, 2);
     }
 
     #[tokio::test(flavor = "current_thread")]

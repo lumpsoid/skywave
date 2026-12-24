@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/session/agent_pickers.dart';
@@ -46,8 +45,7 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// its contexts and background work, the view shown with its tabs or the
 /// subagent's header, the Now strip with what the agent asks, how the agent
 /// is set, the composer, the timeline's rows and its search come and go by
-/// [channel], the shell runs too; the app screen still by [send] and its
-/// holder. What a row action asks of Dart (copy, open a file, scroll to a
+/// [channel], the shell runs and the app screen too. What a row action asks of Dart (copy, open a file, scroll to a
 /// row) it does once, and says its note under the row. A session and its
 /// subagents' views, each a page of its own, share the channel: the one
 /// [onTop] opens it on its view, and covers it once covered, so Rust knows
@@ -66,7 +64,6 @@ class SessionPage extends StatefulWidget {
     required this.link,
     required this.sessionId,
     required this.subagent,
-    required this.send,
     required this.onBack,
     required this.onGone,
     required this.onOpenSession,
@@ -91,7 +88,6 @@ class SessionPage extends StatefulWidget {
   /// The `Agent` call of the subagent whose page this is; null on the
   /// session's own.
   final String? subagent;
-  final SendIntent send;
 
   /// Goes back: out of a subagent's page, or out of the session.
   final VoidCallback onBack;
@@ -530,9 +526,7 @@ class _SessionPageState extends State<SessionPage> {
                 children: [
                   if (_failure.value case final failure?)
                     FailureNote(message: failure),
-                  Flexible(
-                    child: build(page, () => Navigator.of(sheet).pop()),
-                  ),
+                  Flexible(child: build(page, () => Navigator.of(sheet).pop())),
                 ],
               ),
               null => const SizedBox.shrink(),

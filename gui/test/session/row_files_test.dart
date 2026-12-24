@@ -32,7 +32,6 @@ TimelineRow _queued(List<RowFile> files, {bool allowed = false}) => anyRow(
 void main() {
   testWidgets('a queued message lists its files', (tester) async {
     _tall(tester);
-    final sent = <GuiIntent>[];
     await pumpSession(
       tester,
       sessionId: 's1',
@@ -49,7 +48,6 @@ void main() {
           ],
         ),
       ]),
-      sent: sent,
     );
 
     expect(find.byKey(const Key('row-file-0')), findsOneWidget);
@@ -69,7 +67,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding([_queued(found)]),
-      sent: <GuiIntent>[],
     );
     expect(find.byKey(const Key('resend-replacing')), findsNothing);
 
@@ -78,7 +75,6 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: _holding([_queued(found, allowed: true)]),
-      sent: <GuiIntent>[],
     );
     expect(find.byKey(const Key('resend-replacing')), findsOneWidget);
   });
@@ -95,7 +91,6 @@ void main() {
           RowFile(name: 'x.txt', sizeLabel: '1 KB', found: true),
         ], allowed: true),
       ]),
-      sent: [],
     );
 
     await tester.tap(find.byKey(const Key('resend-replacing')));
@@ -130,7 +125,6 @@ void main() {
           RowFile(name: 'x.txt', sizeLabel: '1 KB', found: true),
         ], allowed: true),
       ]),
-      sent: [],
     );
 
     await tester.tap(find.byKey(const Key('resend-replacing')));

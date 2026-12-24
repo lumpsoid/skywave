@@ -7,10 +7,9 @@
 //! - [`alerts`]: the system notifications to post or take down (`AlertShown`),
 //!   the one signal of no page.
 //! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
-//!   `ApprovalsShown` out).
+//!   `ApprovalsShown` out), and an answer to an approval (`DecisionView`).
 //! - [`boot`]: `Boot` in, `Booted` (with the start page)/`BootFailed` out,
 //!   `HubFailed` on a panic.
-//! - [`intents`]: `GuiIntent`, Dart's answer to `HubFailed`.
 //! - [`lifecycle`]: the app's moves and the background service's reports
 //!   (`LifecycleIntent`), the one channel in of no page.
 //! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
@@ -56,7 +55,6 @@ mod approvals;
 mod boot;
 mod crop;
 mod effects;
-mod intents;
 mod lifecycle;
 mod link;
 mod notifications;
@@ -78,7 +76,8 @@ mod worktrees;
 
 pub use alerts::{AlertShown, NotifyKind};
 pub use approvals::{
-    ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
+    ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, DecisionView,
+    WaitingApprovalView,
 };
 pub use boot::{Boot, BootFailed, Booted, HubFailed, StartPageView};
 pub use crop::{
@@ -86,7 +85,6 @@ pub use crop::{
     CropWindow, LineSpanView,
 };
 pub use effects::PlatformEffect;
-pub use intents::{DecisionView, GuiIntent};
 pub use lifecycle::LifecycleIntent;
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,

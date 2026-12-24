@@ -54,7 +54,6 @@ void main() {
         search: _search(rows: _twoRows, selected: 0, countLabel: '2/5'),
       ),
       timeline: _holding(),
-      sent: [],
     );
     expect(find.byKey(const Key('history-picker')), findsOneWidget);
     // Row 0, the newest, sits below row 1.
@@ -78,7 +77,6 @@ void main() {
         search: _search(rows: _twoRows, selected: 0, countLabel: '2/5'),
       ),
       timeline: _holding(),
-      sent: [],
     );
     // Positive control: both are on screen, so the comparison is real.
     expect(find.byKey(const Key('shell-cwd')), findsOneWidget);
@@ -106,7 +104,6 @@ void main() {
         ),
       ),
       timeline: _holding(),
-      sent: [],
     );
     final rich = tester.widget<RichText>(
       find.descendant(
@@ -132,7 +129,6 @@ void main() {
         search: _search(rows: _twoRows, selected: 0, countLabel: '2/5'),
       ),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(_composer());
     await tester.pump();
@@ -163,7 +159,6 @@ void main() {
       sessionId: 's1',
       composer: _draft(),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(_composer());
     await tester.pump();
@@ -188,7 +183,6 @@ void main() {
       sessionId: 's1',
       composer: _draft(rev: 2, search: _search()),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(_composer());
     await tester.pump();
@@ -205,7 +199,6 @@ void main() {
       sessionId: 's1',
       composer: _draft(rev: 3, mode: ComposerModeView.agent),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(_composer());
     await tester.pump();
@@ -223,7 +216,6 @@ void main() {
         search: _search(countLabel: '0/0', emptyLabel: 'No match'),
       ),
       timeline: _holding(),
-      sent: [],
     );
     expect(find.text('No match'), findsOneWidget);
     expect(find.byKey(const Key('history-row-0')), findsNothing);
@@ -236,7 +228,6 @@ void main() {
       sessionId: 's1',
       composer: _draft(),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -252,7 +243,6 @@ void main() {
       sessionId: 's1',
       composer: _draft(mode: ComposerModeView.agent),
       timeline: _holding(),
-      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();

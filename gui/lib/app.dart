@@ -6,22 +6,21 @@ import 'package:rinf/rinf.dart';
 import 'package:skywave_gui/boot/boot_failure_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
-import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
-import 'package:skywave_gui/intents.dart';
+import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The app: the startup page until Rust has booted, its failure with a Retry (a
-/// Restart after the hub crashed), or the app itself. Holders are created in `main` and passed down from here.
+/// Restart after the hub crashed), or the app itself. Its pages ([routes])
+/// and their channels are created in `main` and passed down from here.
 /// Each time Rust answers `Booted`, the page it names goes at the bottom of
 /// the stack (`RouteStack.start`).
 class SkywaveApp extends StatefulWidget {
   const SkywaveApp({
     required this.boot,
-    required this.holders,
+    required this.routes,
     required this.channels,
-    required this.send,
     required this.reportLifecycle,
     this.finalize = finalizeRust,
     this.onReattach,
@@ -29,9 +28,8 @@ class SkywaveApp extends StatefulWidget {
   });
 
   final BootHolder boot;
-  final Holders holders;
+  final RouteStack routes;
   final PageChannels channels;
-  final SendIntent send;
 
   /// Hands where the app went to Rust, on its own channel; tests record it.
   final void Function(LifecycleIntent intent) reportLifecycle;
@@ -89,7 +87,7 @@ class _SkywaveAppState extends State<SkywaveApp> {
   /// Booted: the page it starts on goes at the bottom of the stack.
   void _ready() {
     if (widget.boot.status case BootReady(:final start)) {
-      widget.holders.routes.start(start);
+      widget.routes.start(start);
     }
   }
 
@@ -127,9 +125,8 @@ class _SkywaveAppState extends State<SkywaveApp> {
                   : null,
             ),
           BootReady() => ScreenNavigator(
-            holders: widget.holders,
+            routes: widget.routes,
             channels: widget.channels,
-            send: widget.send,
           ),
         },
       ),

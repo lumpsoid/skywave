@@ -91,7 +91,6 @@ void main() {
           link: silentLink(),
           sessionId: 's1',
           subagent: null,
-          send: (_) {},
           onBack: () {},
           onGone: () {},
           onOpenSession: (_) {},

@@ -71,13 +71,11 @@ IconButton iconButton(WidgetTester tester, String key) =>
 void main() {
   testWidgets('the Shell tab shows only while the server runs shell '
       'commands, and the composer has no shell toggle', (tester) async {
-    final sent = <GuiIntent>[];
     await pumpSession(
       tester,
       sessionId: 's1',
       composer: shellComposer(mode: ComposerModeView.agent),
       timeline: timelineOf('hello'),
-      sent: sent,
     );
     expect(find.text('Shell'), findsNothing);
     // Positive control: the same page with the server's shell on.
@@ -89,7 +87,6 @@ void main() {
       composer: shellComposer(mode: ComposerModeView.agent),
       session: session,
       timeline: timelineOf('hello'),
-      sent: sent,
     );
     // The shell is a tab now, not a composer mode.
     expect(find.text(r'$'), findsNothing);
@@ -105,7 +102,6 @@ void main() {
       sessionId: 's1',
       composer: shellComposer(),
       timeline: timelineOf('hello'),
-      sent: [],
     );
     expect(find.byKey(const Key('agent-settings')), findsNothing);
     // Positive control: the same composer messaging the agent.
@@ -114,7 +110,6 @@ void main() {
       sessionId: 's1',
       composer: shellComposer(mode: ComposerModeView.agent),
       timeline: timelineOf('hello'),
-      sent: [],
     );
     expect(find.byKey(const Key('agent-settings')), findsOneWidget);
   });
@@ -141,7 +136,6 @@ void main() {
       sessionId: 's1',
       session: session,
       timeline: timelineOf('from the agent'),
-      sent: [],
     );
     expect(find.text('from the agent'), findsNothing);
     expect(find.text('cargo test'), findsOneWidget);
@@ -212,7 +206,6 @@ void main() {
       sessionId: 's1',
       session: session,
       timeline: timelineOf('hello'),
-      sent: [],
     );
     expect(find.text('whole output · ${blob.label}'), findsOneWidget);
     await tester.tap(find.text('Download'));
@@ -271,7 +264,6 @@ void main() {
       sessionId: 's1',
       session: session,
       timeline: timelineOf('hello'),
-      sent: [],
     );
     // The card holds the tail only, and opens nothing outside the app.
     expect(find.text('line 1'), findsNothing);
@@ -362,7 +354,6 @@ void main() {
           shellRun('r1', 'cargo test', tail: 'line 1', target: target),
         ]),
         timeline: timelineOf('hello'),
-        sent: [],
         onCrop: cropped.add,
       );
       await tester.tap(find.byKey(const Key('shell-show-r1')));
@@ -390,7 +381,6 @@ void main() {
       sessionId: 's1',
       composer: shellComposer(text: 'make'),
       timeline: timelineOf('hello'),
-      sent: [],
     );
     final chip = find.byKey(const Key('shell-condition'));
     expect(
@@ -429,7 +419,6 @@ void main() {
       sessionId: 's1',
       composer: shellComposer(),
       timeline: timelineOf('hello'),
-      sent: [],
     );
     final field = find.descendant(
       of: find.byType(Composer),
@@ -480,7 +469,6 @@ void main() {
         composer: shellComposer(mode: mode),
         session: session,
         timeline: timeline,
-        sent: [],
       );
       session.show(shown: tabsWith(view: view, shell: true));
       await tester.pumpAndSettle();
@@ -519,7 +507,6 @@ void main() {
       sessionId: 's1',
       composer: shellComposer(cwd: 'a-very-long-directory-name/' * 6),
       timeline: timelineOf('hello'),
-      sent: [],
     );
     expect(tester.takeException(), isNull);
     final field = find.descendant(
@@ -555,7 +542,6 @@ void main() {
       sessionId: 's1',
       composer: shellComposer(snippets: const [build]),
       timeline: timelineOf('hello'),
-      sent: [],
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -602,7 +588,6 @@ void main() {
       sessionId: 's1',
       session: session,
       timeline: timelineOf('hello'),
-      sent: [],
     );
     await tester.tap(find.byKey(const Key('shell-save-r1')));
     await tester.pumpAndSettle();

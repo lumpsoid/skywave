@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/session/row_tile.dart';
@@ -431,7 +432,6 @@ void main() {
         sessionId: 's2',
         session: timeline.session,
         timeline: [for (var i = 200; i < 230; i++) row('s:$i', 'row $i')],
-        sent: [],
       );
 
       expect(scrolled(tester), 0);
@@ -447,16 +447,14 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final session = FakeSession(rows: sixty());
-      final holders = fakeHolders();
-      final sent = <GuiIntent>[];
-      holders.routes.start(StartPageView.sessionList);
-      holders.routes.openSession('s1');
+      final routes = RouteStack();
+      routes.start(StartPageView.sessionList);
+      routes.openSession('s1');
       await tester.pumpWidget(
         MaterialApp(
           home: ScreenNavigator(
-            holders: holders,
+            routes: routes,
             channels: silentChannels(session: session.channel),
-            send: sent.add,
           ),
         ),
       );
@@ -468,13 +466,13 @@ void main() {
       session.rows = [for (var i = 100; i < 120; i++) row('s:$i', 'row $i')];
       session.shown = shownSubagent(subagentHeader('call-1'));
       const subagent = SubagentRoute('s1', 'call-1');
-      holders.routes.open(subagent, from: holders.routes.routes.last);
+      routes.open(subagent, from: routes.routes.last);
       await tester.pumpAndSettle();
       expect(find.text('Explore sync'), findsOneWidget);
 
       session.rows = sixty();
       session.shown = tabsWith();
-      holders.routes.back(subagent);
+      routes.back(subagent);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -523,13 +521,11 @@ void main() {
         ..physicalSize = const Size(400, 600)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final sent = <GuiIntent>[];
       final timeline = RowsSent(
         await pumpSession(
           tester,
           sessionId: 's1',
           timeline: [...sixty().take(59), detailed(59, count: 15)],
-          sent: sent,
         ),
       );
       final tall = tester.getSize(
@@ -672,12 +668,7 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final timeline = RowsSent(
-        await pumpSession(
-          tester,
-          sessionId: 's1',
-          timeline: mixed(),
-          sent: <GuiIntent>[],
-        ),
+        await pumpSession(tester, sessionId: 's1', timeline: mixed()),
       );
       timeline.session
         ..search = const TimelineSearchView(
@@ -718,12 +709,7 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final timeline = RowsSent(
-        await pumpSession(
-          tester,
-          sessionId: 's1',
-          timeline: sixty(),
-          sent: <GuiIntent>[],
-        ),
+        await pumpSession(tester, sessionId: 's1', timeline: sixty()),
       );
       await tester.drag(listScrollable(), const Offset(0, 400));
       await tester.pumpAndSettle();

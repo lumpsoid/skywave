@@ -12,9 +12,8 @@ import 'package:skywave_gui/effects/alerts.dart';
 import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/effects/notifications.dart';
-import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
-import 'package:skywave_gui/intents.dart';
+import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/search/search_page.dart';
@@ -31,22 +30,20 @@ import 'package:skywave_gui/usage/usage_page.dart';
 import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
-/// Starts Rust, subscribes the holders, then boots the core. The GUI shows
+/// Starts Rust, subscribes to what Rust sends of no page, then boots the core. The GUI shows
 /// the startup page until Rust answers [Booted].
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(_bundledFontLicense);
   await initializeRust(assignRustSignal);
 
-  late final Holders holders;
-  final notifications = SystemNotifications(
-    onOpenSession: (sessionId) => holders.routes.openSession(sessionId),
-  );
+  final routes = RouteStack();
+  final notifications = SystemNotifications(onOpenSession: routes.openSession);
   // Listening before runApp: Kotlin may report the service already.
   final background = BackgroundService((intent) => intent.sendSignalToRust())
     ..listen();
   final sink = AppEffectSink(notifications, background);
-  holders = Holders(effects: sink)..connect();
+  EffectsListener(sink).connect();
   AlertsListener(sink).connect();
   // Not awaited: on iOS and macOS it waits for the permission prompt.
   unawaited(notifications.init());
@@ -56,7 +53,7 @@ Future<void> main() async {
   runApp(
     SkywaveApp(
       boot: boot,
-      holders: holders,
+      routes: routes,
       channels: PageChannels(
         approvals: ApprovalsChannel(
           shown: ApprovalsShown.rustSignalStream.map((pack) => pack.message),
@@ -143,7 +140,6 @@ Future<void> main() async {
           epoch: boot.epoch,
         ),
       ),
-      send: sendToRust,
       reportLifecycle: (intent) => intent.sendSignalToRust(),
       onReattach: () => unawaited(notifications.openLaunching()),
     ),

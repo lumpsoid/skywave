@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:skywave_gui/effects/alerts.dart';
 import 'package:skywave_gui/effects/effects.dart';
-import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/page_channel.dart';
@@ -27,10 +26,6 @@ class FakeEffectSink implements EffectSink, AlertSink {
   void backgroundService({required bool run}) =>
       done.add('background: ${run ? 'run' : 'stop'}');
 }
-
-/// Holders that are never connected: tests feed them with `apply`.
-Holders fakeHolders([EffectSink? effects]) =>
-    Holders(effects: effects ?? FakeEffectSink());
 
 /// A channel for a page the test doesn't drive: it never shows anything and
 /// drops what is sent.

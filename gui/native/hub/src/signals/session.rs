@@ -3,8 +3,8 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
+use super::approvals::DecisionView;
 use super::crop::BlobTargetView;
-use super::intents::DecisionView;
 use super::screen::AgentState;
 use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
@@ -12,8 +12,7 @@ use super::session_list::{CreatePrompt, CreatePromptIntent, NoteView};
 use super::timeline::{BlobFacts, OutgoingView, SectionView, TimelineRow};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
-/// page is open and its session is on this device. The rest of the page still
-/// goes by `GuiIntent`.
+/// page is open and its session is on this device.
 ///
 /// An intent names its session, and changes nothing if the page is not open on
 /// it, or if it asks for what is already so or waited for. The current mode,

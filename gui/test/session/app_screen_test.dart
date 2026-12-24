@@ -58,7 +58,6 @@ Future<FakeSession> pumpScreen(WidgetTester tester, ScreenPaneView? pane) {
       shown: tabsWith(view: SessionViewKind.screen, screen: true),
       appScreen: pane,
     ),
-    sent: [],
   );
 }
 

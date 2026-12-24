@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/app.dart';
 import 'package:skywave_gui/boot/boot_failure_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
@@ -102,8 +103,7 @@ void main() {
   });
 
   test('a hub crash moves the epoch pages open with', () {
-    final answered = <GuiIntent>[];
-    final holder = BootHolder(send: answered.add);
+    final holder = BootHolder();
     final seen = <int>[];
     holder.epoch.addListener(() => seen.add(holder.epoch.value));
     expect(holder.epoch.value, 0);
@@ -120,14 +120,12 @@ void main() {
     tester,
   ) async {
     final holder = BootHolder();
-    final holders = fakeHolders();
-    final sent = <GuiIntent>[];
+    final routes = RouteStack();
     await tester.pumpWidget(
       SkywaveApp(
         boot: holder,
-        holders: holders,
+        routes: routes,
         channels: silentChannels(),
-        send: sent.add,
         reportLifecycle: (_) {},
       ),
     );
@@ -149,21 +147,18 @@ void main() {
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsOneWidget);
     // The page Booted names is the bottom of the stack.
-    expect(holders.routes.routes, [const PairingRoute()]);
-    expect(sent, isEmpty);
+    expect(routes.routes, [const PairingRoute()]);
   });
 
   testWidgets('a hub crash shows the failure with Restart, which boots', (
     tester,
   ) async {
-    final answered = <GuiIntent>[];
-    final holder = BootHolder(send: answered.add);
+    final holder = BootHolder();
     await tester.pumpWidget(
       SkywaveApp(
         boot: holder,
-        holders: fakeHolders(),
+        routes: RouteStack(),
         channels: silentChannels(),
-        send: (_) {},
         reportLifecycle: (_) {},
       ),
     );
@@ -172,8 +167,9 @@ void main() {
     expect(find.byType(ScreenNavigator), findsOneWidget);
 
     holder.crashed('index out of bounds', epoch: 3);
-    // Answered at once, so Rust can drop what was sent before.
-    expect(answered, [const GuiIntentHubFailedSeen(epoch: 3)]);
+    // Each page's Open carries it from now on, so Rust drops what was sent
+    // before.
+    expect(holder.epoch.value, 3);
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsNothing);
     expect(
@@ -198,9 +194,8 @@ void main() {
     await tester.pumpWidget(
       SkywaveApp(
         boot: BootHolder(),
-        holders: fakeHolders(),
+        routes: RouteStack(),
         channels: silentChannels(),
-        send: (_) {},
         reportLifecycle: sent.add,
       ),
     );
@@ -235,9 +230,8 @@ void main() {
     await tester.pumpWidget(
       SkywaveApp(
         boot: BootHolder(),
-        holders: fakeHolders(),
+        routes: RouteStack(),
         channels: silentChannels(),
-        send: (_) {},
         reportLifecycle: sent.add,
         finalize: () => finalized++,
         onReattach: () => reattached++,
@@ -287,9 +281,8 @@ void main() {
     await tester.pumpWidget(
       SkywaveApp(
         boot: BootHolder(),
-        holders: fakeHolders(),
+        routes: RouteStack(),
         channels: silentChannels(),
-        send: (_) {},
         reportLifecycle: (_) {},
         finalize: () => finalized++,
       ),

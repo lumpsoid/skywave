@@ -462,7 +462,6 @@ void main() {
             ],
           ),
         ],
-        sent: [],
       );
       expect(spans(tester).any((s) => s.text == 'Done'), isTrue);
       expect(

@@ -114,13 +114,7 @@ void main() {
           else
             anyRow('s:$n', RowKind.agentMessage, 'row $n', author: 'agent'),
       ]);
-      final sent = <GuiIntent>[];
-      await pumpSession(
-        tester,
-        sessionId: 's1',
-        timeline: timeline,
-        sent: sent,
-      );
+      await pumpSession(tester, sessionId: 's1', timeline: timeline);
 
       final corner = find.byKey(const Key('readable-corner'));
       await tester.scrollUntilVisible(
@@ -173,12 +167,7 @@ void main() {
         markdown: [headingBlock(1, 'Plan'), paragraphBlock('the body')],
       ),
     ]);
-    await pumpSession(
-      tester,
-      sessionId: 's1',
-      timeline: timeline,
-      sent: <GuiIntent>[],
-    );
+    await pumpSession(tester, sessionId: 's1', timeline: timeline);
 
     await tester.tapAt(
       authorOf(tester, find.byKey(const Key('readable-corner'))),
@@ -202,12 +191,7 @@ void main() {
     final timeline = holding([
       anyRow('s:1', RowKind.agentMessage, 'short', author: 'agent'),
     ]);
-    await pumpSession(
-      tester,
-      sessionId: 's1',
-      timeline: timeline,
-      sent: <GuiIntent>[],
-    );
+    await pumpSession(tester, sessionId: 's1', timeline: timeline);
     expect(find.byKey(const Key('readable-corner')), findsNothing);
 
     await tester.tapAt(

@@ -1,8 +1,14 @@
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::intents::DecisionView;
 use super::timeline::OutgoingView;
+
+/// An answer to an approval, here or on the session page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]
+pub enum DecisionView {
+    Approve,
+    Deny,
+}
 
 /// An approvals-page intent from Dart, answered with an [`ApprovalsShown`]
 /// while the page is open. An answer names its approval: one that no longer
