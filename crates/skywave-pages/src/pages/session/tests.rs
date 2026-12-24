@@ -3479,30 +3479,43 @@ fn a_pick_of_a_listed_device_captures_it_and_shows_it_once_stored() {
     assert_eq!(app.device.as_deref(), Some("pixel"));
     assert_eq!(f.queued(), [], "not listed");
 
+    let capture = |device: &str| ScreenAction::Capture {
+        device: device.into(),
+        full: false,
+    };
+    f.app_after(|page, session, modules| page.capture_screen(session, modules));
+    assert_eq!(f.screen_queued(), [capture("pixel")], "the device shown");
+
     let app = f.app_after(|page, session, modules| {
         page.pick_screen_device(session, "emulator-5554".into(), modules)
     });
     assert_eq!(app.device.as_deref(), Some("emulator-5554"));
     assert_eq!(app.capture, None, "none taken yet");
-    let capture = |device: &str| ScreenAction::Capture {
-        device: device.into(),
-        full: false,
-    };
-    assert_eq!(f.screen_queued(), [capture("emulator-5554")]);
+    assert_eq!(
+        f.screen_queued(),
+        [capture("pixel"), capture("emulator-5554")]
+    );
     f.app_after(|page, session, modules| page.capture_screen(session, modules));
-    assert_eq!(f.screen_queued(), vec![capture("emulator-5554"); 2]);
+    assert_eq!(f.screen_queued().len(), 2, "the core keeps one waiting");
+}
 
+#[test]
+fn a_pick_that_can_t_be_saved_names_the_device_and_shows_the_one_before() {
+    let mut f = Fixture::new();
+    f.on_app_screen();
     f.core.db().refuse_writes().unwrap();
     let session = f.session;
     assert_eq!(
-        f.call(|page, modules| page.pick_screen_device(session, "pixel".into(), modules)),
+        f.call(|page, modules| {
+            page.pick_screen_device(session, "emulator-5554".into(), modules)
+        }),
         Err(SessionPageError::CaptureNotAsked {
-            device: "pixel".into()
+            device: "emulator-5554".into()
         })
     );
     assert_eq!(
         f.open().app_screen.unwrap().device.as_deref(),
-        Some("emulator-5554")
+        Some("pixel")
     );
 }
 
