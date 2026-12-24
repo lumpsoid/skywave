@@ -78,11 +78,13 @@ impl Fixture {
         self.on(|page, modules| Some(page.open(1, session, modules, NOW)))
     }
 
+    /// What the worker does after the replica changed: the page follows the
+    /// change, then answers with its screen if that changed.
     fn synced(&mut self) -> Option<Answer> {
-        let modules = WorkdirModules {
+        self.page.follow(WorkdirModules {
             core: &mut self.core,
-        };
-        self.page.synced(modules, NOW)
+        });
+        self.page.synced(&self.core, NOW)
     }
 
     /// The workdir reads and blobs asked for since the last call.
@@ -204,6 +206,27 @@ fn a_diff_asks_for_its_content_once_and_not_after_a_stop() {
     assert_eq!(f.asked().1, [content.id]);
     f.on(|page, modules| page.download_blob(BlobId::new(), modules, NOW));
     assert_eq!(f.asked().1, [], "not on the page");
+}
+
+#[test]
+fn a_synced_screen_asks_for_nothing_and_the_follow_asks() {
+    let mut f = Fixture::new();
+    f.open();
+    let content = blob();
+    f.on(|page, modules| {
+        let pane = WorkdirPane::Diff {
+            path: "a.txt".into(),
+            untracked: false,
+        };
+        page.show(pane, modules, NOW)
+    });
+    f.answer(Ok(changes(DiffBody::Blob(content.clone()))));
+
+    assert!(f.page.synced(&f.core, NOW).is_some());
+    let (reads, blobs) = f.asked();
+    assert_eq!((reads, blobs), (Vec::new(), Vec::new()));
+    f.page.follow(WorkdirModules { core: &mut f.core });
+    assert_eq!(f.asked().1, [content.id]);
 }
 
 #[test]

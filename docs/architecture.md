@@ -2569,9 +2569,11 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   writes takes its `<Page>Modules`, which lends `&mut Core` (and `&mut
   Preferences` where it writes them), so the signature shows the write; a read
   takes `&Core` (and `&Preferences`) as plain parameters. The worker lends
-  them from its `Shared` per call. The session and workdir pages' looks ask
-  for what they show (a download, a file's content), so their `synced` takes
-  Modules too and `follow::refresh` takes `&mut Shared`. `Core` stays `Clone`
+  them from its `Shared` per call. The session page's look asks for what it
+  shows (a download), so its `synced` takes Modules too and
+  `follow::refresh` takes `&mut Shared`. The workdir page instead follows a
+  replica change in its own `follow` (asking for a file's content), which the
+  worker calls before the follows; its `synced` only reads. `Core` stays `Clone`
   with a lock inside, for the TUI's inbox thread.
 - **Navigation** (D72): Dart's `RouteStack` (`gui/lib/home/route_stack.dart`)
   holds the app's pages, and `ScreenNavigator` draws them. Dart opens and

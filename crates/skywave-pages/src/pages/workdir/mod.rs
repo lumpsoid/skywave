@@ -348,15 +348,30 @@ impl WorkdirPage {
         })
     }
 
-    /// The screen after the replica changed or time passed; `None` while
-    /// closed, and when it is the one already shown.
-    pub fn synced(&mut self, modules: WorkdirModules<'_>, now: i64) -> Option<Answer> {
+    /// Follows the replica's change: asks once for the content a read
+    /// brought that is not here, reads the text of the blob shown once it is,
+    /// and opens the file waiting to open once it is here. Nothing while
+    /// closed, or while the session is gone.
+    pub fn follow(&mut self, modules: WorkdirModules<'_>) {
+        if let State::Open(open) = &mut self.state {
+            // A gone session is the screen's to say, at the next look.
+            let _gone = open.follow(modules.core);
+        }
+    }
+
+    /// The screen after the replica changed or time passed, as
+    /// [`WorkdirPage::follow`] left the page; `None` while closed, and when it
+    /// is the one already shown. Asks for nothing.
+    pub fn synced(&mut self, core: &Core, now: i64) -> Option<Answer> {
         let State::Open(open) = &mut self.state else {
             return None;
         };
-        let before = open.shown.take();
-        let next = open.answer(modules.core, now);
-        (before.as_ref() != Some(&next)).then_some(next)
+        let next = open.look(core, now);
+        if open.shown.as_ref() == Some(&next) {
+            return None;
+        }
+        open.shown = Some(next.clone());
+        Some(next)
     }
 
     /// Runs one intent of the user's on the open page and answers with its
@@ -407,19 +422,30 @@ impl Opened {
             .ok_or(WorkdirPageError::Gone)
     }
 
-    /// The page as the replica now has it, kept as the last answer.
+    /// The page as the replica now has it, followed, kept as the last answer.
     fn answer(&mut self, core: &mut Core, now: i64) -> Answer {
-        let answer = self.look(core, now);
+        let answer = self.follow(core).and_then(|()| self.look(core, now));
         self.shown = Some(answer.clone());
         answer
     }
 
-    fn look(&mut self, core: &mut Core, now: i64) -> Answer {
+    /// Asks once for the content of the pane shown when its read brought one
+    /// that is not here, reads its text once it is, and opens the file
+    /// waiting to open once it is here.
+    fn follow(&mut self, core: &mut Core) -> Result<(), WorkdirPageError> {
         let mut view = self.view(core)?;
         if self.want_content(&view, core) {
             view = self.view(core)?;
         }
         self.step_opening(&view);
+        self.text.load(&view);
+        Ok(())
+    }
+
+    /// The screen for the replica as it is now. Reads and asks for nothing:
+    /// [`Opened::follow`] did.
+    fn look(&self, core: &Core, now: i64) -> Answer {
+        let view = self.view(core)?;
         let text = self.text.of(&view);
         let now = DateTime::from_timestamp(now, 0).unwrap_or_default();
         let asks = (self.opened.clone(), self.proposal.clone());

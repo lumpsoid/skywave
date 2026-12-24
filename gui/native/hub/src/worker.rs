@@ -448,13 +448,15 @@ impl Worker {
         if session::mark_due(shared, &mut pages.session, now) {
             followers.read_marked();
         }
-        // Read before the follows: a page's look that asks for more, as the
-        // workdir's for a file's content, is found at the next request.
+        // Read before the follows: a page that follows the change by asking
+        // for more, as the workdir's for a file's content, is found at the
+        // next request.
         let changes = shared.core.changes();
         let changed = self.seen_changes != Some(changes);
         self.seen_changes = Some(changes);
         if changed {
             followers.replica_changed();
+            workdir::follow(shared, &mut pages.workdir);
         }
         outs.extend(follow::refresh(followers, shared, pages, clock, now));
         if changed {

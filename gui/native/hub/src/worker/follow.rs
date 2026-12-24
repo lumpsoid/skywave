@@ -670,7 +670,7 @@ fn replica_wide() -> Followers {
 }
 
 /// The screens of `followers`, as they stand. A closed page has none. The
-/// session and workdir pages' looks ask for what they show, so this writes.
+/// session page's look asks for what it shows, so this writes.
 pub(crate) fn refresh(
     followers: Followers,
     shared: &mut Shared,

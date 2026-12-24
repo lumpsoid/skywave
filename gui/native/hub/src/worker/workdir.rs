@@ -116,15 +116,23 @@ pub(crate) fn handle(
     answer(screen).into_iter().collect()
 }
 
+/// Has the page follow the replica's change: what it shows asks for its
+/// content, and a file waiting to open opens. Before the follows.
+pub(crate) fn follow(shared: &mut Shared, page: &mut WorkdirPage) {
+    page.follow(modules(shared));
+}
+
 /// The page if the replica's change, or the time passed, changed it. `None`
-/// while closed.
-pub(crate) fn refresh(shared: &mut Shared, page: &mut WorkdirPage, clock: Clock) -> Option<Out> {
+/// while closed. Asks for nothing.
+pub(crate) fn refresh(shared: &Shared, page: &mut WorkdirPage, clock: Clock) -> Option<Out> {
     if !page.is_open() {
         return None;
     }
-    answer(clock.run(|now| -> Result<_, WorkdirPageError> {
-        page.synced(modules(shared), now).transpose()
-    }))
+    answer(
+        clock.run(|now| -> Result<_, WorkdirPageError> {
+            page.synced(&shared.core, now).transpose()
+        }),
+    )
 }
 
 fn modules(shared: &mut Shared) -> WorkdirModules<'_> {

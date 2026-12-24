@@ -47,27 +47,38 @@ struct Read {
 }
 
 impl ShownText {
-    /// The text of the blob `view` shows, or why its file could not be read;
-    /// `None` on a list pane, and before the blob is here.
-    pub(super) fn of(&mut self, view: &WorkdirView) -> Option<Result<Arc<Text>, String>> {
+    /// The text of the blob `view` shows, as [`ShownText::load`] read it, or
+    /// why its file could not be read; `None` on a list pane, before the blob
+    /// is here, and before it was loaded.
+    pub(super) fn of(&self, view: &WorkdirView) -> Option<Result<Arc<Text>, String>> {
         let blob = shown_blob(view)?;
         let BlobState::Available { path } = &blob.state else {
             return None;
         };
-        if let Some(read) = &self.read
-            && read.id == blob.id
-            && read.path == *path
-        {
-            return Some(read.text.clone());
+        self.read
+            .as_ref()
+            .filter(|read| read.id == blob.id && read.path == *path)
+            .map(|read| read.text.clone())
+    }
+
+    /// Reads the text of the blob `view` shows, unless it was read already;
+    /// nothing on a list pane, and before the blob is here.
+    pub(super) fn load(&mut self, view: &WorkdirView) {
+        if self.of(view).is_some() {
+            return;
         }
+        let Some(blob) = shown_blob(view) else {
+            return;
+        };
+        let BlobState::Available { path } = &blob.state else {
+            return;
+        };
         let diff = matches!(view.body, WorkdirBody::Diff { .. });
-        let text = read(path, diff).map(Arc::new);
         self.read = Some(Read {
             id: blob.id,
             path: path.clone(),
-            text: text.clone(),
+            text: read(path, diff).map(Arc::new),
         });
-        Some(text)
     }
 }
 
