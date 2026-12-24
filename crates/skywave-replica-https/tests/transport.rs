@@ -181,9 +181,9 @@ async fn pair_then_talk_to_the_server_until_revoked() {
     pair_as_engine(&seam, &address, &code, &fingerprint, "test laptop").await;
     assert!(matches!(recv(&requests), Request::Connect(_)));
     assert!(
-        matches!(core.view().screen, Screen::SessionList(_)),
+        matches!(core.screen(), Screen::SessionList(_)),
         "{:?}",
-        core.view().screen
+        core.screen()
     );
 
     let stored = Pairing::load(data.path()).unwrap().expect("pairing saved");
@@ -1480,7 +1480,7 @@ async fn bad_input_is_reported_on_the_pairing_screen() {
         panic!("expected a pair request");
     };
     pair_as_engine(&seam, &address, &code, &fingerprint, "laptop").await;
-    let Screen::Pairing(view) = core.view().screen else {
+    let Screen::Pairing(view) = core.screen() else {
         panic!("expected the pairing screen");
     };
     assert_eq!(

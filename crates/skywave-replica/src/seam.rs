@@ -1343,7 +1343,7 @@ mod tests {
         );
         let settings = |core: &Core| {
             core.dispatch(Action::Navigate(Route::Settings)).unwrap();
-            match core.view().screen {
+            match core.screen() {
                 Screen::Settings(settings) => (settings.device_id, settings.server_address),
                 other => panic!("expected settings, got {other:?}"),
             }
@@ -1468,7 +1468,7 @@ mod tests {
         ));
         bound.set_link(PairedLink::Online { latency_ms: 1 });
         assert_eq!(seam.cursor().unwrap(), Seq::ZERO);
-        assert_eq!(seam.core.view().link, Link::Connecting);
+        assert_eq!(seam.core.link_facts().link, Link::Connecting);
 
         let fresh = seam.bound_to(seam.link_server().unwrap().replica);
         fresh.apply_events(&batch(1)).unwrap();
@@ -1716,9 +1716,9 @@ mod tests {
         let core = Core::open_detached(dir.path()).unwrap();
         let seam = core.seam();
         assert!(seam.pairing().is_none());
-        let view = core.view();
-        assert_eq!(view.link, Link::Unpaired);
-        assert!(matches!(view.screen, Screen::Pairing(_)), "{view:?}");
+        assert_eq!(core.link_facts().link, Link::Unpaired);
+        let screen = core.screen();
+        assert!(matches!(screen, Screen::Pairing(_)), "{screen:?}");
         assert!(seam.engine_start().server.is_none());
     }
 }

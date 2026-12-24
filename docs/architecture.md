@@ -72,13 +72,15 @@ the library by its package name and its Android, Linux and Apple builds link
 ```rust
 core.dispatch(Action)  // intents: SendMessage, Approve(id), OpenSession, ...
 core.changes()         // the count of changes: read the core again when it moved
-core.view()            // the TUI's snapshot; the GUI's pages read narrower views
+core.screen()          // the replica's own navigation, for the TUI; the GUI's pages read narrower views
 ```
 
 - The core owns all logic and the storage (SQLite); the network and its tokio
   runtime are the sync engine's, which the head starts beside it.
-- Heads render `ViewState` and own platform concerns only (notifications,
-  key storage, clipboard).
+- Heads render what the core reads out (the TUI the replica's `Screen`, its
+  link facts and attention, gathered in its own `Snapshot`; the GUI its
+  pages' screens) and own platform concerns only (notifications, key
+  storage, clipboard).
 - Startup always hydrates from the local replica, then reconnects. A cold
   start (incl. Android killing a backgrounded process) is the normal path.
 - Every user action is persisted locally first, then synced. The UI never
@@ -1069,7 +1071,8 @@ D9. The server owns a CA; every device holds a certificate it signed.
 ## Client core
 
 `skywave-replica`. `Core::open(data_dir, requests)`, `dispatch(Action)`,
-`changes()`, `view()` and `searcher()` (its search blocks, see **Search**
+`changes()`, its reads (`screen()`, `link_facts()`, `attention()` and the
+narrower views the GUI's pages use) and `searcher()` (its search blocks, see **Search**
 below). The core runs nothing itself: no runtime, no thread, and it pushes
 nothing. The state machine (`Model`) does no I/O: the network tasks receive
 `Request`s and report results as `SyncReport`s to the replica's owner,
@@ -1091,8 +1094,8 @@ The head runs what goes beside the core, and stops it before
   runs it (see **The worker**), the TUI a thread of its own (`Client`), which
   tells the TUI's loop after each report it wrote (`ClientEvent::Synced`).
   The GUI's worker compares `Core::changes` after each request; the TUI's loop
-  after each message and after its own idle saves, and reads `Core::view()`
-  when it moved.
+  after each message and after its own idle saves, and reads the core into its
+  `Snapshot` when it moved.
 
 A panic on those threads would stop sync for good with nothing to
 show for it, so it is caught and told to the head: the engine tells the
@@ -1581,7 +1584,7 @@ no longer decodes rather than failing.
   `R` and `Del` work in the timeline, and a creating row in the GUI's list
   reopens its page. A fresh session's timeline
   starts with `Entry::Created`. `opening` now serves `MoveContext` only.
-- **Shell history** (D53): `ViewState::shell_history` holds this device's
+- **Shell history** (D53): the model's shell history holds this device's
   shell commands from every session, newest first, each once, at most
   `SHELL_HISTORY_MAX` (1000). `Store::load` rebuilds it from the log
   (`Store::shell_history`, in `Snapshot`). `apply_batch` keeps it current:
@@ -1933,7 +1936,7 @@ no longer decodes rather than failing.
   `LINE_MAX_BYTES` (2 KiB, `crates/skywave-replica/src/engine/search.rs`) round its first
   match, with `…` marking each cut. Session hits come first, items newest
   first.
-- **Agent login** (`ViewState::login_expires`, on every screen): Settings
+- **Agent login** (`LinkFacts::login_expires`, on every screen): Settings
   always say when the agent's login expires, once paired
   (`skywave_present::login::expiry_label`: `expires in 12 days ·
   2026-11-21`, `expired · …`, `no expiry reported`; the TUI's `Agent

@@ -38,41 +38,6 @@ use crate::workdir::PushOutcome;
 
 pub use crate::transcription::TranscriptionState;
 
-/// One full snapshot of everything a head shows. Pushed whole after every
-/// change; there are no diffs.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ViewState {
-    /// Link banner data; present on every screen.
-    pub link: Link,
-    /// Own commands persisted locally and not yet settled: neither answered
-    /// by the server nor given up on as undeliverable ("offline · N queued").
-    pub queued: usize,
-    /// Approvals waiting for an answer; present on every screen.
-    pub attention: Attention,
-    pub screen: Screen,
-    /// [`Action::Back`](crate::Action::Back) goes somewhere from `screen`.
-    /// When false, back leaves the app (or does whatever a head does at
-    /// its root); heads show an up arrow only when true.
-    pub can_go_back: bool,
-    /// This device's saved prompts, the most recently used or saved first.
-    pub snippets: Vec<Snippet>,
-    /// Shell commands from every session on this device, newest first, each
-    /// once (its newest run), at most a thousand.
-    pub shell_history: Arc<Vec<String>>,
-    /// When the agent's login on the server expires, as the server's last
-    /// `hello` said; `None` when it does not or the server cannot tell.
-    /// Present on every screen: heads warn as it nears
-    /// (`skywave_present::login`).
-    pub login_expires: Option<DateTime<Utc>>,
-    /// Whether this device may log the server's agent in, as the server's
-    /// last `hello` said; `false` until one said so.
-    pub agent_login_offered: bool,
-    /// Whether the server's agent is logged out, as the server's last
-    /// `hello` said: its latest definite word, `false` when logged in or
-    /// not known. Present on every screen, offered or not.
-    pub agent_logged_out: bool,
-}
-
 /// Approvals some agent is blocked on (D8), so a head can point at them
 /// from any screen and alert the user to new ones.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1200,16 +1165,16 @@ pub enum UsageLimitsUnavailable {
 }
 
 /// Logging the server's agent in from this device, on the settings screen:
-/// what the server's last `hello` said (as [`ViewState`]'s fields), and
+/// what the server's last `hello` said (as [`ServerFacts`](crate::ServerFacts) keeps it), and
 /// where this device's login stands ([`crate::Action::StartAgentLogin`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoginView {
-    /// As [`ViewState::agent_login_offered`].
+    /// As [`ServerFacts::agent_login_offered`](crate::ServerFacts::agent_login_offered).
     pub offered: bool,
-    /// As [`ViewState::agent_logged_out`]; a `LoggedIn` answer clears it at
+    /// As [`ServerFacts::agent_logged_out`](crate::ServerFacts::agent_logged_out); a `LoggedIn` answer clears it at
     /// once.
     pub logged_out: bool,
-    /// As [`ViewState::login_expires`]; a `LoggedIn` answer sets it at once.
+    /// As [`ServerFacts::login_expires`](crate::ServerFacts::login_expires); a `LoggedIn` answer sets it at once.
     pub expires: Option<DateTime<Utc>>,
     pub flow: LoginFlowView,
 }
@@ -1856,10 +1821,11 @@ pub struct SessionComposerView {
     pub transcribe_offered: bool,
     /// As [`SessionView::transcription`].
     pub transcription: Option<TranscriptionState>,
-    /// This device's snippets of `mode`'s kind, as [`ViewState::snippets`]
-    /// orders them.
+    /// This device's snippets of `mode`'s kind, the most recently used or
+    /// saved first.
     pub snippets: Vec<Snippet>,
-    /// As [`ViewState::shell_history`].
+    /// Shell commands from every session on this device, newest first, each
+    /// once (its newest run), at most a thousand.
     pub shell_history: Arc<Vec<String>>,
 }
 

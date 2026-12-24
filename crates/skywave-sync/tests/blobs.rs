@@ -5,7 +5,7 @@
 //! transport wrapper that records every blob request's offset and can hold
 //! blob bodies back.
 //!
-//! Waits are bounded and driven by `ViewState` snapshots, the server log's
+//! Waits are bounded and driven by `Shown` snapshots, the server log's
 //! notifier or the file system; nothing relies on a fixed sleep.
 
 use std::net::SocketAddr;
@@ -23,8 +23,7 @@ use skywave_proto::{
 use skywave_replica::{
     Action, Backoff, BlobBody, BlobChange, BlobDownload, BlobPolicy, BlobState, BlobStatus,
     BoxFuture, Connector, Core, DeviceRef, Entry, ExpectedRun, FullView, Identity, Link, PairError,
-    Paired, Screen, Seam, ServerAddress, Store, TimelineItem, Transport, TransportError, ViewState,
-    blob_dir,
+    Paired, Screen, Seam, ServerAddress, Store, TimelineItem, Transport, TransportError, blob_dir,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
@@ -540,13 +539,13 @@ impl BlobBody for Held {
 
 #[path = "support/running.rs"]
 mod running;
-use running::Running;
+use running::{Running, Shown};
 
 struct Client {
     core: Core,
     running: Running,
     seam: Seam,
-    views: watch::Receiver<ViewState>,
+    views: watch::Receiver<Shown>,
 }
 
 impl Client {
@@ -585,7 +584,7 @@ impl Client {
     }
 
     /// Snapshots older than the call do not count.
-    async fn wait(&self, what: &str, done: impl Fn(&Client, &ViewState) -> bool) -> ViewState {
+    async fn wait(&self, what: &str, done: impl Fn(&Client, &Shown) -> bool) -> Shown {
         // A change this thread made (a dispatch) is not the owner's to send.
         self.running.show(&self.core);
         let mut views = self.views.clone();
@@ -593,7 +592,7 @@ impl Client {
             let mut caught_up = false;
             loop {
                 let view = views.borrow_and_update().clone();
-                caught_up = caught_up || view == self.core.view();
+                caught_up = caught_up || view == Shown::read(&self.core);
                 if caught_up && done(self, &view) {
                     return view;
                 }
@@ -604,13 +603,13 @@ impl Client {
         .unwrap_or_else(|_| {
             panic!(
                 "timed out waiting for {what}; last view: {:?}",
-                self.core.view()
+                Shown::read(&self.core)
             )
         })
     }
 
     /// The tool outputs' blobs as the open session shows them, in order.
-    fn shown_blobs(view: &ViewState) -> Vec<(BlobId, BlobState)> {
+    fn shown_blobs(view: &Shown) -> Vec<(BlobId, BlobState)> {
         let Screen::Session(session) = &view.screen else {
             return Vec::new();
         };
@@ -632,7 +631,7 @@ impl Client {
     }
 
     /// The tool outputs as the open session shows them, in order.
-    fn shown_outputs(view: &ViewState) -> Vec<FullView> {
+    fn shown_outputs(view: &Shown) -> Vec<FullView> {
         let Screen::Session(session) = &view.screen else {
             return Vec::new();
         };
@@ -1165,7 +1164,10 @@ async fn a_server_delete_purges_every_copy_and_leaves_the_tombstone() {
         assert!(!copy.exists(), "{copy:?} is gone");
     }
     // Nothing to download: the view offers no blob.
-    assert_eq!(Client::shown_outputs(&never.core.view())[0].blob(), None);
+    assert_eq!(
+        Client::shown_outputs(&Shown::read(&never.core))[0].blob(),
+        None
+    );
     assert_eq!(spies[0].ids(), [id]);
     assert_eq!(spies[1].ids(), [id]);
 
@@ -1336,7 +1338,7 @@ async fn a_fresh_eager_device_fetches_only_what_a_crop_of_a_crop_left() {
     daemon.pair(&eager, &proxy).await;
     open_at_head(&daemon, &eager, session).await;
     let path = eager.wait_available(0).await;
-    let view = eager.core.view();
+    let view = Shown::read(&eager.core);
     let FullView::Blob(shown) = &Client::shown_outputs(&view)[0] else {
         unreachable!()
     };

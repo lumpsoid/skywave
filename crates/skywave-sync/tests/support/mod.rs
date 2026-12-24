@@ -4,7 +4,7 @@
 //! server's own database. The link between them is a
 //! [`skywave_testkit::LinkProxy`].
 //!
-//! Waits are bounded and driven by `ViewState` snapshots or the server log's
+//! Waits are bounded and driven by `Shown` snapshots or the server log's
 //! notifier; nothing relies on a fixed sleep for correctness.
 
 #![allow(dead_code)] // each test crate uses a different part
@@ -25,7 +25,6 @@ use skywave_replica::{
     Action, ApprovalStatus, Backoff, BoxFuture, Connector, Core, DeviceId, DeviceRef, Entry,
     ExpectedRun, Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, Paired, Screen,
     Seam, ServerAddress, SessionRow, SessionView, TimelineItem, Transport, TransportError,
-    ViewState,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
@@ -396,6 +395,7 @@ fn encode_png(screen: &image::RgbaImage) -> Vec<u8> {
 
 mod running;
 use running::Running;
+pub use running::Shown;
 
 /// A core with its engine, its snapshots on a watch channel.
 pub struct Client {
@@ -403,7 +403,7 @@ pub struct Client {
     pub core: Core,
     pub running: Running,
     pub seam: Seam,
-    pub views: watch::Receiver<ViewState>,
+    pub views: watch::Receiver<Shown>,
 }
 
 impl Client {
@@ -428,7 +428,7 @@ impl Client {
     /// Waits until `done` holds for the latest snapshot (and whatever else
     /// it checks), re-checking on every new snapshot. Snapshots older than
     /// the call do not count.
-    pub async fn wait(&self, what: &str, done: impl Fn(&Client, &ViewState) -> bool) -> ViewState {
+    pub async fn wait(&self, what: &str, done: impl Fn(&Client, &Shown) -> bool) -> Shown {
         self.wait_within(SOON, what, done).await
     }
 
@@ -436,8 +436,8 @@ impl Client {
         &self,
         limit: Duration,
         what: &str,
-        done: impl Fn(&Client, &ViewState) -> bool,
-    ) -> ViewState {
+        done: impl Fn(&Client, &Shown) -> bool,
+    ) -> Shown {
         // A change this thread made (a dispatch) is not the owner's to send.
         self.running.show(&self.core);
         let mut views = self.views.clone();
@@ -445,7 +445,7 @@ impl Client {
             let mut caught_up = false;
             loop {
                 let view = views.borrow_and_update().clone();
-                caught_up = caught_up || view == self.core.view();
+                caught_up = caught_up || view == Shown::read(&self.core);
                 if caught_up && done(self, &view) {
                     return view;
                 }
@@ -456,7 +456,7 @@ impl Client {
         .unwrap_or_else(|_| {
             panic!(
                 "timed out waiting for {what}; last view: {:?}",
-                self.core.view()
+                Shown::read(&self.core)
             )
         })
     }

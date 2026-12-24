@@ -1,17 +1,17 @@
-//! The agent's login in words ([`ViewState::login_expires`]): when it
+//! The agent's login in words ([`ServerFacts::login_expires`]): when it
 //! expires, which Settings always says, and the warning a head shows on
 //! every screen as it nears, so someone logs the agent in again before it
 //! stops starting; that the agent is logged out
-//! ([`ViewState::agent_logged_out`]); and where a login from this device
+//! ([`ServerFacts::agent_logged_out`]); and where a login from this device
 //! stands ([`LoginView`]).
 //!
 //! Where to log in depends on whether the server offers a login from a
-//! device ([`ViewState::agent_login_offered`]): from settings when it
+//! device ([`ServerFacts::agent_login_offered`]): from settings when it
 //! does, on the server when it does not.
 //!
-//! [`ViewState::login_expires`]: skywave_replica::ViewState::login_expires
-//! [`ViewState::agent_logged_out`]: skywave_replica::ViewState::agent_logged_out
-//! [`ViewState::agent_login_offered`]: skywave_replica::ViewState::agent_login_offered
+//! [`ServerFacts::login_expires`]: skywave_replica::ServerFacts::login_expires
+//! [`ServerFacts::agent_logged_out`]: skywave_replica::ServerFacts::agent_logged_out
+//! [`ServerFacts::agent_login_offered`]: skywave_replica::ServerFacts::agent_login_offered
 
 use chrono::{DateTime, TimeDelta, Utc};
 use skywave_replica::{LoginCodeRefused, LoginFlowView, LoginNoAnswer, LoginOutcome, LoginView};

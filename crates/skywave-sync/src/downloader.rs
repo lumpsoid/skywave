@@ -1333,7 +1333,7 @@ mod tests {
             self.core
                 .dispatch(Action::OpenSession(self.session_id))
                 .unwrap();
-            match self.core.view().screen {
+            match self.core.screen() {
                 Screen::Session(view) => match &view.timeline[..] {
                     [
                         TimelineItem::Logged {
@@ -1705,7 +1705,7 @@ mod tests {
             self.core
                 .dispatch(Action::Navigate(skywave_replica::Route::Settings))
                 .unwrap();
-            match self.core.view().screen {
+            match self.core.screen() {
                 Screen::Settings(view) => view,
                 other => panic!("expected settings, got {other:?}"),
             }
@@ -2279,7 +2279,7 @@ mod tests {
         };
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         assert!(!part_path(&blob_dir(&f.seam.data_dir()), blob.id).exists());
-        let Screen::Workdir(view) = f.core.view().screen else {
+        let Screen::Workdir(view) = f.core.screen() else {
             panic!("expected the workdir screen");
         };
         let WorkdirBody::File {

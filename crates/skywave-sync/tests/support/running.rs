@@ -10,14 +10,36 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{Core, Link, SyncInbox, ViewState};
+use skywave_replica::{Attention, Core, Link, Screen, SyncInbox};
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 use tokio::sync::watch;
+
+/// What a test waits on, read from the core whole: the link, the queue, the
+/// approvals and the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub link: Link,
+    pub queued: usize,
+    pub attention: Attention,
+    pub screen: Screen,
+}
+
+impl Shown {
+    pub fn read(core: &Core) -> Shown {
+        let facts = core.link_facts();
+        Shown {
+            link: facts.link,
+            queued: facts.queued,
+            attention: core.attention(),
+            screen: core.screen(),
+        }
+    }
+}
 
 pub struct Running {
     pub engine: SyncEngine,
     owner: JoinHandle<()>,
-    views: Arc<watch::Sender<ViewState>>,
+    views: Arc<watch::Sender<Shown>>,
     links: Arc<Mutex<Vec<Link>>>,
 }
 
@@ -26,7 +48,7 @@ impl Running {
         let (requests, waiting) = engine_requests();
         let (core, start) = Core::open(dir, requests).unwrap();
         let mut inbox = SyncInbox::new(core.seam());
-        let view = core.view();
+        let view = Shown::read(&core);
         let links = Arc::new(Mutex::new(vec![view.link.clone()]));
         let views = Arc::new(watch::channel(view).0);
         let (reported, reports) = mpsc::channel();
@@ -42,7 +64,7 @@ impl Running {
                     continue;
                 }
                 changes = now;
-                let view = reader.view();
+                let view = Shown::read(&reader);
                 seen.lock().unwrap().push(view.link.clone());
                 shown.send_replace(view);
             }
@@ -68,14 +90,14 @@ impl Running {
 
     /// The core's view as the owner last read it, or [`show`](Running::show)
     /// last sent it, then every later one.
-    pub fn views(&self) -> watch::Receiver<ViewState> {
+    pub fn views(&self) -> watch::Receiver<Shown> {
         self.views.subscribe()
     }
 
     /// Sends what `core` shows now, after a change made outside the owner
     /// (a dispatch).
     pub fn show(&self, core: &Core) {
-        self.views.send_replace(core.view());
+        self.views.send_replace(Shown::read(core));
     }
 
     /// The link as the core showed it at open, then after every report the

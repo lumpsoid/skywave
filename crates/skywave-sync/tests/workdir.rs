@@ -4,7 +4,7 @@
 //! suspended what was read still shows from memory, and after a restart
 //! with no server to reach it shows from the replica.
 //!
-//! Waits are bounded and driven by the client's `ViewState` snapshots.
+//! Waits are bounded and driven by the client's `Shown` snapshots.
 
 mod support;
 
@@ -14,11 +14,11 @@ use std::sync::Arc;
 use skywave_replica::{
     Action, BlobState, BoxFuture, ChangedFile, ChangesResult, Connector, DiffBody, ExpectedRun,
     FileChange, Identity, PairError, Paired, Screen, ServerAddress, Transport, TransportError,
-    ViewState, WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
+    WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use skywave_sync::EngineConfig;
 use skywaved::agent::fake::{FakeAgent, FakeScript};
-use support::{Client, Daemon, config};
+use support::{Client, Daemon, Shown, config};
 
 /// No server to reach.
 struct Offline;
@@ -69,7 +69,7 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
-fn workdir(view: &ViewState) -> Option<&WorkdirView> {
+fn workdir(view: &Shown) -> Option<&WorkdirView> {
     match &view.screen {
         Screen::Workdir(view) => Some(view),
         _ => None,
@@ -77,7 +77,7 @@ fn workdir(view: &ViewState) -> Option<&WorkdirView> {
 }
 
 /// The stored changes' entry for `a.txt`, once the read is settled.
-fn changed(view: &ViewState) -> Option<ChangedFile> {
+fn changed(view: &Shown) -> Option<ChangedFile> {
     let view = workdir(view).filter(|v| v.fetch == WorkdirFetch::Idle)?;
     match &view.body {
         WorkdirBody::Changes(ChangesResult::Changes(set)) => {
@@ -133,7 +133,7 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
         path: "a.txt".into(),
         untracked: false,
     }));
-    let available = |view: &ViewState| match workdir(view).map(|v| &v.body) {
+    let available = |view: &Shown| match workdir(view).map(|v| &v.body) {
         Some(WorkdirBody::Diff {
             file: Some(shown),
             blob: Some(blob),
@@ -160,8 +160,12 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
         .await;
     assert_eq!(available(&view), Some(path.clone()));
     client.dispatch(Action::ShowWorkdir(WorkdirPane::Changes));
-    assert_eq!(changed(&client.core.view()), None, "the refresh failed");
-    let shown = client.core.view();
+    assert_eq!(
+        changed(&Shown::read(&client.core)),
+        None,
+        "the refresh failed"
+    );
+    let shown = Shown::read(&client.core);
     let Some(WorkdirBody::Changes(ChangesResult::Changes(set))) = workdir(&shown).map(|v| &v.body)
     else {
         panic!("expected the stored changes, got {shown:?}");
@@ -185,7 +189,7 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
         path: "a.txt".into(),
         untracked: false,
     }));
-    let view = client.core.view();
+    let view = Shown::read(&client.core);
     assert_eq!(workdir(&view).map(|v| &v.fetch), Some(&WorkdirFetch::Idle));
     assert_eq!(available(&view), Some(path.clone()));
     assert!(std::fs::read_to_string(&path).unwrap().contains("+three"));

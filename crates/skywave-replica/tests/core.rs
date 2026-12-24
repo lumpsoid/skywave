@@ -1,5 +1,5 @@
 //! `Core` end to end without a network: actions and engine notifications
-//! (through the `Seam`) in, `ViewState` snapshots out, all persisted.
+//! (through the `Seam`) in, what it shows out, all persisted.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -19,7 +19,7 @@ use skywave_replica::{
     PairingStatus, Pause, Query, Request, Route, RunWhen, Screen, ScreenAction, ScreenDevice,
     ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, ServerAddress, SessionView,
     SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store, StoreError,
-    TimelineItem, ViewState,
+    TimelineItem,
 };
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
@@ -34,8 +34,8 @@ fn current_address(seam: &Seam) -> ServerAddress {
 }
 
 #[test]
-fn view_state_is_owned_clone_and_send() {
-    assert_owned_snapshot::<ViewState>();
+fn the_screen_is_owned_clone_and_send() {
+    assert_owned_snapshot::<Screen>();
     assert_owned_snapshot::<Core>();
     assert_owned_snapshot::<Seam>();
 }
@@ -96,8 +96,8 @@ fn event(session_id: SessionId, minute: u32, kind: EventKind) -> Event {
     }
 }
 
-fn session_view(view: &ViewState) -> &SessionView {
-    match &view.screen {
+fn session_view(screen: &Screen) -> &SessionView {
+    match screen {
         Screen::Session(session) => session,
         other => panic!("expected the session screen, got {other:?}"),
     }
@@ -107,8 +107,8 @@ fn session_view(view: &ViewState) -> &SessionView {
 fn pairing_runs_through_the_seam_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open_detached(dir.path()).unwrap();
-    assert!(matches!(core.view().screen, Screen::Pairing(_)));
-    assert_eq!(core.view().link, Link::Unpaired);
+    assert!(matches!(core.screen(), Screen::Pairing(_)));
+    assert_eq!(core.link_facts().link, Link::Unpaired);
 
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
@@ -132,13 +132,13 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
     // Nothing to retry while unpaired, even mid-pairing.
     core.dispatch(Action::RetryNow).unwrap();
     assert!(drain(&requests).is_empty());
-    assert_eq!(core.view().link, Link::Unpaired);
-    let pairing_status = |view: ViewState| match view.screen {
+    assert_eq!(core.link_facts().link, Link::Unpaired);
+    let pairing_status = |screen: Screen| match screen {
         Screen::Pairing(pairing) => pairing.status,
         other => panic!("expected pairing, got {other:?}"),
     };
     assert_eq!(
-        pairing_status(core.view()),
+        pairing_status(core.screen()),
         PairingStatus::InProgress {
             address: addr("srv:7443")
         }
@@ -146,7 +146,7 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
 
     seam.pairing_failed("wrong code");
     assert_eq!(
-        pairing_status(core.view()),
+        pairing_status(core.screen()),
         PairingStatus::Failed {
             address: "srv:7443".into(),
             reason: "wrong code".into(),
@@ -158,15 +158,14 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
     let device = creds.device_id;
     seam.pairing_succeeded(&addr("srv:7443"), creds).unwrap();
     assert!(matches!(drain(&requests).last(), Some(Request::Connect(_))));
-    let view = core.view();
-    assert_eq!(view.link, Link::Connecting);
-    assert!(matches!(view.screen, Screen::SessionList(_)));
+    assert_eq!(core.link_facts().link, Link::Connecting);
+    assert!(matches!(core.screen(), Screen::SessionList(_)));
     assert_eq!(seam.pairing().unwrap().credentials.device_id, device);
     drop((core, seam));
 
     // Cold start: paired, address remembered, straight to the session list.
     let core = Core::open_detached(dir.path()).unwrap();
-    assert!(matches!(core.view().screen, Screen::SessionList(_)));
+    assert!(matches!(core.screen(), Screen::SessionList(_)));
     let seam = core.seam();
     assert_eq!(seam.pairing().unwrap().credentials.device_id, device);
     assert_eq!(current_address(&seam), addr("srv:7443"));
@@ -174,7 +173,7 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
 
 fn settings_view(core: &Core) -> SettingsView {
     core.dispatch(Action::Navigate(Route::Settings)).unwrap();
-    match core.view().screen {
+    match core.screen() {
         Screen::Settings(view) => view,
         other => panic!("expected settings, got {other:?}"),
     }
@@ -208,7 +207,7 @@ fn a_new_server_address_reconnects_keeps_the_pairing_and_survives_restart() {
     assert_eq!(settings.server_address, Some(addr("10.0.0.7:7443")));
     assert_eq!(settings.device_id, Some(device), "no re-pairing");
     core.dispatch(Action::Navigate(Route::SessionList)).unwrap();
-    match core.view().screen {
+    match core.screen() {
         Screen::SessionList(list) => assert_eq!(list.creating.len(), 1, "the outbox is kept"),
         other => panic!("expected the session list, got {other:?}"),
     }
@@ -337,8 +336,8 @@ fn offline_send_is_persisted_first_and_appears_once() {
             attachments: Vec::new(),
         }
     );
-    let view = core.view();
-    assert_eq!(view.queued, 1);
+    let view = core.screen();
+    assert_eq!(core.link_facts().queued, 1);
     let timeline = &session_view(&view).timeline;
     // Row 0 is the session's creation.
     let queued = delivery(&timeline[1]);
@@ -363,7 +362,7 @@ fn offline_send_is_persisted_first_and_appears_once() {
     assert_eq!(pending.len(), 1);
     assert!(seam.command_sending(command.id).unwrap());
     assert!(matches!(
-        session_view(&core.view()).timeline[1],
+        session_view(&core.screen()).timeline[1],
         TimelineItem::Pending {
             outgoing: Outgoing::Sending,
             ..
@@ -387,8 +386,8 @@ fn offline_send_is_persisted_first_and_appears_once() {
         }],
     })
     .unwrap();
-    let live = core.view();
-    assert_eq!(live.queued, 0);
+    let live = core.screen();
+    assert_eq!(core.link_facts().queued, 0);
     let timeline = &session_view(&live).timeline;
     // Sent once, answered after; all by this device's clock.
     let done = delivery(&timeline[1]);
@@ -423,9 +422,8 @@ fn offline_send_is_persisted_first_and_appears_once() {
     // Cold start renders the same thing from the replica alone.
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    let cold = core.view();
-    assert_eq!(cold.screen, live.screen);
-    assert_eq!(cold.link, Link::Connecting);
+    assert_eq!(core.screen(), live);
+    assert_eq!(core.link_facts().link, Link::Connecting);
 }
 
 #[test]
@@ -457,18 +455,18 @@ fn a_late_answer_leaves_an_undeliverable_command_failed() {
     assert!(seam.command_sending(command).unwrap());
     seam.command_undeliverable(command).unwrap();
     let failed = Outgoing::Failed(FailReason::Undeliverable);
-    let outgoing = |view: &ViewState| match &session_view(view).timeline[..] {
+    let outgoing = |screen: &Screen| match &session_view(screen).timeline[..] {
         [_created, TimelineItem::Pending { outgoing, .. }] => *outgoing,
         other => panic!("a creation, then one pending message: {other:?}"),
     };
-    assert_eq!(outgoing(&core.view()), failed);
-    assert_eq!(core.view().queued, 0, "given up on, not queued");
+    assert_eq!(outgoing(&core.screen()), failed);
+    assert_eq!(core.link_facts().queued, 0, "given up on, not queued");
 
     seam.command_result(command, &CommandResult::Accepted { seq: Seq(2) })
         .unwrap();
-    let live = core.view();
+    let live = core.screen();
     assert_eq!(outgoing(&live), failed);
-    assert_eq!(live.queued, 0);
+    assert_eq!(core.link_facts().queued, 0);
     let stored = Store::open(dir.path()).unwrap().outbox().unwrap();
     assert_eq!(stored[0].status, OutboxStatus::Undeliverable);
     drop((core, seam));
@@ -476,7 +474,7 @@ fn a_late_answer_leaves_an_undeliverable_command_failed() {
     // The replica alone shows the same.
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    assert_eq!(core.view().screen, live.screen);
+    assert_eq!(core.screen(), live);
 }
 
 /// An own message's delivery, pending or logged.
@@ -534,12 +532,12 @@ fn draft_survives_restart() {
         when: RunWhen::Always,
     });
     let core = Core::open_detached(dir.path()).unwrap();
-    let Screen::SessionList(list) = core.view().screen else {
+    let Screen::SessionList(list) = core.screen() else {
         panic!("expected the session list");
     };
     assert!(list.sessions[0].has_draft);
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    assert_eq!(session_view(&core.view()).draft, draft);
+    assert_eq!(session_view(&core.screen()).draft, draft);
 
     // A send that cannot be stored keeps the draft, in the view and on disk.
     let send = Action::SendMessage {
@@ -553,17 +551,17 @@ fn draft_survives_restart() {
     )
     .unwrap();
     assert!(core.dispatch(send.clone()).is_err());
-    assert_eq!(session_view(&core.view()).draft, draft);
+    assert_eq!(session_view(&core.screen()).draft, draft);
     assert_eq!(Store::open(dir.path()).unwrap().drafts().unwrap().len(), 1);
 
     conn.execute_batch("DROP TRIGGER full").unwrap();
     core.dispatch(send).unwrap();
-    assert_eq!(session_view(&core.view()).draft, None);
+    assert_eq!(session_view(&core.screen()).draft, None);
     drop(core);
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(
-        session_view(&core.view()).draft,
+        session_view(&core.screen()).draft,
         None,
         "sent with the message"
     );
@@ -604,7 +602,10 @@ fn draft_images_survive_a_restart_and_an_edit() {
 
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    assert_eq!(session_view(&core.view()).draft_images, vec![image.clone()]);
+    assert_eq!(
+        session_view(&core.screen()).draft_images,
+        vec![image.clone()]
+    );
 
     // A blank message with the image goes, and takes the draft's images.
     core.dispatch(Action::SendMessage {
@@ -612,7 +613,7 @@ fn draft_images_survive_a_restart_and_an_edit() {
         text: " ".into(),
     })
     .unwrap();
-    assert!(session_view(&core.view()).draft_images.is_empty());
+    assert!(session_view(&core.screen()).draft_images.is_empty());
     let queued = Store::open(dir.path()).unwrap().pending_outbox().unwrap();
     assert_eq!(queued.len(), 1);
     let CommandKind::SendMessage { attachments, .. } = &queued[0].command.kind else {
@@ -623,12 +624,15 @@ fn draft_images_survive_a_restart_and_an_edit() {
     // Taken back, the image is the draft's again, across a restart too.
     core.dispatch(Action::EditQueued(queued[0].command.id))
         .unwrap();
-    assert_eq!(session_view(&core.view()).draft_images, vec![image.clone()]);
+    assert_eq!(
+        session_view(&core.screen()).draft_images,
+        vec![image.clone()]
+    );
     drop(core);
 
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    assert_eq!(session_view(&core.view()).draft_images, vec![image]);
+    assert_eq!(session_view(&core.screen()).draft_images, vec![image]);
 }
 
 #[test]
@@ -669,7 +673,7 @@ fn draft_files_survive_a_restart_and_an_edit() {
 
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    assert_eq!(session_view(&core.view()).draft_files, vec![file.clone()]);
+    assert_eq!(session_view(&core.screen()).draft_files, vec![file.clone()]);
 
     // A blank message with the file goes, names it in its text, and takes
     // the draft's files.
@@ -678,7 +682,7 @@ fn draft_files_survive_a_restart_and_an_edit() {
         text: " ".into(),
     })
     .unwrap();
-    assert!(session_view(&core.view()).draft_files.is_empty());
+    assert!(session_view(&core.screen()).draft_files.is_empty());
     let queued = Store::open(dir.path()).unwrap().pending_outbox().unwrap();
     assert_eq!(queued.len(), 1);
     let CommandKind::SendMessage { text, .. } = &queued[0].command.kind else {
@@ -691,12 +695,12 @@ fn draft_files_survive_a_restart_and_an_edit() {
     // Taken back, the file is the draft's again, across a restart too.
     core.dispatch(Action::EditQueued(queued[0].command.id))
         .unwrap();
-    assert_eq!(session_view(&core.view()).draft_files, vec![file.clone()]);
+    assert_eq!(session_view(&core.screen()).draft_files, vec![file.clone()]);
     drop(core);
 
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    assert_eq!(session_view(&core.view()).draft_files, vec![file]);
+    assert_eq!(session_view(&core.screen()).draft_files, vec![file]);
 }
 
 #[test]
@@ -740,7 +744,7 @@ fn pairing_with_another_server_drops_the_old_sessions_from_the_view() {
         when: RunWhen::Always,
     })
     .unwrap();
-    let rows = |core: &Core| match core.view().screen {
+    let rows = |core: &Core| match core.screen() {
         Screen::SessionList(list) => list
             .sessions
             .iter()
@@ -777,7 +781,7 @@ fn pairing_with_another_server_drops_the_old_sessions_from_the_view() {
 fn gap_is_refused_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, _requests, _) = paired_core(dir.path());
-    let before = core.view();
+    let before = core.screen();
     let err = seam
         .apply_events(&EventBatch {
             from: Seq(5),
@@ -800,7 +804,7 @@ fn gap_is_refused_and_changes_nothing() {
             from: Seq(5)
         })
     ));
-    assert_eq!(core.view(), before);
+    assert_eq!(core.screen(), before);
     assert_eq!(seam.cursor().unwrap(), Seq::ZERO);
 }
 
@@ -846,7 +850,7 @@ fn blob_progress_is_persisted_and_shown() {
     core.dispatch(Action::DownloadBlob(blob.id)).unwrap();
     assert_eq!(drain(&requests), vec![Request::DownloadBlob(blob.id)]);
 
-    let output_state = |core: &Core| match &session_view(&core.view()).timeline[1] {
+    let output_state = |core: &Core| match &session_view(&core.screen()).timeline[1] {
         TimelineItem::Logged {
             entry:
                 Entry::ToolResult {
@@ -942,19 +946,13 @@ fn an_approval_no_core_alerted_on_alerts_once_after_a_restart() {
         rule: None,
     })
     .unwrap();
-    assert_eq!(core.view().attention.alerts, 0);
+    assert_eq!(core.attention().alerts, 0);
     drop((core, seam));
 
-    let ids = |view: &ViewState| {
-        view.attention
-            .approvals
-            .iter()
-            .map(|a| a.id)
-            .collect::<Vec<_>>()
-    };
+    let ids = |attention: &Attention| attention.approvals.iter().map(|a| a.id).collect::<Vec<_>>();
     let core = Core::open_detached(dir.path()).unwrap();
     let seam = core.seam();
-    assert_eq!(core.view().attention.alerts, 0, "nothing before online");
+    assert_eq!(core.attention().alerts, 0, "nothing before online");
     seam.set_link(PairedLink::CatchingUp {
         have: Seq(4),
         server: Seq(5),
@@ -973,19 +971,19 @@ fn an_approval_no_core_alerted_on_alerts_once_after_a_restart() {
         )],
     })
     .unwrap();
-    assert_eq!(core.view().attention.alerts, 0, "nor while catching up");
+    assert_eq!(core.attention().alerts, 0, "nor while catching up");
     seam.set_link(PairedLink::Online { latency_ms: 5 });
-    let view = core.view();
-    assert_eq!(view.attention.alerts, 1, "one alert, for the news only");
-    assert_eq!(ids(&view), vec![news]);
+    let attention = core.attention();
+    assert_eq!(attention.alerts, 1, "one alert, for the news only");
+    assert_eq!(ids(&attention), vec![news]);
     drop((core, seam));
 
     // Alerted on: a later start stays quiet.
     let core = Core::open_detached(dir.path()).unwrap();
     core.seam().set_link(PairedLink::Online { latency_ms: 5 });
-    let view = core.view();
-    assert_eq!(view.attention.alerts, 0);
-    assert_eq!(ids(&view), vec![news]);
+    let attention = core.attention();
+    assert_eq!(attention.alerts, 0);
+    assert_eq!(ids(&attention), vec![news]);
 }
 
 #[test]
@@ -1061,7 +1059,7 @@ fn deleted_session_stays_gone_after_restart() {
         .unwrap();
     assert_eq!(drain(&requests), vec![Request::BlobsPurged(vec![blob.id])]);
     assert!(!done.exists() && !part.exists(), "its files are gone");
-    let listed = |core: &Core| match core.view().screen {
+    let listed = |core: &Core| match core.screen() {
         Screen::SessionList(list) => (list.sessions.len(), list.other_count),
         other => panic!("expected the session list, got {other:?}"),
     };
@@ -1155,7 +1153,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
         }
     };
     // The control: before the switch, messages go to the newer context.
-    assert_eq!(session_view(&core.view()).context, later);
+    assert_eq!(session_view(&core.screen()).context, later);
     assert_eq!(sent_to("before"), later);
 
     core.dispatch(Action::SwitchContext {
@@ -1176,7 +1174,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
         .unwrap();
     // Acked at seq 4, the replica at seq 2: the window.
     assert_eq!(seam.cursor().unwrap(), Seq(2));
-    let view = session_view(&core.view()).clone();
+    let view = session_view(&core.screen()).clone();
     assert_eq!(view.context, first);
     assert_eq!(view.switch, Some(Outgoing::Accepted(Seq(4))));
     assert_eq!(sent_to("in the window"), first);
@@ -1206,7 +1204,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
         ],
     })
     .unwrap();
-    let view = session_view(&core.view()).clone();
+    let view = session_view(&core.screen()).clone();
     assert_eq!((view.context, view.switch), (first, None));
     assert_eq!(sent_to("after"), first);
 }
@@ -1314,7 +1312,11 @@ fn a_moved_context_opens_its_new_session_once_the_move_is_pulled() {
         ],
     })
     .unwrap();
-    assert_eq!(session_view(&core.view()).id, sid, "the move is not in yet");
+    assert_eq!(
+        session_view(&core.screen()).id,
+        sid,
+        "the move is not in yet"
+    );
 
     seam.apply_events(&EventBatch {
         from: Seq(6),
@@ -1325,7 +1327,7 @@ fn a_moved_context_opens_its_new_session_once_the_move_is_pulled() {
         }],
     })
     .unwrap();
-    let view = session_view(&core.view()).clone();
+    let view = session_view(&core.screen()).clone();
     assert_eq!(view.id, new);
     assert!(
         matches!(
@@ -1456,7 +1458,7 @@ fn a_claude_subagents_steps_are_logged_under_its_call_and_kept_off_the_main_time
     let (core, seam, _requests, _) = paired_core(dir.path());
     seam.apply_events(&batch).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    let main = messages(&session_view(&core.view()).timeline);
+    let main = messages(&session_view(&core.screen()).timeline);
     // Positive control: the main agent's own text is on the main timeline.
     assert!(main.contains(&(None, "NOTED".to_owned())), "{main:?}");
     assert!(main.iter().all(|(parent, _)| parent.is_none()), "{main:?}");
@@ -1468,7 +1470,7 @@ fn a_claude_subagents_steps_are_logged_under_its_call_and_kept_off_the_main_time
     })
     .unwrap();
     assert_eq!(
-        messages(&session_view(&core.view()).timeline),
+        messages(&session_view(&core.screen()).timeline),
         [(Some(agent_call), "WRITTEN".to_owned())]
     );
 }
@@ -1603,14 +1605,14 @@ fn offline_runs_keep_their_order_and_go_back_into_the_shell_draft() {
         when: RunWhen::Always,
     })
     .unwrap();
-    let rev = session_view(&core.view()).draft_rev;
+    let rev = session_view(&core.screen()).draft_rev;
     core.dispatch(Action::EditQueued(left[0].0)).unwrap();
     let shell_draft = Draft {
         text: "cargo test\nls".into(),
         cursor: "cargo test".len(),
         when: RunWhen::OnSuccess,
     };
-    let view = core.view();
+    let view = core.screen();
     let view = session_view(&view);
     assert_eq!(view.shell_draft, Some(shell_draft.clone()));
     assert_eq!(view.draft, Some(agent_draft.clone()));
@@ -1621,7 +1623,7 @@ fn offline_runs_keep_their_order_and_go_back_into_the_shell_draft() {
     drop((core, seam));
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    let view = core.view();
+    let view = core.screen();
     assert_eq!(session_view(&view).shell_draft, Some(shell_draft));
     assert_eq!(session_view(&view).draft, Some(agent_draft));
 }
@@ -1630,7 +1632,7 @@ fn offline_runs_keep_their_order_and_go_back_into_the_shell_draft() {
 fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, requests, sid) = core_with_session(dir.path());
-    assert_eq!(session_view(&core.view()).mode, ComposerMode::Agent);
+    assert_eq!(session_view(&core.screen()).mode, ComposerMode::Agent);
     let save = |mode, text: &str, when| Action::SaveDraft {
         session_id: sid,
         mode,
@@ -1652,7 +1654,7 @@ fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
 
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    let view = core.view();
+    let view = core.screen();
     let view = session_view(&view);
     assert_eq!(view.mode, ComposerMode::Shell);
     let draft = |text: &str, when| {
@@ -1674,7 +1676,7 @@ fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
     core.dispatch(save(ComposerMode::Shell, "", RunWhen::OnFailure))
         .unwrap();
     assert_eq!(
-        session_view(&core.view()).shell_draft,
+        session_view(&core.screen()).shell_draft,
         Some(Draft {
             text: String::new(),
             cursor: 0,
@@ -1683,7 +1685,7 @@ fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
     );
     core.dispatch(save(ComposerMode::Shell, " ", RunWhen::Always))
         .unwrap();
-    assert_eq!(session_view(&core.view()).shell_draft, None);
+    assert_eq!(session_view(&core.screen()).shell_draft, None);
 
     // Back to the agent, kept too.
     core.dispatch(Action::SetComposerMode {
@@ -1694,13 +1696,13 @@ fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
     drop(core);
     let core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    assert_eq!(session_view(&core.view()).mode, ComposerMode::Agent);
+    assert_eq!(session_view(&core.screen()).mode, ComposerMode::Agent);
 }
 
 #[test]
 fn snippets_of_both_kinds_with_the_same_text_coexist() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, _sid) = core_with_session(dir.path());
+    let (core, seam, _requests, sid) = core_with_session(dir.path());
     for kind in [
         ComposerMode::Agent,
         ComposerMode::Shell,
@@ -1715,12 +1717,21 @@ fn snippets_of_both_kinds_with_the_same_text_coexist() {
     }
     drop((core, seam));
     let core = Core::open_detached(dir.path()).unwrap();
-    let mut kinds: Vec<_> = core
-        .view()
-        .snippets
-        .iter()
-        .map(|s| (s.text.clone(), s.kind == ComposerMode::Shell))
-        .collect();
+    let mut kinds = Vec::new();
+    for mode in [ComposerMode::Agent, ComposerMode::Shell] {
+        core.dispatch(Action::SetComposerMode {
+            session_id: sid,
+            mode,
+        })
+        .unwrap();
+        let composer = core.session_composer(sid).unwrap();
+        kinds.extend(
+            composer
+                .snippets
+                .iter()
+                .map(|s| (s.text.clone(), s.kind == ComposerMode::Shell)),
+        );
+    }
     kinds.sort();
     assert_eq!(
         kinds,
@@ -1800,11 +1811,11 @@ impl ShellLog {
     }
 
     fn shell(&self) -> ShellView {
-        session_view(&self.core.view()).shell.clone()
+        session_view(&self.core.screen()).shell.clone()
     }
 
     fn attention(&self) -> Attention {
-        self.core.view().attention
+        self.core.attention()
     }
 }
 
@@ -1862,17 +1873,26 @@ fn shell_history_follows_the_log() {
         (1, None, requested("ls", me)),
         (2, None, requested("make", me)),
     ]);
-    assert_eq!(*log.core.view().shell_history, vec!["make", "ls"]);
+    assert_eq!(
+        *log.core.session_composer(log.sid).unwrap().shell_history,
+        vec!["make", "ls"]
+    );
 
     log.batch(vec![(3, None, requested("ls", me))]);
-    assert_eq!(*log.core.view().shell_history, vec!["ls", "make"]);
+    assert_eq!(
+        *log.core.session_composer(log.sid).unwrap().shell_history,
+        vec!["ls", "make"]
+    );
 
     // Reopened, the list is loaded from the log. The seam holds a core handle
     // too, and with it the data dir's lock.
     drop(log.seam);
     drop(log.core);
     let reopened = Core::open_detached(log.dir.path()).unwrap();
-    assert_eq!(*reopened.view().shell_history, vec!["ls", "make"]);
+    assert_eq!(
+        *reopened.session_composer(log.sid).unwrap().shell_history,
+        vec!["ls", "make"]
+    );
 }
 
 #[test]
@@ -2146,7 +2166,7 @@ fn shell_commands_are_newest_first_without_repeats() {
 fn a_long_run_of_this_device_alerts_once_wherever_it_finished() {
     let mut log = ShellLog::new();
     let me = log.me;
-    let title = session_view(&log.core.view()).title.clone();
+    let title = session_view(&log.core.screen()).title.clone();
     assert_eq!(log.attention().shell_alerts, 0);
 
     // Away from the session, catching up; the request and the start come
@@ -2333,7 +2353,7 @@ impl ScreenLog {
     }
 
     fn screen(&self) -> AppScreenView {
-        session_view(&self.log.core.view()).app_screen.clone()
+        session_view(&self.log.core.screen()).app_screen.clone()
     }
 }
 
@@ -2970,7 +2990,7 @@ fn a_replica_of_another_protocol_version_is_reset_keeping_what_is_this_devices()
     assert_eq!(seam.apply_events(&r.log).unwrap().cursor, Seq(3));
     core.dispatch(Action::Navigate(Route::ArchivedSessions))
         .unwrap();
-    let Screen::SessionList(list) = core.view().screen else {
+    let Screen::SessionList(list) = core.screen() else {
         panic!("expected the session list");
     };
     assert_eq!(list.sessions.len(), 1);

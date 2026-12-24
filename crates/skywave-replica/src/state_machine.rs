@@ -3,8 +3,9 @@
 //! [`Model`] mirrors the local replica in memory plus the ephemeral state
 //! (link, pairing progress, current screen). Actions and engine
 //! notifications fold into it without I/O; actions return the [`Effect`]s
-//! the [`Core`](crate::Core) must carry out, persistence first. The
-//! [`ViewState`] is a pure function of the model.
+//! the [`Core`](crate::Core) must carry out, persistence first. What a head
+//! shows (the screen, the link, the attention) is a pure function of the
+//! model.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -59,7 +60,7 @@ use crate::view::{
     SessionView, SettingChange, SettingsView, ShellAlert, ShellRun, ShellRunState, ShellView,
     Snippet, SnippetId, StepView, StorageReport, StorageSession, StorageView, SubagentHeader,
     SubagentStatus, SubagentUsage, TimelineItem, ToolApproval, ToolOutcome, ToolView,
-    UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView, ViewState,
+    UsageLimitsResult, UsageLimitsUnavailable, UsageLimitsView, UsageSession, UsageView,
     WaitingApproval, WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirView,
 };
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk, Workdirs, parent};
@@ -3444,19 +3445,9 @@ impl Model {
 
     // ---- view -------------------------------------------------------------
 
-    pub(crate) fn view(&self) -> ViewState {
-        ViewState {
-            link: self.link(),
-            queued: self.unsettled(),
-            attention: self.attention(),
-            screen: self.screen(),
-            can_go_back: self.shown_subagent().is_some() || self.back().is_some(),
-            snippets: self.snippets.list().to_vec(),
-            shell_history: self.shell_history.list(),
-            login_expires: self.settings.server.login_expires,
-            agent_login_offered: self.settings.server.agent_login_offered,
-            agent_logged_out: self.settings.server.agent_logged_out,
-        }
+    /// Whether [`Action::Back`] goes somewhere from the screen shown.
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.shown_subagent().is_some() || self.back().is_some()
     }
 
     /// The link and what else is said on every page.
@@ -3588,7 +3579,8 @@ impl Model {
         }
     }
 
-    fn screen(&self) -> Screen {
+    /// The screen the head shows.
+    pub(crate) fn screen(&self) -> Screen {
         if self.device().is_none() {
             return Screen::Pairing(self.pairing_view());
         }
@@ -7200,7 +7192,7 @@ mod tests {
         }
 
         fn session_view(&self) -> SessionView {
-            match self.model.view().screen {
+            match self.model.screen() {
                 Screen::Session(view) => *view,
                 other => panic!("expected the session screen, got {other:?}"),
             }
@@ -7213,7 +7205,7 @@ mod tests {
         }
 
         fn list_view(&self) -> SessionListView {
-            match self.model.view().screen {
+            match self.model.screen() {
                 Screen::SessionList(view) => view,
                 other => panic!("expected the session list, got {other:?}"),
             }
@@ -7270,19 +7262,19 @@ mod tests {
     #[test]
     fn unpaired_shows_pairing_and_tracks_progress() {
         let mut model = Model::new(empty_snapshot(), None);
-        let pairing = |model: &Model| match model.view().screen {
+        let pairing = |model: &Model| match model.screen() {
             Screen::Pairing(view) => view,
             other => panic!("expected pairing, got {other:?}"),
         };
         assert_eq!(pairing(&model).status, PairingStatus::Idle);
         assert_eq!(pairing(&model).paired, None);
         // No server to connect to, so nothing claims to be connecting.
-        assert_eq!(model.view().link, Link::Unpaired);
+        assert_eq!(model.link_facts().link, Link::Unpaired);
         assert!(model.dispatch(Action::RetryNow).is_empty());
 
         // Navigation and commands go nowhere without an identity.
         model.dispatch(Action::Navigate(Route::Settings));
-        assert!(matches!(model.view().screen, Screen::Pairing(_)));
+        assert!(matches!(model.screen(), Screen::Pairing(_)));
         assert!(
             model
                 .dispatch(Action::CreateSession {
@@ -7350,10 +7342,9 @@ mod tests {
         assert_eq!(model.dispatch(pair).len(), 1);
         let device = DeviceId::new();
         model.paired(paired_at(device, "host:7443"));
-        let view = model.view();
-        assert_eq!(view.link, Link::Connecting);
+        assert_eq!(model.link_facts().link, Link::Connecting);
         assert_eq!(
-            view.screen,
+            model.screen(),
             Screen::SessionList(SessionListView {
                 kind: ListKind::Active,
                 sessions: Vec::new(),
@@ -7374,7 +7365,7 @@ mod tests {
         };
         assert!(model.begin_pairing(to.clone()).is_some());
         assert_eq!(model.pairing_view().status, in_progress);
-        assert!(matches!(model.view().screen, Screen::Settings(_)));
+        assert!(matches!(model.screen(), Screen::Settings(_)));
         assert_eq!(model.begin_pairing(to), None, "one at a time");
         model.pairing_failed("bad code".into());
 
@@ -7496,7 +7487,7 @@ mod tests {
             f.session_view().timeline[1..],
             pending(Outgoing::Queued, fresh)
         );
-        assert_eq!(f.model.view().queued, 1);
+        assert_eq!(f.model.link_facts().queued, 1);
 
         let sent = queued_at + TimeDelta::milliseconds(3200);
         f.model.command_sending(command.id, sent);
@@ -7536,7 +7527,7 @@ mod tests {
             f.session_view().timeline[1..],
             pending(Outgoing::Accepted(Seq(2)), done)
         );
-        assert_eq!(f.model.view().queued, 0);
+        assert_eq!(f.model.link_facts().queued, 0);
 
         let me = f.me;
         f.log_commands(
@@ -8786,7 +8777,7 @@ mod tests {
 
     /// The safety rules Settings lists; the settings screen must be open.
     fn safety_rules(f: &Fixture) -> Vec<SafetyRuleView> {
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::Settings(view) => view.safety_rules,
             other => panic!("expected settings, got {other:?}"),
         }
@@ -10413,7 +10404,7 @@ mod tests {
         assert_eq!(order(&f), vec![new, old]);
         // The alert names the session by its title too.
         f.log(old, vec![approval_requested(ApprovalId::new(), None)]);
-        assert_eq!(f.model.view().attention.approvals[0].title, "oldest");
+        assert_eq!(f.model.attention().approvals[0].title, "oldest");
     }
 
     fn archive(session_id: SessionId, archived: bool) -> Action {
@@ -10844,7 +10835,7 @@ mod tests {
         let approval = ApprovalId::new();
         f.log(mid, vec![approval_requested(approval, None)]);
         assert_eq!(lists(&mut f).1, vec![mid]);
-        let attention = f.model.view().attention;
+        let attention = f.model.attention();
         assert_eq!(attention.approvals[0].session_id, mid);
         assert_eq!(attention.elsewhere, 1);
         f.dispatch(Action::Navigate(Route::ArchivedSessions));
@@ -10873,7 +10864,7 @@ mod tests {
     }
 
     fn usage(f: &Fixture) -> UsageView {
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::Usage(view) => view,
             other => panic!("expected the usage screen, got {other:?}"),
         }
@@ -10969,7 +10960,7 @@ mod tests {
         );
         assert_eq!(f.model.cursor, Seq(5));
         assert_eq!(lists(&mut f), (vec![kept], vec![]));
-        assert!(f.model.view().attention.approvals.is_empty());
+        assert!(f.model.attention().approvals.is_empty());
         assert_eq!(alerts(&f), 0);
         assert!(f.dispatch(Action::OpenSession(gone)).is_empty());
 
@@ -11284,10 +11275,10 @@ mod tests {
         let commit = commit.clone();
         let texts = |f: &Fixture| -> Vec<String> {
             f.model
-                .view()
                 .snippets
-                .into_iter()
-                .map(|s| s.text)
+                .list()
+                .iter()
+                .map(|s| s.text.clone())
                 .collect()
         };
         assert_eq!(texts(&f), ["commit this", "run the tests"]);
@@ -11311,10 +11302,10 @@ mod tests {
         assert!(matches!(&edited[..], [Effect::SaveSnippet(s)] if s.name.is_none()));
         let texts = |f: &Fixture| -> Vec<String> {
             f.model
-                .view()
                 .snippets
-                .into_iter()
-                .map(|s| s.text)
+                .list()
+                .iter()
+                .map(|s| s.text.clone())
                 .collect()
         };
         assert_eq!(texts(&f), ["run every test"]);
@@ -11427,10 +11418,9 @@ mod tests {
             f.dispatch(set(" 10.0.0.7:7443 ")),
             vec![Effect::SaveServerAddresses(switched), Effect::Connect,]
         );
-        let view = f.model.view();
-        assert_eq!(view.link, Link::Connecting);
+        assert_eq!(f.model.link_facts().link, Link::Connecting);
         f.dispatch(Action::Navigate(Route::Settings));
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::Settings(settings) => {
                 assert_eq!(settings.server_address, Some(addr("10.0.0.7:7443")));
                 assert_eq!(settings.other_addresses, addrs(&["host:7443"]));
@@ -11505,7 +11495,7 @@ mod tests {
     fn blob_policy_setting_and_navigation() {
         let mut f = Fixture::paired();
         f.dispatch(Action::Navigate(Route::Settings));
-        let settings = |f: &Fixture| match f.model.view().screen {
+        let settings = |f: &Fixture| match f.model.screen() {
             Screen::Settings(view) => view,
             other => panic!("expected settings, got {other:?}"),
         };
@@ -11554,7 +11544,7 @@ mod tests {
         );
 
         f.dispatch(Action::Navigate(Route::Settings));
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::Settings(view) => {
                 assert_eq!(view.default_mode, Some(PermissionMode::Plan));
                 assert!(view.default_safety_check);
@@ -11826,7 +11816,7 @@ mod tests {
         let command = queued(&effects[..2]);
         f.dispatch(Action::Navigate(Route::Settings));
         f.log_commands(created_id(&command), vec![(Some(command.id), created)]);
-        assert!(matches!(f.model.view().screen, Screen::Settings(_)));
+        assert!(matches!(f.model.screen(), Screen::Settings(_)));
     }
 
     #[test]
@@ -11900,7 +11890,7 @@ mod tests {
         let command = queued(&effects[..2]);
         f.dispatch(Action::Navigate(Route::Settings));
         f.log_commands(created_id(&command), vec![(Some(command.id), created)]);
-        assert!(matches!(f.model.view().screen, Screen::Settings(_)));
+        assert!(matches!(f.model.screen(), Screen::Settings(_)));
     }
 
     #[test]
@@ -12219,7 +12209,7 @@ mod tests {
         assert_eq!(view.draft, Some(draft));
         assert!(view.draft_rev > rev, "heads replace their composer");
         assert_eq!(pending(&f), vec![("then lint".to_owned(), true)]);
-        assert_eq!(f.model.view().queued, 1);
+        assert_eq!(f.model.link_facts().queued, 1);
         assert!(
             f.dispatch(Action::EditQueued(first.id)).is_empty(),
             "already withdrawn"
@@ -13345,10 +13335,10 @@ mod tests {
             worktree: None,
         });
         // The create opened its page; nothing is logged yet, so no summary.
-        assert_eq!(shown(&f.model.view()), "session");
-        assert!(f.model.view().can_go_back);
+        assert_eq!(shown(&f.model.screen()), "session");
+        assert!(f.model.can_go_back());
         f.dispatch(Action::Back);
-        assert_eq!(shown(&f.model.view()), "active list");
+        assert_eq!(shown(&f.model.screen()), "active list");
     }
 
     fn adopted_created() -> EventKind {
@@ -13902,7 +13892,7 @@ mod tests {
             reason: crate::view::LinkFailure::Unreachable,
         };
         f.model.set_link(reconnecting.clone());
-        assert_eq!(f.model.view().link, Link::from(reconnecting));
+        assert_eq!(f.model.link_facts().link, Link::from(reconnecting));
         f.model
             .set_link(PairedLink::Rejected(LinkRejection::Revoked));
         // Local data stays readable while rejected.
@@ -13915,7 +13905,7 @@ mod tests {
         // reports makes it paired.
         let mut model = Model::new(empty_snapshot(), None);
         model.set_link(PairedLink::Online { latency_ms: 5 });
-        assert_eq!(model.view().link, Link::Unpaired);
+        assert_eq!(model.link_facts().link, Link::Unpaired);
         assert!(model.dispatch(Action::RetryNow).is_empty());
 
         let mut f = Fixture::paired();
@@ -13960,7 +13950,7 @@ mod tests {
                 vec![Effect::Connect],
                 "{rejection:?}"
             );
-            assert_eq!(f.model.view().link, Link::Connecting);
+            assert_eq!(f.model.link_facts().link, Link::Connecting);
         }
     }
 
@@ -13994,11 +13984,11 @@ mod tests {
         );
         // Rejected until the reset is stored.
         assert!(matches!(
-            f.model.view().link,
+            f.model.link_facts().link,
             Link::Rejected(LinkRejection::HistoryLost { .. })
         ));
         f.model.history_reset(empty_snapshot());
-        assert_eq!(f.model.view().link, Link::Connecting);
+        assert_eq!(f.model.link_facts().link, Link::Connecting);
     }
 
     // Tool timeline: calls group their approval and result.
@@ -15137,7 +15127,7 @@ mod tests {
     }
 
     fn alerts(f: &Fixture) -> u64 {
-        f.model.view().attention.alerts
+        f.model.attention().alerts
     }
 
     fn resolved(id: ApprovalId) -> EventKind {
@@ -15157,11 +15147,11 @@ mod tests {
         let id = ApprovalId::new();
         f.log(sid, vec![approval_requested(id, None)]);
         assert_eq!(alerts(&f), 1);
-        assert_eq!(f.model.view().attention.approvals[0].alerted_at, 1);
+        assert_eq!(f.model.attention().approvals[0].alerted_at, 1);
         let mut model = Model::new(snapshot(&f.model), Some(paired_as(f.me)));
-        assert_eq!(model.view().attention.alerts, 0, "counts from zero");
+        assert_eq!(model.attention().alerts, 0, "counts from zero");
         assert!(model.set_link(ONLINE).is_empty(), "nothing new to store");
-        let attention = model.view().attention;
+        let attention = model.attention();
         assert_eq!(attention.alerts, 0);
         assert_eq!(attention.approvals.len(), 1);
         assert_eq!(attention.approvals[0].title, "app");
@@ -15224,16 +15214,16 @@ mod tests {
             rule: None,
         }));
         let mut model = Model::new(snapshot(&f.model), Some(paired_as(f.me)));
-        assert_eq!(model.view().attention.alerts, 0, "not before online");
-        assert_eq!(model.view().attention.approvals[0].alerted_at, 0);
+        assert_eq!(model.attention().alerts, 0, "not before online");
+        assert_eq!(model.attention().approvals[0].alerted_at, 0);
         assert!(model.set_link(catching_up()).is_empty());
-        assert_eq!(model.view().attention.alerts, 0, "nor while catching up");
+        assert_eq!(model.attention().alerts, 0, "nor while catching up");
         let mut marked = model.set_link(ONLINE);
         marked.sort_by_key(|(_, id)| *id);
         let mut both = vec![(sid, id), (sid, answered)];
         both.sort_by_key(|(_, id)| *id);
         assert_eq!(marked, both, "the answered one is stored as seen too");
-        let attention = model.view().attention;
+        let attention = model.attention();
         assert_eq!(attention.alerts, 1);
         assert_eq!(
             attention
@@ -15246,8 +15236,8 @@ mod tests {
         );
         model.set_link(catching_up());
         model.set_link(ONLINE);
-        assert_eq!(model.view().attention.alerts, 1, "once only");
-        assert_eq!(model.view().attention.approvals[0].alerted_at, 1);
+        assert_eq!(model.attention().alerts, 1, "once only");
+        assert_eq!(model.attention().approvals[0].alerted_at, 1);
     }
 
     #[test]
@@ -15263,7 +15253,7 @@ mod tests {
         }));
         let mut model = Model::new(snapshot(&f.model), Some(paired_as(f.me)));
         assert_eq!(model.set_link(ONLINE), vec![(sid, id)]);
-        assert_eq!(model.view().attention.alerts, 0);
+        assert_eq!(model.attention().alerts, 0);
     }
 
     #[test]
@@ -15302,8 +15292,7 @@ mod tests {
     /// The sessions the idle alerts name, each with the count it rang at.
     fn idle(f: &Fixture) -> Vec<(SessionId, u64)> {
         f.model
-            .view()
-            .attention
+            .attention()
             .idle
             .iter()
             .map(|alert| (alert.session_id, alert.at))
@@ -15311,7 +15300,7 @@ mod tests {
     }
 
     fn idle_alerts(f: &Fixture) -> u64 {
-        f.model.view().attention.idle_alerts
+        f.model.attention().idle_alerts
     }
 
     #[test]
@@ -15327,7 +15316,7 @@ mod tests {
         f.log(sid, vec![EventKind::SessionStateChanged(LogState::Idle)]);
         assert_eq!(idle_alerts(&f), 1);
         assert_eq!(idle(&f), vec![(sid, 1)]);
-        let title = f.model.view().attention.idle[0].title.clone();
+        let title = f.model.attention().idle[0].title.clone();
         assert_eq!(title, f.list_view().sessions[0].title);
         f.log(sid, vec![agent("still here")]);
         assert_eq!(idle_alerts(&f), 1, "an unrelated message is no news");
@@ -15565,8 +15554,7 @@ mod tests {
         let at = |f: &Fixture| {
             let mut at: Vec<_> = f
                 .model
-                .view()
-                .attention
+                .attention()
                 .approvals
                 .iter()
                 .map(|a| (a.id, a.alerted_at))
@@ -15649,7 +15637,7 @@ mod tests {
             rule: None,
         }));
         f.model.set_link(ONLINE);
-        let attention = f.model.view().attention;
+        let attention = f.model.attention();
         assert_eq!(attention.alerts, 0);
         assert!(attention.approvals.is_empty(), "answered: nothing to do");
     }
@@ -15664,7 +15652,7 @@ mod tests {
         f.log(s2, vec![approval_requested(ids[1], None)]);
         f.log(s3, vec![approval_requested(ids[2], None)]);
         f.log(s1, vec![approval_requested(ids[0], None)]);
-        let attention = f.model.view().attention;
+        let attention = f.model.attention();
         let order: Vec<_> = attention.approvals.iter().map(|a| a.id).collect();
         assert_eq!(order, ids);
         assert_eq!(attention.elsewhere, 3, "no session open");
@@ -15672,7 +15660,7 @@ mod tests {
         let mut visited = Vec::new();
         for _ in 0..4 {
             let elsewhere = f.model.link_facts().elsewhere.unwrap();
-            assert_eq!(elsewhere.count, f.model.view().attention.elsewhere);
+            assert_eq!(elsewhere.count, f.model.attention().elsewhere);
             let effects = f.dispatch(Action::OpenNextApproval);
             let [Effect::LoadSession(id)] = effects[..] else {
                 panic!("expected a session to load, got {effects:?}");
@@ -15682,13 +15670,13 @@ mod tests {
             visited.push(id);
         }
         assert_eq!(visited, [s1, s2, s3, s1]);
-        assert_eq!(f.model.view().attention.elsewhere, 2);
+        assert_eq!(f.model.attention().elsewhere, 2);
 
         // Only the open session waits: nowhere to go.
         f.log(s2, vec![resolved(ids[1])]);
         f.log(s3, vec![resolved(ids[2])]);
         assert!(f.dispatch(Action::OpenNextApproval).is_empty());
-        assert_eq!(f.model.view().attention.elsewhere, 0);
+        assert_eq!(f.model.attention().elsewhere, 0);
         assert_eq!(f.model.link_facts().elsewhere, None);
         assert_eq!(f.session_view().id, s1);
     }
@@ -15704,7 +15692,7 @@ mod tests {
 
         assert!(f.dispatch(Action::CoverSession(Some(a))).is_empty());
         assert!(f.session_view().covered);
-        assert_eq!(f.model.view().attention.elsewhere, 1);
+        assert_eq!(f.model.attention().elsewhere, 1);
         let elsewhere = f.model.link_facts().elsewhere.unwrap();
         assert_eq!((elsewhere.count, elsewhere.next), (1, a));
         // Open and loaded already: the cover is the head's to take away.
@@ -16123,14 +16111,14 @@ mod tests {
     }
 
     fn storage_view(f: &Fixture) -> StorageView {
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::Storage(view) => view,
             other => panic!("expected the storage screen, got {other:?}"),
         }
     }
 
     fn approvals_view(f: &Fixture) -> ApprovalsView {
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::Approvals(view) => view,
             other => panic!("expected the approvals screen, got {other:?}"),
         }
@@ -16393,7 +16381,7 @@ mod tests {
     }
 
     fn usage_limits_view(f: &Fixture) -> crate::view::UsageLimitsView {
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::UsageLimits(view) => view,
             other => panic!("expected the usage limits page, got {other:?}"),
         }
@@ -16485,7 +16473,7 @@ mod tests {
         f.model.usage_limits.stored = Some(limits_read(10));
         f.open(sid);
         f.dispatch(Action::Navigate(Route::UsageLimits));
-        assert!(f.model.view().can_go_back);
+        assert!(f.model.can_go_back());
         f.dispatch(Action::Back);
         assert_eq!(f.model.open_session(), Some(sid));
 
@@ -16498,7 +16486,7 @@ mod tests {
     const LOGIN_URL: &str = "https://login.example/authorize?state=abc";
 
     fn login_view(f: &Fixture) -> crate::view::LoginView {
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::Settings(view) => view.login,
             other => panic!("expected settings, got {other:?}"),
         }
@@ -16624,9 +16612,9 @@ mod tests {
         assert_eq!(view.flow, LoginFlowView::Done(LoginOutcome::LoggedIn));
         assert!(!view.logged_out);
         assert_eq!(view.expires, Some(expires));
-        let state = f.model.view();
-        assert!(!state.agent_logged_out);
-        assert_eq!(state.login_expires, Some(expires));
+        let facts = f.model.link_facts();
+        assert!(!facts.logged_out);
+        assert_eq!(facts.login_expires, Some(expires));
     }
 
     #[test]
@@ -17057,9 +17045,9 @@ mod tests {
         assert_eq!(f.list_view().conversations, None);
     }
 
-    /// What a view shows, for the back tests: the screen and which list.
-    fn shown(view: &ViewState) -> &'static str {
-        match &view.screen {
+    /// What a screen shows, for the back tests: the screen and which list.
+    fn shown(screen: &Screen) -> &'static str {
+        match screen {
             Screen::Pairing(_) => "pairing",
             Screen::Settings(_) => "settings",
             Screen::Usage(_) => "usage",
@@ -17080,11 +17068,10 @@ mod tests {
     /// whether it goes anywhere.
     fn assert_back(f: &mut Fixture, go: impl FnOnce(&mut Fixture), from: &str, to: &str) {
         go(f);
-        let before = f.model.view();
-        assert_eq!(shown(&before), from);
-        assert_eq!(before.can_go_back, from != to, "can_go_back on {from}");
+        assert_eq!(shown(&f.model.screen()), from);
+        assert_eq!(f.model.can_go_back(), from != to, "can_go_back on {from}");
         assert!(f.dispatch(Action::Back).is_empty());
-        assert_eq!(shown(&f.model.view()), to, "back from {from}");
+        assert_eq!(shown(&f.model.screen()), to, "back from {from}");
     }
 
     #[test]
@@ -17152,7 +17139,7 @@ mod tests {
             holds: BlobUse::ToolOutput,
             title: "Bash ls".into(),
         });
-        assert_eq!(shown(&f.model.view()), "crop");
+        assert_eq!(shown(&f.model.screen()), "crop");
         // Back to storage asks for its reports again.
         f.dispatch(Action::Back);
         assert_back(&mut f, |_| {}, "storage", "settings");
@@ -17162,9 +17149,9 @@ mod tests {
     fn back_goes_nowhere_while_unpaired() {
         let mut model = Model::new(empty_snapshot(), None);
         model.dispatch(Action::Navigate(Route::Settings));
-        assert!(!model.view().can_go_back);
+        assert!(!model.can_go_back());
         assert!(model.dispatch(Action::Back).is_empty());
-        assert!(matches!(model.view().screen, Screen::Pairing(_)));
+        assert!(matches!(model.screen(), Screen::Pairing(_)));
     }
 
     #[test]
@@ -17172,9 +17159,8 @@ mod tests {
         let mut f = Fixture::paired();
         // The open session's summary is missing: the active list shows.
         f.model.place = Place::session(SessionId::new());
-        let view = f.model.view();
-        assert_eq!(shown(&view), "active list");
-        assert!(!view.can_go_back);
+        assert_eq!(shown(&f.model.screen()), "active list");
+        assert!(!f.model.can_go_back());
     }
 
     // ---- contexts -------------------------------------------------------
@@ -18181,11 +18167,11 @@ mod tests {
         let shown = |f: &Fixture| f.session_view().subagent.map(|h| h.call);
         assert_eq!(shown(&f), Some(n.b));
         for to in [Some(n.a), None] {
-            assert!(f.model.view().can_go_back);
+            assert!(f.model.can_go_back());
             assert!(f.dispatch(Action::Back).is_empty());
             assert_eq!(shown(&f), to);
         }
-        assert!(f.model.view().can_go_back);
+        assert!(f.model.can_go_back());
         f.list_view_after_back();
     }
 
@@ -18320,7 +18306,7 @@ mod tests {
     }
 
     fn session_info(f: &Fixture) -> SessionInfoView {
-        match f.model.view().screen {
+        match f.model.screen() {
             Screen::SessionInfo(view) => *view,
             other => panic!("expected the session info page, got {other:?}"),
         }
@@ -18761,7 +18747,7 @@ mod tests {
         }
 
         fn view(f: &Fixture) -> WorkdirView {
-            match f.model.view().screen {
+            match f.model.screen() {
                 Screen::Workdir(view) => view,
                 other => panic!("expected the workdir screen, got {other:?}"),
             }
@@ -19540,9 +19526,9 @@ mod tests {
             let id = f.session("/srv/a");
             f.dispatch(Action::OpenWorkdir { session_id: id });
             let back = |f: &mut Fixture| {
-                assert!(f.model.view().can_go_back);
+                assert!(f.model.can_go_back());
                 let effects = f.dispatch(Action::Back);
-                (f.model.view().screen, effects)
+                (f.model.screen(), effects)
             };
             let pane = |f: &mut Fixture| view(f).pane;
             let dir = |path: &str| WorkdirPane::Dir { path: path.into() };
@@ -19589,7 +19575,7 @@ mod tests {
             answer(&mut f, req, ask.clone(), changes(Vec::new()));
             let (req, ask) = asked(f.dispatch(Action::OpenWorkdir { session_id: id }));
             f.model.session_deleted(id, &[]);
-            assert_eq!(shown(&f.model.view()), "active list");
+            assert_eq!(shown(&f.model.screen()), "active list");
             assert!(!f.model.workdir_awaited(req, &ask), "its read is forgotten");
             // Another session's reads stay.
             assert!(
@@ -19622,7 +19608,7 @@ mod tests {
                     .dispatch(Action::OpenWorkdir { session_id: id })
                     .is_empty()
             );
-            let Screen::Workdir(shown) = model.view().screen else {
+            let Screen::Workdir(shown) = model.screen() else {
                 panic!("expected the workdir screen");
             };
             assert_eq!(shown.fetch, WorkdirFetch::Idle);
@@ -19698,7 +19684,7 @@ mod tests {
             }
 
             fn view(&self) -> WorkdirView {
-                match self.core.view().screen {
+                match self.core.screen() {
                     Screen::Workdir(view) => view,
                     other => panic!("expected the workdir screen, got {other:?}"),
                 }
@@ -20015,8 +20001,8 @@ mod tests {
         }
 
         /// The tool outputs of the session on screen, in log order.
-        fn outputs(view: crate::ViewState) -> Vec<FullView> {
-            let Screen::Session(session) = view.screen else {
+        fn outputs(screen: Screen) -> Vec<FullView> {
+            let Screen::Session(session) = screen else {
                 panic!("expected the session screen");
             };
             session
@@ -20074,8 +20060,8 @@ mod tests {
             live.core
                 .dispatch(Action::OpenSession(live.session))
                 .unwrap();
-            let fulls = |view: crate::ViewState| -> Vec<Option<FullView>> {
-                let Screen::Session(session) = view.screen else {
+            let fulls = |screen: Screen| -> Vec<Option<FullView>> {
+                let Screen::Session(session) = screen else {
                     panic!("expected the session screen");
                 };
                 session
@@ -20095,7 +20081,7 @@ mod tests {
                     })
                     .collect()
             };
-            let shown = fulls(live.core.view());
+            let shown = fulls(live.core.screen());
             assert!(
                 matches!(&shown[..], [
                     Some(FullView::Blob(i)),
@@ -20116,7 +20102,7 @@ mod tests {
                     })],
                 })
                 .unwrap();
-            let shown = fulls(live.core.view());
+            let shown = fulls(live.core.screen());
             assert!(
                 matches!(&shown[1], Some(FullView::Deleted { by }) if by.id == other),
                 "{shown:?}"
@@ -20226,7 +20212,7 @@ mod tests {
                 "the download stops at its next report"
             );
 
-            let shown = outputs(live.core.view());
+            let shown = outputs(live.core.screen());
             let FullView::Deleted { by } = &shown[0] else {
                 panic!("expected the tombstone, got {:?}", shown[0]);
             };
@@ -20253,7 +20239,7 @@ mod tests {
                 assert!(!state.model.blobs.contains_key(&going.id));
                 state.resync();
             }
-            assert_eq!(outputs(live.core.view()), shown);
+            assert_eq!(outputs(live.core.screen()), shown);
         }
 
         /// A crop of a held blob keeps it for the local crop: the batch
@@ -20363,7 +20349,7 @@ mod tests {
             held.sort();
             assert_eq!(agreed(), held);
             // The views show the crops already, never the held content.
-            let shown: Vec<_> = outputs(live.core.view())
+            let shown: Vec<_> = outputs(live.core.screen())
                 .iter()
                 .map(|output| output.blob().map(|b| (b.id, b.state.clone())))
                 .collect();
@@ -20407,7 +20393,7 @@ mod tests {
             assert!(live.seam.pending_crops().unwrap().is_empty());
             assert_eq!(agreed(), [one_into.id]);
             assert!(matches!(
-                outputs(live.core.view())[1],
+                outputs(live.core.screen())[1],
                 FullView::Deleted { .. }
             ));
         }
@@ -20568,7 +20554,7 @@ mod tests {
             }
 
             fn page(live: &Live) -> CropView {
-                match live.core.view().screen {
+                match live.core.screen() {
                     Screen::Crop(view) => view,
                     other => panic!("expected the crop page, got {other:?}"),
                 }
@@ -20673,7 +20659,7 @@ mod tests {
 
                 // Back to the item it was opened from.
                 live.core.dispatch(Action::Back).unwrap();
-                assert!(matches!(live.core.view().screen, Screen::Session(_)));
+                assert!(matches!(live.core.screen(), Screen::Session(_)));
             }
 
             /// A delete from another device while the page is open leaves
@@ -20721,7 +20707,7 @@ mod tests {
                 assert_eq!(page(&live).content, CropContent::Gone);
 
                 live.core.dispatch(Action::Back).unwrap();
-                assert!(matches!(live.core.view().screen, Screen::Storage(_)));
+                assert!(matches!(live.core.screen(), Screen::Storage(_)));
             }
 
             /// The GUI's storage page is its own, over the list the core is on:
@@ -20744,7 +20730,7 @@ mod tests {
                     .unwrap();
                 page(&live);
                 live.core.dispatch(Action::Back).unwrap();
-                match live.core.view().screen {
+                match live.core.screen() {
                     Screen::SessionList(list) => assert_eq!(list.kind, ListKind::Archived),
                     other => panic!("expected the archived list, got {other:?}"),
                 }
@@ -20784,7 +20770,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(queued(&live), 2);
                 assert!(matches!(
-                    live.core.view().screen,
+                    live.core.screen(),
                     Screen::Session(view) if view.id == live.session
                 ));
 
@@ -20807,7 +20793,7 @@ mod tests {
                         keep,
                     })
                     .unwrap();
-                assert!(matches!(live.core.view().screen, Screen::Storage(_)));
+                assert!(matches!(live.core.screen(), Screen::Storage(_)));
                 assert!(
                     live.requests()
                         .iter()

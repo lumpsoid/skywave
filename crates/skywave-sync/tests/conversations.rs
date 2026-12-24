@@ -4,26 +4,24 @@
 //! conversation continued from the picker shows as continued once its
 //! session is in the replica.
 //!
-//! Waits are bounded and driven by the client's `ViewState` snapshots.
+//! Waits are bounded and driven by the client's `Shown` snapshots.
 
 mod support;
 
 use chrono::{TimeZone, Utc};
-use skywave_replica::{
-    Action, ConversationPicker, ConversationsStatus, Route, Screen, SessionId, ViewState,
-};
+use skywave_replica::{Action, ConversationPicker, ConversationsStatus, Route, Screen, SessionId};
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript};
 use skywaved::agent::{HistoryRead, Listed, OutsideConversation};
-use support::{Client, Daemon, adopted_history, config};
+use support::{Client, Daemon, Shown, adopted_history, config};
 
-fn picker(view: &ViewState) -> Option<&ConversationPicker> {
+fn picker(view: &Shown) -> Option<&ConversationPicker> {
     match &view.screen {
         Screen::SessionList(list) => list.conversations.as_ref(),
         _ => None,
     }
 }
 
-fn ready(view: &ViewState) -> Option<&ConversationPicker> {
+fn ready(view: &Shown) -> Option<&ConversationPicker> {
     picker(view).filter(|p| matches!(p.status, ConversationsStatus::Ready { .. }))
 }
 

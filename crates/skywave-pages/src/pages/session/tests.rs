@@ -550,7 +550,7 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
 
 /// Whether the replica shows its open session covered by a page of Dart's.
 fn covered(core: &Core) -> bool {
-    match core.view().screen {
+    match core.screen() {
         skywave_replica::Screen::Session(view) => view.covered,
         other => panic!("not on a session: {other:?}"),
     }
@@ -558,7 +558,7 @@ fn covered(core: &Core) -> bool {
 
 /// Whether the replica shows a session, of any page.
 fn on_a_session(core: &Core) -> bool {
-    matches!(core.view().screen, skywave_replica::Screen::Session(_))
+    matches!(core.screen(), skywave_replica::Screen::Session(_))
 }
 
 #[test]
@@ -2192,7 +2192,7 @@ fn a_mode_switch_saves_what_was_typed_under_the_old_mode_and_shows_the_other() {
     f.type_in(rev, "half a message", false, Instant::now());
     let shell = f.show_view(ViewKind::Shell).unwrap().unwrap().composer;
     assert_eq!((shell.mode, shell.text.as_str()), (ComposerMode::Shell, ""));
-    let drafts = |f: &Fixture| match f.core.view().screen {
+    let drafts = |f: &Fixture| match f.core.screen() {
         skywave_replica::Screen::Session(view) => (
             view.draft.map(|draft| draft.text),
             view.shell_draft.map(|draft| draft.text),

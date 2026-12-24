@@ -25,7 +25,7 @@ use skywave_replica::{Backoff, Link, Screen, Store};
 use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
-use skywave_tui::{App, Client, ClientEvent, ui};
+use skywave_tui::{App, Client, ClientEvent, Snapshot, ui};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
 use skywaved::identity::ServerIdentity;
 use skywaved::pairing;
@@ -182,7 +182,7 @@ impl Tui {
         });
         let core = client.core();
         let changes = core.changes();
-        let app = App::new(core.view());
+        let app = App::new(Snapshot::read(core));
         let mut tui = Tui {
             dir,
             client,

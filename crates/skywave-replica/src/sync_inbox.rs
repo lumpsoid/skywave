@@ -801,7 +801,7 @@ mod tests {
         fixture.orders();
         fixture.report(1, LinkReport::Shown(PairedLink::Online { latency_ms: 7 }));
         assert_eq!(
-            fixture.seam.core.view().link,
+            fixture.seam.core.link_facts().link,
             Link::Online { latency_ms: 7 }
         );
         fixture.inbox.take(SyncReport::OutboxChanged);
@@ -1170,7 +1170,7 @@ mod tests {
         for full in [true, false] {
             let change = BlobQueueChange::DiskFull(full);
             f.inbox.take(SyncReport::BlobQueue(change));
-            let Screen::Settings(view) = core.view().screen else {
+            let Screen::Settings(view) = core.screen() else {
                 panic!("expected the settings");
             };
             assert_eq!(view.blobs_disk_full, full);
@@ -1201,13 +1201,13 @@ mod tests {
     /// `answer` changes nothing as the answer to an older request than
     /// `req`, and is shown as the answer to `req`.
     fn taken_only_for(fixture: &mut Fixture, req: u64, answer: &PageAnswer) {
-        let waiting = fixture.seam.core.view();
+        let waiting = fixture.seam.core.screen();
         for (req, dropped) in [(req - 1, true), (req, false)] {
             fixture.inbox.take(SyncReport::Answer {
                 req,
                 answer: answer.clone(),
             });
-            let unchanged = fixture.seam.core.view() == waiting;
+            let unchanged = fixture.seam.core.screen() == waiting;
             assert_eq!(unchanged, dropped, "request {req}: {answer:?}");
         }
     }

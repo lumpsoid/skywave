@@ -26,12 +26,12 @@ use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
     Action, ApprovalId, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core, Decision,
     Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, PairedCredentials, PairedLink,
-    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, ViewState, WorkdirPane,
+    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, WorkdirPane,
 };
-use skywave_tui::App;
 use skywave_tui::app::{Anchor, DRAFT_SAVE_AFTER, Field, PromptKind, READ_MARK_EVERY};
 use skywave_tui::clipboard::{self, Clip};
 use skywave_tui::ui;
+use skywave_tui::{App, Snapshot};
 
 const FP: &str = "ab:cd:ef";
 
@@ -58,7 +58,7 @@ impl Harness {
         let requests = seam.take_requests().unwrap();
         let changes = core.changes();
         let t0 = Instant::now();
-        let app = App::new(core.view());
+        let app = App::new(Snapshot::read(&core));
         Harness {
             dir,
             core,
@@ -125,7 +125,7 @@ impl Harness {
 
     /// The draft the core keeps for the open session.
     fn core_draft(&self) -> Option<Draft> {
-        match self.core.view().screen {
+        match self.core.screen() {
             Screen::Session(view) => view.draft,
             other => panic!("expected the session screen, got {other:?}"),
         }
@@ -6136,7 +6136,7 @@ fn scroll_follows_pending_to_logged() {
 
 /// The app's view with `key` taken out of the open session's timeline, as
 /// if the message were discarded.
-fn without(h: &Harness, key: ItemKey) -> ViewState {
+fn without(h: &Harness, key: ItemKey) -> Snapshot {
     let mut view = h.app.view().clone();
     let Screen::Session(session) = &mut view.screen else {
         panic!("no session open");
@@ -6436,7 +6436,7 @@ fn delivery_of(h: &Harness, key: ItemKey) -> Delivery {
 
 /// The app's view with the delivery of `key`'s message replaced, so the
 /// times on screen are fixed.
-fn with_delivery(h: &Harness, key: ItemKey, new: Delivery) -> ViewState {
+fn with_delivery(h: &Harness, key: ItemKey, new: Delivery) -> Snapshot {
     let mut view = h.app.view().clone();
     let Screen::Session(session) = &mut view.screen else {
         panic!("no session open");
@@ -8992,7 +8992,7 @@ fn shell_session() -> (Harness, SessionId, DeviceId) {
 
 /// The open session as the core shows it.
 fn session_view(h: &Harness) -> skywave_replica::SessionView {
-    match h.core.view().screen {
+    match h.core.screen() {
         Screen::Session(view) => *view,
         other => panic!("expected the session screen, got {other:?}"),
     }

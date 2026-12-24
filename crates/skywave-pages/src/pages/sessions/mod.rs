@@ -812,7 +812,7 @@ mod tests {
             let shown = f.does(|page, m, now| page.create_like(id, new, m, now));
             assert_eq!(shown.unwrap().unwrap().opened, Some(new));
         }
-        assert!(matches!(f.core.view().screen, Screen::Session(_)));
+        assert!(matches!(f.core.screen(), Screen::Session(_)));
         f.core
             .dispatch(Action::Navigate(Route::SessionList))
             .unwrap();

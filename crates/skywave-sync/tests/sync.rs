@@ -4,7 +4,7 @@
 //! (`skywave-testkit`) on a clean profile, which the tests take down and
 //! whose connections they cut; `tests/link.rs` runs it on bad links.
 //!
-//! Waits are bounded and driven by the client's `ViewState` snapshots or
+//! Waits are bounded and driven by the client's `Shown` snapshots or
 //! the server log's notifier; nothing relies on a fixed sleep, except the
 //! one quiet period that checks a rejected device stays silent.
 
@@ -22,7 +22,7 @@ use skywave_proto::{
 use skywave_replica::{
     Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Core, Decision, Entry, FailReason,
     Link, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing, PendingChange, Route, Screen,
-    SessionRow, TimelineItem, Transport, TransportError, ViewState,
+    SessionRow, TimelineItem, Transport, TransportError,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_sync::EngineConfig;
@@ -30,7 +30,7 @@ use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
 use skywaved::devices;
 use support::{
-    Client, Daemon, SOON, assert_same_log, assert_same_view, config, count, is_reconnecting,
+    Client, Daemon, SOON, Shown, assert_same_log, assert_same_view, config, count, is_reconnecting,
     transport, user_messages, wrapping,
 };
 
@@ -50,9 +50,9 @@ async fn an_unpaired_device_is_unpaired_until_it_pairs() {
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
     let client = Client::open(config());
-    assert_eq!(client.core.view().link, Link::Unpaired);
+    assert_eq!(client.core.link_facts().link, Link::Unpaired);
     client.dispatch(Action::RetryNow);
-    assert_eq!(client.core.view().link, Link::Unpaired);
+    assert_eq!(client.core.link_facts().link, Link::Unpaired);
 
     daemon.pair(&client, &proxy.address()).await;
 
@@ -123,7 +123,7 @@ async fn offline_queue_drains_exactly_once() {
         queued.iter().all(|e| e.status == OutboxStatus::Queued),
         "nothing is sent while offline: {queued:?}"
     );
-    assert_eq!(client.core.view().queued, 4);
+    assert_eq!(client.core.link_facts().queued, 4);
     // Give the engine a few failed reconnects with the work queued.
     client
         .wait(
@@ -430,10 +430,10 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
         "no requests after Rejected"
     );
     assert_eq!(
-        client.core.view().link,
+        client.core.link_facts().link,
         Link::Rejected(LinkRejection::Revoked)
     );
-    assert_eq!(client.core.view().queued, 2, "local data stays");
+    assert_eq!(client.core.link_facts().queued, 2, "local data stays");
     assert_eq!(
         count(&daemon.events(), |k| matches!(
             k,
@@ -534,7 +534,7 @@ async fn a_damaged_identity_stops_the_link_until_re_paired() {
     assert!(rejected.needs_repair());
     client.dispatch(Action::RetryNow);
     assert_eq!(
-        client.core.view().link,
+        client.core.link_facts().link,
         Link::Rejected(LinkRejection::BadIdentity),
         "retrying cannot mend the file"
     );
@@ -587,7 +587,7 @@ async fn withdrawn_message_never_reaches_the_server() {
         .open_session(session, |s| s.timeline.len() == 2)
         .await;
     assert_eq!(view.draft.map(|d| d.text).as_deref(), Some("edit"));
-    assert_eq!(client.core.view().queued, 1);
+    assert_eq!(client.core.link_facts().queued, 1);
 
     proxy.up();
     client
@@ -640,7 +640,7 @@ async fn suspend_pauses_and_resume_syncs() {
         .unwrap();
     // A quiet period: the suspended engine sends nothing.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(client.core.view().queued, 1);
+    assert_eq!(client.core.link_facts().queued, 1);
     assert!(daemon.events().is_empty());
 
     client.running.engine.resume();
@@ -1002,8 +1002,8 @@ async fn an_approval_pulled_while_offline_alerts_once_after_a_cold_start() {
             events: log[usize::try_from(cursor.0).unwrap()..].to_vec(),
         })
         .unwrap();
-        assert_eq!(core.view().attention.approvals.len(), 1);
-        assert_eq!(core.view().attention.alerts, 0, "not online: no alert");
+        assert_eq!(core.attention().approvals.len(), 1);
+        assert_eq!(core.attention().alerts, 0, "not online: no alert");
         drop(seam);
         core.close().unwrap();
         dir
@@ -1011,7 +1011,7 @@ async fn an_approval_pulled_while_offline_alerts_once_after_a_cold_start() {
     .join()
     .unwrap();
 
-    let online_and_caught_up = |c: &Client, view: &ViewState| {
+    let online_and_caught_up = |c: &Client, view: &Shown| {
         matches!(view.link, Link::Online { .. }) && c.cursor() >= daemon.head()
     };
     let a = Client::open_in(dir, config());
@@ -1467,7 +1467,7 @@ async fn a_move_of_a_context_made_current_meanwhile_is_refused_and_discarded() {
 /// keeps that, so a cold start without a link shows it too.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_shell_flag_from_hello_is_kept_for_offline() {
-    let shown = |view: &ViewState| match &view.screen {
+    let shown = |view: &Shown| match &view.screen {
         Screen::Session(session) => Some(session.shell.enabled),
         _ => None,
     };
@@ -1488,7 +1488,7 @@ async fn the_shell_flag_from_hello_is_kept_for_offline() {
         let offline = std::thread::spawn(move || {
             let core = Core::open_detached(dir.path()).unwrap();
             core.dispatch(Action::OpenSession(session)).unwrap();
-            let view = core.view();
+            let view = Shown::read(&core);
             core.close().unwrap();
             view
         })
@@ -1795,7 +1795,7 @@ async fn a_log_restored_from_an_older_backup_stops_the_link_until_the_replica_is
     assert!(client.sessions().contains(&lost));
     // Only the reset goes on from here: a retry changes nothing.
     client.dispatch(Action::RetryNow);
-    assert!(history_lost(&client.core.view().link).is_some());
+    assert!(history_lost(&client.core.link_facts().link).is_some());
 
     // A reset that cannot be stored keeps the link stopped, so it can be
     // tried again, rather than showing a connect that was never sent.
@@ -1807,7 +1807,7 @@ async fn a_log_restored_from_an_older_backup_stops_the_link_until_the_replica_is
     .unwrap();
     assert!(client.core.dispatch(Action::ResetReplica).is_err());
     assert_eq!(
-        history_lost(&client.core.view().link),
+        history_lost(&client.core.link_facts().link),
         Some((have, backed_up))
     );
     assert_eq!(client.local_events(), before);
@@ -1959,7 +1959,7 @@ async fn a_restart_with_the_whole_log_carries_on() {
     let daemon = daemon.restore(backup, &proxy, agent.clone()).await;
     let second = client.create_session(&daemon).await;
     daemon.settle(&[&client], SOON).await;
-    let link = client.core.view().link;
+    let link = client.core.link_facts().link;
     assert!(matches!(link, Link::Online { .. }), "{link:?}");
     assert_eq!(client.local_events()[..before.len()], before[..]);
     let sessions = client.sessions();
@@ -2075,7 +2075,7 @@ async fn a_command_reaching_a_restarted_run_is_sent_again_after_its_hello() {
     assert_eq!(entry.tries, 2, "refused once, then taken");
     assert!(restarted.command_results().contains_key(&command));
     assert!(!old.command_results().contains_key(&command));
-    let link = client.core.view().link;
+    let link = client.core.link_facts().link;
     assert!(matches!(link, Link::Online { .. }), "{link:?}");
     assert_same_log(&restarted.events(), &client.local_events());
 }
@@ -2250,7 +2250,7 @@ async fn blobs_and_listings_follow_the_run_the_link_expects() {
     // before it leaves), so it still expects the old run whatever the proxy
     // points at. Then a clean restart with the whole log and its blobs.
     polls.park().await;
-    assert_eq!(client.core.view().queued, 0);
+    assert_eq!(client.core.link_facts().queued, 0);
     let backup = old.backup();
     let blob_files = backup.path().join("server/blobs");
     std::fs::create_dir_all(&blob_files).unwrap();

@@ -4345,7 +4345,7 @@ fn pairing_with_another_server_resets_the_replica_and_the_same_server_keeps_it()
     let before = store.load().unwrap();
     assert_eq!(before.settings.server, every_fact());
     core.dispatch(Action::OpenSession(log.a)).unwrap();
-    let shown = |core: &Core| match core.view().screen {
+    let shown = |core: &Core| match core.screen() {
         Screen::Session(session) => (session.agent.bypass_allowed, session.shell.enabled),
         other => panic!("expected the session screen, got {other:?}"),
     };
@@ -4394,13 +4394,9 @@ fn pairing_with_another_server_resets_the_replica_and_the_same_server_keeps_it()
     assert_eq!((applied.cursor, applied.new_events), (Seq(2), 2));
 
     // The model holds what the store does: the new server said nothing yet.
-    let view = core.view();
+    let facts = core.link_facts();
     assert_eq!(
-        (
-            view.login_expires,
-            view.agent_login_offered,
-            view.agent_logged_out
-        ),
+        (facts.login_expires, facts.login_offered, facts.logged_out),
         (None, false, false)
     );
     core.dispatch(Action::OpenSession(log.a)).unwrap();
@@ -5185,9 +5181,9 @@ fn a_hello_keeps_the_agent_login_until_another_server_is_paired() {
             (offered, logged_out),
             "stored"
         );
-        let view = core.view();
+        let facts = core.link_facts();
         assert_eq!(
-            (view.agent_login_offered, view.agent_logged_out),
+            (facts.login_offered, facts.logged_out),
             (offered, logged_out),
             "shown"
         );
@@ -5230,7 +5226,7 @@ fn holds(bytes: &[u8], text: &str) -> bool {
 }
 
 fn login_flow(core: &Core) -> skywave_replica::LoginFlowView {
-    match core.view().screen {
+    match core.screen() {
         skywave_replica::Screen::Settings(settings) => settings.login.flow,
         other => panic!("expected settings, got {other:?}"),
     }
@@ -5293,9 +5289,9 @@ fn an_agent_login_stores_its_outcome_and_never_its_url_or_code() {
         login_flow(&core),
         LoginFlowView::Done(LoginOutcome::LoggedIn)
     );
-    let view = core.view();
-    assert!(!view.agent_logged_out);
-    assert_eq!(view.login_expires, Some(expires));
+    let facts = core.link_facts();
+    assert!(!facts.logged_out);
+    assert_eq!(facts.login_expires, Some(expires));
     let settings = Store::open(&dir).unwrap().settings().unwrap();
     assert!(!settings.server.agent_logged_out);
     assert_eq!(settings.server.login_expires, Some(expires));
@@ -5392,7 +5388,7 @@ fn pairing_with_another_server_forgets_the_agent_login() {
         .unwrap();
     seam.login_finished(req, Ok(LoginFinishResult::LoggedIn { expires: None }))
         .unwrap();
-    assert!(core.view().agent_logged_out, "still dropped after a hello");
+    assert!(core.link_facts().logged_out, "still dropped after a hello");
 }
 
 /// Every fact a `hello` reports, each set apart from its default.

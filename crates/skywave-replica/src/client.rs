@@ -26,10 +26,10 @@ use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
-    ListKind, PairingView, Seq, SessionAskView, SessionComposerView, SessionContextsView,
+    ListKind, PairingView, Screen, Seq, SessionAskView, SessionComposerView, SessionContextsView,
     SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView,
     SessionScopeView, SessionSettingsView, SessionTimelineView, StorageView, UsageLimitsView,
-    UsageView, ViewState, WorkdirPane, WorkdirView,
+    UsageView, WorkdirPane, WorkdirView,
 };
 use crate::view::{Attention, ComposerMode, DraftAttachments, SettingsView, ShellView};
 
@@ -399,8 +399,7 @@ impl Core {
     }
 
     /// The approvals waiting on the user, and the alerts the replica counted,
-    /// as of now: what [`ViewState::attention`] says, without the rest of a
-    /// snapshot.
+    /// as of now.
     pub fn attention(&self) -> Attention {
         lock(&self.shared.state).model.attention()
     }
@@ -513,10 +512,18 @@ impl Core {
         lock(&self.shared.state).version
     }
 
-    /// The current snapshot, for a head that reads it when
-    /// [`changes`](Core::changes) moved.
-    pub fn view(&self) -> ViewState {
-        lock(&self.shared.state).model.view()
+    /// The screen the replica's own navigation shows (`Route`, `Action::Back`),
+    /// as of now. For a head that navigates with [`Action`]s and reads it
+    /// again when [`changes`](Core::changes) moved.
+    pub fn screen(&self) -> Screen {
+        lock(&self.shared.state).model.screen()
+    }
+
+    /// Whether [`Action::Back`] goes somewhere from [`screen`](Core::screen).
+    /// When false, back leaves the app (or does whatever a head does at its
+    /// root).
+    pub fn can_go_back(&self) -> bool {
+        lock(&self.shared.state).model.can_go_back()
     }
 
     /// What searches the sessions, off this thread.
@@ -894,7 +901,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open_detached(dir.path()).unwrap();
         let opened = core.changes();
-        let _ = (core.view(), core.attention(), core.link_facts());
+        let _ = (
+            core.screen(),
+            core.can_go_back(),
+            core.attention(),
+            core.link_facts(),
+        );
         assert_eq!(core.changes(), opened, "a read changes nothing");
         navigate(&core);
         let navigated = core.changes();
@@ -927,7 +939,7 @@ mod tests {
         assert_eq!(core.close(), Err(StillInUse));
         // The clone still works on the local store; the last one closes it.
         navigate(&clone);
-        assert!(matches!(clone.view().screen, Screen::Pairing(_)));
+        assert!(matches!(clone.screen(), Screen::Pairing(_)));
         drop(clone);
         assert!(shared.upgrade().is_none());
         assert!(!wal_exists(dir.path()));

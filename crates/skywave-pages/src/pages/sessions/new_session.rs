@@ -708,7 +708,7 @@ mod tests {
         assert_eq!((*session_id, workdir.as_str()), (new, "/srv/app"));
         assert_eq!(conversation.as_deref(), Some("abc-1"));
         assert_eq!(worktree.as_deref(), Some("feat/x"));
-        assert!(matches!(f.core.view().screen, Screen::Session(_)));
+        assert!(matches!(f.core.screen(), Screen::Session(_)));
     }
 
     #[test]

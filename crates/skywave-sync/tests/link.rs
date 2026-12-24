@@ -31,7 +31,7 @@ use skywave_proto::{
 use skywave_replica::{
     Action, AppCapture, ApprovalStatus, BlobState, BlobView, Decision, DeviceRef, Entry,
     FailReason, FullView, Link, OutboxStatus, Outgoing, RejectReason, Screen,
-    SessionState as ViewSessionState, TimelineItem, ViewState,
+    SessionState as ViewSessionState, TimelineItem,
 };
 use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_sync::EngineConfig;
@@ -39,8 +39,8 @@ use skywave_testkit::{LinkProfile, LinkProxy, LinkStats, Rng, seed};
 use skywaved::agent::HistoryRead;
 use skywaved::agent::fake::{FakeAgent, FakeInput, FakeOutside, FakeScript, Gate, Step};
 use support::{
-    Client, Daemon, SOON, adopted_history, assert_exactly_once, assert_same_log, assert_same_view,
-    config, count, is_reconnecting, screen_png, user_messages,
+    Client, Daemon, SOON, Shown, adopted_history, assert_exactly_once, assert_same_log,
+    assert_same_view, config, count, is_reconnecting, screen_png, user_messages,
 };
 
 const KIB: u64 = 1024;
@@ -787,7 +787,7 @@ fn screen_action(client: &Client, session: SessionId, action: ScreenAction) {
 }
 
 /// The open session's latest capture of [`SERIAL`], as `view` shows it.
-fn latest_capture(view: &ViewState, session: SessionId) -> Option<AppCapture> {
+fn latest_capture(view: &Shown, session: SessionId) -> Option<AppCapture> {
     match &view.screen {
         Screen::Session(s) if s.id == session => s.app_screen.latest(SERIAL).cloned(),
         _ => None,

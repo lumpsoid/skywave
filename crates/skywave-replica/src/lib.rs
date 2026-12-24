@@ -118,8 +118,8 @@ pub use view::{
     SessionListView, SessionRef, SessionRow, SessionState, SessionView, SettingChange,
     SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, SubagentHeader,
     SubagentStatus, SubagentUsage, TaskId, TaskKind, TimelineItem, ToolApproval, ToolKind,
-    ToolOutcome, ToolView, TurnUsage, UsageSession, UsageView, ViewState, WaitingApproval,
-    WorkdirBody, WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
+    ToolOutcome, ToolView, TurnUsage, UsageSession, UsageView, WaitingApproval, WorkdirBody,
+    WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
 };
 pub use view::{
     BlobStorage, BlobUse, DeviceSessionStorage, DeviceStatus, DeviceStorage, LineSpan,

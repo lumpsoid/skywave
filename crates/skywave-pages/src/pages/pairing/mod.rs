@@ -482,7 +482,7 @@ mod tests {
     fn a_complete_form_pairs_once_and_moves_no_screen() {
         let mut f = Fixture::paired();
         let rev = f.open().filled.rev;
-        let before = f.core.view().screen;
+        let before = f.core.screen();
         let waiting = Attempt::InProgress {
             label: "Pairing with host:7443…".into(),
         };
@@ -493,7 +493,7 @@ mod tests {
             fingerprint: fingerprint().to_string(),
         };
         assert_eq!(f.seam.next_request(), Some(asked));
-        assert_eq!(f.core.view().screen, before);
+        assert_eq!(f.core.screen(), before);
 
         assert_eq!(f.submit(rev, &complete()).attempt, waiting, "a second tap");
         f.pasted(PairingField::Code, &link());

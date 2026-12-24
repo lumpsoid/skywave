@@ -614,7 +614,7 @@ pub enum Action {
     /// workdir itself to the session, a session to the list it is on, the
     /// archived list, settings and re-pairing to the active list, the crop
     /// page to where it was opened. A no-op
-    /// where [`ViewState::can_go_back`](crate::ViewState::can_go_back) is
+    /// where [`Core::can_go_back`](crate::Core::can_go_back) is
     /// false (the active list, pairing an unpaired device): there back
     /// leaves the app, which is the head's to do.
     Back,

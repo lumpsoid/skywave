@@ -787,13 +787,13 @@ pub(crate) mod tests {
                 CoreRequest::UsageLimits { req } => Some(req),
                 _ => None,
             });
-        let waiting = core.view();
+        let waiting = core.screen();
         let report = SyncReport::Answer {
             req: asked.unwrap(),
             answer: PageAnswer::UsageLimits(Err(TransportError::BadStatus(503))),
         };
         assert_eq!(synced.worker.answer(Request::Sync(report)), []);
-        assert!(core.view() != waiting, "the page shows the answer");
+        assert!(core.screen() != waiting, "the page shows the answer");
     }
 
     fn answer(req: u64, answer: PageAnswer) -> Request {
@@ -895,7 +895,7 @@ pub(crate) mod tests {
         synced
             .worker
             .answer(answer(transcribe.unwrap(), transcribed));
-        let Screen::Session(view) = core.view().screen else {
+        let Screen::Session(view) = core.screen() else {
             panic!("expected the session");
         };
         assert_eq!(
@@ -905,7 +905,7 @@ pub(crate) mod tests {
 
         // A push shows on the workdir page.
         core.dispatch(Action::OpenWorkdir { session_id }).unwrap();
-        let push_state = || match core.view().screen {
+        let push_state = || match core.screen() {
             Screen::Workdir(view) => view.pushes[0].state.clone(),
             other => panic!("expected the workdir, got {other:?}"),
         };

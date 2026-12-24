@@ -9,7 +9,8 @@ use crate::view::Link;
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkFacts {
     pub link: Link,
-    /// As [`ViewState::queued`](crate::ViewState::queued).
+    /// Own commands persisted locally and not yet settled: neither answered
+    /// by the server nor given up on as undeliverable ("offline · N queued").
     pub queued: usize,
     /// `None` while no approval waits outside the open session.
     pub elsewhere: Option<ApprovalsElsewhere>,

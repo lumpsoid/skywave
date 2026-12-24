@@ -1857,7 +1857,7 @@ mod tests {
                 seam: seam.clone(),
                 inbox: Mutex::new(SyncInbox::new(seam.clone())),
                 changes: Mutex::new(seam.core().changes()),
-                links: Arc::new(Mutex::new(vec![seam.core().view().link])),
+                links: Arc::new(Mutex::new(vec![seam.core().link_facts().link])),
                 engine: Box::new(engine),
             })
         }
@@ -1886,7 +1886,7 @@ mod tests {
             let mut changes = self.changes.lock().unwrap();
             if *changes != now {
                 *changes = now;
-                self.links.lock().unwrap().push(core.view().link);
+                self.links.lock().unwrap().push(core.link_facts().link);
             }
         }
 
@@ -2691,7 +2691,7 @@ mod tests {
         want: impl Fn(&skywave_replica::view::LoginFlowView) -> bool,
     ) -> skywave_replica::view::LoginFlowView {
         loop {
-            let flow = match core.view().screen {
+            let flow = match core.screen() {
                 Screen::Settings(settings) => settings.login.flow,
                 other => panic!("expected settings, got {other:?}"),
             };
@@ -3094,7 +3094,7 @@ mod tests {
                 skywave_replica::Route::SessionList,
             ))
             .unwrap();
-        let Screen::SessionList(list) = seam.core().view().screen else {
+        let Screen::SessionList(list) = seam.core().screen() else {
             panic!("not on the session list");
         };
         let creating: Vec<_> = list
@@ -5186,7 +5186,7 @@ mod tests {
         seam.core()
             .dispatch(skywave_replica::Action::OpenSession(sid))
             .unwrap();
-        let Screen::Session(view) = seam.core().view().screen else {
+        let Screen::Session(view) = seam.core().screen() else {
             panic!("not on the session");
         };
         let outgoing: Vec<_> = view
@@ -5331,7 +5331,7 @@ mod tests {
             assert!(!seam.command_sending(id).unwrap(), "nothing left to send");
 
             let outbox = outbox(&seam);
-            let shown = seam.core().view().queued;
+            let shown = seam.core().link_facts().queued;
             let stored: Vec<_> = outbox.iter().map(|e| (e.status.clone(), e.tries)).collect();
             (stored, shown)
         };

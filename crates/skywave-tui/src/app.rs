@@ -1,4 +1,4 @@
-//! Head-side state: the latest [`ViewState`] from the core plus presentation
+//! Head-side state: the latest [`Snapshot`] of the core plus presentation
 //! state the core does not care about (form buffers, focus, the help
 //! overlay, list selection). Keys become core [`Action`]s here; nothing in
 //! this module decides anything about pairing, sync or delivery (D2).
@@ -34,12 +34,13 @@ use skywave_replica::{
     Completion, ComposerMode, ContextId, ConversationItem, ConversationPicker, CoreError, Decision,
     Entry, Link, ListKind, Outgoing, PairUri, PairingView, PendingSession, Question, Route,
     RunWhen, Screen, Seq, ServerAddress, SessionId, SessionListView, SessionRow, SessionView,
-    ShellRun, ShellRunState, TaskId, TimelineItem, ToolOutcome, ViewState, parse_pair_uri,
+    ShellRun, ShellRunState, TaskId, TimelineItem, ToolOutcome, parse_pair_uri,
 };
 
 use crate::clipboard::{Clip, CopyError};
 use crate::composer::Composer;
 use crate::notify;
+use crate::snapshot::Snapshot;
 use crate::ui::TimelineCache;
 
 mod blob;
@@ -1483,12 +1484,12 @@ pub struct UiState {
 /// The TUI's state: the core's latest snapshot plus [`UiState`].
 #[derive(Debug, Clone)]
 pub struct App {
-    view: ViewState,
+    view: Snapshot,
     ui: UiState,
 }
 
 impl App {
-    pub fn new(view: ViewState) -> App {
+    pub fn new(view: Snapshot) -> App {
         let mut app = App {
             view: view.clone(),
             ui: UiState {
@@ -1530,7 +1531,7 @@ impl App {
         app
     }
 
-    pub fn view(&self) -> &ViewState {
+    pub fn view(&self) -> &Snapshot {
         &self.view
     }
 
@@ -1539,7 +1540,7 @@ impl App {
     }
 
     /// Takes a new snapshot from the core.
-    pub fn set_view(&mut self, mut view: ViewState) {
+    pub fn set_view(&mut self, mut view: Snapshot) {
         if let Screen::Session(session) = &mut view.screen {
             self.ui.conversation_only.narrow(session);
         }
@@ -1616,7 +1617,7 @@ impl App {
 
     /// Alerts, and says in the footer, that a long shell run of this
     /// device's finished, when `view` counts a new one.
-    fn observe_shell_alerts(&mut self, view: &ViewState) {
+    fn observe_shell_alerts(&mut self, view: &Snapshot) {
         if let Some(notice) = self.ui.shell_alerts.observe(&view.attention) {
             self.ui.notice = Some(notice.notice());
             self.ui.alert = Some(notify::shell_message(&notice.notice()));
@@ -3024,7 +3025,7 @@ impl App {
     }
 
     /// Re-pairing starts from the address the device is paired with.
-    fn prefill(&mut self, view: &ViewState) {
+    fn prefill(&mut self, view: &Snapshot) {
         if let Screen::Pairing(PairingView {
             paired: Some(info), ..
         }) = &view.screen

@@ -2227,6 +2227,11 @@ replaces most of D24; each says how.
   reference once it is finished and CI passes.
 - **The TUI** keeps `Core::subscribe` and `ViewState` until it is ported,
   last. Retiring the GUI's old stack leaves them in place.
+  Amended 2026-12-24 (corehead-26, -73, the user): both went before any
+  port. The TUI reads the core again when `Core::changes` moved, into its
+  own `Snapshot` of the replica's `screen()`, `link_facts()` and
+  `attention()`; the replica's `Screen`, `Route` and `Action::Back` stay for
+  it. Porting it onto `skywave-pages` is a decision of its own, filed apart.
 - **Migration** goes page by page. The new worker runs beside the old
   `Head` over one replica, and each step deletes what it replaced, so the
   app works at every commit.

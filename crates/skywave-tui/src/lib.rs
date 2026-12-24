@@ -1,11 +1,11 @@
-//! Skywave terminal head: renders the core's
-//! [`ViewState`](skywave_replica::ViewState), read again whenever
-//! [`Core::changes`] moved, and turns keys into core
+//! Skywave terminal head: renders a [`Snapshot`] of the core, read again
+//! whenever [`Core::changes`] moved, and turns keys into core
 //! [`Action`](skywave_replica::Action)s. No client logic lives here (D2).
 //!
 //! - [`app`]: the latest snapshot plus head-only presentation state; keys in,
 //!   actions out.
 //! - [`ui`]: pure render functions over an [`App`].
+//! - [`snapshot`]: what the TUI reads from the core.
 //! - [`client`]: the core, its sync engine and the replica's owner beside it.
 //! - [`clipboard`]: copies to the terminal's clipboard (OSC 52).
 //! - [`notify`]: alerts for new approvals (bell, OSC 9/777).
@@ -20,6 +20,7 @@ pub mod clipboard;
 pub mod composer;
 pub mod notify;
 mod signals;
+pub mod snapshot;
 pub mod ui;
 
 use std::io::{self, Write};
@@ -35,6 +36,7 @@ use skywave_replica::{Action, Core, Link};
 pub use app::App;
 pub use client::{Client, ClientEvent};
 pub use notify::Notify;
+pub use snapshot::Snapshot;
 
 /// How often the screen refreshes while a retry countdown or a running
 /// tool's clock is shown.
@@ -89,7 +91,7 @@ pub fn run(core: &Core, events: Receiver<ClientEvent>, notify: Notify) -> Result
 
     // Read before the first view, so a change after it is never missed.
     let mut changes = core.changes();
-    let mut app = App::new(core.view());
+    let mut app = App::new(Snapshot::read(core));
 
     let signals = signals::forward(tx.clone(), || Msg::Signal)?;
     // On a thread of its own; it ends when nothing is left that can write
@@ -197,7 +199,7 @@ pub fn refresh(app: &mut App, core: &Core, changes: &mut u64) {
     let now = core.changes();
     if now != *changes {
         *changes = now;
-        app.set_view(core.view());
+        app.set_view(Snapshot::read(core));
     }
 }
 
