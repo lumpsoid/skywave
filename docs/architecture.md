@@ -2255,8 +2255,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   channel, `SessionIntent` and `SessionShown`
   (`skywave_pages::pages::session::SessionPage`, mapped in
   `worker/session.rs`), as do the header, the view tabs, the session panel
-  with the contexts, and the Now strip; the rest of the page is still `Head`'s
-  (`SessionScreen`). `SessionShown` carries the Chat tab's rows too (`rows`,
+  with the contexts, and the Now strip; `ScreenUpdate` carries no session
+  screen any more. `SessionShown` carries the Chat tab's rows too (`rows`,
   whole on each change, no diff), with `ExpandItem`, `CollapseItem` and
   `UnfoldSteps` on `SessionIntent`, and a row's core actions (`DownloadItem`,
   `DownloadBlob`, `DeleteBlob`, `Discard`, `ResendReplacing`,
@@ -2512,16 +2512,22 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   before the old one's `Close`, which then changes nothing.
 - **Navigation** (D72): Dart's `RouteStack` (`gui/lib/home/route_stack.dart`)
   holds the app's pages, and `ScreenNavigator` draws them. Dart opens and
-  closes the pages that have left `ScreenView`. The others are still
-  navigated by Rust: each `ScreenUpdate` is one `CoreRoute` of the stack.
-  A screen already in the stack is returned to, with the pages Dart opened on
-  it; one Rust can't go back from, not in the stack, starts a new stack; any
-  other goes over the session list or the page Dart opened there, or replaces
-  another screen of Rust's on top. A session never lies over another one,
-  which goes with its info page. The user asking for the session under a page
-  of Dart's (a notification, the next-approval key, the approvals) closes that
-  page: Rust is on the session already and may send nothing new
-  (`RouteStack.uncover`). The session list so stays open for the app's life.
+  closes the pages that have left `ScreenView`, a session's among them. Only
+  pairing for a device never paired and the session list are still navigated
+  by Rust: each `ScreenUpdate` is one `CoreRoute` of the stack (the core's
+  session place shows as the list). A screen already in the stack is returned
+  to, with the pages Dart opened on it; one Rust can't go back from, not in
+  the stack, starts a new stack; any other goes over the session list or the
+  page Dart opened there, or replaces another screen of Rust's on top. A
+  session is `SessionRoute(sessionId)`, opened by `RouteStack.openSession`
+  from the lists, a notification tap, the approvals and the next-approval
+  key, storage, worktrees, a search hit, a moved context and a session a page
+  names in its screen (`opened`: a create, New session here). A session never
+  lies over another one: opening one drops another session's pages (its info,
+  workdir, crop and subagent pages). Asked for a session whose page is in the
+  stack, the pages over it close; otherwise it opens on top. Rust's first
+  screen, the list, goes under a session opened before it (a notification
+  tapped at start). The session list so stays open for the app's life.
   Which list it shows (active, archived, all) is a tab, `RouteStack.sessions`;
   the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as
   the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, unless the page
@@ -2641,10 +2647,11 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   when the page opens, its scope changes or nothing covers it any more. A row
   is the snippet with its marks, the kind, the session and the time:
   `skywave_present::search_hits` words the kind, cuts the snippet round the
-  first match and counts the hits. Opening a hit (`GuiIntent::OpenHit`, until
-  the session page has its channel) opens its session and, once its main
-  timeline is loaded, starts `TimelineSearch` with the query at that item
-  (`Head::reveal_hit`).
+  first match and counts the hits. Opening a hit opens its session's route
+  (`RouteStack.openHit`), which keeps the hit until the session page's next
+  `Open` carries it (`SessionIntent::Open`'s hit); once the page's main
+  timeline holds that item, the page opens its search with the query marked
+  there (`SessionPage::open_hit`).
   `SearchPage` (`gui/lib/search/search_page.dart`) opens from the session list
   (search button, Ctrl+F) over every session, and from a session (its search
   button, Ctrl+F, a quick action) scoped to it. The scope's `In: <title>` chip,
