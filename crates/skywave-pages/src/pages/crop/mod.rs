@@ -161,7 +161,8 @@ enum Index {
 
 impl CropPage {
     /// Opens the page for `visit` on the output `blob`, called `title`, with
-    /// nothing kept. An output that is here has its lines indexed.
+    /// nothing kept. An output that is here has its lines indexed. `title`
+    /// comes with the id because no shared concept can load it (D72).
     pub fn open(&mut self, visit: u32, blob: BlobId, title: &str, core: &Core) -> CropScreen {
         let mut opened = Box::new(Opened {
             visit,

@@ -2244,6 +2244,20 @@ replaces most of D24; each says how.
   gone. The worker hears only the outcome, `OnScreen` and `RetryNow`.
   Everything a failure posts is still worded by a concept
   (`alerts::stopped`).
+- **A follow sends only a screen that changed**, an optimization C2 asks
+  the project to name (coreaudit-11, 2026-12-24). A page's `synced` may
+  answer `None` when its screen is the one it last answered with: a working
+  agent changes the replica all the time, and most pages' screens seldom
+  move with it, so sending each again would rebuild every open page in Dart
+  per event. Such a page keeps its last screen to compare; a screen it
+  sends is still whole, never a diff. The reference page always answers.
+- **The crop page is handed its title** with the blob's id, an exception to
+  principle 10 (coreaudit-11, 2026-12-24). What an output is called depends
+  on where it was opened: a timeline item's title, a run's command, or a
+  storage row's name, which comes from the server's report that the storage
+  page holds, for a session that may not be on this device. No shared
+  concept can load it. The page cleans the title and uses it only in its
+  own sentences.
 - **Migration** goes page by page. The new worker runs beside the old
   `Head` over one replica, and each step deletes what it replaced, so the
   app works at every commit.
