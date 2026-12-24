@@ -50,7 +50,8 @@ use clip::Copied;
 pub use clip::CopyTarget;
 use composer::{Composer, Sendable, composer_screen};
 pub use composer::{
-    ComposerScreen, DraftEdit, HistoryRow, HistorySearch, ShellPrompt, SnippetRow, Transcription,
+    ComposerScreen, DraftEdit, HistoryRow, HistorySearch, Microphone, ShellPrompt, SnippetRow,
+    Transcription,
 };
 pub use contexts::{ContextMove, ContextRow, Contexts};
 use contexts::{can_switch, contexts, discardable_move, label, listed, new_scope};

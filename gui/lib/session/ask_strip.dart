@@ -287,13 +287,12 @@ class _QuestionAskViewState extends State<QuestionAskView> {
     final parts = question.parts;
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final one = parts.length == 1;
     final enabled = question.canAnswer;
 
     final head = _AskHead(
       onShowCall: widget.onShowCall,
       child: Text(
-        one ? parts.single.text : 'Questions',
+        question.title,
         style: theme.textTheme.bodyMedium?.copyWith(
           fontWeight: FontWeight.bold,
         ),
@@ -318,8 +317,6 @@ class _QuestionAskViewState extends State<QuestionAskView> {
         for (var i = 0; i < parts.length; i++)
           _Question(
             part: parts[i],
-            // The head says the one question already.
-            showText: !one,
             oneTap: question.oneTap,
             own: _own[i],
             writes: _writes(i),
@@ -619,12 +616,11 @@ class _Answered extends StatelessWidget {
   }
 }
 
-/// One question: its header and, among several, its text; its options as
+/// One question: its header and, where Rust says to show it, its text; its options as
 /// tiles; and Other…, which opens a field for the user's own answer.
 class _Question extends StatelessWidget {
   const _Question({
     required this.part,
-    required this.showText,
     required this.oneTap,
     required this.own,
     required this.writes,
@@ -636,7 +632,6 @@ class _Question extends StatelessWidget {
   });
 
   final QuestionPartView part;
-  final bool showText;
 
   /// A tap on an option answers: no mark of what is picked.
   final bool oneTap;
@@ -666,7 +661,7 @@ class _Question extends StatelessWidget {
               part.header,
               style: theme.textTheme.labelMedium?.copyWith(color: colors.muted),
             ),
-          if (showText) Text(part.text, style: theme.textTheme.bodyLarge),
+          if (part.showText) Text(part.text, style: theme.textTheme.bodyLarge),
           if (!oneTap)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),

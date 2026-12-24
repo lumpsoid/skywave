@@ -25,6 +25,8 @@ pub struct QuestionAsk {
     pub from: Option<String>,
     /// The timeline's item of the call that asks, where the view shows it.
     pub call: Option<Seq>,
+    /// What heads the questions: the text of the one asked, else `Questions`.
+    pub title: String,
     /// At least one.
     pub parts: Vec<QuestionPart>,
     /// One question that takes one option: picking it answers.
@@ -41,6 +43,8 @@ pub struct QuestionPart {
     /// Short, one line; may be empty.
     pub header: String,
     pub text: String,
+    /// `text` shows with the part: the title does not say it already.
+    pub show_text: bool,
     pub options: Vec<QuestionChoice>,
     /// Any number of options, and words of the user's own besides; otherwise one
     /// of either.
@@ -159,11 +163,13 @@ fn question(
     picks: Option<&Picks>,
 ) -> QuestionAsk {
     let can_answer = question_unanswered(prompt);
+    let one = prompt.questions.len() == 1;
     let part = |(at, question): (usize, &Question)| {
         let answer = picks.and_then(|picks| picks.draft.answer(at));
         QuestionPart {
             header: clean_line(&question.header),
             text: clean(&question.text),
+            show_text: !one,
             options: question
                 .options
                 .iter()
@@ -191,6 +197,10 @@ fn question(
             .as_deref()
             .map(|from| clean_line(&format!("from subagent: {from}"))),
         call: item.and_then(seq),
+        title: match prompt.questions.as_slice() {
+            [question] => clean(&question.text),
+            _ => "Questions".to_owned(),
+        },
         parts: prompt.questions.iter().enumerate().map(part).collect(),
         one_tap: one_tap(&prompt.questions),
         can_answer,
@@ -242,5 +252,28 @@ mod tests {
             part.options,
             [choice("Rye", None), choice("Spelt", Some("| LOAF |"))]
         );
+        assert_eq!(ask.title, "Which bread?");
+        assert!(!part.show_text, "the title says it");
+    }
+
+    #[test]
+    fn several_questions_are_headed_questions_and_each_shows_its_text() {
+        let asked = |text: &str| Question {
+            header: String::new(),
+            text: text.into(),
+            options: Vec::new(),
+            multi_select: true,
+        };
+        let prompt = QuestionPrompt {
+            id: ApprovalId::new(),
+            call: None,
+            from: None,
+            questions: vec![asked("Which bread?"), asked("Which cheese?")],
+            answer: None,
+            answers: Vec::new(),
+        };
+        let ask = question(&prompt, None, None);
+        assert_eq!(ask.title, "Questions");
+        assert!(ask.parts.iter().all(|part| part.show_text));
     }
 }

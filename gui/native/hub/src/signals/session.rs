@@ -826,6 +826,18 @@ pub struct ShellPromptView {
     pub sigil: String,
 }
 
+/// Whether the composer's microphone shows (D69).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum MicrophoneView {
+    /// Not offered: shell mode, or a server that does not transcribe.
+    Off,
+    /// A recording may start.
+    Offered,
+    /// A recording of this session is on its way to text: none starts, and
+    /// the microphone shows only to stop one Dart is still recording.
+    Busy,
+}
+
 /// What a session's composer writes on this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
 pub enum ComposerModeView {
@@ -856,15 +868,17 @@ pub struct ComposerScreenView {
     pub to_label: Option<String>,
     /// In shell mode, the prompt at the start of the field.
     pub prompt: Option<ShellPromptView>,
-    /// The microphone may show (D69): agent mode, and the server transcribes
-    /// recordings. Dart adds its own platform check.
-    pub microphone: bool,
+    /// Whether the microphone shows (D69). Dart adds its own platform check.
+    pub microphone: MicrophoneView,
     /// The session's recording on its way to text; `None` without one, and
     /// once its words are in `text`.
     pub transcription: Option<ComposerTranscription>,
     /// This device's snippets of the mode's kind, for the picker, the most
     /// recently used or saved first.
     pub snippets: Vec<SnippetView>,
+    /// What is written can be kept as a snippet (`SaveAsSnippet`): it is not
+    /// blank.
+    pub can_save_snippet: bool,
     /// `Send` does something: there is something to send, and nothing it must
     /// wait for.
     pub can_send: bool,
@@ -917,7 +931,7 @@ pub enum ShownView {
         view: SessionViewKind,
         /// Under the header, in order: Chat, then Shell while the server runs
         /// shell commands (or shell mode is on), then Screen where it drives
-        /// screens.
+        /// screens. Empty when Chat is the only one: nothing to switch to.
         tabs: Vec<ViewTab>,
     },
     /// A subagent's own steps: its timeline, with no tabs.
@@ -1157,6 +1171,8 @@ pub struct SessionQuestionView {
     pub from: Option<String>,
     /// The timeline row of the call that asks (to reveal it).
     pub call_key: Option<String>,
+    /// What heads the questions: the text of the one asked, else `Questions`.
+    pub title: String,
     /// At least one.
     pub parts: Vec<QuestionPartView>,
     /// One question that takes one option: picking it answers.
@@ -1173,6 +1189,8 @@ pub struct QuestionPartView {
     /// Short, one line; may be empty.
     pub header: String,
     pub text: String,
+    /// `text` shows with the part: the title does not say it already.
+    pub show_text: bool,
     pub options: Vec<QuestionChoiceView>,
     /// Any number of options, and words of the user's own besides; otherwise
     /// one of either.

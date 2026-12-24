@@ -127,9 +127,10 @@ ComposerScreenView composerWith({
   HistorySearchView? historySearch,
   String? toLabel,
   ShellPromptView? prompt,
-  bool microphone = false,
+  MicrophoneView microphone = MicrophoneView.off,
   ComposerTranscription? transcription,
   List<SnippetView> snippets = const [],
+  bool canSaveSnippet = false,
   bool? canSend,
   String? sendNote,
   String? unsavedNote,
@@ -145,6 +146,7 @@ ComposerScreenView composerWith({
   microphone: microphone,
   transcription: transcription,
   snippets: snippets,
+  canSaveSnippet: canSaveSnippet,
   canSend: canSend ?? text.trim().isNotEmpty,
   sendNote: sendNote,
   unsavedNote: unsavedNote,
@@ -160,9 +162,10 @@ const blankComposer = ComposerScreenView(
   historySearch: null,
   toLabel: null,
   prompt: null,
-  microphone: false,
+  microphone: MicrophoneView.off,
   transcription: null,
   snippets: [],
+  canSaveSnippet: false,
   canSend: false,
   sendNote: null,
   unsavedNote: null,
@@ -551,20 +554,24 @@ ApprovalPromptView approvalWith({
 );
 
 /// The session's own view on [view], with Shell and Screen offered as the
-/// server's; Shell too while it is on, as Rust does.
+/// server's; Shell too while it is on, as Rust does. Chat alone has no tabs,
+/// as Rust sends none.
 ShownViewSession tabsWith({
   SessionViewKind view = SessionViewKind.chat,
   bool shell = false,
   bool screen = false,
-}) => ShownViewSession(
-  view: view,
-  tabs: [
-    const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
-    if (shell || view == SessionViewKind.shell)
-      const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
-    if (screen) const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
-  ],
-);
+}) {
+  final withShell = shell || view == SessionViewKind.shell;
+  return ShownViewSession(
+    view: view,
+    tabs: [
+      if (withShell || screen)
+        const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
+      if (withShell) const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
+      if (screen) const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
+    ],
+  );
+}
 
 /// A subagent's own view, headed by [header].
 ShownViewSubagent shownSubagent(SubagentHeaderView header) =>

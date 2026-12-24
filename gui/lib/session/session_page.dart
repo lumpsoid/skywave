@@ -1072,8 +1072,8 @@ class _Column extends StatelessWidget {
 const viewTabsHeight = 40.0;
 
 /// The tabs under the header: the views as Rust lists them (Chat, Shell,
-/// Screen), then in the chat view Search at the right end. A lone Chat
-/// tab is left out: there is nothing to switch to.
+/// Screen; none when Chat is the only one), then in the chat view Search at
+/// the right end.
 class _ViewTabs extends StatelessWidget {
   const _ViewTabs({
     required this.view,
@@ -1115,7 +1115,7 @@ class _ViewTabs extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
             child: Row(
               children: [
-                if (tabs.length > 1)
+                if (tabs.isNotEmpty)
                   SegmentedButton<SessionViewKind>(
                     key: const Key('view-tabs'),
                     showSelectedIcon: false,

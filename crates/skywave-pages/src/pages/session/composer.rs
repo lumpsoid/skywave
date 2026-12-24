@@ -43,15 +43,16 @@ pub struct ComposerScreen {
     pub to_label: Option<&'static str>,
     /// In shell mode, the prompt at the start of the field.
     pub prompt: Option<ShellPrompt>,
-    /// The microphone may show (D69): agent mode, and the server transcribes
-    /// recordings.
-    pub microphone: bool,
+    /// Whether the microphone shows (D69).
+    pub microphone: Microphone,
     /// The session's recording on its way to text; `None` without one, and
     /// once its words are in `text`.
     pub transcription: Option<Transcription>,
     /// This device's snippets of the mode's kind, the most recently used or
     /// saved first.
     pub snippets: Vec<SnippetRow>,
+    /// What is written can be kept as a snippet: it is not blank.
+    pub can_save_snippet: bool,
     /// Send does something: there is something to send, and nothing it must
     /// wait for.
     pub can_send: bool,
@@ -59,6 +60,19 @@ pub struct ComposerScreen {
     pub send_note: Option<String>,
     /// The draft could not be saved on this device; it is tried again.
     pub unsaved_note: Option<&'static str>,
+}
+
+/// Whether the composer's microphone shows (D69). A recording runs on the
+/// head, which alone knows whether one is under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Microphone {
+    /// Not offered: shell mode, or a server that does not transcribe.
+    Off,
+    /// A recording may start.
+    Offered,
+    /// A recording of this session is on its way to text: none starts, and
+    /// the microphone shows only to stop one the head is still recording.
+    Busy,
 }
 
 /// What the user typed: the field's whole text and the cursor, in the field
@@ -228,12 +242,24 @@ impl Composer {
             })
     }
 
+    /// What is written can be kept as a snippet: it is not blank.
+    fn savable(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+
     fn screen(&self, view: &SessionComposerView, attachments: Sendable) -> ComposerScreen {
         let shell = self.shell();
         let refusal = if shell {
             self.text.trim().is_empty().then_some(Refusal::Nothing)
         } else {
             send_refusal(&self.text, attachments)
+        };
+        let transcription = match &view.transcription {
+            Some(TranscriptionState::Transcribing) => Some(Transcription { failure: None }),
+            Some(TranscriptionState::Failed(reason)) => Some(Transcription {
+                failure: Some(reason.clone()),
+            }),
+            Some(TranscriptionState::Ready(_)) | None => None,
         };
         ComposerScreen {
             mode: self.mode,
@@ -257,15 +283,16 @@ impl Composer {
                     sigil: prompt.sigil,
                 }
             }),
-            microphone: !shell && view.transcribe_offered,
-            transcription: match &view.transcription {
-                Some(TranscriptionState::Transcribing) => Some(Transcription { failure: None }),
-                Some(TranscriptionState::Failed(reason)) => Some(Transcription {
-                    failure: Some(reason.clone()),
-                }),
-                Some(TranscriptionState::Ready(_)) | None => None,
+            microphone: if shell || !view.transcribe_offered {
+                Microphone::Off
+            } else if transcription.is_some() {
+                Microphone::Busy
+            } else {
+                Microphone::Offered
             },
+            transcription,
             snippets: view.snippets.iter().map(snippet_row).collect(),
+            can_save_snippet: self.savable(),
             can_send: refusal.is_none(),
             send_note: refusal.and_then(Refusal::note),
             unsaved_note: self
@@ -725,7 +752,7 @@ impl SessionPage {
         self.follow_composer(now, modules.core);
         let saved = self
             .open_composer(session, modules.core)
-            .filter(|composer| !composer.text.trim().is_empty())
+            .filter(|composer| composer.savable())
             .map(|composer| Action::SaveSnippet {
                 name,
                 text: composer.text.clone(),

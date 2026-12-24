@@ -5,9 +5,10 @@ use std::time::Instant;
 
 use skywave_pages::pages::session::{
     AgentSettings, Ask, Attachments, BackgroundWork, ComposerScreen, ContextMove,
-    ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, HistorySearch, Now,
-    NowState, PromptField, QuestionAsk, QuestionPart, Recreate, SafetyCheck, SessionModules,
-    SessionPage, SessionScreen, SessionShow, Shown, StopTarget as PageStopTarget, ViewKind,
+    ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, HistorySearch,
+    Microphone, Now, NowState, PromptField, QuestionAsk, QuestionPart, Recreate, SafetyCheck,
+    SessionModules, SessionPage, SessionScreen, SessionShow, Shown, StopTarget as PageStopTarget,
+    ViewKind,
 };
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
@@ -26,11 +27,11 @@ use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
     ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextMoveView,
     ContextRow, ContextsView, CopyWhat, CreatePrompt, CreatePromptIntent, EffortOption,
-    HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
-    NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView,
-    QuestionPartView, SafetyCheckView, SessionFrameView, SessionHit, SessionIntent,
-    SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
-    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
+    HistoryRowView, HistorySearchView, LoopRow, MicrophoneView, ModeOption, ModelOption, NoteView,
+    NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage,
+    QuestionChoiceView, QuestionPartView, SafetyCheckView, SessionFrameView, SessionHit,
+    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView,
+    SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
 use crate::views::key_string;
 
@@ -753,7 +754,11 @@ fn composer_view(composer: ComposerScreen) -> ComposerScreenView {
             when_label: prompt.when_label.map(str::to_owned),
             sigil: prompt.sigil.to_owned(),
         }),
-        microphone: composer.microphone,
+        microphone: match composer.microphone {
+            Microphone::Off => MicrophoneView::Off,
+            Microphone::Offered => MicrophoneView::Offered,
+            Microphone::Busy => MicrophoneView::Busy,
+        },
         transcription: composer
             .transcription
             .map(|transcription| ComposerTranscription {
@@ -770,6 +775,7 @@ fn composer_view(composer: ComposerScreen) -> ComposerScreenView {
                 text: snippet.text,
             })
             .collect(),
+        can_save_snippet: composer.can_save_snippet,
         can_send: composer.can_send,
         send_note: composer.send_note,
         unsaved_note: composer.unsaved_note.map(str::to_owned),
@@ -983,6 +989,7 @@ fn question_view(ask: QuestionAsk) -> SessionQuestionView {
         question_id: ask.question.0.to_string(),
         from: ask.from,
         call_key: ask.call.map(call_key),
+        title: ask.title,
         parts: ask.parts.into_iter().map(part_view).collect(),
         one_tap: ask.one_tap,
         can_answer: ask.can_answer,
@@ -995,6 +1002,7 @@ fn part_view(part: QuestionPart) -> QuestionPartView {
     QuestionPartView {
         header: part.header,
         text: part.text,
+        show_text: part.show_text,
         options: part
             .options
             .into_iter()

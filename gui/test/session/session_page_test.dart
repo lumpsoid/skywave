@@ -1121,7 +1121,21 @@ void main() {
       const SessionIntentInsertSnippet(sessionId: 's1', snippetId: 'a'),
     );
 
+    // Rust, not the field's text, offers to save what is written.
     await tester.enterText(find.byType(TextField), 'ship it');
+    session.show(
+      composer: composerWith(
+        snippets: const [
+          SnippetView(
+            snippetId: 'a',
+            label: 'run every test',
+            text: 'run every test',
+          ),
+        ],
+        canSaveSnippet: true,
+      ),
+    );
+    await tester.pump();
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('composer-snippets')));
@@ -1172,9 +1186,11 @@ void main() {
       Set<int> picked = const {},
       String own = '',
       int rev = 0,
+      bool showText = true,
     }) => QuestionPartView(
       header: 'Bread',
       text: text,
+      showText: showText,
       multiSelect: multi,
       options: [
         QuestionChoiceView(
@@ -1194,12 +1210,14 @@ void main() {
 
     AskView asks(
       List<QuestionPartView> parts, {
+      String title = 'Questions',
       bool oneTap = false,
       bool canSend = false,
       GivenAnswerView? answer,
     }) => AskViewQuestion(
       question: SessionQuestionView(
         questionId: 'q1',
+        title: title,
         parts: parts,
         oneTap: oneTap,
         canAnswer: answer == null,
@@ -1208,8 +1226,14 @@ void main() {
       ),
     );
 
-    AskView oneTap({bool canSend = false}) =>
-        asks([part('Which bread?')], oneTap: true, canSend: canSend);
+    /// One question, which heads the strip, so its part leaves its text out.
+    AskView oneTap({bool canSend = false, GivenAnswerView? answer}) => asks(
+      [part('Which bread?', showText: false)],
+      title: 'Which bread?',
+      oneTap: true,
+      canSend: canSend,
+      answer: answer,
+    );
 
     SessionIntent pick(int part, int option, {bool on = true}) =>
         SessionIntentPick(
@@ -1289,6 +1313,7 @@ void main() {
       tester,
     ) async {
       final session = await pumpAsk(tester, oneTap());
+      expect(find.text('Which bread?'), findsOneWidget, reason: 'once: title');
       expect(ownField, findsNothing);
       await tapIn(tester, find.text('Other…'));
       expect(sendButton(tester).onPressed, isNull, reason: 'Rust says when');
@@ -1309,6 +1334,8 @@ void main() {
         ]),
       );
       expect(find.text('Barley'), findsOneWidget, reason: 'as Rust kept it');
+      expect(find.text('Questions'), findsOneWidget, reason: 'Rust\'s title');
+      expect(find.text('Which toppings?'), findsOneWidget);
       await tapIn(tester, find.text('Spelt').last);
       await tapIn(tester, find.text('Rye').last);
       expect(session.asked, [pick(1, 1, on: false), pick(1, 0)]);
@@ -1342,7 +1369,7 @@ void main() {
         await showAsk(
           tester,
           session,
-          asks([part('Which bread?')], oneTap: true, answer: answer),
+          oneTap(answer: answer),
         );
         expect(find.text(answer.label), findsOneWidget);
         expect(find.text('Send'), findsNothing);
@@ -2660,7 +2687,8 @@ void main() {
       expect(find.byType(NowStripView), findsOneWidget);
     });
 
-    testWidgets('a lone Chat tab is left out, but Search stays', (
+    testWidgets('no tabs from Rust (Chat alone) leave no tab row, but '
+        'Search stays', (
       tester,
     ) async {
       await pumpSession(tester, sessionId: 's1', timeline: holding([]));

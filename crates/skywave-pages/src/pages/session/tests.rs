@@ -97,6 +97,12 @@ impl Fixture {
     /// The server's `hello`; `views` says whether it runs shell commands and
     /// drives screens.
     fn hello_offering(&self, bypass: bool, views: bool) {
+        self.hello_with(bypass, views, false);
+    }
+
+    /// The server's `hello`, as [`Fixture::hello_offering`]; `transcribe`
+    /// says whether it transcribes recordings.
+    fn hello_with(&self, bypass: bool, views: bool, transcribe: bool) {
         self.seam
             .hello_received(&skywave_proto::HelloResponse {
                 protocol_version: skywave_proto::PROTOCOL_VERSION,
@@ -115,7 +121,7 @@ impl Fixture {
                 login_expires: None,
                 agent_login_offered: false,
                 agent_logged_out: false,
-                transcribe: false,
+                transcribe,
             })
             .unwrap();
     }
@@ -1677,10 +1683,11 @@ fn subagent_of(shown: Shown) -> ShownSubagent {
 fn the_tabs_are_what_the_server_offers() {
     use ViewKind::{Chat, Screen, Shell};
     let mut f = Fixture::new();
-    assert_eq!(tabs_of(&f.on_screen().shown), (Chat, vec![Chat]));
+    // A lone Chat tab is not offered: there is nothing to switch to.
+    assert_eq!(tabs_of(&f.on_screen().shown), (Chat, vec![]));
     for view in [Shell, Screen] {
         let shown = f.show_view(view).unwrap().unwrap().shown;
-        assert_eq!(tabs_of(&shown), (Chat, vec![Chat]), "not offered");
+        assert_eq!(tabs_of(&shown), (Chat, vec![]), "not offered");
     }
     f.hello_offering(false, true);
     let all = vec![Chat, Shell, Screen];
@@ -1693,7 +1700,7 @@ fn the_tabs_are_what_the_server_offers() {
     let shown = f.synced().unwrap().shown;
     assert_eq!(tabs_of(&shown), (Shell, vec![Chat, Shell]));
     let shown = f.show_view(Chat).unwrap().unwrap().shown;
-    assert_eq!(tabs_of(&shown), (Chat, vec![Chat]));
+    assert_eq!(tabs_of(&shown), (Chat, vec![]));
 }
 
 #[test]
@@ -2336,6 +2343,9 @@ fn a_snippet_is_saved_from_the_composer_and_put_in_at_the_cursor() {
     });
     let labels: Vec<_> = shown.snippets.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(labels, ["commit this", "tests"]);
+    assert!(shown.can_save_snippet);
+    f.type_in(rev, "  ", false, Instant::now());
+    assert!(!f.shown_composer().can_save_snippet, "blank");
 
     let tests = shown.snippets[1].id;
     f.type_at(rev, "😀: now", 2);
@@ -2433,6 +2443,9 @@ fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
     let mut f = Fixture::new();
     let requests = f.seam.take_requests().unwrap();
     let rev = f.on_screen().composer.rev;
+    assert_eq!(f.on_screen().composer.microphone, Microphone::Off);
+    f.hello_with(false, false, true);
+    assert_eq!(f.synced().unwrap().composer.microphone, Microphone::Offered);
     let recording = f._dir.path().join("recording.m4a");
     std::fs::write(&recording, b"audio").unwrap();
     let path = recording.clone();
@@ -2440,6 +2453,7 @@ fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
         page.transcribe(session, path, Instant::now(), modules)
     });
     assert_eq!(shown.transcription, Some(Transcription { failure: None }));
+    assert_eq!(shown.microphone, Microphone::Busy, "none starts");
     let req = requests
         .try_iter()
         .find_map(|request| match request {

@@ -2231,8 +2231,8 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
 - **View tabs** (`SessionShown`'s `shown`, a `ShownView`): a row under
   the header, Chat, Shell (while the server runs shell commands, or in
   shell mode) and Screen (where the server drives screens), with
-  Search at its right end in Chat; a lone Chat tab is
-  left out, and a subagent's view has no row: it is `ShownView::Subagent`,
+  Search at its right end in Chat; the core sends no tabs when Chat is
+  the only one (nothing to switch to), and a subagent's view has no row: it is `ShownView::Subagent`,
   with its header. A subagent's view is a route of Dart's,
   `SubagentRoute(sessionId, call)`, over its session's page or the subagent
   it runs under: a row's or a task's Open pushes it, its page's
@@ -2452,9 +2452,10 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   (`DownloadBlob`) or, once loaded, opens it (`OpenFull`, or the local file
   for a message still queued).
 - **Microphone** (D69, Android only for now, `gui/lib/session/voice.dart`).
-  `ComposerScreenView::microphone` is set in agent mode when the session view says
-  the server transcribes; Dart shows the mic button then, on Android, while
-  no transcription of the session shows. A tap asks for the microphone
+  `ComposerScreenView::microphone` (`MicrophoneView`) is `Offered` in agent mode when the
+  session view says the server transcribes, `Busy` while a transcription of the session
+  is on its way, else `Off`; on Android Dart shows the mic button when `Offered`, and when
+  `Busy` only to stop a recording it is still making. A tap asks for the microphone
   (`record`'s `hasPermission`; a refusal is a note over the field until the next tap) and records AAC in
   an M4A file in the temporary directory, mono at 16 kHz and 32 kbit/s. A
   bar above the field counts the seconds and has a ✕ that throws the
