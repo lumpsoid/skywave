@@ -1,11 +1,12 @@
-//! Skywave terminal head: renders the core's [`ViewState`] and turns keys
-//! into core [`Action`](skywave_replica::Action)s. No client logic lives here
-//! (D2).
+//! Skywave terminal head: renders the core's
+//! [`ViewState`](skywave_replica::ViewState), read again whenever
+//! [`Core::changes`] moved, and turns keys into core
+//! [`Action`](skywave_replica::Action)s. No client logic lives here (D2).
 //!
 //! - [`app`]: the latest snapshot plus head-only presentation state; keys in,
 //!   actions out.
 //! - [`ui`]: pure render functions over an [`App`].
-//! - [`client`]: the core, its sync engine and the threads beside it.
+//! - [`client`]: the core, its sync engine and the replica's owner beside it.
 //! - [`clipboard`]: copies to the terminal's clipboard (OSC 52).
 //! - [`notify`]: alerts for new approvals (bell, OSC 9/777).
 //! - [`run`]: the terminal event loop; [`handle_key`], [`copy`], [`alert`],
@@ -29,10 +30,10 @@ use std::time::{Duration, Instant};
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEvent};
 use crossterm::execute;
 use skywave_present::policy::{DraftSaver, ReadMarker};
-use skywave_replica::{Action, Core, Link, ViewState};
+use skywave_replica::{Action, Core, Link};
 
 pub use app::App;
-pub use client::Client;
+pub use client::{Client, ClientEvent};
 pub use notify::Notify;
 
 /// How often the screen refreshes while a retry countdown or a running
@@ -40,7 +41,8 @@ pub use notify::Notify;
 const TICK: Duration = Duration::from_millis(250);
 
 enum Msg {
-    View(Box<ViewState>),
+    /// The replica's owner wrote what sync brought.
+    Synced,
     Term(Event),
     TermFailed(io::Error),
     /// SIGHUP, SIGTERM or SIGINT: leave as quitting does.
@@ -53,8 +55,8 @@ enum Msg {
 #[derive(Debug)]
 pub enum RunError {
     Terminal(io::Error),
-    /// Sync or snapshots may have stopped for good; carrying on would show
-    /// a screen that silently never changes.
+    /// Sync may have stopped for good; carrying on would show a screen
+    /// that silently never changes.
     CoreFailed(String),
 }
 
@@ -76,32 +78,30 @@ impl std::fmt::Display for RunError {
 impl std::error::Error for RunError {}
 
 /// Runs the TUI over `core` until the user quits, a SIGHUP, SIGTERM or
-/// SIGINT arrives or the core fails, which `failures` tells, alerting to new approvals as `notify`
-/// says. Every exit (quit, signal, a failed terminal read, a failed core)
-/// goes through [`shut_down`] and restores the terminal; a panic restores
-/// it too.
-pub fn run(core: &Core, failures: Receiver<String>, notify: Notify) -> Result<(), RunError> {
+/// SIGINT arrives or the core fails, alerting to new approvals as `notify`
+/// says. `events` tells when the replica's owner wrote (the screen is read
+/// again if the core changed) and when the core failed. Every exit (quit,
+/// signal, a failed terminal read, a failed core) goes through
+/// [`shut_down`] and restores the terminal; a panic restores it too.
+pub fn run(core: &Core, events: Receiver<ClientEvent>, notify: Notify) -> Result<(), RunError> {
     let tmux = notify::in_tmux();
     let (tx, rx) = mpsc::channel();
 
-    // Snapshots, from the core's delivery thread: the callback only
-    // forwards, so it never holds up delivery.
-    let views = tx.clone();
-    let subscription = core.subscribe(move |view| {
-        let _ = views.send(Msg::View(Box::new(view)));
-    });
-    let Ok(Msg::View(first)) = rx.recv() else {
-        unreachable!("the first message is the snapshot subscribe delivers");
-    };
-    let mut app = App::new(*first);
+    // Read before the first view, so a change after it is never missed.
+    let mut changes = core.changes();
+    let mut app = App::new(core.view());
 
-    // Only after the first snapshot, which the line above expects first.
     let signals = signals::forward(tx.clone(), || Msg::Signal)?;
-    // On a thread of its own; it ends when nothing is left that can fail.
-    let failed = tx.clone();
+    // On a thread of its own; it ends when nothing is left that can write
+    // or fail.
+    let beside = tx.clone();
     thread::spawn(move || {
-        for message in failures {
-            let _ = failed.send(Msg::CoreFailed(message));
+        for event in events {
+            let msg = match event {
+                ClientEvent::Synced => Msg::Synced,
+                ClientEvent::Failed(message) => Msg::CoreFailed(message),
+            };
+            let _ = beside.send(msg);
         }
     });
 
@@ -159,7 +159,7 @@ pub fn run(core: &Core, failures: Receiver<String>, notify: Notify) -> Result<()
                 .chain(std::iter::from_fn(|| rx.try_recv().ok()))
             {
                 match msg {
-                    Msg::View(view) => app.set_view(*view),
+                    Msg::Synced => {}
                     Msg::Term(Event::Key(key)) => {
                         handle_key(&mut app, core, key);
                         copy(&mut app, &mut io::stdout(), clipboard::max());
@@ -173,20 +173,32 @@ pub fn run(core: &Core, failures: Receiver<String>, notify: Notify) -> Result<()
                 if app.ui().quit {
                     return Ok(());
                 }
+                refresh(&mut app, core, &mut changes);
             }
             fetch_expanded(&mut app, core);
             save_draft(&mut app, core, Instant::now(), false);
             mark_read(&mut app, core, Instant::now(), false);
+            // What the steps above wrote is drawn next, not on the next message.
+            refresh(&mut app, core, &mut changes);
         }
     })();
     // A quit key has saved already, and this finds nothing left; a signal
     // or a failed read (an SSH drop) has not.
     shut_down(&mut app, core);
     signals.close();
-    core.unsubscribe(subscription);
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::try_restore()?;
     result
+}
+
+/// Shows what `core` shows now if it changed since `changes`, the count
+/// [`Core::changes`] gave when the app last read it, and moves `changes` on.
+pub fn refresh(app: &mut App, core: &Core, changes: &mut u64) {
+    let now = core.changes();
+    if now != *changes {
+        *changes = now;
+        app.set_view(core.view());
+    }
 }
 
 /// Handles a key press: its action goes to `core`. The open session's draft

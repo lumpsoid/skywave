@@ -562,10 +562,7 @@ impl Client {
             ..EngineConfig::new(spy.clone())
         };
         let (core, running) = Running::open(dir, config);
-        let (tx, views) = watch::channel(core.view());
-        core.subscribe(move |view| {
-            tx.send_replace(view);
-        });
+        let views = running.views();
         Client {
             seam: core.seam(),
             core,
@@ -587,9 +584,10 @@ impl Client {
         running.stop(core);
     }
 
-    /// Snapshots older than the call — the delivery thread may not have
-    /// caught up with a dispatch yet — do not count.
+    /// Snapshots older than the call do not count.
     async fn wait(&self, what: &str, done: impl Fn(&Client, &ViewState) -> bool) -> ViewState {
+        // A change this thread made (a dispatch) is not the owner's to send.
+        self.running.show(&self.core);
         let mut views = self.views.clone();
         tokio::time::timeout(SOON, async {
             let mut caught_up = false;

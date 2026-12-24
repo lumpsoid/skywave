@@ -1,15 +1,12 @@
-//! [`Core`]: the client's public face. It owns the local store, runs the
-//! pure [`Model`] and pushes a full [`ViewState`] to subscribers after every
-//! change.
+//! [`Core`]: the client's public face. It owns the local store and runs
+//! the pure [`Model`]; heads read it when [`Core::changes`] says it changed.
 
-use std::any::Any;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::Utc;
 
@@ -73,21 +70,13 @@ impl CoreError {
 }
 
 /// Why [`Core::close`] did not close the store: another handle still holds it
-/// (a clone of the core, a [`Seam`], a [`Deliverer`] still running), so it
-/// closes when that goes.
+/// (a clone of the core, a [`Seam`]), so it closes when that goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the core is still in use elsewhere; its store stays open")]
 pub struct StillInUse;
 
-/// Handle returned by [`Core::subscribe`], for [`Core::unsubscribe`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SubscriptionId(u64);
-
-type Callback = Box<dyn FnMut(ViewState) + Send>;
-
 /// The client core. Cheap to clone; every clone is the same core. It runs
-/// nothing itself: whoever opens it runs the engine and, if it wants
-/// snapshots off the changing threads, a [`Deliverer`].
+/// nothing itself: whoever opens it runs the engine.
 #[derive(Clone)]
 pub struct Core {
     pub(crate) shared: Arc<Shared>,
@@ -109,31 +98,8 @@ pub(crate) struct Shared {
     requests: Box<dyn Fn(Request) + Send + Sync>,
     /// A detached core's receiver, for [`Seam::take_requests`].
     pub(crate) request_rx: Mutex<Option<Receiver<Request>>>,
-    delivery: Delivery,
     /// Last, so it is released only once the store above has closed.
     _lock: DataDirLock,
-}
-
-/// Runs a core's subscriber callbacks on the thread that calls
-/// [`run`](Deliverer::run), and alone does so from
-/// [`Core::deliver_apart`] until it is dropped. A handle to the core: it must
-/// go before [`Core::close`].
-pub struct Deliverer(Arc<Shared>);
-
-impl Deliverer {
-    /// Delivers until [`Core::stop_delivery`]. A panic in a callback is
-    /// logged and skipped; any other is the caller's to catch, and nothing
-    /// is delivered here any more.
-    pub fn run(self) {
-        self.0.deliver_until_stopped();
-    }
-}
-
-impl Drop for Deliverer {
-    fn drop(&mut self) {
-        // From now on whoever publishes delivers.
-        lock(&self.0.delivery.pending).apart = false;
-    }
 }
 
 pub(crate) struct State {
@@ -156,7 +122,7 @@ pub(crate) struct State {
     leases: HashMap<BlobId, u64>,
     /// The last lease handed out; never reused in this process.
     last_lease: u64,
-    /// Bumped for every change, so delivery never goes back in time.
+    /// Bumped for every change: [`Core::changes`].
     pub(crate) version: u64,
 }
 
@@ -218,66 +184,6 @@ impl Core {
             let effects = state.model.dispatch(action);
             state.run_effects(effects, data_dir, requests)
         })
-    }
-
-    /// Registers `callback`, calls it with the current snapshot, then
-    /// again after every change. Snapshots arrive in order; one may be
-    /// skipped in favour of a newer one (the first, too, if a change
-    /// overtakes it). Callbacks may call [`dispatch`](Core::dispatch) but
-    /// must not call `subscribe` or `unsubscribe`, which would wait for
-    /// themselves.
-    ///
-    /// While a [`Deliverer`] is out ([`deliver_apart`](Core::deliver_apart)),
-    /// its thread runs every callback, one at a time — the first snapshot
-    /// too, so this returns without waiting for it. Whoever changes the core
-    /// only marks the change and returns; the deliverer renders the latest
-    /// snapshot and hands it on, skipping those that a newer change overtook.
-    /// A slow callback delays only later snapshots.
-    ///
-    /// Without one, whoever changes the core — or calls `subscribe` or
-    /// `unsubscribe` — runs the callbacks before returning, unless another
-    /// thread is delivering already, which then delivers its snapshot too.
-    pub fn subscribe(&self, callback: impl FnMut(ViewState) + Send + 'static) -> SubscriptionId {
-        let id = {
-            let mut subs = lock(&self.shared.delivery.subscribers);
-            let id = SubscriptionId(subs.next_id);
-            subs.next_id += 1;
-            subs.list.push(Subscriber {
-                id,
-                last: None,
-                callback: Box::new(callback),
-            });
-            id
-        };
-        // Nothing changed, but this subscriber has seen nothing yet.
-        self.shared.publish();
-        id
-    }
-
-    /// Detaches the callback `id`; once this returns it is not called
-    /// again, since it waits for a callback in progress to return. Like
-    /// [`subscribe`](Core::subscribe), it must not be called from a
-    /// callback.
-    pub fn unsubscribe(&self, id: SubscriptionId) {
-        lock(&self.shared.delivery.subscribers)
-            .list
-            .retain(|s| s.id != id);
-        // Snapshots published while we held the list are still waiting.
-        self.shared.deliver_inline();
-    }
-
-    /// From now on snapshots are delivered by the returned [`Deliverer`]
-    /// alone, on the thread it is run on. Have one at a time.
-    pub fn deliver_apart(&self) -> Deliverer {
-        lock(&self.shared.delivery.pending).apart = true;
-        Deliverer(self.shared.clone())
-    }
-
-    /// Makes [`Deliverer::run`] return once the callback in progress has.
-    /// Does not wait for it: join its thread.
-    pub fn stop_delivery(&self) {
-        lock(&self.shared.delivery.pending).apart = false;
-        self.shared.delivery.wake.notify_all();
     }
 
     /// The core's one database connection, for the modules that keep their
@@ -607,7 +513,8 @@ impl Core {
         lock(&self.shared.state).version
     }
 
-    /// The current snapshot, for heads that poll instead of subscribing.
+    /// The current snapshot, for a head that reads it when
+    /// [`changes`](Core::changes) moved.
     pub fn view(&self) -> ViewState {
         lock(&self.shared.state).model.view()
     }
@@ -619,7 +526,7 @@ impl Core {
 
     /// Closes the store, so the same data dir can be opened again at once,
     /// unless another handle still holds it. The caller stops what it runs
-    /// beside the core first: the engine, the [`Deliverer`] and the
+    /// beside the core first: the engine and the
     /// [`SyncInbox`](crate::SyncInbox).
     pub fn close(self) -> Result<(), StillInUse> {
         // The last handle closes the store (and its SQLite connection) here.
@@ -659,15 +566,13 @@ impl Shared {
             }),
             requests,
             request_rx: Mutex::new(request_rx),
-            delivery: Delivery::default(),
             _lock: lock,
         }))
     }
 
     /// Runs `change` under the state lock, hands the requests it pushed to
-    /// the engine and publishes the change — also after an error, since
-    /// the model may have been resynced. The snapshot is rendered at
-    /// delivery, not here.
+    /// the engine and counts the change — also after an error, since the
+    /// model may have been resynced.
     ///
     /// Every request `change` pushed is sent, whether it then returns `Ok`
     /// or `Err`: a step that committed before a later one failed must
@@ -684,131 +589,23 @@ impl Shared {
         &self,
         change: impl FnOnce(&mut State, &mut Vec<Request>) -> Result<R, E>,
     ) -> Result<R, E> {
-        let outcome = {
-            let mut state = lock(&self.state);
-            let mut requests = Vec::new();
-            let result = change(&mut state, &mut requests);
-            state.version += 1;
-            // Whatever made the crop page's blob available (a download, a
-            // local crop, opening the page), its count is asked here, once.
-            requests.extend(state.model.count_wanted());
-            requests.extend(state.model.want_captures());
-            for request in requests {
-                (self.requests)(request);
-            }
-            result
-        };
-        self.publish();
-        outcome
+        let mut state = lock(&self.state);
+        let mut requests = Vec::new();
+        let result = change(&mut state, &mut requests);
+        state.version += 1;
+        // Whatever made the crop page's blob available (a download, a
+        // local crop, opening the page), its count is asked here, once.
+        requests.extend(state.model.count_wanted());
+        requests.extend(state.model.want_captures());
+        for request in requests {
+            (self.requests)(request);
+        }
+        result
     }
 
     /// Asks the engine for `request`, behind what earlier changes asked.
     pub(crate) fn request(&self, request: Request) {
         (self.requests)(request);
-    }
-
-    /// Marks a snapshot due and has it delivered: by the
-    /// [`Deliverer`] if one is out, else right here.
-    fn publish(&self) {
-        let apart = {
-            let mut pending = lock(&self.delivery.pending);
-            pending.due = true;
-            pending.apart
-        };
-        if apart {
-            self.delivery.wake.notify_one();
-        } else {
-            self.drain(false);
-        }
-    }
-
-    /// Delivers what is due here, unless a [`Deliverer`] does.
-    fn deliver_inline(&self) {
-        if !lock(&self.delivery.pending).apart {
-            self.drain(false);
-        }
-    }
-
-    /// [`Deliverer::run`]'s loop. Once stopped, it delivers what is left
-    /// if nobody else is delivering, as any publisher would.
-    fn deliver_until_stopped(&self) {
-        let delivery = &self.delivery;
-        loop {
-            {
-                let mut pending = lock(&delivery.pending);
-                while !pending.due && pending.apart {
-                    pending = delivery
-                        .wake
-                        .wait(pending)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                }
-                if !pending.apart {
-                    break;
-                }
-                pending.due = false;
-            }
-            // One round per hold of the list, so a stream of changes does
-            // not keep `subscribe` and `unsubscribe` waiting.
-            self.hand_out(&mut lock(&delivery.subscribers), true);
-        }
-        self.drain(true);
-    }
-
-    /// Delivers what is due if nobody else holds the subscriber list; the
-    /// holder delivers it otherwise.
-    fn drain(&self, contain: bool) {
-        let subs = match self.delivery.subscribers.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
-        };
-        self.deliver(subs, contain);
-    }
-
-    /// Hands out snapshots until nothing is due, then lets go of the list.
-    fn deliver(&self, mut subs: MutexGuard<'_, Subscribers>, contain: bool) {
-        loop {
-            {
-                let mut pending = lock(&self.delivery.pending);
-                if !pending.due {
-                    // Release the list while `pending` is still locked, so
-                    // a publisher either sees us holding nothing or marked
-                    // its change before we looked.
-                    drop(subs);
-                    return;
-                }
-                pending.due = false;
-            }
-            self.hand_out(&mut subs, contain);
-        }
-    }
-
-    /// Renders the latest snapshot and hands it to every subscriber that
-    /// has not seen it. With `contain`, a panicking callback is logged and
-    /// skipped, so it cannot end the delivery thread.
-    fn hand_out(&self, subs: &mut Subscribers, contain: bool) {
-        let seen = |sub: &Subscriber, version| sub.last.is_some_and(|last| last >= version);
-        let (version, view) = {
-            let state = lock(&self.state);
-            if subs.list.iter().all(|sub| seen(sub, state.version)) {
-                // Nobody to render it for.
-                return;
-            }
-            (state.version, state.model.view())
-        };
-        for sub in subs.list.iter_mut() {
-            if seen(sub, version) {
-                continue;
-            }
-            sub.last = Some(version);
-            let call = AssertUnwindSafe(|| (sub.callback)(view.clone()));
-            if !contain {
-                call();
-            } else if let Err(panic) = catch_unwind(call) {
-                let reason = panic_reason(panic.as_ref());
-                tracing::error!(reason, "subscriber callback panicked");
-            }
-        }
     }
 }
 
@@ -1046,49 +843,6 @@ impl State {
     }
 }
 
-struct Subscriber {
-    id: SubscriptionId,
-    /// Version of the last snapshot this subscriber saw; `None` before the
-    /// first.
-    last: Option<u64>,
-    callback: Callback,
-}
-
-#[derive(Default)]
-struct Subscribers {
-    next_id: u64,
-    list: Vec<Subscriber>,
-}
-
-/// Hands snapshots to subscribers in version order without holding the state
-/// lock, so a callback may dispatch. Whoever holds the subscriber list
-/// delivers: the delivery thread while it runs, else whoever marked the
-/// change; others leave it marked for the holder.
-#[derive(Default)]
-struct Delivery {
-    pending: Mutex<Pending>,
-    /// Wakes the delivery thread.
-    wake: Condvar,
-    subscribers: Mutex<Subscribers>,
-}
-
-#[derive(Default)]
-struct Pending {
-    /// Some subscriber may not have seen the latest snapshot.
-    due: bool,
-    /// A [`Deliverer`] is out and alone delivers.
-    apart: bool,
-}
-
-/// A panic's message, if it has one.
-pub(crate) fn panic_reason(panic: &(dyn Any + Send)) -> &str {
-    panic
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| panic.downcast_ref::<&str>().copied())
-        .unwrap_or("unknown panic")
-}
-
 /// Locks a mutex, carrying on after a panic elsewhere: every critical
 /// section leaves its data consistent.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1099,10 +853,6 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::Sender;
-    use std::thread::{self, JoinHandle};
-    use std::time::{Duration, Instant};
-
     use skywave_proto::{
         BlobRef, ContentHash, ContextId, Event, EventBatch, EventKind, Full, Seq, SessionId,
         ToolResult,
@@ -1112,8 +862,6 @@ mod tests {
     use crate::action::Route;
     use crate::store::DB_FILE;
     use crate::view::Screen;
-
-    const TIMEOUT: Duration = Duration::from_secs(5);
 
     /// SQLite removes the write-ahead log when its last connection closes.
     fn wal_exists(dir: &Path) -> bool {
@@ -1293,296 +1041,4 @@ mod tests {
     }
 
     // ---- delivery ----------------------------------------------------------
-
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-    /// Polls `done` until it holds.
-    fn eventually(what: &str, done: impl Fn() -> bool) {
-        let deadline = Instant::now() + TIMEOUT;
-        while !done() {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    /// The name of the thread a [`Delivering`] core's callbacks run on.
-    const DELIVERY: &str = "deliver";
-
-    /// A core whose snapshots a thread of its own delivers, as in a head.
-    struct Delivering {
-        core: Core,
-        thread: JoinHandle<()>,
-    }
-
-    impl Delivering {
-        fn open(dir: &Path) -> Delivering {
-            let core = Core::open_detached(dir).unwrap();
-            let deliverer = core.deliver_apart();
-            let thread = thread::Builder::new()
-                .name(DELIVERY.into())
-                .spawn(move || deliverer.run())
-                .unwrap();
-            Delivering { core, thread }
-        }
-
-        /// Ends the thread, which lets the core close.
-        fn close(self) {
-            self.core.stop_delivery();
-            self.thread.join().unwrap();
-            assert_eq!(self.core.close(), Ok(()));
-        }
-    }
-
-    impl std::ops::Deref for Delivering {
-        type Target = Core;
-
-        fn deref(&self) -> &Core {
-            &self.core
-        }
-    }
-
-    /// Every snapshot a subscriber received.
-    #[derive(Clone, Default)]
-    struct Views(Arc<Mutex<Vec<ViewState>>>);
-
-    impl Views {
-        fn subscribe(core: &Core) -> (Views, SubscriptionId) {
-            let views = Views::default();
-            let sink = views.clone();
-            let id = core.subscribe(move |view| lock(&sink.0).push(view));
-            (views, id)
-        }
-
-        fn count(&self) -> usize {
-            lock(&self.0).len()
-        }
-
-        fn last(&self) -> Option<ViewState> {
-            lock(&self.0).last().cloned()
-        }
-
-        /// Waits until this subscriber has seen what the core shows now.
-        fn caught_up(&self, core: &Core) {
-            eventually("the latest snapshot", || {
-                self.last().is_some_and(|last| last == core.view())
-            });
-        }
-    }
-
-    /// A callback that, while armed, reports its thread and then blocks
-    /// until released.
-    struct Gate {
-        armed: AtomicBool,
-        entered: Mutex<Sender<Option<String>>>,
-        release: Mutex<Receiver<()>>,
-        calls: AtomicUsize,
-        returned: AtomicUsize,
-    }
-
-    impl Gate {
-        fn new() -> (Arc<Gate>, Receiver<Option<String>>, Sender<()>) {
-            let (entered, entered_rx) = mpsc::channel();
-            let (release, release_rx) = mpsc::channel();
-            let gate = Arc::new(Gate {
-                armed: AtomicBool::new(true),
-                entered: Mutex::new(entered),
-                release: Mutex::new(release_rx),
-                calls: AtomicUsize::new(0),
-                returned: AtomicUsize::new(0),
-            });
-            (gate, entered_rx, release)
-        }
-
-        fn subscribe(self: &Arc<Gate>, core: &Core) -> SubscriptionId {
-            let gate = self.clone();
-            core.subscribe(move |_| gate.call())
-        }
-
-        fn call(&self) {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            let name = thread::current().name().map(str::to_owned);
-            let _ = lock(&self.entered).send(name);
-            if self.armed.load(Ordering::SeqCst) {
-                let _ = lock(&self.release).recv_timeout(TIMEOUT);
-            }
-            self.returned.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
-    #[test]
-    fn dispatch_returns_while_a_callback_blocks_the_delivery_thread() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Delivering::open(dir.path());
-        let (gate, entered, release) = Gate::new();
-        gate.subscribe(&core);
-        // The first snapshot goes out on the delivery thread too, which the
-        // gate now holds.
-        let thread = entered.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(thread.as_deref(), Some(DELIVERY));
-
-        let started = Instant::now();
-        let dispatcher = thread::spawn({
-            let core = core.core.clone();
-            move || {
-                for _ in 0..10 {
-                    navigate(&core);
-                }
-            }
-        });
-        dispatcher.join().unwrap();
-        navigate(&core);
-        assert!(
-            started.elapsed() < TIMEOUT / 2,
-            "dispatch waited for delivery"
-        );
-        assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
-
-        // Once released, the latest snapshot follows, on the same thread.
-        gate.armed.store(false, Ordering::SeqCst);
-        release.send(()).unwrap();
-        let (views, _) = Views::subscribe(&core);
-        views.caught_up(&core);
-        eventually("the gate's second call", || {
-            gate.returned.load(Ordering::SeqCst) >= 2
-        });
-        for thread in entered.try_iter() {
-            assert_eq!(thread.as_deref(), Some(DELIVERY));
-        }
-        core.close();
-    }
-
-    #[test]
-    fn every_subscriber_ends_on_the_latest_snapshot_under_concurrent_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Delivering::open(dir.path());
-        let seam = core.seam();
-        let (watching, _) = Views::subscribe(&core);
-        // A callback that dispatches from the delivery thread.
-        let (reacting, reacting_id) = {
-            let views = Views::default();
-            let sink = views.clone();
-            let handle = core.core.clone();
-            let id = core.subscribe(move |view| {
-                let mut seen = lock(&sink.0);
-                seen.push(view);
-                if seen.len() <= 3 {
-                    drop(seen);
-                    navigate(&handle);
-                }
-            });
-            (views, id)
-        };
-        let threads: Vec<_> = (0..4)
-            .map(|t| {
-                let seam = seam.clone();
-                thread::spawn(move || {
-                    for i in 0..50 {
-                        seam.set_link(crate::view::PairedLink::Online {
-                            latency_ms: t * 1000 + i,
-                        });
-                    }
-                })
-            })
-            .collect();
-        for thread in threads {
-            thread.join().unwrap();
-        }
-        // Each of the callback's own dispatches is heard.
-        eventually("the callback's dispatches", || reacting.count() > 3);
-        watching.caught_up(&core);
-        reacting.caught_up(&core);
-        // Its handle on the core goes with it.
-        core.unsubscribe(reacting_id);
-        drop(seam);
-        core.close();
-    }
-
-    #[test]
-    fn unsubscribe_waits_for_a_callback_in_progress_and_ends_the_calls() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Delivering::open(dir.path());
-        let (gate, entered, release) = Gate::new();
-        let id = gate.subscribe(&core);
-        entered.recv_timeout(TIMEOUT).unwrap();
-
-        let (done_tx, done) = mpsc::channel();
-        let unsubscriber = thread::spawn({
-            let core = core.core.clone();
-            move || {
-                core.unsubscribe(id);
-                let _ = done_tx.send(());
-            }
-        });
-        assert!(
-            done.recv_timeout(Duration::from_millis(200)).is_err(),
-            "unsubscribe returned during the callback"
-        );
-        release.send(()).unwrap();
-        done.recv_timeout(TIMEOUT).unwrap();
-        unsubscriber.join().unwrap();
-        assert_eq!(gate.returned.load(Ordering::SeqCst), 1);
-
-        // Changes after it reach the others, never the gate.
-        gate.armed.store(false, Ordering::SeqCst);
-        let (views, _) = Views::subscribe(&core);
-        views.caught_up(&core);
-        let before = views.count();
-        navigate(&core);
-        eventually("the change", || views.count() > before);
-        assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
-        core.close();
-    }
-
-    #[test]
-    fn delivery_stops_once_the_callback_in_progress_returns() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Delivering::open(dir.path());
-        navigate(&core);
-        let (gate, entered, release) = Gate::new();
-        gate.subscribe(&core);
-        entered.recv_timeout(TIMEOUT).unwrap();
-        let shared = Arc::downgrade(&core.shared);
-        let releaser = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            release.send(()).unwrap();
-        });
-        core.close();
-        assert_eq!(gate.returned.load(Ordering::SeqCst), 1);
-        assert!(shared.upgrade().is_none());
-        assert!(!wal_exists(dir.path()));
-        releaser.join().unwrap();
-    }
-
-    #[test]
-    fn a_panicking_callback_does_not_end_delivery() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Delivering::open(dir.path());
-        core.subscribe(|_| panic!("callback blew up"));
-        let (views, _) = Views::subscribe(&core);
-        views.caught_up(&core);
-        let before = views.count();
-        navigate(&core);
-        eventually("a later snapshot", || views.count() > before);
-        views.caught_up(&core);
-        core.close();
-    }
-
-    #[test]
-    fn without_a_deliverer_the_caller_delivers_before_it_returns() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
-        let caller = thread::current().id();
-        let on_caller = Arc::new(AtomicBool::new(true));
-        let flag = on_caller.clone();
-        let views = Views::default();
-        let sink = views.clone();
-        core.subscribe(move |view| {
-            flag.fetch_and(thread::current().id() == caller, Ordering::SeqCst);
-            lock(&sink.0).push(view);
-        });
-        assert_eq!(views.count(), 1);
-        navigate(&core);
-        assert_eq!(views.last(), Some(core.view()));
-        assert!(on_caller.load(Ordering::SeqCst));
-    }
 }

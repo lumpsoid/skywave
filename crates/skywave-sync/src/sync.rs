@@ -1842,6 +1842,9 @@ mod tests {
     struct Owner {
         seam: Seam,
         inbox: Mutex<SyncInbox>,
+        /// The link as the core showed it when the owner started, then after
+        /// every report it took.
+        links: Arc<Mutex<Vec<Link>>>,
         /// Where its orders and answers go.
         engine: Box<dyn Fn(Request) + Send + Sync>,
     }
@@ -1851,6 +1854,7 @@ mod tests {
             Arc::new(Owner {
                 seam: seam.clone(),
                 inbox: Mutex::new(SyncInbox::new(seam.clone())),
+                links: Arc::new(Mutex::new(vec![seam.core().view().link])),
                 engine: Box::new(engine),
             })
         }
@@ -1858,9 +1862,16 @@ mod tests {
         fn reports(self: &Arc<Owner>) -> SyncReports {
             let owner = self.clone();
             SyncReports::new(move |report| {
-                owner.inbox.lock().unwrap().take(report);
+                owner.take(report);
                 owner.serve();
             })
+        }
+
+        /// Writes `report` and records the link the core shows after it.
+        fn take(&self, report: SyncReport) {
+            self.inbox.lock().unwrap().take(report);
+            let link = self.seam.core().view().link;
+            self.links.lock().unwrap().push(link);
         }
 
         /// Passes on the orders, answers and outbox changes the core asked
@@ -1873,10 +1884,7 @@ mod tests {
                     Some(request @ (Request::Link { .. } | Request::Blob { .. })) => {
                         (self.engine)(request);
                     }
-                    Some(Request::OutboxChanged) => {
-                        let mut inbox = self.inbox.lock().unwrap();
-                        inbox.take(SyncReport::OutboxChanged);
-                    }
+                    Some(Request::OutboxChanged) => self.take(SyncReport::OutboxChanged),
                     Some(_) => {}
                     None => return,
                 }
@@ -1997,6 +2005,7 @@ mod tests {
 
     /// An engine over a detached core, with the replica's owner beside it.
     struct TestEngine {
+        owner: Arc<Owner>,
         task: JoinHandle<()>,
         requests: mpsc::UnboundedSender<Request>,
         suspended: watch::Sender<bool>,
@@ -2019,6 +2028,7 @@ mod tests {
                 suspended_rx,
             );
             TestEngine {
+                owner,
                 task: tokio::spawn(engine.run()),
                 requests,
                 suspended,
@@ -2035,10 +2045,6 @@ mod tests {
     async fn backoff_progresses_and_resets_on_the_paused_clock() {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let links = Arc::new(Mutex::new(Vec::new()));
-        let sink = links.clone();
-        seam.core()
-            .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(FlakyServer::default());
         let fake = server.clone();
@@ -2054,7 +2060,9 @@ mod tests {
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config).spawn();
+        let link = TestLink::new(&seam, config);
+        let links = link.owner.links.clone();
+        let link = link.spawn();
 
         // The wall clock moves with the paused one and a failing `hello`
         // takes no time, so each failure lands on the previous `retry_at`:
@@ -2158,10 +2166,6 @@ mod tests {
     async fn retry_now_skips_the_wait_and_keeps_the_bookkeeping() {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let links = Arc::new(Mutex::new(Vec::new()));
-        let sink = links.clone();
-        seam.core()
-            .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(FlakyServer::default());
         let fake = server.clone();
@@ -2175,6 +2179,7 @@ mod tests {
             ..EngineConfig::default()
         };
         let link = TestLink::new(&seam, config);
+        let links = link.owner.links.clone();
         let retry_now = link.ctx.retry_now.clone();
         let link = link.spawn();
 
@@ -2358,10 +2363,6 @@ mod tests {
         let commands: Vec<_> = (0..4)
             .map(|n| enqueue(&seam, &format!("m{n}")).id)
             .collect();
-        let links = Arc::new(Mutex::new(Vec::new()));
-        let sink = links.clone();
-        seam.core()
-            .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(CuttingServer::default());
         let fake = server.clone();
@@ -2376,7 +2377,9 @@ mod tests {
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config).spawn();
+        let link = TestLink::new(&seam, config);
+        let links = link.owner.links.clone();
+        let link = link.spawn();
 
         // `retry_at - offline_since` is the delay when the stretch started
         // at this very failure. Snapshots for outbox changes repeat the
@@ -2500,12 +2503,9 @@ mod tests {
     async fn resume_after_a_sleep_connects_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let links = Arc::new(Mutex::new(Vec::new()));
-        let sink = links.clone();
-        seam.core()
-            .subscribe(move |view| sink.lock().unwrap().push(view.link));
         let (server, slept, config) = long_waits();
         let engine = TestEngine::spawn(&seam, config);
+        let links = engine.owner.links.clone();
 
         hellos(&server, 1).await;
         while attempts(&links.lock().unwrap()) != [1] {
@@ -3234,10 +3234,6 @@ mod tests {
         let seam = paired_seam(dir.path());
         create(&seam, "/slow");
         create(&seam, "/later");
-        let links = Arc::new(Mutex::new(Vec::new()));
-        let sink = links.clone();
-        seam.core()
-            .subscribe(move |view| sink.lock().unwrap().push(view.link));
 
         let server = Arc::new(StallingServer {
             stalls: AtomicUsize::new(3),
@@ -3258,7 +3254,9 @@ mod tests {
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config).spawn();
+        let link = TestLink::new(&seam, config);
+        let links = link.owner.links.clone();
+        let link = link.spawn();
 
         while !seam.pending_outbox().unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(100)).await;

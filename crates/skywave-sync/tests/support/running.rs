@@ -1,17 +1,24 @@
 //! A core with its engine and the owner that writes what sync brings, as a
-//! head runs them. Snapshots are delivered by whoever changes the core.
+//! head runs them. The owner reads the core after each report it takes, as a
+//! head reads it when it changed.
+
+// `blobs.rs` includes this file alone and reads no links.
+#![allow(dead_code)]
 
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{Core, SyncInbox};
+use skywave_replica::{Core, Link, SyncInbox, ViewState};
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
+use tokio::sync::watch;
 
 pub struct Running {
     pub engine: SyncEngine,
     owner: JoinHandle<()>,
+    views: Arc<watch::Sender<ViewState>>,
+    links: Arc<Mutex<Vec<Link>>>,
 }
 
 impl Running {
@@ -19,9 +26,20 @@ impl Running {
         let (requests, waiting) = engine_requests();
         let (core, start) = Core::open(dir, requests).unwrap();
         let mut inbox = SyncInbox::new(core.seam());
+        let view = core.view();
+        let links = Arc::new(Mutex::new(vec![view.link.clone()]));
+        let views = Arc::new(watch::channel(view).0);
         let (reported, reports) = mpsc::channel();
+        let (shown, seen, reader) = (views.clone(), links.clone(), core.clone());
         // Ends once the engine, which has the only sender, is gone.
-        let owner = thread::spawn(move || reports.iter().for_each(|report| inbox.take(report)));
+        let owner = thread::spawn(move || {
+            for report in reports {
+                inbox.take(report);
+                let view = reader.view();
+                seen.lock().unwrap().push(view.link.clone());
+                shown.send_replace(view);
+            }
+        });
         let engine = SyncEngine::start(
             start,
             config,
@@ -30,13 +48,39 @@ impl Running {
             |message| eprintln!("{message}"),
         )
         .unwrap();
-        (core, Running { engine, owner })
+        (
+            core,
+            Running {
+                engine,
+                owner,
+                views,
+                links,
+            },
+        )
+    }
+
+    /// The core's view as the owner last read it, or [`show`](Running::show)
+    /// last sent it, then every later one.
+    pub fn views(&self) -> watch::Receiver<ViewState> {
+        self.views.subscribe()
+    }
+
+    /// Sends what `core` shows now, after a change made outside the owner
+    /// (a dispatch).
+    pub fn show(&self, core: &Core) {
+        self.views.send_replace(core.view());
+    }
+
+    /// The link as the core showed it at open, then after every report the
+    /// owner took.
+    pub fn links(&self) -> Vec<Link> {
+        self.links.lock().unwrap().clone()
     }
 
     /// Stops the engine and closes `core`, whose last other handle the caller
     /// has dropped, so its data dir can be opened again.
     pub fn stop(self, core: Core) {
-        let Running { engine, owner } = self;
+        let Running { engine, owner, .. } = self;
         // Off the runtime: a shutdown refuses to block a runtime thread.
         thread::spawn(move || {
             engine.shutdown(Duration::from_secs(20)).unwrap();

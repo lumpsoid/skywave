@@ -415,10 +415,7 @@ impl Client {
     /// cold start.
     pub fn open_in(dir: TempDir, config: EngineConfig) -> Client {
         let (core, running) = Running::open(dir.path(), config);
-        let (tx, views) = watch::channel(core.view());
-        core.subscribe(move |view| {
-            tx.send_replace(view);
-        });
+        let views = running.views();
         Client {
             dir,
             seam: core.seam(),
@@ -430,8 +427,7 @@ impl Client {
 
     /// Waits until `done` holds for the latest snapshot (and whatever else
     /// it checks), re-checking on every new snapshot. Snapshots older than
-    /// the call — the delivery thread may not have caught up with a
-    /// dispatch yet — do not count.
+    /// the call do not count.
     pub async fn wait(&self, what: &str, done: impl Fn(&Client, &ViewState) -> bool) -> ViewState {
         self.wait_within(SOON, what, done).await
     }
@@ -442,6 +438,8 @@ impl Client {
         what: &str,
         done: impl Fn(&Client, &ViewState) -> bool,
     ) -> ViewState {
+        // A change this thread made (a dispatch) is not the owner's to send.
+        self.running.show(&self.core);
         let mut views = self.views.clone();
         tokio::time::timeout(limit, async {
             let mut caught_up = false;

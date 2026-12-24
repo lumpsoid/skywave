@@ -21,11 +21,11 @@ use serde_json::json;
 use skywave_proto::{
     Event, EventKind, Question, QuestionAnswer, QuestionOption, Seq, SessionState,
 };
-use skywave_replica::{Backoff, Link, Screen, Store, ViewState};
+use skywave_replica::{Backoff, Link, Screen, Store};
 use skywave_replica_https::{HttpsConnector, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
-use skywave_tui::{App, Client, ui};
+use skywave_tui::{App, Client, ClientEvent, ui};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
 use skywaved::identity::ServerIdentity;
 use skywaved::pairing;
@@ -149,7 +149,11 @@ impl Drop for Daemon {
 struct Tui {
     dir: TempDir,
     client: Client,
-    views: mpsc::UnboundedReceiver<ViewState>,
+    /// What the threads beside the core said, as `run` hears it.
+    events: mpsc::UnboundedReceiver<ClientEvent>,
+    /// What [`Core::changes`](skywave_replica::Core::changes) said when the
+    /// app last read the core.
+    changes: u64,
     app: App,
 }
 
@@ -165,55 +169,52 @@ impl Tui {
             device_name: Some(name.into()),
             ..config()
         };
-        let (failed, _) = std::sync::mpsc::channel();
-        let client = Client::open(dir.path(), config, failed).unwrap();
-        let core = client.core();
-        let (tx, views) = mpsc::unbounded_channel();
-        core.subscribe(move |view| {
-            let _ = tx.send(view);
+        let (sent, beside) = std::sync::mpsc::channel();
+        let client = Client::open(dir.path(), config, sent).unwrap();
+        // On a thread of its own, as in `run`; it ends with the client.
+        let (tx, events) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for event in beside {
+                if tx.send(event).is_err() {
+                    return;
+                }
+            }
         });
+        let core = client.core();
+        let changes = core.changes();
         let app = App::new(core.view());
         let mut tui = Tui {
             dir,
             client,
-            views,
+            events,
+            changes,
             app,
         };
-        tui.settle();
+        tui.refresh();
         tui
     }
 
-    /// Takes every snapshot already pushed.
-    fn pump(&mut self) {
-        while let Ok(view) = self.views.try_recv() {
-            self.app.set_view(view);
+    /// Hears what the threads beside the core said so far, then reads the
+    /// core if it changed, as the event loop does after each message.
+    fn refresh(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            self.heard(event);
         }
+        skywave_tui::refresh(&mut self.app, self.client.core(), &mut self.changes);
     }
 
-    /// Takes snapshots until the app shows what the core did when called:
-    /// the delivery thread hands them on shortly after a change, and a
-    /// user types slower than that.
-    fn settle(&mut self) {
-        let target = self.client.core().view();
-        let deadline = std::time::Instant::now() + SOON;
-        loop {
-            self.pump();
-            if *self.app.view() == target || *self.app.view() == self.client.core().view() {
-                return;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the snapshot never arrived"
-            );
-            std::thread::sleep(Duration::from_millis(1));
+    fn heard(&self, event: ClientEvent) {
+        match event {
+            ClientEvent::Synced => {}
+            ClientEvent::Failed(message) => panic!("the client failed: {message}"),
         }
     }
 
     /// A key press; its action goes to the core, as the event loop does.
     fn key_event(&mut self, key: KeyEvent) {
-        self.pump();
+        self.refresh();
         skywave_tui::handle_key(&mut self.app, self.client.core(), key);
-        self.settle();
+        self.refresh();
     }
 
     fn key(&mut self, code: KeyCode) {
@@ -251,13 +252,13 @@ impl Tui {
     async fn wait(&mut self, what: &str, done: impl Fn(&App, &str) -> bool) -> String {
         let deadline = tokio::time::Instant::now() + SOON;
         loop {
-            self.pump();
+            self.refresh();
             let screen = self.screen();
             if done(&self.app, &screen) {
                 return screen;
             }
-            match tokio::time::timeout_at(deadline, self.views.recv()).await {
-                Ok(Some(view)) => self.app.set_view(view),
+            match tokio::time::timeout_at(deadline, self.events.recv()).await {
+                Ok(Some(event)) => self.heard(event),
                 Ok(None) => panic!("core gone"),
                 Err(_) => panic!("timed out waiting for {what}; screen:\n{screen}"),
             }

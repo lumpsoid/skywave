@@ -3,7 +3,7 @@
 //! in through `core.seam()`, and frames are checked on ratatui's
 //! `TestBackend`.
 
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
@@ -41,7 +41,8 @@ struct Harness {
     core: Core,
     seam: Seam,
     requests: Receiver<Request>,
-    views: Receiver<ViewState>,
+    /// What [`Core::changes`] said when the app last read the core.
+    changes: u64,
     app: App,
     t0: Instant,
 }
@@ -55,16 +56,15 @@ impl Harness {
         let core = Core::open_detached(dir.path()).unwrap();
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
-        let (tx, views) = mpsc::channel();
-        core.subscribe(move |view| tx.send(view).unwrap());
+        let changes = core.changes();
         let t0 = Instant::now();
-        let app = App::new(views.recv().unwrap());
+        let app = App::new(core.view());
         Harness {
             dir,
             core,
             seam,
             requests,
-            views,
+            changes,
             app,
             t0,
         }
@@ -142,23 +142,14 @@ impl Harness {
         h
     }
 
-    /// Takes the snapshots the core pushed, then asks for what expanded
-    /// items need, as the event loop does; until a fetch brings no new
-    /// snapshot.
+    /// Reads the core if it changed, then asks for what expanded items
+    /// need, as the event loop does; until a fetch changes nothing.
     fn sync(&mut self) {
-        let mut fetched = false;
         loop {
-            match self.views.try_recv() {
-                Ok(view) => {
-                    self.app.set_view(view);
-                    fetched = false;
-                }
-                Err(TryRecvError::Empty) if fetched => return,
-                Err(TryRecvError::Empty) => {
-                    skywave_tui::fetch_expanded(&mut self.app, &self.core);
-                    fetched = true;
-                }
-                Err(TryRecvError::Disconnected) => panic!("core gone"),
+            skywave_tui::refresh(&mut self.app, &self.core, &mut self.changes);
+            skywave_tui::fetch_expanded(&mut self.app, &self.core);
+            if self.core.changes() == self.changes {
+                return;
             }
         }
     }

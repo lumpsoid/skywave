@@ -70,8 +70,9 @@ the library by its package name and its Android, Linux and Apple builds link
 ## Core / head contract
 
 ```rust
-core.dispatch(Action)          // intents: SendMessage, Approve(id), OpenSession, ...
-core.subscribe(|ViewState| ..) // immutable per-screen snapshots
+core.dispatch(Action)  // intents: SendMessage, Approve(id), OpenSession, ...
+core.changes()         // the count of changes: read the core again when it moved
+core.view()            // the TUI's snapshot; the GUI's pages read narrower views
 ```
 
 - The core owns all logic and the storage (SQLite); the network and its tokio
@@ -1068,11 +1069,12 @@ D9. The server owns a CA; every device holds a certificate it signed.
 ## Client core
 
 `skywave-replica`. `Core::open(data_dir, requests)`, `dispatch(Action)`,
-`subscribe(ViewState)` and `searcher()` (its search blocks, see **Search**
-below). The core runs nothing itself: no runtime, no thread. The state machine
-(`Model`) does no I/O: the network tasks receive `Request`s and report
-results as `SyncReport`s to the replica's owner, `SyncInbox` (see **Sync
-engine**); every report is persisted, then pushed as a new `ViewState`.
+`changes()`, `view()` and `searcher()` (its search blocks, see **Search**
+below). The core runs nothing itself: no runtime, no thread, and it pushes
+nothing. The state machine (`Model`) does no I/O: the network tasks receive
+`Request`s and report results as `SyncReport`s to the replica's owner,
+`SyncInbox` (see **Sync engine**); every report is persisted, and the head
+reads the core again once `Core::changes`, the core's count of changes, moved.
 
 The head runs what goes beside the core, and stops it before
 `Core::close`:
@@ -1086,15 +1088,13 @@ The head runs what goes beside the core, and stops it before
   `Transport` and pairs. The real one is `HttpsConnector`, in
   `skywave-replica-https`.
 - The `SyncInbox`, which writes what the engine reports: the GUI hub's worker
-  runs it (see **The worker**), the TUI a thread of its own (`Client`).
-- The TUI's delivery thread, `skywave-deliver`: it runs the `Deliverer` the
-  core hands out (`Core::deliver_apart`), which calls the subscribers. Without
-  one, whoever changes the core delivers. The GUI hub subscribes to nothing:
-  its worker reads the core as it needs and compares `Core::changes`, the
-  core's count of changes, to know when to look again.
+  runs it (see **The worker**), the TUI a thread of its own (`Client`), which
+  tells the TUI's loop after each report it wrote (`ClientEvent::Synced`).
+  The GUI's worker compares `Core::changes` after each request; the TUI's loop
+  after each message and after its own idle saves, and reads `Core::view()`
+  when it moved.
 
-A panic in a subscriber's callback is logged and skipped. A panic anywhere
-else on those threads would stop sync or snapshots for good with nothing to
+A panic on those threads would stop sync for good with nothing to
 show for it, so it is caught and told to the head: the engine tells the
 `failed` it was started with of the first panic in any of its tasks (link,
 blob downloader, listings, pairing), and the head's threads do the same. A

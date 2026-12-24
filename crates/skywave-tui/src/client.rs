@@ -1,6 +1,6 @@
 //! [`Client`]: the core and all that runs beside it. The core runs nothing
-//! itself, so the TUI starts its sync engine and gives the replica's owner and
-//! the snapshots a thread each.
+//! itself, so the TUI starts its sync engine and gives the replica's owner a
+//! thread, which says when what it wrote changed the core.
 
 use std::any::Any;
 use std::io;
@@ -40,6 +40,16 @@ enum ToOwner {
     Stop,
 }
 
+/// What the threads beside the core tell the TUI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientEvent {
+    /// The replica's owner wrote a report: the core may show something new.
+    Synced,
+    /// The engine or a thread beside the core panicked: from then on sync
+    /// may have stopped for good.
+    Failed(String),
+}
+
 /// An open core with its engine running. Dropping it stops them all and
 /// closes the core.
 pub struct Client {
@@ -47,18 +57,18 @@ pub struct Client {
     /// `None` once stopped.
     engine: Option<SyncEngine>,
     to_owner: Sender<ToOwner>,
-    /// The replica's owner and the delivery thread.
+    /// The replica's owner.
     threads: Vec<JoinHandle<()>>,
 }
 
 impl Client {
     /// Opens the core over `data_dir` and starts its engine, tuned by
-    /// `config`. What panics beside the core is sent to `failed`: from then
-    /// on sync or snapshots may have stopped for good.
+    /// `config`. Each report the owner writes, and what panics beside the
+    /// core, is sent to `events`.
     pub fn open(
         data_dir: &Path,
         config: EngineConfig,
-        failed: Sender<String>,
+        events: Sender<ClientEvent>,
     ) -> Result<Client, OpenError> {
         let (requests, waiting) = engine_requests();
         let (core, start) = Core::open(data_dir, requests).map_err(OpenError::Core)?;
@@ -72,13 +82,13 @@ impl Client {
         };
 
         let mut inbox = SyncInbox::new(client.core.seam());
-        client.spawn("skywave-inbox", &failed, move || {
+        let synced = events.clone();
+        client.spawn("skywave-inbox", &events, move || {
             while let Ok(ToOwner::Report(report)) = reports.recv() {
                 inbox.take(report);
+                let _ = synced.send(ClientEvent::Synced);
             }
         })?;
-        let deliverer = client.core.deliver_apart();
-        client.spawn("skywave-deliver", &failed, move || deliverer.run())?;
 
         let reported = client.to_owner.clone();
         let engine = SyncEngine::start(
@@ -86,7 +96,7 @@ impl Client {
             config,
             waiting,
             move |report| drop(reported.send(ToOwner::Report(report))),
-            move |message| drop(failed.send(message)),
+            move |message| drop(events.send(ClientEvent::Failed(message))),
         )
         .map_err(OpenError::Start)?;
         client.engine = Some(engine);
@@ -97,20 +107,21 @@ impl Client {
         &self.core
     }
 
-    /// Runs `work` on a thread `name`, whose panic is sent to `failed`.
+    /// Runs `work` on a thread `name`, whose panic is sent to `events`.
     fn spawn(
         &mut self,
         name: &'static str,
-        failed: &Sender<String>,
+        events: &Sender<ClientEvent>,
         work: impl FnOnce() + Send + 'static,
     ) -> Result<(), OpenError> {
-        let failed = failed.clone();
+        let failed = events.clone();
         let thread = thread::Builder::new()
             .name(name.into())
             .spawn(move || {
                 if let Err(panic) = catch_unwind(AssertUnwindSafe(work)) {
                     let reason = panic_text(panic.as_ref());
-                    let _ = failed.send(format!("the thread {name} panicked: {reason}"));
+                    let message = format!("the thread {name} panicked: {reason}");
+                    let _ = failed.send(ClientEvent::Failed(message));
                 }
             })
             .map_err(OpenError::Start)?;
@@ -126,7 +137,6 @@ impl Drop for Client {
             let _ = engine.shutdown(SHUTDOWN_TIMEOUT);
         }
         let _ = self.to_owner.send(ToOwner::Stop);
-        self.core.stop_delivery();
         for thread in self.threads.drain(..) {
             // Its panic was caught and sent on.
             let _ = thread.join();

@@ -54,27 +54,12 @@ async fn an_unpaired_device_is_unpaired_until_it_pairs() {
     client.dispatch(Action::RetryNow);
     assert_eq!(client.core.view().link, Link::Unpaired);
 
-    let (sink, mut links) = tokio::sync::watch::channel(Vec::new());
-    let watched = links.clone();
-    client
-        .core
-        .subscribe(move |view| sink.send_modify(|links| links.push(view.link)));
-    // The first snapshot comes on the delivery thread; pairing before it
-    // arrives could let a newer one overtake it.
-    tokio::time::timeout(SOON, links.wait_for(|links| !links.is_empty()))
-        .await
-        .expect("the sink's first snapshot")
-        .unwrap();
     daemon.pair(&client, &proxy.address()).await;
 
-    let links = tokio::time::timeout(
-        SOON,
-        links.wait_for(|links| matches!(links.last(), Some(Link::Online { .. }))),
-    )
-    .await
-    .unwrap_or_else(|_| panic!("the sink never saw online: {:?}", watched.borrow()))
-    .unwrap()
-    .clone();
+    client
+        .wait("online", |_, view| matches!(view.link, Link::Online { .. }))
+        .await;
+    let links = client.running.links();
     assert_eq!(links.first(), Some(&Link::Unpaired));
     let paired = links
         .iter()
@@ -1691,10 +1676,7 @@ async fn a_server_error_on_a_send_does_not_stop_the_pull() {
     let session = a.create_session(&daemon).await;
     daemon.settle(&[&a, &b], SOON).await;
 
-    let links = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = links.clone();
-    a.core
-        .subscribe(move |view| sink.lock().unwrap().push(view.link));
+    let before = a.running.links().len();
     a.dispatch(Action::SendMessage {
         session_id: session,
         text: "poison".into(),
@@ -1709,9 +1691,7 @@ async fn a_server_error_on_a_send_does_not_stop_the_pull() {
     })
     .await;
     assert_eq!(
-        links
-            .lock()
-            .unwrap()
+        a.running.links()[before..]
             .iter()
             .filter(|l| is_reconnecting(l))
             .count(),
@@ -1738,7 +1718,7 @@ async fn a_server_error_on_a_send_does_not_stop_the_pull() {
             .any(|e| e.command.id == poison && e.status == OutboxStatus::Undeliverable)
     })
     .await;
-    let links = links.lock().unwrap().clone();
+    let links = a.running.links()[before..].to_vec();
     assert!(!links.is_empty());
     assert!(
         links.iter().all(|link| !is_reconnecting(link)),

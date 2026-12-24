@@ -1,7 +1,7 @@
 //! Skywave client core: all client logic lives here; heads only render.
 //!
 //! Heads use [`Core::open`], [`Core::dispatch`] with an [`Action`], and
-//! [`Core::subscribe`] to receive [`ViewState`] snapshots (architecture.md "Client core"). They
+//! read the core again when [`Core::changes`] moved (architecture.md "Client core"). They
 //! depend on this crate only, never on `skywave-proto`. The core runs
 //! nothing: the head starts the sync engine (`skywave-sync`), which pairs,
 //! pulls the log, drains the outbox and reconnects, from what the core opened
@@ -61,7 +61,7 @@ pub mod workdir;
 
 pub use action::{Action, Route};
 pub use blobs::{blob_dir, part_path, read_head, remove_blob_files, searched_text};
-pub use client::{Core, CoreError, Deliverer, StillInUse, SubscriptionId};
+pub use client::{Core, CoreError, StillInUse};
 pub use completion::Completer;
 pub use conversations::Conversations;
 pub use engine::backoff::Backoff;

@@ -3,8 +3,6 @@
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
-use std::thread;
 
 use chrono::{TimeZone, Utc};
 use skywave_proto::{
@@ -40,27 +38,6 @@ fn view_state_is_owned_clone_and_send() {
     assert_owned_snapshot::<ViewState>();
     assert_owned_snapshot::<Core>();
     assert_owned_snapshot::<Seam>();
-}
-
-/// Every snapshot a subscriber received.
-#[derive(Clone, Default)]
-struct Views(Arc<Mutex<Vec<ViewState>>>);
-
-impl Views {
-    fn subscribe(core: &Core) -> Views {
-        let views = Views::default();
-        let sink = views.clone();
-        core.subscribe(move |view| sink.0.lock().unwrap().push(view));
-        views
-    }
-
-    fn count(&self) -> usize {
-        self.0.lock().unwrap().len()
-    }
-
-    fn last(&self) -> ViewState {
-        self.0.lock().unwrap().last().cloned().expect("a snapshot")
-    }
 }
 
 fn credentials() -> PairedCredentials {
@@ -130,10 +107,8 @@ fn session_view(view: &ViewState) -> &SessionView {
 fn pairing_runs_through_the_seam_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open_detached(dir.path()).unwrap();
-    let views = Views::subscribe(&core);
-    assert_eq!(views.count(), 1, "current snapshot right away");
-    assert!(matches!(views.last().screen, Screen::Pairing(_)));
-    assert_eq!(views.last().link, Link::Unpaired);
+    assert!(matches!(core.view().screen, Screen::Pairing(_)));
+    assert_eq!(core.view().link, Link::Unpaired);
 
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
@@ -157,13 +132,13 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
     // Nothing to retry while unpaired, even mid-pairing.
     core.dispatch(Action::RetryNow).unwrap();
     assert!(drain(&requests).is_empty());
-    assert_eq!(views.last().link, Link::Unpaired);
+    assert_eq!(core.view().link, Link::Unpaired);
     let pairing_status = |view: ViewState| match view.screen {
         Screen::Pairing(pairing) => pairing.status,
         other => panic!("expected pairing, got {other:?}"),
     };
     assert_eq!(
-        pairing_status(views.last()),
+        pairing_status(core.view()),
         PairingStatus::InProgress {
             address: addr("srv:7443")
         }
@@ -171,7 +146,7 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
 
     seam.pairing_failed("wrong code");
     assert_eq!(
-        pairing_status(views.last()),
+        pairing_status(core.view()),
         PairingStatus::Failed {
             address: "srv:7443".into(),
             reason: "wrong code".into(),
@@ -183,7 +158,7 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
     let device = creds.device_id;
     seam.pairing_succeeded(&addr("srv:7443"), creds).unwrap();
     assert!(matches!(drain(&requests).last(), Some(Request::Connect(_))));
-    let view = views.last();
+    let view = core.view();
     assert_eq!(view.link, Link::Connecting);
     assert!(matches!(view.screen, Screen::SessionList(_)));
     assert_eq!(seam.pairing().unwrap().credentials.device_id, device);
@@ -320,7 +295,6 @@ fn a_pinned_pem_without_a_certificate_has_no_fingerprint() {
 fn offline_send_is_persisted_first_and_appears_once() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, requests, device) = paired_core(dir.path());
-    let views = Views::subscribe(&core);
     let sid = SessionId::new();
     seam.apply_events(&EventBatch {
         from: Seq(1),
@@ -363,7 +337,7 @@ fn offline_send_is_persisted_first_and_appears_once() {
             attachments: Vec::new(),
         }
     );
-    let view = views.last();
+    let view = core.view();
     assert_eq!(view.queued, 1);
     let timeline = &session_view(&view).timeline;
     // Row 0 is the session's creation.
@@ -389,7 +363,7 @@ fn offline_send_is_persisted_first_and_appears_once() {
     assert_eq!(pending.len(), 1);
     assert!(seam.command_sending(command.id).unwrap());
     assert!(matches!(
-        session_view(&views.last()).timeline[1],
+        session_view(&core.view()).timeline[1],
         TimelineItem::Pending {
             outgoing: Outgoing::Sending,
             ..
@@ -413,7 +387,7 @@ fn offline_send_is_persisted_first_and_appears_once() {
         }],
     })
     .unwrap();
-    let live = views.last();
+    let live = core.view();
     assert_eq!(live.queued, 0);
     let timeline = &session_view(&live).timeline;
     // Sent once, answered after; all by this device's clock.
@@ -1127,84 +1101,6 @@ fn deleted_session_stays_gone_after_restart() {
     );
 }
 
-#[test]
-fn callbacks_may_dispatch_and_every_subscriber_ends_on_the_latest_snapshot() {
-    let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, _) = paired_core(dir.path());
-
-    // A callback that reacts to a snapshot by dispatching must not deadlock.
-    let reacting = Views::default();
-    let sink = reacting.clone();
-    let handle = core.clone();
-    core.subscribe(move |view| {
-        let on_settings = matches!(view.screen, Screen::Settings(_));
-        sink.0.lock().unwrap().push(view);
-        if !on_settings {
-            handle.dispatch(Action::Navigate(Route::Settings)).unwrap();
-        }
-    });
-    assert!(matches!(core.view().screen, Screen::Settings(_)));
-    assert!(matches!(reacting.last().screen, Screen::Settings(_)));
-
-    let watching = Views::subscribe(&core);
-    let threads: Vec<_> = (0..4)
-        .map(|t| {
-            let seam = seam.clone();
-            thread::spawn(move || {
-                for i in 0..50 {
-                    seam.set_link(PairedLink::Online {
-                        latency_ms: t * 1000 + i,
-                    });
-                }
-            })
-        })
-        .collect();
-    for thread in threads {
-        thread.join().unwrap();
-    }
-    let latest = core.view();
-    assert_eq!(watching.last(), latest);
-    assert_eq!(reacting.last(), latest);
-
-    // An unsubscribed callback hears nothing more.
-    let gone = Views::default();
-    let sink = gone.clone();
-    let id = core.subscribe(move |view| sink.0.lock().unwrap().push(view));
-    core.unsubscribe(id);
-    seam.set_link(PairedLink::Connecting);
-    assert_eq!(gone.count(), 1);
-}
-
-/// Publishes a link change when dropped.
-struct PublishOnDrop(Seam);
-
-impl Drop for PublishOnDrop {
-    fn drop(&mut self) {
-        self.0.set_link(PairedLink::Online { latency_ms: 7 });
-    }
-}
-
-#[test]
-fn a_snapshot_published_during_unsubscribe_still_reaches_the_others() {
-    let dir = tempfile::tempdir().unwrap();
-    // Paired: an unpaired core has no link to set.
-    let (core, _seam, _requests, _) = paired_core(dir.path());
-    let watching = Views::subscribe(&core);
-
-    // `unsubscribe` drops the removed callback while it holds the
-    // subscriber list, so this publish finds the list taken — exactly the
-    // race with a publish from another thread, made deterministic. It
-    // leaves its snapshot to the holder, which must deliver it.
-    let guard = PublishOnDrop(core.seam());
-    let id = core.subscribe(move |_| {
-        let _ = &guard;
-    });
-    core.unsubscribe(id);
-
-    assert_eq!(core.view().link, Link::Online { latency_ms: 7 });
-    assert_eq!(watching.last(), core.view());
-}
-
 /// Between the ack of this device's switch and the pull of its event, the
 /// replica still names the old context: a message sent then goes to the
 /// switch's context all the same, or the server would refuse it.
@@ -1212,7 +1108,6 @@ fn a_snapshot_published_during_unsubscribe_still_reaches_the_others() {
 fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, _requests, me) = paired_core(dir.path());
-    let views = Views::subscribe(&core);
     let sid = SessionId::new();
     let first = ContextId::first_of(sid);
     let later = ContextId::new();
@@ -1260,7 +1155,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
         }
     };
     // The control: before the switch, messages go to the newer context.
-    assert_eq!(session_view(&views.last()).context, later);
+    assert_eq!(session_view(&core.view()).context, later);
     assert_eq!(sent_to("before"), later);
 
     core.dispatch(Action::SwitchContext {
@@ -1281,7 +1176,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
         .unwrap();
     // Acked at seq 4, the replica at seq 2: the window.
     assert_eq!(seam.cursor().unwrap(), Seq(2));
-    let view = session_view(&views.last()).clone();
+    let view = session_view(&core.view()).clone();
     assert_eq!(view.context, first);
     assert_eq!(view.switch, Some(Outgoing::Accepted(Seq(4))));
     assert_eq!(sent_to("in the window"), first);
@@ -1311,7 +1206,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
         ],
     })
     .unwrap();
-    let view = session_view(&views.last()).clone();
+    let view = session_view(&core.view()).clone();
     assert_eq!((view.context, view.switch), (first, None));
     assert_eq!(sent_to("after"), first);
 }
@@ -1324,7 +1219,6 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
 fn a_moved_context_opens_its_new_session_once_the_move_is_pulled() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, _requests, me) = paired_core(dir.path());
-    let views = Views::subscribe(&core);
     let sid = SessionId::new();
     let start = ContextId::first_of(sid);
     seam.apply_events(&EventBatch {
@@ -1420,11 +1314,7 @@ fn a_moved_context_opens_its_new_session_once_the_move_is_pulled() {
         ],
     })
     .unwrap();
-    assert_eq!(
-        session_view(&views.last()).id,
-        sid,
-        "the move is not in yet"
-    );
+    assert_eq!(session_view(&core.view()).id, sid, "the move is not in yet");
 
     seam.apply_events(&EventBatch {
         from: Seq(6),
@@ -1435,7 +1325,7 @@ fn a_moved_context_opens_its_new_session_once_the_move_is_pulled() {
         }],
     })
     .unwrap();
-    let view = session_view(&views.last()).clone();
+    let view = session_view(&core.view()).clone();
     assert_eq!(view.id, new);
     assert!(
         matches!(
