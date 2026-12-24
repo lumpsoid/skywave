@@ -47,3 +47,6 @@ serde_json.workspace = true
 skywaved = { path = "../skywaved" }
 skywave-testkit = { path = "../skywave-testkit" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

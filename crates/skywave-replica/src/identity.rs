@@ -188,6 +188,10 @@ impl Pairing {
     /// owner, flushed, renamed over the record and the rename flushed. A
     /// crash at any point leaves the old pairing or this one, never a mix
     /// of the two, nor none where there was one.
+    #[expect(
+        clippy::expect_used,
+        reason = "a record of strings and addresses always serializes"
+    )]
     pub(crate) fn save(&self, data_dir: &Path) -> Result<(), IdentityError> {
         let io_err = |path: &Path| {
             let path = path.to_path_buf();

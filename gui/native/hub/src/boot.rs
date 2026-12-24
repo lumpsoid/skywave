@@ -20,14 +20,14 @@ use crate::signals::{Boot, BootFailed};
 use crate::worker::{Out, WallClock, Worker, WorkerThread, owner_requests, sync_reports};
 
 /// The core's data dir under the directory Dart sends.
-pub const DATA_DIR: &str = "skywave";
+pub(crate) const DATA_DIR: &str = "skywave";
 
 /// Whether this device has the background service that Stay connected runs
 /// (D21): Android alone does.
 const BACKGROUND_SERVICE: bool = cfg!(target_os = "android");
 
 /// How long shutdown waits for engine work in the middle of a step.
-pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Held by whoever has a core open in this process, until it is closed.
 static CORE_SLOT: Mutex<()> = Mutex::const_new(());
@@ -36,7 +36,7 @@ static CORE_SLOT: Mutex<()> = Mutex::const_new(());
 /// arrives on `failed`. The pages run on `worker`, over the core's one
 /// database connection; it is the replica's one writer, of what the pages do
 /// and of what sync brings. Its panic arrives on `worker_failed`.
-pub struct Running {
+pub(crate) struct Running {
     pub core: Core,
     /// Keeps the replica in step with the server; the hub's lifecycle
     /// suspends and resumes it.
@@ -50,7 +50,7 @@ pub struct Running {
 /// Opens the core in `<boot.dir>/skywave` under the device name Dart sent,
 /// first resetting its replica if Dart asked, starts the sync engine and the
 /// pages' worker over the stored preferences. The error is what Dart shows.
-pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
+pub(crate) async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let failed = |message: String| BootFailed {
         message,
         unreadable: false,
@@ -188,7 +188,7 @@ impl Running {
     /// stops the engine and closes the core, on a plain
     /// thread: `SyncEngine::shutdown` refuses runtime threads. Blocks the caller until
     /// done; failures are logged.
-    pub fn close(self) {
+    pub(crate) fn close(self) {
         let Running {
             core,
             engine,
@@ -236,7 +236,7 @@ fn log_closed(closed: Result<(), CloseError>) {
 
 /// Why closing the core failed.
 #[derive(Debug)]
-pub enum CloseError {
+pub(crate) enum CloseError {
     /// No thread could be started to close it on; everything was dropped
     /// instead, which stops the engine in the background.
     Spawn(std::io::Error),

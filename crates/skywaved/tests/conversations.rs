@@ -2,6 +2,13 @@
 //! imports the conversation's history from the server's source, here the
 //! scripted [`FakeOutside`], over real TLS on 127.0.0.1.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;

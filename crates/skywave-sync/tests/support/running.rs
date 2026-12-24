@@ -17,7 +17,7 @@ use tokio::sync::watch;
 /// What a test waits on, read from the core whole: the link, the queue, the
 /// approvals and the screen.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Shown {
+pub(crate) struct Shown {
     pub link: Link,
     pub queued: usize,
     pub attention: Attention,
@@ -25,7 +25,7 @@ pub struct Shown {
 }
 
 impl Shown {
-    pub fn read(core: &Core) -> Shown {
+    pub(crate) fn read(core: &Core) -> Shown {
         let facts = core.link_facts();
         Shown {
             link: facts.link,
@@ -43,7 +43,7 @@ enum ToOwner {
     Stop,
 }
 
-pub struct Running {
+pub(crate) struct Running {
     pub engine: SyncEngine,
     owner: JoinHandle<()>,
     to_owner: mpsc::Sender<ToOwner>,
@@ -52,7 +52,7 @@ pub struct Running {
 }
 
 impl Running {
-    pub fn open(dir: &Path, config: EngineConfig) -> (Core, Running) {
+    pub(crate) fn open(dir: &Path, config: EngineConfig) -> (Core, Running) {
         let (requests, waiting) = engine_requests();
         let (to_owner, told) = mpsc::channel();
         let asked = to_owner.clone();
@@ -110,25 +110,25 @@ impl Running {
 
     /// The core's view as the owner last read it, or [`show`](Running::show)
     /// last sent it, then every later one.
-    pub fn views(&self) -> watch::Receiver<Shown> {
+    pub(crate) fn views(&self) -> watch::Receiver<Shown> {
         self.views.subscribe()
     }
 
     /// Sends what `core` shows now, after a change made outside the owner
     /// (a dispatch).
-    pub fn show(&self, core: &Core) {
+    pub(crate) fn show(&self, core: &Core) {
         self.views.send_replace(Shown::read(core));
     }
 
     /// The link as the core showed it at open, then after every report the
     /// owner took that changed the core.
-    pub fn links(&self) -> Vec<Link> {
+    pub(crate) fn links(&self) -> Vec<Link> {
         self.links.lock().unwrap().clone()
     }
 
     /// Stops the engine and closes `core`, whose last other handle the caller
     /// has dropped, so its data dir can be opened again.
-    pub fn stop(self, core: Core) {
+    pub(crate) fn stop(self, core: Core) {
         let Running {
             engine,
             owner,

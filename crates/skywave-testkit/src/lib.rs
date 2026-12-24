@@ -7,6 +7,13 @@
 //! - [`Rng`] and [`seed`]: a small seedable generator, so a failing run can
 //!   be repeated with `SKYWAVE_LINK_SEED=<seed>`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers: a helper that fails fails its test"
+)]
+
 mod proxy;
 mod rng;
 

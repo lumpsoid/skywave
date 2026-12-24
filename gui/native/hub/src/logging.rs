@@ -12,7 +12,7 @@ const DEFAULT_FILTER: &str = "info";
 static INSTALLED: Once = Once::new();
 
 /// Installs the subscriber; later calls (a hot restart's `main`) do nothing.
-pub fn init() {
+pub(crate) fn init() {
     INSTALLED.call_once(|| {
         let filter =
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));

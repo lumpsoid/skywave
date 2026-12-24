@@ -9,6 +9,13 @@
 //! Waits are bounded and driven by the core's snapshots; nothing relies on a
 //! fixed sleep.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;

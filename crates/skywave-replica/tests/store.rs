@@ -1,6 +1,13 @@
 //! Local replica behaviour: idempotent apply, gap rejection, and state that
 //! survives a reopen (cold start == normal start).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

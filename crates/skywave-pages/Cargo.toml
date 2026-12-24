@@ -29,10 +29,5 @@ tracing.workspace = true
 skywave-replica = { workspace = true, features = ["fakes"] }
 tempfile.workspace = true
 
-[lints.rust]
-unreachable_pub = "warn"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
+[lints]
+workspace = true

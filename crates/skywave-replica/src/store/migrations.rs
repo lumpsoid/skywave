@@ -1028,6 +1028,7 @@ fn v47_to_v48(_tx: &Transaction<'_>) -> Result<(), StoreError> {
 
 /// The other addresses as an older build stored them: a JSON array of
 /// canonical addresses, `None` (no row) when empty.
+#[expect(clippy::expect_used, reason = "an address serializes as a string")]
 fn other_addresses_json(addresses: &[ServerAddress]) -> Option<String> {
     (!addresses.is_empty()).then(|| serde_json::to_string(addresses).expect("addresses serialize"))
 }

@@ -3,6 +3,13 @@
 //! in through `core.seam()`, and frames are checked on ratatui's
 //! `TestBackend`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 

@@ -23,7 +23,7 @@ use crate::session::{Session, Setup, Shared};
 
 /// How costly a scenario is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tier {
+pub(crate) enum Tier {
     /// No model call: control requests, and local slash commands
     /// (`/rename`) where a conversation must exist. Seconds, no tokens.
     Quick,
@@ -31,7 +31,7 @@ pub enum Tier {
     Full,
 }
 
-pub struct Scenario {
+pub(crate) struct Scenario {
     pub name: &'static str,
     pub tier: Tier,
     pub about: &'static str,
@@ -40,7 +40,7 @@ pub struct Scenario {
 
 /// What a running scenario has: where the CLI is, its recording and its
 /// checks.
-pub struct Ctx {
+pub(crate) struct Ctx {
     pub claude: String,
     pub recorder: Shared,
     pub checks: Checks,
@@ -48,19 +48,19 @@ pub struct Ctx {
 
 impl Ctx {
     /// Starts a CLI process; it ends when dropped.
-    pub fn session(&self, setup: Setup) -> Result<Session, Stop> {
+    pub(crate) fn session(&self, setup: Setup) -> Result<Session, Stop> {
         Session::start(&self.claude, self.recorder.clone(), setup)
     }
 
     /// Starts a CLI process that may fail before the handshake ends
     /// ([`Session::start_or_refusal`]).
-    pub fn session_or_refusal(&self, setup: Setup) -> Result<Result<Session, String>, Stop> {
+    pub(crate) fn session_or_refusal(&self, setup: Setup) -> Result<Result<Session, String>, Stop> {
         Session::start_or_refusal(&self.claude, self.recorder.clone(), setup)
     }
 }
 
 /// Every scenario, cheapest first.
-pub const ALL: &[Scenario] = &[
+pub(crate) const ALL: &[Scenario] = &[
     Scenario {
         name: "handshake",
         tier: Tier::Quick,

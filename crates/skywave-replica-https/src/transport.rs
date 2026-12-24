@@ -356,6 +356,7 @@ const UNSENT_MAX: usize = 16 * 1024;
 /// flight. Linux and Android only; elsewhere the send buffer still counts
 /// as sent. Best effort: a socket that refuses keeps the default.
 #[cfg(any(target_os = "linux", target_os = "android"))]
+#[expect(clippy::expect_used, reason = "UNSENT_MAX is a small constant")]
 fn limit_unsent(tcp: &TcpStream) {
     let value = libc::c_int::try_from(UNSENT_MAX).expect("UNSENT_MAX fits a c_int");
     set_tcp_option(tcp, libc::TCP_NOTSENT_LOWAT, value, "TCP_NOTSENT_LOWAT");
@@ -378,6 +379,7 @@ const UNACKED_MAX: Duration = Duration::from_secs(20);
 /// acknowledging is never cut. Linux and Android only; elsewhere the
 /// request's own timeout finds the connection dead. Best effort.
 #[cfg(any(target_os = "linux", target_os = "android"))]
+#[expect(clippy::expect_used, reason = "UNACKED_MAX is 20 s in milliseconds")]
 fn limit_unacked(tcp: &TcpStream) {
     let value = libc::c_int::try_from(UNACKED_MAX.as_millis()).expect("UNACKED_MAX fits a c_int");
     set_tcp_option(tcp, libc::TCP_USER_TIMEOUT, value, "TCP_USER_TIMEOUT");
@@ -389,6 +391,8 @@ fn limit_unacked(_tcp: &TcpStream) {}
 /// Sets the `IPPROTO_TCP` option `option` (`name` in the log) to `value`,
 /// logging a refusal.
 #[cfg(any(target_os = "linux", target_os = "android"))]
+#[expect(clippy::expect_used, reason = "a c_int's size is 4 bytes")]
+#[expect(unsafe_code, reason = "std can't set a TCP option")]
 fn set_tcp_option(tcp: &TcpStream, option: libc::c_int, value: libc::c_int, name: &str) {
     use std::os::fd::AsRawFd;
     let len = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>())
@@ -512,6 +516,10 @@ impl Reply {
 }
 
 impl Http {
+    #[expect(
+        clippy::expect_used,
+        reason = "a ServerAddress is a host and port, visible ASCII"
+    )]
     pub(crate) fn new(
         address: ServerAddress,
         tls: Arc<ClientConfig>,
@@ -906,6 +914,7 @@ impl HttpsTransport {
 
     /// The headers every request but a `hello` asking about a run carries:
     /// the expected run, once there is one.
+    #[expect(clippy::expect_used, reason = "a UUID is hex digits and dashes")]
     fn run_header(&self) -> Vec<(header::HeaderName, HeaderValue)> {
         self.run
             .get()
@@ -1235,6 +1244,7 @@ impl HttpsTransport {
         ok_json(reply)
     }
 
+    #[expect(clippy::expect_used, reason = "a range of digits is a valid header")]
     async fn blob(&self, id: BlobId, from: u64) -> Result<BlobDownload, TransportError> {
         let mut headers = self.run_header();
         if from > 0 {
@@ -2074,6 +2084,7 @@ mod tests {
     /// [`UNACKED_MAX`].
     #[cfg(any(target_os = "linux", target_os = "android"))]
     #[tokio::test]
+    #[expect(unsafe_code, reason = "std can't read a TCP option")]
     async fn a_client_socket_gives_up_on_unacknowledged_bytes() {
         use std::os::fd::AsRawFd;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

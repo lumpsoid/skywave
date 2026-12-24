@@ -194,6 +194,11 @@ impl<'a> Repo<'a> {
     /// The child leads its own process group, which is SIGKILLed at the
     /// deadline (and when `read` fails), so a filter's children die with it.
     /// `Failed` when git is missing or the deadline came first.
+    #[expect(
+        clippy::expect_used,
+        reason = "a pid fits pid_t, `command` pipes both streams, and neither scoped \
+                  thread can panic"
+    )]
     pub(super) fn run<T>(
         &self,
         args: &[&str],

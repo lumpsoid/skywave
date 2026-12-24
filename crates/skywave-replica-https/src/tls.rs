@@ -22,6 +22,10 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the ring provider supports the default protocol versions"
+)]
 fn builder(
     provider: Arc<CryptoProvider>,
 ) -> rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier> {

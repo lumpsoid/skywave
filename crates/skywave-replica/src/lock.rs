@@ -61,6 +61,7 @@ impl DataDirLock {
 /// so the host tests cover the code the phone runs; std's Unix lock is the
 /// same `flock`.
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "std's lock is Unsupported on Android")]
 fn try_lock(file: &File) -> Result<(), TryLockError> {
     use std::os::fd::AsRawFd;
     // SAFETY: the descriptor is open for the whole call; `flock` touches

@@ -403,6 +403,10 @@ async fn connection(
             // Whatever the handler made of the failed body (axum's
             // extractors answer 400, which devices take as final), a stall
             // is the peer's to retry.
+            #[expect(
+                clippy::expect_used,
+                reason = "a status, a header and a body make a valid response"
+            )]
             if stalled.load(Ordering::SeqCst) {
                 return Ok(hyper::Response::builder()
                     .status(StatusCode::REQUEST_TIMEOUT)

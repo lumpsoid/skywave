@@ -249,6 +249,10 @@ impl Transcriptions {
             .wait_for(Option::is_some)
             .await
             .map(|result| result.clone());
+        #[expect(
+            clippy::expect_used,
+            reason = "wait_for returns once the outcome is Some"
+        )]
         match outcome {
             Ok(result) => result.expect("waited for an outcome"),
             // The job's task ended without one (it panicked): forget it, so
@@ -625,7 +629,9 @@ impl CommandTranscriber {
             .kill_on_drop(true)
             .spawn()
             .map_err(|error| format!("starting {}: {error}", self.program.display()))?;
+        #[expect(clippy::expect_used, reason = "the command pipes stdout")]
         let stdout = child.stdout.take().expect("piped stdout");
+        #[expect(clippy::expect_used, reason = "the command pipes stderr")]
         let stderr = child.stderr.take().expect("piped stderr");
         // One byte past a message's limit tells a transcript that is too long.
         let (out, err) = tokio::join!(

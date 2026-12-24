@@ -1,6 +1,13 @@
 //! `Core` end to end without a network: actions and engine notifications
 //! (through the `Seam`) in, what it shows out, all persisted.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
 

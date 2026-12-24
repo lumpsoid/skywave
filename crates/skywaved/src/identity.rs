@@ -396,6 +396,7 @@ fn cert_names(cert: &X509Certificate<'_>) -> Result<Vec<String>, String> {
         match name {
             GeneralName::DNSName(dns) => names.push((*dns).to_owned()),
             GeneralName::IPAddress(bytes) => {
+                #[expect(clippy::expect_used, reason = "the match arm checked the length")]
                 let ip = match bytes.len() {
                     4 => IpAddr::from(<[u8; 4]>::try_from(*bytes).expect("length checked")),
                     16 => IpAddr::from(<[u8; 16]>::try_from(*bytes).expect("length checked")),

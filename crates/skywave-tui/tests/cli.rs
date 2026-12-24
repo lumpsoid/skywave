@@ -1,5 +1,12 @@
 //! The `skywave-tui` binary's start-up, before it takes the terminal.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::process::{Command, Stdio};
 
 use skywave_replica::{PROTOCOL_VERSION, Store};

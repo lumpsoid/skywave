@@ -140,7 +140,7 @@ pub(crate) mod tests {
         )));
     }
 
-    pub fn session(timeline: Vec<TimelineItem>) -> SessionView {
+    pub(crate) fn session(timeline: Vec<TimelineItem>) -> SessionView {
         let last_seq = timeline
             .iter()
             .filter_map(|item| match item {
@@ -195,7 +195,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub fn logged(seq: u64, entry: Entry) -> TimelineItem {
+    pub(crate) fn logged(seq: u64, entry: Entry) -> TimelineItem {
         TimelineItem::Logged {
             parent: None,
             seq: Seq(seq),
@@ -205,7 +205,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub fn message(seq: u64, text: &str) -> TimelineItem {
+    pub(crate) fn message(seq: u64, text: &str) -> TimelineItem {
         logged(
             seq,
             Entry::UserMessage {

@@ -17,10 +17,8 @@ publish.workspace = true
 crate-type = ["lib", "cdylib", "staticlib"]
 
 # No panics in the hub: a panic would leave Dart waiting. Return `Result`.
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 # `Local`, the device's time zone, which the pages date in.

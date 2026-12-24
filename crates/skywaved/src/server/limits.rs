@@ -271,6 +271,7 @@ impl IdleIo {
         if self.clock.as_ref().is_none_or(|(since, _)| *since != epoch) {
             self.clock = Some((epoch, Box::pin(tokio::time::sleep(self.limit))));
         }
+        #[expect(clippy::expect_used, reason = "the clock was set just above")]
         let (_, sleep) = self.clock.as_mut().expect("just set");
         if sleep.as_mut().poll(cx).is_pending() {
             return false;

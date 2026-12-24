@@ -4,6 +4,13 @@
 //! `EventLog::handle`, the agent is told directly, and every adapter event is
 //! fed to the mapper.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;

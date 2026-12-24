@@ -160,6 +160,7 @@ impl Drop for Group {
 }
 
 #[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, reason = "a test")]
 mod tests {
     use super::*;
 

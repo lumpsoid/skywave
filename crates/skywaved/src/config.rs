@@ -342,6 +342,10 @@ impl Config {
         Self::resolve(raw, path.parent(), env)
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "DEFAULT_LISTEN is a valid socket address"
+    )]
     fn resolve(raw: RawConfig, base: Option<&Path>, env: &impl Env) -> Result<Config> {
         let abs = |p: PathBuf| match base {
             Some(base) if p.is_relative() => base.join(p),

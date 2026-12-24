@@ -76,6 +76,7 @@ impl ServerAddress {
     }
 
     /// The name the server certificate must cover.
+    #[expect(clippy::expect_used, reason = "a Dns host is validated when parsed")]
     pub fn server_name(&self) -> ServerName<'static> {
         match &self.host {
             Host::Ip(ip) => ServerName::IpAddress((*ip).into()),

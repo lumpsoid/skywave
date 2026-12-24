@@ -8,6 +8,13 @@
 //! the server log's notifier; nothing relies on a fixed sleep, except the
 //! one quiet period that checks a rejected device stays silent.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 mod support;
 
 use std::sync::Arc;

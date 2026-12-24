@@ -970,6 +970,7 @@ impl Driver {
                         // Read off the runtime, before the stdin write: the
                         // write's timeout must not count the reading.
                         Some(Request::Message(input)) => {
+                            #[expect(clippy::expect_used, reason = "reading returns its failures as values; it never panics")]
                             let read = tokio::task::spawn_blocking(move || input.read())
                                 .await
                                 .expect("reading a message's images does not panic");

@@ -16,7 +16,7 @@ use crate::signals::{
 /// An item's key as the contract carries it: `s:<seq>` or `p:<command id>`.
 /// The session page's rows, its approval prompt and the search page's hits
 /// name their item by it.
-pub fn key_string(key: ItemKey) -> String {
+pub(crate) fn key_string(key: ItemKey) -> String {
     match key {
         ItemKey::Logged(seq) => format!("s:{}", seq.0),
         ItemKey::Pending(id) => format!("p:{}", id.0),
@@ -24,7 +24,7 @@ pub fn key_string(key: ItemKey) -> String {
 }
 
 /// How a section's lines read, for Dart.
-pub fn format_view(format: BodyFormat) -> SectionFormat {
+pub(crate) fn format_view(format: BodyFormat) -> SectionFormat {
     match format {
         BodyFormat::Text => SectionFormat::Text,
         BodyFormat::Diff => SectionFormat::Diff,
@@ -32,7 +32,7 @@ pub fn format_view(format: BodyFormat) -> SectionFormat {
 }
 
 /// A line's colour, for Dart.
-pub fn line_style_view(style: PresentLineStyle) -> LineStyle {
+pub(crate) fn line_style_view(style: PresentLineStyle) -> LineStyle {
     match style {
         PresentLineStyle::Plain => LineStyle::Plain,
         PresentLineStyle::Added => LineStyle::Added,

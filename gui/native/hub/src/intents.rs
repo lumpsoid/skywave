@@ -42,7 +42,7 @@ pub(crate) fn effort(effort: EffortView) -> Effort {
 }
 
 /// An id of the kind `what`, parsed by its own type.
-pub fn id<T: FromStr>(what: &str, text: &str) -> Result<T, String> {
+pub(crate) fn id<T: FromStr>(what: &str, text: &str) -> Result<T, String> {
     text.parse()
         .map_err(|_| format!("not a {what} id: {text:?}"))
 }

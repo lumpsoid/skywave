@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 /// Most distinct commands kept.
-pub const SHELL_HISTORY_MAX: usize = 1000;
+pub(crate) const SHELL_HISTORY_MAX: usize = 1000;
 
 /// The shell commands of every session, newest first, each once. The list
 /// is shared, so handing it to a view is cheap.

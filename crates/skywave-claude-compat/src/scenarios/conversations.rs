@@ -43,7 +43,7 @@ const LONG_SUBDIR: &str = concat!(
     "crème_brûlée.batch",
 );
 
-pub fn resume(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn resume(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(None)?;
     let id = Uuid::new_v4();
     begin(ctx, &workdir, id, "Morning bake")?;
@@ -73,7 +73,7 @@ pub fn resume(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn fork(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn fork(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(None)?;
     let parent = Uuid::new_v4();
     begin(ctx, &workdir, parent, "Morning bake")?;
@@ -123,7 +123,7 @@ pub fn fork(ctx: &mut Ctx) -> Result<(), Stop> {
 /// resuming each then shows the fork left the parent's history alone. Its
 /// recording is the fixture `fork_turns.ndjson` (docs/agents/claude-code.md
 /// §5), four processes.
-pub fn fork_turns(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn fork_turns(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(None)?;
     let parent = Uuid::new_v4();
     let id = Uuid::new_v4();
@@ -185,7 +185,7 @@ fn turn(
     Ok(s)
 }
 
-pub fn resume_unknown(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn resume_unknown(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(None)?;
     let resumed = ctx.session_or_refusal(Setup {
         session: Some(CliSession::Resume(Uuid::new_v4())),
@@ -221,7 +221,7 @@ pub fn resume_unknown(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn transcript(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn transcript(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(Some(LONG_SUBDIR))?;
     let id = Uuid::new_v4();
     begin(ctx, &workdir, id, "Morning bake")?;

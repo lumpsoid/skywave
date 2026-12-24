@@ -3,7 +3,8 @@
 //! controller and its screens to signals. It holds no business logic. Entry
 //! point of the Rust side of the app, and its composition root.
 //!
-//! - [`signals`]: the Dart contract.
+//! - [`signals`]: the Dart contract, and so the crate's one public module:
+//!   rinf exports its types to Dart.
 //! - `screen`, `intents`, `views`, `crop`: lossless conversions the pages'
 //!   mappings share.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
@@ -19,7 +20,7 @@ mod logging;
 mod panics;
 mod run;
 mod screen;
-mod signals;
+pub mod signals;
 mod views;
 mod worker;
 

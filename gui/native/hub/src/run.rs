@@ -53,7 +53,7 @@ const AGES_TICK: Duration = Duration::from_secs(60);
 /// a panic, answers `HubFailed`, then reopens the core itself or waits for
 /// `Boot` again, as [`Recovery`] says. Returns once `stop` fires (or its
 /// sender goes), with the core closed.
-pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
+pub(crate) async fn boot_then_run(stop: oneshot::Receiver<()>) {
     let mut stop = Stop::new(stop);
     // rinf keeps one receiver per signal type: these, handed on to the
     // loop, are the only ones. Intents sent before the loop are queued.

@@ -17,6 +17,13 @@
 //! consumed on the server even if the reply is lost), then the bad profile
 //! is switched on.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 mod support;
 
 use std::collections::{BTreeSet, HashMap};

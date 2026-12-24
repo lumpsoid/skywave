@@ -6,6 +6,13 @@
 //!
 //! Waits are bounded and driven by the client's `Shown` snapshots.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 mod support;
 
 use chrono::{TimeZone, Utc};

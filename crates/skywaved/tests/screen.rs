@@ -4,6 +4,12 @@
 //! send them, and every wait is driven by the log's notifier with a bound,
 //! never by a sleep.
 #![cfg(unix)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
 
 use std::io::{Cursor, Read};
 use std::os::unix::fs::symlink;

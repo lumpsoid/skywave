@@ -56,3 +56,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"
 tower ={ workspace = true, features = ["util"] }
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
+
+[lints]
+workspace = true

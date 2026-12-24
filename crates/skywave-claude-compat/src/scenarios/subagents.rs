@@ -28,7 +28,7 @@ const TASTING: &str = "Could you ask a helper agent to read my recipes one at a 
 
 /// A foreground helper sent to the background once it has taken two steps
 /// (Ctrl+B in the TUI: a `background_tasks` request naming its call).
-pub fn subagent_foreground_backgrounded(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_foreground_backgrounded(ctx: &mut Ctx) -> Result<(), Stop> {
     let (mut s, call, task) = busy_helper(ctx)?;
     s.note("pressing Ctrl+B on the helper");
     // The set listing it comes before the request's answer.
@@ -57,7 +57,7 @@ pub fn subagent_foreground_backgrounded(ctx: &mut Ctx) -> Result<(), Stop> {
 
 /// A foreground helper stopped once it has taken two steps: its `Agent`
 /// call fails and the turn goes on.
-pub fn subagent_foreground_stop(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_foreground_stop(ctx: &mut Ctx) -> Result<(), Stop> {
     let (mut s, call, task) = busy_helper(ctx)?;
     s.note("stopping the helper");
     let from = s.mark();
@@ -113,7 +113,7 @@ fn busy_helper(ctx: &mut Ctx) -> Result<(Session, AgentCallId, String), Stop> {
 }
 
 /// `send_task_message` while a background subagent works.
-pub fn subagent_message_ctl(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_message_ctl(ctx: &mut Ctx) -> Result<(), Stop> {
     let (mut s, _, task, end) = background_subagent(ctx, &working())?;
     let answer = send_task_message(&mut s, &task)?;
     ctx.checks.contract(
@@ -124,7 +124,7 @@ pub fn subagent_message_ctl(ctx: &mut Ctx) -> Result<(), Stop> {
 }
 
 /// `send_task_message` after the background subagent finished.
-pub fn subagent_message_ctl_done(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_message_ctl_done(ctx: &mut Ctx) -> Result<(), Stop> {
     let (mut s, _, task, end) = background_subagent(ctx, "Reply with exactly the word PONG.")?;
     let notified = s.wait("the subagent's task_notification", TASK, end, |x| {
         x.is("system/task_notification") && x.str("/task_id") == Some(&task)
@@ -140,7 +140,7 @@ pub fn subagent_message_ctl_done(ctx: &mut Ctx) -> Result<(), Stop> {
 
 /// A `user` line naming the subagent's `Agent` call as its
 /// `parent_tool_use_id`, written raw: the main agent gets it.
-pub fn subagent_message_ptu(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_message_ptu(ctx: &mut Ctx) -> Result<(), Stop> {
     let (mut s, call, task, end) = background_subagent(ctx, &working())?;
     s.note("writing a user line under the subagent's call");
     let from = s.mark();
@@ -159,13 +159,13 @@ pub fn subagent_message_ptu(ctx: &mut Ctx) -> Result<(), Stop> {
 
 /// The relay to a background subagent that works by sleeping, so it may
 /// finish first and be resumed by the message.
-pub fn subagent_message_relay(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_message_relay(ctx: &mut Ctx) -> Result<(), Stop> {
     relay(ctx, &working())
 }
 
 /// The relay to a background subagent busy with quick tool calls, so the
 /// message lands mid-run.
-pub fn subagent_message_relay_midrun(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_message_relay_midrun(ctx: &mut Ctx) -> Result<(), Stop> {
     relay(
         ctx,
         &format!(

@@ -9,10 +9,10 @@ use skywaved::control::{Client, Confirm, Reply, Request, When};
 /// Upper bound for one answer; a passing test never gets near it.
 const WAIT: Duration = Duration::from_secs(20);
 
-pub struct TestClient(Option<Client>);
+pub(crate) struct TestClient(Option<Client>);
 
 impl TestClient {
-    pub async fn connect(path: &Path) -> TestClient {
+    pub(crate) async fn connect(path: &Path) -> TestClient {
         let path = path.to_owned();
         let client = tokio::task::spawn_blocking(move || Client::connect(&path).unwrap())
             .await
@@ -21,18 +21,18 @@ impl TestClient {
     }
 
     /// Sends `request` and returns the first reply.
-    pub async fn ask(&mut self, request: Request) -> Reply {
+    pub(crate) async fn ask(&mut self, request: Request) -> Reply {
         self.exchange(Some(request)).await
     }
 
     /// The next reply to what was asked before.
-    pub async fn next(&mut self) -> Reply {
+    pub(crate) async fn next(&mut self) -> Reply {
         self.exchange(None).await
     }
 
     /// Skips the [`Reply::Waiting`] updates until the stop, and returns
     /// whether it restarts.
-    pub async fn stopping(&mut self) -> bool {
+    pub(crate) async fn stopping(&mut self) -> bool {
         loop {
             match self.next().await {
                 Reply::Waiting { .. } => {}
@@ -62,7 +62,7 @@ impl TestClient {
     }
 }
 
-pub fn stop_now(confirm: Confirm) -> Request {
+pub(crate) fn stop_now(confirm: Confirm) -> Request {
     Request::Stop {
         restart: false,
         when: When::Now,
@@ -70,7 +70,7 @@ pub fn stop_now(confirm: Confirm) -> Request {
     }
 }
 
-pub fn stop_after_work(restart: bool) -> Request {
+pub(crate) fn stop_after_work(restart: bool) -> Request {
     Request::Stop {
         restart,
         when: When::AfterWork,

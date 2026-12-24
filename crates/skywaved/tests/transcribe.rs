@@ -3,6 +3,14 @@
 //! 127.0.0.1, and a program. Recordings are staged with `PUT
 //! /v1/attachments/{sha256}`, as a device stages them.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+#![allow(unsafe_code, reason = "a test sets the API key's environment variable")]
+
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::Path;
