@@ -590,7 +590,8 @@ pub enum Action {
     /// The session a page of the head's own lies over, or `None` once none
     /// does. While it is the open one it stays open and loaded, but the user
     /// does not see it: its approvals wait elsewhere, and a long shell run
-    /// that ends there alerts. In memory only.
+    /// that ends there alerts. In memory only. The GUI's session page sends
+    /// it: its close covers its session, its open uncovers it.
     CoverSession(Option<SessionId>),
     /// Go back from the screen shown: a subagent's timeline to the one of
     /// the agent that launched it, a workdir file to its directory, a diff

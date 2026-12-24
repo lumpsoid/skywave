@@ -75,11 +75,6 @@ pub enum ActionIntent {
     },
     Back,
     // New variants go last: Dart encodes a variant by its index.
-    /// The session a page of Dart's now lies over, so the user does not see
-    /// it; `None` once none does.
-    CoverSession {
-        session_id: Option<String>,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, SignalPiece)]

@@ -243,6 +243,9 @@ pub struct SessionPage {
     /// The last `rev` the recreate prompt's fields were filled at, kept over a
     /// close, so an edit of an earlier prompt fits no later one.
     prompt_revs: u32,
+    /// The session whose app screen showed when the page closed: a page of
+    /// Dart's covered it, and back on top it shows the app screen again.
+    app_screen_kept: Option<SessionId>,
 }
 
 #[derive(Debug, Default)]
@@ -271,8 +274,10 @@ impl SessionPage {
     /// Opens the page for `visit` on `session`, in place of the session it was
     /// open on, whose draft is saved first. On the same session the app screen
     /// stays open, and the composer keeps what was typed under a new `rev`, so
-    /// the view built anew takes it. `None` while the replica does not hold
-    /// `session`: the screen comes once it does.
+    /// the view built anew takes it; back from a close on the same session, the
+    /// app screen shows again if it showed. The session is in view from then
+    /// on. `None` while the replica does not hold `session`: the screen comes
+    /// once it does.
     pub fn open(
         &mut self,
         visit: u32,
@@ -308,10 +313,12 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
-        let app_screen = matches!(
-            &self.state,
-            State::Open { session: open, app_screen: true, .. } if *open == session
-        );
+        let kept = self.app_screen_kept.take() == Some(session);
+        let app_screen = kept
+            || matches!(
+                &self.state,
+                State::Open { session: open, app_screen: true, .. } if *open == session
+            );
         self.state = State::Open {
             visit,
             session,
@@ -320,6 +327,7 @@ impl SessionPage {
             shown: Box::new(None),
         };
         self.effects = Effects::default();
+        in_view(None, modules);
         self.follow_composer(now, modules);
         self.refill_composer(session);
         if let Some((query, at)) = hit {
@@ -330,21 +338,25 @@ impl SessionPage {
         shown
     }
 
-    /// Closes the page if `visit` is the one it was opened for, and saves its
-    /// draft; a `Close` that comes after the next `Open` changes nothing.
+    /// Closes the page if `visit` is the one it was opened for, saves its draft,
+    /// and tells the replica its session is out of view (covered) until the
+    /// next `Open`; a `Close` that comes after the next `Open` changes nothing.
     pub fn close(&mut self, visit: u32, now: Instant, modules: SessionModules<'_>) {
         if let State::Open {
             visit: open,
             session,
+            app_screen,
             ..
-        } = &self.state
-            && *open == visit
+        } = self.state
+            && open == visit
         {
             // Seen by now.
-            self.preparations.clear_refusals(*session);
+            self.preparations.clear_refusals(session);
+            self.app_screen_kept = app_screen.then_some(session);
             self.state = State::Closed;
             self.effects = Effects::default();
             self.save_now(now, modules);
+            in_view(Some(session), modules);
         }
     }
 
@@ -1875,6 +1887,16 @@ fn waits(prompt: &QuestionPrompt, asked: ApprovalId) -> bool {
 fn dispatch_download(action: Action, modules: SessionModules<'_>) {
     if let Err(error) = modules.core.dispatch(action) {
         tracing::warn!(%error, "download not asked for");
+    }
+}
+
+/// Tells the replica which session the page's close left covered, `None` once
+/// the page is open: what the user has in view decides the approvals, shell
+/// alerts and read marks of the session. It writes nothing to disk; a failure
+/// is logged.
+fn in_view(covered: Option<SessionId>, modules: SessionModules<'_>) {
+    if let Err(error) = modules.core.dispatch(Action::CoverSession(covered)) {
+        tracing::warn!(%error, "whether the session is in view not told");
     }
 }
 

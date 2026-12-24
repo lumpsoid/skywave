@@ -118,6 +118,11 @@ impl Head {
     /// A snapshot from the core.
     pub fn on_view(&mut self, view: ViewState, clock: Clock) -> Vec<Out> {
         let mut out = Vec::new();
+        // The session page's close covers the session behind `Head`'s back:
+        // what was in view until then is marked read first.
+        if covers(&self.view, &view) {
+            self.mark_read(clock, true, &mut out);
+        }
         self.view = Some(view);
         self.follow_session();
         self.after(clock, &mut out);
@@ -291,6 +296,14 @@ impl Head {
             Some(_) => {}
             None => self.session = None,
         }
+    }
+}
+
+/// `next` shows covered the session `last` showed in view.
+fn covers(last: &Option<ViewState>, next: &ViewState) -> bool {
+    match (open_session(last), &next.screen) {
+        (Some(last), Screen::Session(next)) => last.id == next.id && !last.covered && next.covered,
+        _ => false,
     }
 }
 

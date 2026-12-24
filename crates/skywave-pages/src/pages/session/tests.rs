@@ -498,6 +498,52 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     assert_eq!(f.queued(), []);
 }
 
+/// Whether the replica shows its open session covered by a page of Dart's.
+fn covered(core: &Core) -> bool {
+    match core.view().screen {
+        skywave_replica::Screen::Session(view) => view.covered,
+        other => panic!("not on a session: {other:?}"),
+    }
+}
+
+#[test]
+fn a_close_covers_the_session_until_the_next_open_and_a_late_close_does_not() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.on_screen();
+    assert!(!covered(&f.core));
+
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    assert!(covered(&f.core));
+
+    f.call(|page, modules| page.open(2, session, Instant::now(), modules));
+    assert!(!covered(&f.core));
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    assert!(!covered(&f.core));
+}
+
+#[test]
+fn back_from_a_close_the_app_screen_shows_again() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.on_app_screen();
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+
+    let back = f
+        .call(|page, modules| page.open(2, session, Instant::now(), modules))
+        .unwrap();
+    assert!(back.app_screen.is_some(), "{back:?}");
+
+    let other = SessionId::new();
+    f.create(other);
+    f.call(|page, modules| page.close(2, Instant::now(), modules));
+    f.call(|page, modules| page.open(3, other, Instant::now(), modules));
+    let again = f
+        .call(|page, modules| page.open(4, session, Instant::now(), modules))
+        .unwrap();
+    assert_eq!(again.app_screen, None);
+}
+
 fn task(id: &str, parent: Option<&str>, ambient: bool) -> BackgroundTask {
     BackgroundTask {
         call: None,

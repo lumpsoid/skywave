@@ -29,12 +29,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
         ActionIntent::Back => Action::Back,
-        ActionIntent::CoverSession { session_id } => Action::CoverSession(
-            session_id
-                .as_deref()
-                .map(|text| id("session", text))
-                .transpose()?,
-        ),
     })
 }
 

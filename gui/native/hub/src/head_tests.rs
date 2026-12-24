@@ -486,20 +486,18 @@ fn a_session_under_a_page_of_darts_is_not_marked_read() {
         text: text.into(),
         full: None,
     };
-    let cover = |rig: &mut Rig, session_id: Option<String>| {
-        rig.intent(GuiIntent::Act {
-            action: ActionIntent::CoverSession { session_id },
-        });
-        rig.results();
+    // As the session page's close and open tell the core, past `Head`.
+    let cover = |rig: &mut Rig, session: Option<SessionId>| {
+        rig.core.dispatch(Action::CoverSession(session)).unwrap();
         rig.view();
     };
     rig.intent(GuiIntent::FollowingChanged { following: true });
     // Within the throttle: only leaving marks it now.
     rig.log(vec![said("seen")]);
     rig.actions.clear();
-    let session = rig.session.0.to_string();
+    let session = rig.session;
     cover(&mut rig, Some(session));
-    assert_eq!(rig.kinds(), ["mark read", "other"], "{:?}", rig.actions);
+    assert_eq!(rig.kinds(), ["mark read"], "{:?}", rig.actions);
 
     rig.actions.clear();
     rig.log(vec![said("under the page")]);
@@ -508,7 +506,7 @@ fn a_session_under_a_page_of_darts_is_not_marked_read() {
     assert!(rig.actions.is_empty(), "{:?}", rig.actions);
 
     cover(&mut rig, None);
-    assert_eq!(rig.kinds(), ["other", "mark read"], "{:?}", rig.actions);
+    assert_eq!(rig.kinds(), ["mark read"], "{:?}", rig.actions);
 }
 
 /// A hit of the search page opens its session; the session page shows the

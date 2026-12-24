@@ -1273,10 +1273,12 @@ void main() {
     late StreamController<LinkShown> links;
     late List<GuiIntent> sent;
     late List<SessionInfoIntent> asked;
+    late FakeSession session;
 
     /// The session `s1`, with its info page opened from the session panel.
     Future<void> open(WidgetTester tester) async {
       holders = fakeHolders();
+      session = FakeSession();
       links = StreamController.broadcast(sync: true);
       addTearDown(links.close);
       sent = [];
@@ -1296,7 +1298,7 @@ void main() {
               notifications: silentChannel(),
               pairing: silentChannel(),
               workdir: silentChannel(),
-              session: FakeSession().channel,
+              session: session.channel,
               sessionInfo: SessionInfoChannel(
                 shown: const Stream.empty(),
                 send: asked.add,
@@ -1340,14 +1342,28 @@ void main() {
     testWidgets('lies over its session, which stays, and closes on system '
         'back without Rust', (tester) async {
       await open(tester);
-      final session = tester.state(
-        find.byType(SessionPage, skipOffstage: false),
-      );
+      final page = tester.state(find.byType(SessionPage, skipOffstage: false));
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expectClosedOnTheSession();
-      expect(tester.state(find.byType(SessionPage)), same(session));
+      expect(tester.state(find.byType(SessionPage)), same(page));
       expect(sent.whereType<GuiIntentAct>(), isEmpty);
+    });
+
+    testWidgets('closes the session page under it, which opens again once '
+        'back on top', (tester) async {
+      await open(tester);
+      final opened = session.sent.whereType<SessionIntentOpen>().last;
+      expect(
+        session.sent.last,
+        SessionIntentClose(visit: opened.visit),
+        reason: 'covered, the session is out of view',
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final again = session.sent.last as SessionIntentOpen;
+      expect(again.sessionId, 's1');
+      expect(again.visit, greaterThan(opened.visit));
     });
 
     testWidgets('gives way to its session on the next-approval key', (

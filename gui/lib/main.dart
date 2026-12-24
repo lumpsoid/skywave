@@ -13,7 +13,6 @@ import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/effects/notifications.dart';
 import 'package:skywave_gui/holders.dart';
-import 'package:skywave_gui/home/covered_session.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_page.dart';
@@ -52,7 +51,6 @@ Future<void> main() async {
   final sink = AppEffectSink(messenger, notifications, background);
   holders = Holders(effects: sink)..connect();
   AlertsListener(sink).connect();
-  CoveredSession(holders.routes, sendToRust);
   // Not awaited: on iOS and macOS it waits for the permission prompt.
   unawaited(notifications.init());
   final boot = BootHolder();
