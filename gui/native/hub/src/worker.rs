@@ -380,7 +380,24 @@ impl Worker {
             }) => session::attachment_prepared(shared, &mut pages.session, req, result, now)
                 .into_iter()
                 .collect(),
-            Request::Sync(report) => {
+            // Kept in the replica, which the pages that show it follow.
+            Request::Sync(
+                report @ (SyncReport::Link { .. }
+                | SyncReport::LinkStopped { .. }
+                | SyncReport::Pairing(_)
+                | SyncReport::Blob { .. }
+                | SyncReport::BlobQueue(_)
+                | SyncReport::Answer {
+                    answer:
+                        PageAnswer::UsageLimits(_)
+                        | PageAnswer::LoginStarted(_)
+                        | PageAnswer::LoginFinished(_)
+                        | PageAnswer::Workdir { .. }
+                        | PageAnswer::Pushed { .. }
+                        | PageAnswer::Transcribed(_),
+                    ..
+                }),
+            ) => {
                 self.inbox.take(report);
                 Vec::new()
             }

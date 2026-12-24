@@ -6,13 +6,14 @@ use std::time::Instant;
 use skywave_replica::{OwnerRequest, PageAnswer, SyncReport};
 
 use crate::signals::{
-    ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, SearchIntent,
-    ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
-    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
+    ApprovalsIntent, CreatePromptIntent, CropIntent, LinkIntent, NotificationsIntent,
+    PairingIntent, SearchIntent, ServerAddressesIntent, SessionInfoIntent, SessionIntent,
+    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
+    WorktreesIntent,
 };
 
 #[cfg(test)]
-use super::probe::{self, ProbeIntent};
+use super::probe::{self, EchoIntent, ProbeIntent};
 use super::{
     Clock, Out, Pages, Request, Shared, approvals, crop, link, pairing, search, server_addresses,
     session, session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
@@ -556,10 +557,23 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SearchIntent::Search { .. }
             | SearchIntent::SearchEverywhere,
         )
+        | Request::Link(
+            LinkIntent::Open { .. }
+            | LinkIntent::Close { .. }
+            | LinkIntent::Retry
+            | LinkIntent::ResetReplica
+            | LinkIntent::DismissLogin { .. }
+            | LinkIntent::DismissRepair { .. },
+        )
+        | Request::Pairing(
+            PairingIntent::Open { .. }
+            | PairingIntent::Close { .. }
+            | PairingIntent::Submit { .. }
+            | PairingIntent::Pasted { .. }
+            | PairingIntent::Scanned { .. },
+        )
         | Request::SearchStep
         | Request::Booted
-        | Request::Link(_)
-        | Request::Pairing(_)
         | Request::Stop => Followers::default(),
         // The echo page shows the tally an add raises.
         #[cfg(test)]
@@ -569,7 +583,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         },
         #[cfg(test)]
         Request::Probe(ProbeIntent::Open { .. } | ProbeIntent::Close | ProbeIntent::Panic)
-        | Request::Echo(_) => Followers::default(),
+        | Request::Echo(EchoIntent::Open | EchoIntent::Close) => Followers::default(),
     }
 }
 
@@ -620,7 +634,23 @@ fn synced(report: &SyncReport) -> Followers {
             ..Followers::default()
         },
         // Otherwise an answer goes to the page that asked.
-        SyncReport::Answer { .. } => Followers {
+        SyncReport::Answer {
+            answer:
+                PageAnswer::Dirs(_)
+                | PageAnswer::Conversations(_)
+                | PageAnswer::Storage(_)
+                | PageAnswer::StorageReclaimed(_)
+                | PageAnswer::Worktrees(_)
+                | PageAnswer::UsageLimits(_)
+                | PageAnswer::LoginStarted(_)
+                | PageAnswer::LoginFinished(_)
+                | PageAnswer::Workdir { .. }
+                | PageAnswer::Pushed { .. }
+                | PageAnswer::Transcribed(_)
+                | PageAnswer::LinesIndexed(_)
+                | PageAnswer::LinesRead(_),
+            ..
+        } => Followers {
             link: true,
             settings: true,
             session_info: true,
