@@ -9,8 +9,8 @@ mod wording;
 
 use skywave_present::policy::looks_like_pair_uri;
 use skywave_replica::{
-    Core, PairError, PairUri, PairingStatus, ServerAddress, normalize_code, parse_fingerprint,
-    parse_pair_uri,
+    Core, DeviceId, PairError, PairUri, PairingStatus, ServerAddress, normalize_code,
+    parse_fingerprint, parse_pair_uri,
 };
 
 /// What the pairing page shows.
@@ -121,8 +121,9 @@ struct Opened {
     visit: u32,
     filled: Filled,
     problems: Problems,
-    /// An attempt was under way at the last look.
-    waiting: bool,
+    /// This device's id when the page opened. Every pairing gets a new one
+    /// from the server, so another id is the sign an attempt paired.
+    paired_at_open: Option<DeviceId>,
     /// The user went on from the last failure: it is not shown again.
     moved_on: bool,
 }
@@ -131,11 +132,11 @@ impl PairingPage {
     /// Opens the page for `visit`. Pairing again starts from the address the
     /// device is paired with.
     pub fn open(&mut self, visit: u32, core: &Core) -> PairingScreen {
-        let address = core
-            .pairing()
-            .paired
+        let paired = core.pairing().paired;
+        let address = paired
+            .as_ref()
             .map(|paired| paired.server_address.to_string());
-        let mut opened = Opened {
+        let opened = Opened {
             visit,
             filled: Filled {
                 address: address.unwrap_or_default(),
@@ -143,7 +144,7 @@ impl PairingPage {
                 ..Filled::default()
             },
             problems: Problems::default(),
-            waiting: false,
+            paired_at_open: paired.map(|paired| paired.device_id),
             moved_on: false,
         };
         let screen = opened.screen(core);
@@ -242,14 +243,16 @@ impl PairingPage {
 }
 
 impl Opened {
-    /// The screen as the replica stands. An attempt waited for that left no
-    /// trace is one that paired: a failed one stays until the next.
-    fn screen(&mut self, core: &Core) -> PairingScreen {
+    /// The screen as the replica stands: paired once the device has an id
+    /// other than the one it had when the page opened. A failed attempt stays
+    /// until the next.
+    fn screen(&self, core: &Core) -> PairingScreen {
         let pairing = core.pairing();
-        let waited = self.waiting;
-        self.waiting = matches!(pairing.status, PairingStatus::InProgress { .. });
+        let device = pairing.paired.as_ref().map(|paired| paired.device_id);
+        if device.is_some() && device != self.paired_at_open {
+            return PairingScreen::Paired;
+        }
         let attempt = match wording::attempt(&pairing.status) {
-            Attempt::None if waited => return PairingScreen::Paired,
             Attempt::Failed { .. } if self.moved_on => Attempt::None,
             attempt @ (Attempt::None | Attempt::InProgress { .. } | Attempt::Failed { .. }) => {
                 attempt
@@ -622,6 +625,16 @@ mod tests {
         f.pairing_succeeds();
         assert_eq!(f.synced(), Some(PairingScreen::Paired));
         assert_eq!(f.synced(), None, "said once");
+    }
+
+    #[test]
+    fn pairing_again_closes_the_page_on_the_new_device_id() {
+        let mut f = Fixture::paired();
+        let rev = f.open().filled.rev;
+        assert!(matches!(f.synced(), Some(PairingScreen::Form(_))));
+        f.submit(rev, &complete());
+        f.pairing_succeeds();
+        assert_eq!(f.synced(), Some(PairingScreen::Paired));
     }
 
     #[test]
