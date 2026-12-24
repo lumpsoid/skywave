@@ -361,7 +361,7 @@ impl Head {
                 let Some(view) = open_session(&self.view) else {
                     return Ok(());
                 };
-                let action = present::devices(view);
+                let action = present::devices(view.id);
                 self.dispatch_user(action, Purpose::Plain, clock, out);
             }
             GuiIntent::AppScreenSelect { session_id, serial } => {
@@ -372,7 +372,7 @@ impl Head {
                 let Some(view) = open_session(&self.view) else {
                     return Ok(());
                 };
-                let action = present::capture(view, &serial);
+                let action = present::capture(view.id, &serial);
                 self.dispatch_user(action, Purpose::Plain, clock, out);
             }
             GuiIntent::AppScreenCapture { session_id } => {
@@ -386,7 +386,7 @@ impl Head {
                 let Some(device) = app_screen::shown_device(view, selected.as_deref()) else {
                     return Ok(());
                 };
-                let action = present::capture(view, &device);
+                let action = present::capture(view.id, &device);
                 self.dispatch_user(action, Purpose::Plain, clock, out);
             }
             GuiIntent::AppScreenTap {
@@ -642,7 +642,7 @@ impl Head {
         let Some(device) = app_screen::shown_device(view, selected.as_deref()) else {
             return Ok(false);
         };
-        match present::input(view, &device, aim, input) {
+        match present::input(view.id, &view.app_screen, &device, aim, input) {
             Some(action) => {
                 self.dispatch_user(action, purpose, clock, out);
                 Ok(true)

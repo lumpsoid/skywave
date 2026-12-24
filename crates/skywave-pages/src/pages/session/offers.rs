@@ -63,17 +63,26 @@ pub(super) fn delete(screen: &SessionScreen, blob: BlobId) -> bool {
 
 /// A row takes `command` back: its own message, create or switch on its way,
 /// or the delete or crop of its output; or a shell run does: itself, or the
-/// delete or crop of its output.
+/// delete or crop of its output; or the app screen's request `command` is
+/// dismissed.
 pub(super) fn discard(screen: &SessionScreen, command: CommandId) -> bool {
     let takes_back = |target: Option<&BlobTargetView>| {
         target.is_some_and(|target| target.discard_id == Some(command))
     };
-    screen.rows.iter().any(|row| {
-        (row.discardable && row.command_id == Some(command)) || takes_back(row.blob_target.as_ref())
-    }) || screen
-        .shell
-        .iter()
-        .any(|run| (run.discardable && run.key == command) || takes_back(run.target.as_ref()))
+    let dismissed = screen.app_screen.as_ref().is_some_and(|app| {
+        app.requests
+            .iter()
+            .any(|request| request.discardable && request.request == command)
+    });
+    dismissed
+        || screen.rows.iter().any(|row| {
+            (row.discardable && row.command_id == Some(command))
+                || takes_back(row.blob_target.as_ref())
+        })
+        || screen
+            .shell
+            .iter()
+            .any(|run| (run.discardable && run.key == command) || takes_back(run.target.as_ref()))
 }
 
 /// A row offers to take `command`, this device's message on its way, back

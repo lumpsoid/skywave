@@ -1,9 +1,10 @@
-//! The session page. So far its header, which view of the session it shows, the
+//! The session page: its header, which view of the session it shows, the
 //! session panel, its contexts, the Now strip with what the agent asks the user,
-//! how the session's agent is set, the Chat tab's rows, the Shell tab's runs, and
-//! the composer with the next message's attachments, with what the user can do in
-//! each; the app screen is still the head's.
+//! how the session's agent is set, the Chat tab's rows, the Shell tab's runs, the
+//! app screen, and the composer with the next message's attachments, with what
+//! the user can do in each.
 
+mod app_screen;
 mod ask;
 mod attachments;
 mod clip;
@@ -20,6 +21,7 @@ mod views;
 
 use std::time::Instant;
 
+use skywave_present::app_screen::{Input, capture, devices};
 use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::policy::{question_unanswered, shell_stop};
 use skywave_present::sections::ItemKey;
@@ -27,10 +29,12 @@ use skywave_present::text::clean_line;
 use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{
     Action, AgentView, ApprovalId, BlobId, CallId, CommandId, ComposerMode, ContentHash, ContextId,
-    Core, Decision, Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, Seq,
+    Core, Decision, Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, ScreenKey, Seq,
     SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
+use app_screen::ScreenPicks;
+pub use app_screen::{AppScreen, ScreenCaptureView, ScreenDeviceRow, ScreenRequestRow};
 pub use ask::{
     ApprovalAsk, Ask, GivenAnswer, OwnAnswer, Preview, PreviewLine, QuestionAsk, QuestionChoice,
     QuestionPart,
@@ -92,6 +96,8 @@ pub struct SessionScreen {
     /// logged runs once the core's screen has loaded the session, then this
     /// device's not in the log yet.
     pub shell: Vec<ShellRunRow>,
+    /// The app screen, while it is the view shown; `None` on any other.
+    pub app_screen: Option<AppScreen>,
     /// What the user's last Copy, Open or Show in chat on a row, or Copy of a
     /// shell run's output, came to, until their next intent on the page.
     pub row_effect: Option<RowEffect>,
@@ -179,6 +185,18 @@ pub enum SessionPageError {
     RunNotStopped,
     #[error("The command was not saved: this device could not store it. Save it again.")]
     CommandNotSaved,
+    #[error(
+        "The devices were not listed again: this device could not save the request. Try again."
+    )]
+    DevicesNotListed,
+    #[error(
+        "No capture of {device} was asked for: this device could not save the request. Try again."
+    )]
+    CaptureNotAsked { device: String },
+    #[error("Nothing was sent to the device: this device could not save it. Try again.")]
+    InputNotSent,
+    #[error("Nothing was typed on the device: this device could not save it. Type it again.")]
+    TextNotTyped,
 }
 
 /// The shared modules a session operation uses, lent for one call.
@@ -208,6 +226,9 @@ pub struct SessionPage {
     /// What the page holds of the shell runs of the session it was last open
     /// on, kept and dropped as `timeline` is.
     shell: Option<ShellRuns>,
+    /// What the page holds of the app screen of the session it was last open
+    /// on, kept and dropped as `timeline` is.
+    app_screen: Option<ScreenPicks>,
     /// What row actions asked of the head while the page is open.
     effects: Effects,
 }
@@ -1401,6 +1422,159 @@ impl SessionPage {
         })
     }
 
+    /// Asks again which devices are attached to `session`'s app screen, stored
+    /// before this returns. Changes nothing unless the app screen shows.
+    pub fn list_screen_devices(
+        &mut self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            screen.app_screen.as_ref()?;
+            Some((devices(session), SessionPageError::DevicesNotListed))
+        })
+    }
+
+    /// Shows `serial`, a device the app screen lists, and asks for its capture,
+    /// stored before this returns; the device shows only once that is stored. A
+    /// device not listed changes nothing, nor does a pick while the app screen
+    /// does not show.
+    pub fn pick_screen_device(
+        &mut self,
+        session: SessionId,
+        serial: String,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let listed = self
+            .shown_on(session)
+            .and_then(|screen| screen.app_screen.as_ref())
+            .is_some_and(|app| app.devices.iter().any(|device| device.serial == serial));
+        if listed {
+            if let Err(error) = modules.core.dispatch(capture(session, &serial)) {
+                tracing::warn!(session = %session.0, %error, "capture not asked for");
+                return Err(SessionPageError::CaptureNotAsked { device: serial });
+            }
+            picks_of(&mut self.app_screen, session).pick(serial);
+        }
+        Ok(self.current(modules))
+    }
+
+    /// Asks for a new capture of the device the app screen shows, stored before
+    /// this returns. Changes nothing while it shows none.
+    pub fn capture_screen(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        self.act_on_shown(session, modules, |screen| {
+            let device = screen.app_screen.as_ref()?.device.as_deref()?;
+            let failure = SessionPageError::CaptureNotAsked {
+                device: device.to_owned(),
+            };
+            Some((capture(session, device), failure))
+        })
+    }
+
+    /// Taps `x`, `y` of the capture `aim`, in its pixels, stored before this
+    /// returns. A capture no longer the shown device's latest (the screen moved
+    /// on), or a point off it, changes nothing.
+    pub fn tap_screen(
+        &mut self,
+        session: SessionId,
+        aim: CommandId,
+        (x, y): (u32, u32),
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.send_to_screen(session, aim, Input::Tap { x, y }, modules)
+    }
+
+    /// Swipes the capture `aim` from one point to another, in its pixels, as
+    /// [`SessionPage::tap_screen`] taps it.
+    pub fn swipe_screen(
+        &mut self,
+        session: SessionId,
+        aim: CommandId,
+        (from_x, from_y): (u32, u32),
+        (to_x, to_y): (u32, u32),
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let swipe = Input::Swipe {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+        };
+        self.send_to_screen(session, aim, swipe, modules)
+    }
+
+    /// Presses `key` on the screen of the capture `aim`, as
+    /// [`SessionPage::tap_screen`] taps it.
+    pub fn press_screen_key(
+        &mut self,
+        session: SessionId,
+        aim: CommandId,
+        key: ScreenKey,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.send_to_screen(session, aim, Input::Key(key), modules)
+    }
+
+    /// Types `text`, the field's words at `rev`, on the screen of the capture
+    /// `aim`, stored before this returns; the field then empties under a new
+    /// `text_rev`. A send of another `rev` (a second press), blank text, and a
+    /// capture as [`SessionPage::tap_screen`] refuses change nothing, and the
+    /// field keeps its words.
+    pub fn type_on_screen(
+        &mut self,
+        session: SessionId,
+        aim: CommandId,
+        rev: u32,
+        text: String,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let action = self
+            .shown_on(session)
+            .and_then(|screen| screen.app_screen.as_ref())
+            .filter(|app| app.text_rev == rev)
+            .and_then(|_| self.screen_input(session, aim, Input::Text(text), modules));
+        if let Some(action) = action {
+            if let Err(error) = modules.core.dispatch(action) {
+                tracing::warn!(session = %session.0, %error, "text not typed");
+                return Err(SessionPageError::TextNotTyped);
+            }
+            picks_of(&mut self.app_screen, session).typed();
+        }
+        Ok(self.current(modules))
+    }
+
+    /// [`SessionPage::run`] with `input` aimed at the capture `aim`.
+    fn send_to_screen(
+        &mut self,
+        session: SessionId,
+        aim: CommandId,
+        input: Input,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        let action = self.screen_input(session, aim, input, modules);
+        self.run(session, modules, || {
+            Some((action?, SessionPageError::InputNotSent))
+        })
+    }
+
+    /// The action of `input` aimed at `aim`, the capture the last screen given
+    /// shows, while that is still the shown device's latest.
+    fn screen_input(
+        &self,
+        session: SessionId,
+        aim: CommandId,
+        input: Input,
+        modules: SessionModules<'_>,
+    ) -> Option<Action> {
+        let app = self.shown_on(session)?.app_screen.as_ref()?;
+        let device = app.device.as_deref()?;
+        if app.capture.as_ref()?.capture != aim {
+            return None;
+        }
+        let view = modules.core.session_app_screen(session);
+        skywave_present::app_screen::input(session, &view, device, aim, input)
+    }
+
     /// The last screen given, while the page is open on `session`.
     fn shown_on(&self, session: SessionId) -> Option<&SessionScreen> {
         match &self.state {
@@ -1616,11 +1790,13 @@ impl SessionPage {
         let shell = self
             .shell_of(session)
             .rows(&modules.core.session_shell(session));
+        let screen_picks = &*picks_of(&mut self.app_screen, session);
         let page = Looked {
             picks: self.picks.as_ref(),
             preparations: &self.preparations,
             composer: self.composer.as_ref(),
             next_rev: self.revs + 1,
+            screen_picks,
             row_effect: self.effects.last(),
         };
         look(session, app_screen, page, (rows, search, shell), modules)
@@ -1654,7 +1830,19 @@ struct Looked<'a> {
     /// The `rev` the composer's field takes from the core's draft when the
     /// composer does not follow it yet.
     next_rev: u32,
+    screen_picks: &'a ScreenPicks,
     row_effect: Option<&'a RowEffect>,
+}
+
+/// What `slot` holds of `session`'s app screen, in place of another session's,
+/// whose field's revision it carries on.
+fn picks_of(slot: &mut Option<ScreenPicks>, session: SessionId) -> &mut ScreenPicks {
+    let text_rev = match slot.take() {
+        Some(kept) if kept.session() == session => return slot.insert(kept),
+        Some(other) => other.text_rev() + 1,
+        None => 1,
+    };
+    slot.insert(ScreenPicks::new(session, text_rev))
 }
 
 /// `prompt` is the question `asked`, and this device may answer it.
@@ -1686,6 +1874,7 @@ fn look(
         preparations,
         composer,
         next_rev,
+        screen_picks,
         row_effect,
     } = page;
     let held = modules.core.draft_attachments(session)?;
@@ -1697,9 +1886,17 @@ fn look(
     let view = modules.core.session_frame(session)?;
     let work = background_work(&view);
     let scope = modules.core.session_scope(session)?;
+    let shown = shown(&scope, app_screen, &view.title);
+    let app_screen = match &shown {
+        Shown::Session {
+            view: ViewKind::Screen,
+            ..
+        } => Some(screen_picks.screen(&modules.core.session_app_screen(session))),
+        Shown::Session { .. } | Shown::Subagent(_) => None,
+    };
     Some(SessionScreen {
         session,
-        shown: shown(&scope, app_screen, &view.title),
+        shown,
         frame: frame(&view, settings.agent.model.is_none()),
         contexts: contexts(
             &modules.core.session_contexts(session)?,
@@ -1731,6 +1928,7 @@ fn look(
         rows,
         search,
         shell,
+        app_screen,
         row_effect: row_effect.cloned(),
     })
 }

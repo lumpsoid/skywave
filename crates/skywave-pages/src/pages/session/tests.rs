@@ -3305,3 +3305,302 @@ fn a_run_on_its_way_is_taken_back_or_edited_from_its_own_row() {
     f.discard(run);
     assert_eq!(f.queued(), []);
 }
+
+impl Fixture {
+    /// Logs `kind`, a screen event, with the command id `request`.
+    fn log_screen(&self, request: Option<CommandId>, kind: EventKind) {
+        let event = Event {
+            session_id: self.session,
+            at: chrono::Utc::now(),
+            command_id: request,
+            context: ContextId::first_of(self.session),
+            kind,
+        };
+        self.seam
+            .apply_events(&EventBatch {
+                from: Seq(self.seam.cursor().unwrap().0 + 1),
+                events: vec![event],
+            })
+            .unwrap();
+    }
+
+    /// Logs `action`, asked for by this device, and returns its request's id.
+    fn screen_asked(&self, action: ScreenAction) -> CommandId {
+        let request = CommandId::new();
+        let by = self.me;
+        self.log_screen(Some(request), EventKind::ScreenRequested { action, by });
+        request
+    }
+
+    /// Logs the server's answer to `request`.
+    fn screen_done(&self, request: CommandId, outcome: skywave_proto::ScreenOutcome) {
+        let done = EventKind::ScreenDone {
+            request,
+            by: self.me,
+            outcome,
+            pruned: Vec::new(),
+        };
+        self.log_screen(None, done);
+    }
+
+    /// The server lists `emulator-5554`, offline, then `pixel`, ready.
+    fn devices_listed(&self) {
+        let request = self.screen_asked(ScreenAction::Devices);
+        let device = |serial: &str, state: &str, model: Option<&str>| skywave_proto::ScreenDevice {
+            serial: serial.into(),
+            state: state.into(),
+            model: model.map(Into::into),
+        };
+        let devices = vec![
+            device("emulator-5554", "offline", None),
+            device("pixel", "device", Some("Pixel_7")),
+        ];
+        self.screen_done(request, skywave_proto::ScreenOutcome::Devices { devices });
+    }
+
+    /// Logs a 1080x2400 capture of `device`, asked for and done; returns its id.
+    fn captured(&self, device: &str) -> CommandId {
+        let capture = self.screen_asked(ScreenAction::Capture {
+            device: device.into(),
+            full: false,
+        });
+        let image = skywave_proto::ScreenImage {
+            image: skywave_proto::BlobRef {
+                id: BlobId::new(),
+                size: 1,
+                sha256: ContentHash::of(b""),
+            },
+            format: skywave_proto::CaptureFormat::Png,
+            width: 1080,
+            height: 2400,
+            screen_width: 1080,
+            screen_height: 2400,
+            pixels: ContentHash::of(b""),
+        };
+        let shot = skywave_proto::ScreenShot::Image(image);
+        self.screen_done(capture, skywave_proto::ScreenOutcome::Done { shot });
+        capture
+    }
+
+    /// The app screen on its view, its devices listed and `pixel` captured;
+    /// returns the capture's id.
+    fn on_app_screen(&mut self) -> CommandId {
+        self.hello_offering(false, true);
+        self.on_screen();
+        self.devices_listed();
+        let capture = self.captured("pixel");
+        self.show_view(ViewKind::Screen).unwrap();
+        capture
+    }
+
+    /// The app screen as the page answers `op`, an operation on its session.
+    fn app_after(
+        &mut self,
+        op: impl FnOnce(&mut SessionPage, SessionId, SessionModules<'_>) -> Answer,
+    ) -> AppScreen {
+        let session = self.session;
+        self.call(|page, modules| op(page, session, modules))
+            .unwrap()
+            .unwrap()
+            .app_screen
+            .unwrap()
+    }
+
+    /// The screen actions this device queued, in order.
+    fn screen_queued(&self) -> Vec<ScreenAction> {
+        self.queued()
+            .into_iter()
+            .filter_map(|kind| match kind {
+                CommandKind::Screen { action, .. } => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn the_app_screen_shows_on_its_view_only_with_the_newest_requests() {
+    let mut f = Fixture::new();
+    f.hello_offering(false, true);
+    assert_eq!(f.on_screen().app_screen, None);
+    f.devices_listed();
+    let capture = f.captured("pixel");
+    let taps: Vec<CommandId> = (0..6)
+        .map(|x| {
+            f.screen_asked(ScreenAction::Tap {
+                device: "pixel".into(),
+                aim: capture,
+                x,
+                y: 0,
+            })
+        })
+        .collect();
+    f.captured("emulator-5554");
+
+    let app = f.app_after(|page, session, modules| {
+        page.show_view(session, ViewKind::Screen, Instant::now(), modules)
+    });
+    assert_eq!(f.queued(), [], "the devices are known");
+    let devices: Vec<(&str, &str, bool)> = app
+        .devices
+        .iter()
+        .map(|device| (device.serial.as_str(), device.label.as_str(), device.ready))
+        .collect();
+    assert_eq!(
+        devices,
+        [
+            ("emulator-5554", "emulator-5554", false),
+            ("pixel", "Pixel_7 · pixel", true)
+        ]
+    );
+    assert_eq!(app.device.as_deref(), Some("pixel"), "the first ready one");
+    let shown = app.capture.unwrap();
+    assert_eq!(
+        (shown.capture, shown.width, shown.height),
+        (capture, 1080, 2400)
+    );
+    assert_eq!(shown.path, None);
+    assert_eq!(shown.note.as_deref(), Some("loading"));
+    let requests: Vec<CommandId> = app.requests.iter().map(|row| row.request).collect();
+    assert_eq!(requests, taps[1..], "the pixel's newest, at most five");
+    assert_eq!(app.requests[4].label, "tap 5,0");
+
+    let shown = f.show_view(ViewKind::Chat).unwrap().unwrap();
+    assert_eq!(shown.app_screen, None);
+}
+
+#[test]
+fn a_pick_of_a_listed_device_captures_it_and_shows_it_once_stored() {
+    let mut f = Fixture::new();
+    f.on_app_screen();
+    let app = f.app_after(|page, session, modules| {
+        page.pick_screen_device(session, "nope".into(), modules)
+    });
+    assert_eq!(app.device.as_deref(), Some("pixel"));
+    assert_eq!(f.queued(), [], "not listed");
+
+    let app = f.app_after(|page, session, modules| {
+        page.pick_screen_device(session, "emulator-5554".into(), modules)
+    });
+    assert_eq!(app.device.as_deref(), Some("emulator-5554"));
+    assert_eq!(app.capture, None, "none taken yet");
+    let capture = |device: &str| ScreenAction::Capture {
+        device: device.into(),
+        full: false,
+    };
+    assert_eq!(f.screen_queued(), [capture("emulator-5554")]);
+    f.app_after(|page, session, modules| page.capture_screen(session, modules));
+    assert_eq!(f.screen_queued(), vec![capture("emulator-5554"); 2]);
+
+    f.core.db().refuse_writes().unwrap();
+    let session = f.session;
+    assert_eq!(
+        f.call(|page, modules| page.pick_screen_device(session, "pixel".into(), modules)),
+        Err(SessionPageError::CaptureNotAsked {
+            device: "pixel".into()
+        })
+    );
+    assert_eq!(
+        f.open().app_screen.unwrap().device.as_deref(),
+        Some("emulator-5554")
+    );
+}
+
+#[test]
+fn an_input_aims_at_the_latest_capture_and_one_at_an_older_changes_nothing() {
+    let mut f = Fixture::new();
+    let older = f.on_app_screen();
+    let latest = f.captured("pixel");
+    f.synced();
+    f.app_after(|page, session, modules| page.tap_screen(session, older, (540, 1200), modules));
+    assert_eq!(f.queued(), [], "the screen moved on");
+    f.app_after(|page, session, modules| {
+        page.swipe_screen(session, latest, (0, 0), (1080, 0), modules)
+    });
+    assert_eq!(f.queued(), [], "off the image");
+
+    f.app_after(|page, session, modules| page.tap_screen(session, latest, (540, 1200), modules));
+    f.app_after(|page, session, modules| {
+        page.press_screen_key(session, latest, ScreenKey::Back, modules)
+    });
+    let device = || "pixel".to_owned();
+    assert_eq!(
+        f.screen_queued(),
+        [
+            ScreenAction::Tap {
+                device: device(),
+                aim: latest,
+                x: 540,
+                y: 1200
+            },
+            ScreenAction::Key {
+                device: device(),
+                aim: latest,
+                key: ScreenKey::Back
+            }
+        ]
+    );
+
+    f.core.db().refuse_writes().unwrap();
+    let session = f.session;
+    assert_eq!(
+        f.call(|page, modules| page.tap_screen(session, latest, (1, 1), modules)),
+        Err(SessionPageError::InputNotSent)
+    );
+}
+
+#[test]
+fn typed_text_is_queued_once_and_empties_the_field() {
+    let mut f = Fixture::new();
+    let capture = f.on_app_screen();
+    let rev = f.open().app_screen.unwrap().text_rev;
+    let mut type_in = |rev: u32, text: &str| {
+        let session = f.session;
+        let text = text.to_owned();
+        f.call(|page, modules| page.type_on_screen(session, capture, rev, text, modules))
+            .unwrap()
+            .unwrap()
+            .app_screen
+            .unwrap()
+            .text_rev
+    };
+
+    assert_eq!(type_in(rev, "hi"), rev + 1, "the field empties");
+    assert_eq!(type_in(rev, "hi"), rev + 1, "a second press");
+    assert_eq!(type_in(rev + 1, " \t "), rev + 1, "blank");
+    assert_eq!(
+        f.screen_queued(),
+        [ScreenAction::Text {
+            device: "pixel".into(),
+            aim: capture,
+            text: "hi".into()
+        }]
+    );
+
+    f.core.db().refuse_writes().unwrap();
+    let session = f.session;
+    assert_eq!(
+        f.call(|page, modules| page.type_on_screen(session, capture, rev + 1, "x".into(), modules)),
+        Err(SessionPageError::TextNotTyped)
+    );
+    assert_eq!(f.open().app_screen.unwrap().text_rev, rev + 1, "kept");
+}
+
+#[test]
+fn a_request_on_its_way_is_dismissed_from_the_app_screen() {
+    let mut f = Fixture::new();
+    f.on_app_screen();
+    let app = f.app_after(|page, session, modules| page.capture_screen(session, modules));
+    let request = app.requests.last().unwrap();
+    assert!(request.waiting && request.discardable, "{request:?}");
+    let request = request.request;
+
+    f.discard(CommandId::new());
+    assert_eq!(f.queued().len(), 1, "no request is that");
+    f.show_view(ViewKind::Chat).unwrap();
+    f.discard(request);
+    assert_eq!(f.queued().len(), 1, "the app screen does not show");
+    f.show_view(ViewKind::Screen).unwrap();
+    f.discard(request);
+    assert_eq!(f.queued(), []);
+}

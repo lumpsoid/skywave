@@ -2286,7 +2286,12 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   The GUI keeps the timeline unmounted while it is open. What it shows is still
   the head's: the hub sends
   `AppScreenUpdate` only when it differs from the last one sent, and again on
-  `AppReady`.
+  `AppReady`. The session page words it too, not yet on its channel
+  (`SessionScreen::app_screen`, while it is the view shown): the shown
+  device's newest five requests, the device picked held by the page, and
+  operations for each input, which change nothing when aimed at a capture
+  no longer the latest; a text send names the field's `text_rev`, which a
+  queued send bumps.
 - **Workdir text** is part of the workdir page's screen (`WorkdirShown`), for
   the diff or file pane shown: the page reads the head of its downloaded blob
   once per blob (1 MiB or 20,000 lines, lower than the TUI's 4 MiB because
