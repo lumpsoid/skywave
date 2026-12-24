@@ -2227,9 +2227,8 @@ replaces most of D24; each says how.
 - **Page lifetime.** A page opens and closes with its widget. The widgets of
   the link banner and the session list live as long as the app.
 - **Navigation** is Dart's (`ARCH-CORE-HEAD.md` C11), no longer the core's.
-  While pages move, Dart's route stack holds Rust's screen as an entry among
-  its own. The stack is Dart state that lives as long as the engine; no route
-  is stored.
+  Dart's route stack holds only Dart's pages. The stack is Dart state that
+  lives as long as the engine; no route is stored.
 - **Problem text** is the core's English `Display`; the app has one language.
 - **Reference page** (user decision): worktrees moves first, and is named the
   reference once it is finished and CI passes.

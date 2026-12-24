@@ -57,8 +57,10 @@ Android app; the Kotlin head it replaced is gone (D28).
 
 Crates live under `crates/`. Every crate carries the `skywave-` prefix (the
 daemon binary is `skywaved`); a crate named `core` would shadow Rust's
-built-in `core`. Heads depend on `skywave-replica` (and `skywave-present`),
-never on `skywave-proto`. Where a head opens the core it also names
+built-in `core`. Heads depend on `skywave-replica` and `skywave-present`
+(the GUI's hub also on `skywave-pages`), and on `skywave-proto` only for the
+wire types the replica hands on (a page answer's `DirsResult`, the TUI's
+`strip_ansi`) and their tests' events. Where a head opens the core it also names
 `skywave-sync`, to start the engine beside it, and `skywave-replica-https`, to
 hand the engine its connection.
 

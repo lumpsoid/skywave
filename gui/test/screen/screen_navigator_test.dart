@@ -426,7 +426,7 @@ void main() {
     expect(find.text('ask · Opus · high'), findsOneWidget);
   });
 
-  testWidgets('Escape is Back where Rust says it goes somewhere', (
+  testWidgets('Escape goes back one route where there is one', (
     tester,
   ) async {
     final routes = RouteStack();

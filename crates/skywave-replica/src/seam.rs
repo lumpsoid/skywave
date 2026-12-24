@@ -1,5 +1,6 @@
 //! The engine-side API of the core: what the sync engine is asked to do, and
-//! how what it brings is written. Heads never use it (D2).
+//! how what it brings is written. Heads never use it (D2): outside the crate
+//! [`Seam`] exists only under `fakes`, for tests that play the engine.
 //!
 //! Work flows out as [`Request`]s on one channel ([`Seam::take_requests`]).
 //! Work for the replica's owner alone (the outbox's next command, a step of
@@ -7,7 +8,8 @@
 //! straight to the owner as an [`OwnerRequest`]. Results come back as [`SyncReport`](crate::SyncReport)s, which the
 //! replica's owner ([`SyncInbox`](crate::SyncInbox)) writes through the
 //! [`Seam`] methods, each of which persists first, then updates the model and
-//! pushes a new snapshot. The engine and its tasks keep no [`Seam`].
+//! counts a change ([`Core::changes`](crate::Core::changes)). The engine and
+//! its tasks keep no [`Seam`].
 
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -479,7 +481,7 @@ impl Seam {
         let now = Utc::now();
         let data_dir = self.data_dir();
         // Before the state lock: copying and syncing a local image takes
-        // long enough to hold off every dispatch and snapshot.
+        // long enough to hold off every dispatch and read.
         let mut candidates = own_image_candidates(&data_dir, batch);
         if !candidates.is_empty() {
             // Only a blob this batch registers can use its file: skip the ones

@@ -1,8 +1,10 @@
-//! Skywave client core: all client logic lives here; heads only render.
+//! Skywave's replica: the device's copy of the server's log and its outbox,
+//! their storage and their pure rules. What a screen shows is decided above
+//! it, in `skywave-present` and the GUI's `skywave-pages`.
 //!
-//! Heads use [`Core::open`], [`Core::dispatch`] with an [`Action`], and
-//! read the core again when [`Core::changes`] moved (architecture.md "Client core"). They
-//! depend on this crate only, never on `skywave-proto`. The core runs
+//! Heads open it with [`Core::open`], change it through `Core`'s methods or
+//! [`Core::dispatch`] with an [`Action`], and read it again when
+//! [`Core::changes`] moved (architecture.md "Client core"). The core runs
 //! nothing: the head starts the sync engine (`skywave-sync`), which pairs,
 //! pulls the log, drains the outbox and reconnects, from what the core opened
 //! with, and runs the [`SyncInbox`] that writes what it reports.
