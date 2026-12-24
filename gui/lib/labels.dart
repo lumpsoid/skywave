@@ -59,6 +59,19 @@ String alwaysRuleLabel(AlwaysRule rule) => switch (rule) {
   AlwaysRule.pick => 'Always allow…',
 };
 
+/// When tool details download, as settings names it.
+String blobPolicyLabel(BlobPolicyView policy) => switch (policy) {
+  BlobPolicyView.onDemand => 'When opened',
+  BlobPolicyView.eager => 'Right away',
+};
+
+/// What a download policy costs, under its name.
+String blobPolicyDetail(BlobPolicyView policy) => switch (policy) {
+  BlobPolicyView.onDemand =>
+    'Saves data and space; opening one needs a connection the first time',
+  BlobPolicyView.eager => 'Ready offline; uses more data and disk',
+};
+
 /// A row menu's Copy, by what it takes.
 String copyOfferLabel(CopyOffer copy) => switch (copy) {
   CopyOffer.text => 'Copy',

@@ -38,8 +38,8 @@ pub struct SettingsScreen {
     pub notifications: &'static str,
     /// `None` where this device can't do it, so it is not offered.
     pub stay_connected: Option<bool>,
+    /// When tool details download; the head names it (a value enum, C1).
     pub blob_policy: BlobPolicy,
-    pub blob_policy_label: &'static str,
     /// The address, or `not paired`.
     pub server: String,
     /// Under the address, on the tile that leads to the others; `None` while
@@ -427,7 +427,6 @@ fn screen(
         notifications: wording::notifications(preferences.notifications()),
         stay_connected: preferences.stay_connected(),
         blob_policy: settings.blob_policy,
-        blob_policy_label: wording::blob_policy(settings.blob_policy),
         server: settings
             .server_address
             .as_ref()

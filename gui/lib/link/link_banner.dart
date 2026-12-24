@@ -190,7 +190,14 @@ class LinkBanner extends StatelessWidget {
   /// The banner's icon for a link that stopped.
   static IconData _icon(LinkState? state) => switch (state) {
     LinkState.historyLost => Icons.history_toggle_off,
-    _ => Icons.block,
+    LinkState.unpaired ||
+    LinkState.connecting ||
+    LinkState.online ||
+    LinkState.catchingUp ||
+    LinkState.reconnecting ||
+    LinkState.repairNeeded ||
+    LinkState.protocolMismatch ||
+    null => Icons.block,
   };
 }
 

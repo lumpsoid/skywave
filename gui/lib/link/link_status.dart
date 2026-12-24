@@ -179,7 +179,13 @@ class LinkProgress extends StatelessWidget {
       builder: (context, _) {
         final busy = switch (link.shown.value?.state) {
           LinkState.connecting || LinkState.catchingUp => true,
-          _ => false,
+          LinkState.unpaired ||
+          LinkState.online ||
+          LinkState.reconnecting ||
+          LinkState.repairNeeded ||
+          LinkState.protocolMismatch ||
+          LinkState.historyLost ||
+          null => false,
         };
         if (!busy) return const SizedBox.shrink();
         return const Align(

@@ -549,22 +549,29 @@ final class _Read extends _Choice {
 /// outside Skywave. A collapsed call steps back too, so the messages stand
 /// out to someone skimming; not one an approval waits on.
 double _opacity(TimelineRow row) => switch (row.kind) {
-  _ when _imported(row) => 0.65,
-  RowKind.tool || RowKind.toolCall || RowKind.toolResult
-      when !row.expanded && row.tool?.state != ToolState.needsApproval =>
-    0.7,
-  // A switch on its way is not done yet: it steps back until the log has it.
-  RowKind.contextDivider ||
-  RowKind.agentSetting when row.outgoing != null => 0.6,
-  _ => 1,
-};
-
-/// History imported from outside Skywave.
-bool _imported(TimelineRow row) => switch (row.kind) {
   RowKind.importedUserMessage ||
   RowKind.importedAgentMessage ||
-  RowKind.importedTool => true,
-  _ => false,
+  RowKind.importedTool => 0.65,
+  RowKind.tool || RowKind.toolCall || RowKind.toolResult =>
+    !row.expanded && row.tool?.state != ToolState.needsApproval ? 0.7 : 1,
+  // A switch on its way is not done yet: it steps back until the log has it.
+  RowKind.contextDivider ||
+  RowKind.agentSetting => row.outgoing != null ? 0.6 : 1,
+  RowKind.userMessage ||
+  RowKind.pendingMessage ||
+  RowKind.agentMessage ||
+  RowKind.approval ||
+  RowKind.interrupted ||
+  RowKind.stopped ||
+  RowKind.renamed ||
+  RowKind.created ||
+  RowKind.creating ||
+  RowKind.archived ||
+  RowKind.agentError ||
+  RowKind.turnUsage ||
+  RowKind.settingRefused ||
+  RowKind.agentVersion ||
+  RowKind.steps => 1,
 };
 
 /// Drawn as the user's own: this device's message, or the user's in

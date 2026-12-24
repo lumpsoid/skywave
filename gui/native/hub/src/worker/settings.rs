@@ -130,7 +130,6 @@ fn shown(screen: SettingsScreen) -> SettingsShown {
         notifications_label: screen.notifications.to_owned(),
         stay_connected: screen.stay_connected,
         blob_policy: screen.blob_policy.into(),
-        blob_policy_label: screen.blob_policy_label.to_owned(),
         server: screen.server,
         server_addresses: screen.server_addresses,
         device: screen.device,

@@ -107,8 +107,8 @@ pub enum SettingsShown {
         notifications_label: String,
         /// `None` where it is not offered: everywhere but Android.
         stay_connected: Option<bool>,
+        /// Named by `labels.dart`.
         blob_policy: BlobPolicyView,
-        blob_policy_label: String,
         /// The address, or `not paired`.
         server: String,
         /// Under the address, on the tile that opens the others; `None` while

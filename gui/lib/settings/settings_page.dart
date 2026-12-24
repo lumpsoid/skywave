@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
 import 'package:skywave_gui/link/link_status.dart';
@@ -280,7 +281,8 @@ class _SettingsPageState extends State<SettingsPage> {
         leading: const Icon(Icons.download_outlined),
         title: const Text('Download tool details'),
         subtitle: Text(
-          screen.blobPolicyLabel,
+          '${blobPolicyLabel(screen.blobPolicy)} · '
+          '${blobPolicyDetail(screen.blobPolicy)}',
           key: const Key('blob-policy-label'),
         ),
         trailing: const Icon(Icons.chevron_right),
@@ -453,10 +455,8 @@ Future<BlobPolicyView?> _askBlobPolicy(
             _defaultChoice(
               context,
               key: const Key('blob-policy-on-demand'),
-              label: 'When opened',
-              detail:
-                  'Saves data and space; opening one needs a connection '
-                  'the first time',
+              label: blobPolicyLabel(BlobPolicyView.onDemand),
+              detail: blobPolicyDetail(BlobPolicyView.onDemand),
               current: policy == BlobPolicyView.onDemand,
               warn: false,
               onTap: () => Navigator.of(context).pop(BlobPolicyView.onDemand),
@@ -464,8 +464,8 @@ Future<BlobPolicyView?> _askBlobPolicy(
             _defaultChoice(
               context,
               key: const Key('blob-policy-eager'),
-              label: 'Right away',
-              detail: 'Ready offline; uses more data and disk',
+              label: blobPolicyLabel(BlobPolicyView.eager),
+              detail: blobPolicyDetail(BlobPolicyView.eager),
               current: policy == BlobPolicyView.eager,
               warn: false,
               onTap: () => Navigator.of(context).pop(BlobPolicyView.eager),

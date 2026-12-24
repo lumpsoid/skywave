@@ -169,6 +169,13 @@ void main() {
     // The picker says what details are and what each choice costs; a
     // closed picker sends nothing.
     final policy = find.byKey(const Key('blob-policy'));
+    expect(
+      find.descendant(
+        of: policy,
+        matching: find.textContaining('When opened · Saves data'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(policy);
     await tester.pumpAndSettle();
     expect(find.textContaining('full input and output'), findsOneWidget);

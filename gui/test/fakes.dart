@@ -178,7 +178,6 @@ SettingsShownSettings settingsShown({
   notificationsLabel: notificationsLabel,
   stayConnected: stayConnected,
   blobPolicy: BlobPolicyView.onDemand,
-  blobPolicyLabel: "A tool's blob downloads when you expand it.",
   server: server,
   serverAddresses: serverAddresses,
   device: 'dev-1',

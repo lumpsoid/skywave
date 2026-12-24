@@ -1,7 +1,7 @@
 //! The settings page's words.
 
 use skywave_present::format::{fail_reason, mode_detail, mode_label};
-use skywave_replica::{BlobPolicy, Outgoing, PendingSafetyRule, PermissionMode};
+use skywave_replica::{Outgoing, PendingSafetyRule, PermissionMode};
 
 use crate::preferences::NotificationSwitches;
 
@@ -19,16 +19,6 @@ pub(super) fn notifications(switches: NotificationSwitches) -> &'static str {
         "On"
     } else {
         "Some off"
-    }
-}
-
-/// The policy and what it costs.
-pub(super) fn blob_policy(policy: BlobPolicy) -> &'static str {
-    match policy {
-        BlobPolicy::Eager => "Right away · ready offline; uses more data and disk",
-        BlobPolicy::OnDemand => {
-            "When opened · saves data and space; opening one needs a connection the first time"
-        }
     }
 }
 
