@@ -143,8 +143,9 @@ class _SessionPageState extends State<SessionPage> {
   /// open across updates; [_page] once it is this session's.
   final _shown = ValueNotifier<SessionShownPage?>(null);
 
-  /// Why the last intent failed, shown until the user's next one.
-  String? _failure;
+  /// Why the last intent failed, shown until the user's next one: on the
+  /// page, and on a sheet of its while one is open, which would cover it.
+  final _failure = ValueNotifier<String?>(null);
 
   /// The session whose new name is asked for, as it was then.
   SessionShownPage? _renaming;
@@ -233,7 +234,7 @@ class _SessionPageState extends State<SessionPage> {
   void _onShown(SessionShown shown) {
     switch (shown) {
       case SessionShownFailed(:final message):
-        if (widget.onTop) setState(() => _failure = message);
+        if (widget.onTop) setState(() => _failure.value = message);
       case SessionShownGone(:final sessionId):
         if (sessionId == _sessionId) widget.onGone();
       case final SessionShownPage page:
@@ -264,7 +265,7 @@ class _SessionPageState extends State<SessionPage> {
     // The page may go while a dialog of its is open.
     if (!mounted) return;
     // Not each keystroke rebuilds the page: only one that clears a failure.
-    if (_failure != null) setState(() => _failure = null);
+    if (_failure.value != null) setState(() => _failure.value = null);
     widget.channel.send(intent);
   }
 
@@ -299,7 +300,9 @@ class _SessionPageState extends State<SessionPage> {
     try {
       await openTextFile(path);
     } on Exception catch (error) {
-      if (mounted) setState(() => _failure = 'Cannot open the file: $error');
+      if (mounted) {
+        setState(() => _failure.value = 'Cannot open the file: $error');
+      }
     }
   }
 
@@ -326,7 +329,6 @@ class _SessionPageState extends State<SessionPage> {
   void didUpdateWidget(SessionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     final moved = widget.sessionId != oldWidget.sessionId;
-    if (moved) _failure = null;
     // The rename goes with what it was asked over.
     if (moved || !widget.onTop) _renaming = null;
     final hit =
@@ -334,9 +336,11 @@ class _SessionPageState extends State<SessionPage> {
     // Covered, the session is out of view: Rust hears it by the cover.
     if (!widget.onTop && oldWidget.onTop) _close(covered: true);
     if (moved || (widget.onTop && !oldWidget.onTop) || hit) _open();
-    // After the frame: the sheet rebuilds from this, not during our build.
+    // After the frame: the sheet rebuilds from these, not during our build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _work.value = widget.sessionId;
+      if (!mounted) return;
+      _work.value = widget.sessionId;
+      if (moved) setState(() => _failure.value = null);
     });
   }
 
@@ -359,6 +363,7 @@ class _SessionPageState extends State<SessionPage> {
     _close(covered: false);
     unawaited(_subscription.cancel());
     _shown.dispose();
+    _failure.dispose();
     _composerFocus.dispose();
     _searchFocus.dispose();
     _work.dispose();
@@ -517,9 +522,19 @@ class _SessionPageState extends State<SessionPage> {
             maxHeight: MediaQuery.sizeOf(sheet).height * 0.85,
           ),
           child: ListenableBuilder(
-            listenable: Listenable.merge([_work, _shown]),
+            listenable: Listenable.merge([_work, _shown, _failure]),
             builder: (_, _) => switch (_pageOf(_work.value)) {
-              final page? => build(page, () => Navigator.of(sheet).pop()),
+              final page? => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_failure.value case final failure?)
+                    FailureNote(message: failure),
+                  Flexible(
+                    child: build(page, () => Navigator.of(sheet).pop()),
+                  ),
+                ],
+              ),
               null => const SizedBox.shrink(),
             },
           ),
@@ -939,7 +954,7 @@ class _SessionPageState extends State<SessionPage> {
               ),
             ),
           ),
-          if (_failure case final failure?)
+          if (_failure.value case final failure?)
             _Column(child: FailureNote(message: failure)),
           ColoredBox(
             color: theme.colorScheme.surfaceContainer,
@@ -1022,7 +1037,7 @@ class _SessionPageState extends State<SessionPage> {
           Positioned.fill(
             child: CreateDialog(
               prompt: recreate,
-              failure: _failure,
+              failure: _failure.value,
               send: (intent) => _send(
                 SessionIntentRecreate(
                   sessionId: shown!.sessionId,

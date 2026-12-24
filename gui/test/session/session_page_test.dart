@@ -4999,6 +4999,56 @@ void main() {
       expect(find.text('npm test'), findsNothing, reason: 'the sheet closed');
     });
 
+    testWidgets('a stop that fails shows on the open sheet, over the page\'s '
+        'note it covers', (tester) async {
+      final session = FakeSession(
+        work: workWith(
+          label: '1 background task',
+          tasks: const [
+            TaskRow(
+              taskId: 't0',
+              depth: 0,
+              kindLabel: 'shell',
+              title: 'npm test',
+              canStop: true,
+            ),
+          ],
+        ),
+      );
+      await pumpSession(
+        tester,
+        sessionId: 's1',
+        session: session,
+        timeline: holding([]),
+        sent: [],
+      );
+      await openPanel(tester);
+      final stop = find.descendant(
+        of: find.byType(BackgroundWork),
+        matching: find.widgetWithText(TextButton, 'Stop'),
+      );
+      await tester.ensureVisible(stop);
+      await tester.pumpAndSettle();
+      await tester.tap(stop);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+      await tester.pumpAndSettle();
+
+      const message =
+          '“npm test” was not stopped: this device could not save the stop. '
+          'Try again.';
+      session.fail(message);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text(message),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('its view is headed by its title, where it is and how it '
         'stands; Stop asks, then stops its task', (tester) async {
       final sent = <GuiIntent>[];
