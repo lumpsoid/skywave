@@ -36,7 +36,7 @@ use crate::model::{
     SessionSummary, Settings, TurnRecord, WorktreeSession, first_line,
 };
 use crate::pairing::PairUri;
-use crate::seam::Request;
+use crate::seam::{Ask, OwnerRequest, Request};
 use crate::shell_history::ShellHistory;
 use crate::snippets::Snippets;
 use crate::storage::Storage;
@@ -135,6 +135,17 @@ pub(crate) enum Effect {
     Connect,
     /// Hand to the engine once every persistence effect succeeded.
     Request(Request),
+    /// Tell the replica's owner once every persistence effect succeeded.
+    Owner(OwnerRequest),
+}
+
+impl From<Ask> for Effect {
+    fn from(ask: Ask) -> Effect {
+        match ask {
+            Ask::Engine(request) => Effect::Request(request),
+            Ask::Owner(request) => Effect::Owner(request),
+        }
+    }
 }
 
 /// A session's title as the views show it.
@@ -860,9 +871,10 @@ impl Model {
                     queued.extend(self.enqueue(message, files));
                 }
                 // Each enqueue ends with an outbox wake-up; one is enough.
-                queued.retain(|effect| !matches!(effect, Effect::Request(Request::OutboxChanged)));
+                queued
+                    .retain(|effect| !matches!(effect, Effect::Owner(OwnerRequest::OutboxChanged)));
                 effects.extend(queued);
-                effects.push(Effect::Request(Request::OutboxChanged));
+                effects.push(Effect::Owner(OwnerRequest::OutboxChanged));
                 effects
             }
             Action::CompleteWorkdir { input } => {
@@ -914,7 +926,7 @@ impl Model {
                 self.storage
                     .refresh(online)
                     .into_iter()
-                    .map(Effect::Request)
+                    .map(Effect::from)
                     .collect()
             }
             Action::ReclaimServerSpace => {
@@ -934,7 +946,7 @@ impl Model {
                 }
                 self.storage
                     .reclaim_device()
-                    .map(Effect::Request)
+                    .map(Effect::Owner)
                     .into_iter()
                     .collect()
             }
@@ -1664,20 +1676,21 @@ impl Model {
                     return Vec::new();
                 }
                 let online = self.online();
-                let asked: Vec<Request> = match self.place {
+                let asked: Vec<Ask> = match self.place {
                     Place::Storage(_) => self.storage.open(online),
-                    Place::UsageLimits(_) => self.usage_limits.open(online).into_iter().collect(),
+                    Place::UsageLimits(_) => self
+                        .usage_limits
+                        .open(online)
+                        .into_iter()
+                        .map(Ask::from)
+                        .collect(),
                     _ => Vec::new(),
                 };
                 let loads = self
                     .approvals_to_load()
                     .into_iter()
                     .map(Effect::LoadApprovals);
-                asked
-                    .into_iter()
-                    .map(Effect::Request)
-                    .chain(loads)
-                    .collect()
+                asked.into_iter().map(Effect::from).chain(loads).collect()
             }
             Action::CoverSession(session) => {
                 self.covered = session;
@@ -2068,7 +2081,7 @@ impl Model {
         });
         vec![
             Effect::Enqueue(command, files),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ]
     }
 
@@ -2297,7 +2310,7 @@ impl Model {
                 self.outbox.retain(|e| !ids.contains(&e.command.id));
                 return vec![
                     Effect::WithdrawAll(ids),
-                    Effect::Request(Request::OutboxChanged),
+                    Effect::Owner(OwnerRequest::OutboxChanged),
                 ];
             }
             _ => {
@@ -2357,7 +2370,7 @@ impl Model {
                         self.place = Place::SessionList(ListPage::default());
                     }
                 }
-                effects.push(Effect::Request(Request::OutboxChanged));
+                effects.push(Effect::Owner(OwnerRequest::OutboxChanged));
                 return effects;
             }
         };
@@ -2395,7 +2408,7 @@ impl Model {
                 images,
                 files,
             },
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ];
         if restored_any {
             effects.push(Effect::Request(Request::DraftImagesChanged));
@@ -2429,7 +2442,7 @@ impl Model {
         entry.answered_at = None;
         vec![
             Effect::Requeue { id, replaces },
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ]
     }
 
@@ -3028,7 +3041,7 @@ impl Model {
         id: CommandId,
         result: CommandResult,
         now: DateTime<Utc>,
-    ) -> Vec<Request> {
+    ) -> Vec<Ask> {
         let Some(entry) = self.outbox_entry(id).filter(|e| !e.status.is_settled()) else {
             return Vec::new();
         };
@@ -7240,7 +7253,7 @@ mod tests {
         match effects {
             [
                 Effect::Enqueue(command, _),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ] => command.clone(),
             other => panic!("expected enqueue + outbox wake-up, got {other:?}"),
         }
@@ -9346,7 +9359,7 @@ mod tests {
             f.dispatch(Action::Discard(command.id)),
             [
                 Effect::WithdrawAll(vec![command.id]),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(changes(&f).is_empty());
@@ -9391,7 +9404,7 @@ mod tests {
             f.dispatch(Action::Discard(second.id)),
             [
                 Effect::WithdrawAll(vec![first.id, second.id]),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(changes(&f).is_empty());
@@ -9437,7 +9450,7 @@ mod tests {
             effects,
             vec![
                 Effect::WithdrawAll(vec![clear.id]),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let left: Vec<CommandId> = f.model.outbox.iter().map(|e| e.command.id).collect();
@@ -12046,7 +12059,7 @@ mod tests {
                     files: None,
                 },
                 Effect::SaveDraft((id, ComposerMode::Agent), None),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(f.list_view().creating.is_empty());
@@ -12103,7 +12116,7 @@ mod tests {
             effects[..3],
             [withdraw(create.id), withdraw(one.id), withdraw(two.id)]
         );
-        assert_eq!(effects[6], Effect::Request(Request::OutboxChanged));
+        assert_eq!(effects[6], Effect::Owner(OwnerRequest::OutboxChanged));
         let requeued: Vec<Command> = effects[3..]
             .iter()
             .filter_map(|effect| match effect {
@@ -12197,7 +12210,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let view = f.session_view();
@@ -12229,7 +12242,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(pending(&f), Vec::new());
@@ -12246,7 +12259,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(pending(&f), Vec::new());
@@ -12671,7 +12684,7 @@ mod tests {
                     images: Some((sid, vec![a.sha256, b.sha256, c.sha256])),
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
                 Effect::Request(Request::DraftImagesChanged),
             ]
         );
@@ -12726,7 +12739,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(draft_images(&f).is_empty());
@@ -12845,7 +12858,7 @@ mod tests {
         });
         let [
             Effect::Enqueue(command, files),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ] = &effects[..]
         else {
             panic!("expected enqueue + outbox wake-up, got {effects:?}");
@@ -12900,7 +12913,7 @@ mod tests {
                     images: None,
                     files: Some((sid, vec![a.clone()])),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
                 Effect::Request(Request::DraftImagesChanged),
             ]
         );
@@ -12941,7 +12954,7 @@ mod tests {
                     images: None,
                     files: Some((sid, vec![a.clone(), b.clone()])),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
                 Effect::Request(Request::DraftImagesChanged),
             ]
         );
@@ -13010,7 +13023,7 @@ mod tests {
                     id: command.id,
                     replaces: vec![(0, found)],
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let (files, outgoing) = pending_item(&f, command.id);
@@ -13130,7 +13143,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(pending(&f), Vec::new());
@@ -13258,7 +13271,7 @@ mod tests {
                     images: Some((created_id(&command), Vec::new())),
                     files: Some((created_id(&command), Vec::new())),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(f.list_view().creating.is_empty());
@@ -13856,7 +13869,7 @@ mod tests {
                     images: Some((created_id(&refused), Vec::new())),
                     files: Some((created_id(&refused), Vec::new())),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(discardable(&f), vec![("/srv/new".to_owned(), false)]);
@@ -16130,7 +16143,7 @@ mod tests {
     /// This device's storage request among `effects`, if one is asked.
     fn device_req(effects: &[Effect]) -> Option<u64> {
         effects.iter().find_map(|effect| match effect {
-            Effect::Request(Request::DeviceStorage { req }) => Some(*req),
+            Effect::Owner(OwnerRequest::DeviceStorage { req }) => Some(*req),
             _ => None,
         })
     }
@@ -16287,7 +16300,7 @@ mod tests {
     fn device_reclaim_req(effects: &[Effect]) -> Option<u64> {
         match effects {
             [] => None,
-            [Effect::Request(Request::ReclaimDeviceStorage { req })] => Some(*req),
+            [Effect::Owner(OwnerRequest::ReclaimDeviceStorage { req })] => Some(*req),
             other => panic!("expected a device reclaim request, got {other:?}"),
         }
     }
@@ -16641,7 +16654,7 @@ mod tests {
 
     /// The first request the answer asks: the screen's own, before this
     /// device's storage report that a storage refresh asks with it.
-    fn accept(f: &mut Fixture, id: CommandId, seq: u64) -> Option<Request> {
+    fn accept(f: &mut Fixture, id: CommandId, seq: u64) -> Option<Ask> {
         f.model
             .command_result(id, CommandResult::Accepted { seq: Seq(seq) }, Utc::now())
             .into_iter()
@@ -16676,7 +16689,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let left: Vec<CommandId> = f.model.outbox.iter().map(|e| e.command.id).collect();
@@ -16795,7 +16808,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(storage_view(&f).pending, HashMap::new());
@@ -16810,7 +16823,7 @@ mod tests {
         let first = storage_req(&f.dispatch(Action::Navigate(Route::Storage))).unwrap();
 
         let delete = queued(&f.dispatch(Action::DeleteBlob(BlobId::new())));
-        let Some(Request::Storage { req }) = accept(&mut f, delete.id, 5) else {
+        let Some(Ask::Engine(Request::Storage { req })) = accept(&mut f, delete.id, 5) else {
             panic!("expected a storage request");
         };
         assert_ne!(req, first);
@@ -16837,7 +16850,7 @@ mod tests {
         let cropped = queued(&f.dispatch(crop(BlobId::new())));
         assert!(matches!(
             accept(&mut f, cropped.id, 7),
-            Some(Request::Storage { .. })
+            Some(Ask::Engine(Request::Storage { .. }))
         ));
 
         // Closed, nothing is asked.
@@ -16921,7 +16934,7 @@ mod tests {
         let at = f.events.len() as u64 + 1;
         assert!(matches!(
             accept(&mut f, delete.id, at),
-            Some(Request::Storage { .. })
+            Some(Ask::Engine(Request::Storage { .. }))
         ));
         assert!(storage_view(&f).pending.contains_key(&mine));
         f.log_commands(
@@ -17664,7 +17677,7 @@ mod tests {
         let [
             Effect::Enqueue(clear, _),
             Effect::Enqueue(moved, _),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ] = &effects[..]
         else {
             panic!("expected a clear, then a move, then one wake-up: {effects:?}");
@@ -17996,7 +18009,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let row = context_row(&f, start);

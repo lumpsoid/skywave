@@ -132,8 +132,8 @@ mod tests {
         WorktreeEntry,
     };
     use skywave_replica::{
-        DeviceId, LinkReport, PageAnswer, PairedLink, Request as CoreRequest, Seq, SessionId,
-        SyncReport,
+        DeviceId, LinkReport, OwnerRequest, PageAnswer, PairedLink, Request as CoreRequest, Seq,
+        SessionId, SyncReport,
     };
 
     use super::super::Request;
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(feature(&outs).remove, None);
         asked(&synced);
 
-        let outbox_changed = Request::Sync(SyncReport::OutboxChanged);
+        let outbox_changed = Request::Owner(OwnerRequest::OutboxChanged);
         assert_eq!(synced.worker.answer(outbox_changed), outs);
         let stopped = Request::Sync(SyncReport::LinkStopped { number: 9 });
         assert_eq!(synced.worker.answer(stopped), []);

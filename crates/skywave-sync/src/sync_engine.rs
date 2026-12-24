@@ -210,7 +210,8 @@ mod tests {
     /// A core and its engine, which has no server to reach.
     fn open(dir: &Path) -> (Core, SyncEngine, Receiver<SyncReport>, Receiver<String>) {
         let (requests, waiting) = engine_requests();
-        let (core, start) = Core::open(dir, requests).unwrap();
+        // No owner: nothing here asks it for anything.
+        let (core, start) = Core::open(dir, requests, |_| {}).unwrap();
         let (reported, reports) = channel();
         let (failing, failed) = channel();
         let engine = SyncEngine::start(
@@ -239,10 +240,11 @@ mod tests {
     fn what_the_core_asks_reaches_the_engine_whose_reports_reach_the_caller() {
         let dir = tempfile::tempdir().unwrap();
         let (core, _engine, reports, _failed) = open(dir.path());
-        core.seam().request(Request::OutboxChanged);
+        // Unpaired, the engine answers a server read at once.
+        core.seam().request(Request::Storage { req: 7 });
         assert!(
             std::iter::from_fn(|| reports.recv_timeout(TIMEOUT).ok())
-                .any(|report| report == SyncReport::OutboxChanged)
+                .any(|report| matches!(report, SyncReport::Answer { req: 7, .. }))
         );
     }
 

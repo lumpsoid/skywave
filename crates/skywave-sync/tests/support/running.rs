@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{Attention, Core, Link, Screen, SyncInbox};
+use skywave_replica::{Attention, Core, Link, OwnerRequest, Screen, SyncInbox, SyncReport};
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 use tokio::sync::watch;
 
@@ -36,9 +36,17 @@ impl Shown {
     }
 }
 
+/// What the owner thread is told: by the engine, by the core, or to stop.
+enum ToOwner {
+    Report(SyncReport),
+    Owner(OwnerRequest),
+    Stop,
+}
+
 pub struct Running {
     pub engine: SyncEngine,
     owner: JoinHandle<()>,
+    to_owner: mpsc::Sender<ToOwner>,
     views: Arc<watch::Sender<Shown>>,
     links: Arc<Mutex<Vec<Link>>>,
 }
@@ -46,18 +54,26 @@ pub struct Running {
 impl Running {
     pub fn open(dir: &Path, config: EngineConfig) -> (Core, Running) {
         let (requests, waiting) = engine_requests();
-        let (core, start) = Core::open(dir, requests).unwrap();
+        let (to_owner, told) = mpsc::channel();
+        let asked = to_owner.clone();
+        let (core, start) = Core::open(dir, requests, move |request| {
+            drop(asked.send(ToOwner::Owner(request)));
+        })
+        .unwrap();
         let mut inbox = SyncInbox::new(core.seam());
         let view = Shown::read(&core);
         let links = Arc::new(Mutex::new(vec![view.link.clone()]));
         let views = Arc::new(watch::channel(view).0);
-        let (reported, reports) = mpsc::channel();
         let (shown, seen, reader) = (views.clone(), links.clone(), core.clone());
         let mut changes = core.changes();
-        // Ends once the engine, which has the only sender, is gone.
+        // Ends once told to stop, after the engine.
         let owner = thread::spawn(move || {
-            for report in reports {
-                inbox.take(report);
+            for told in told {
+                match told {
+                    ToOwner::Report(report) => inbox.take(report),
+                    ToOwner::Owner(request) => inbox.serve(request),
+                    ToOwner::Stop => break,
+                }
                 // As a head: the core is read again only if it changed.
                 let now = reader.changes();
                 if now == changes {
@@ -73,7 +89,10 @@ impl Running {
             start,
             config,
             waiting,
-            move |report| drop(reported.send(report)),
+            {
+                let reported = to_owner.clone();
+                move |report| drop(reported.send(ToOwner::Report(report)))
+            },
             |message| eprintln!("{message}"),
         )
         .unwrap();
@@ -82,6 +101,7 @@ impl Running {
             Running {
                 engine,
                 owner,
+                to_owner,
                 views,
                 links,
             },
@@ -109,10 +129,16 @@ impl Running {
     /// Stops the engine and closes `core`, whose last other handle the caller
     /// has dropped, so its data dir can be opened again.
     pub fn stop(self, core: Core) {
-        let Running { engine, owner, .. } = self;
+        let Running {
+            engine,
+            owner,
+            to_owner,
+            ..
+        } = self;
         // Off the runtime: a shutdown refuses to block a runtime thread.
         thread::spawn(move || {
             engine.shutdown(Duration::from_secs(20)).unwrap();
+            drop(to_owner.send(ToOwner::Stop));
             owner.join().unwrap();
             core.close().unwrap();
         })

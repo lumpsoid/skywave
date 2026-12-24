@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use skywave_replica::SyncReport;
+use skywave_replica::{OwnerRequest, SyncReport};
 use tokio::runtime::{self, Runtime};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -24,8 +24,9 @@ pub(crate) struct WorkerThread {
 
 impl WorkerThread {
     /// Starts `worker` on its own thread, answering what `queue` sends to
-    /// `requests`. The caller makes the two, as the core reports to the queue
-    /// ([`sync_reports`]) before there is a worker. Every signal the worker
+    /// `requests`. The caller makes the two, as the engine and the core report
+    /// to the queue ([`sync_reports`], [`owner_requests`]) before there is a
+    /// worker. Every signal the worker
     /// answers with goes to `emit`. A panic is caught there and its message sent to `failed`,
     /// and nothing queued after it is answered. While nothing is queued, the
     /// thread answers [`Request::Wake`] once the time [`Worker::next_wake`]
@@ -135,6 +136,23 @@ pub(crate) fn sync_reports(
     }
 }
 
+/// Where the core asks its owner for work: the worker's `queue`, as long as
+/// it is there. It holds the queue weakly, as the worker holds the core: a
+/// strong sender would keep the queue open, and [`WorkerThread::stop`]
+/// waiting, for ever. What is asked after that is dropped: the outbox keeps
+/// its commands, and a storage read is asked again when the page opens.
+pub(crate) fn owner_requests(
+    queue: &UnboundedSender<Request>,
+) -> impl Fn(OwnerRequest) + Send + Sync + 'static {
+    let queue = queue.downgrade();
+    move |request| {
+        if let Some(queue) = queue.upgrade() {
+            // The thread ended after a panic, which it has reported.
+            let _ = queue.send(Request::Owner(request));
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -189,14 +207,32 @@ mod tests {
         let (queue, mut requests) = unbounded_channel();
         let report = sync_reports(&queue);
         assert_eq!(queue.strong_count(), 1);
-        report(SyncReport::OutboxChanged);
+        report(SyncReport::LinkStopped { number: 1 });
         assert!(matches!(
             requests.try_recv(),
-            Ok(Request::Sync(SyncReport::OutboxChanged))
+            Ok(Request::Sync(SyncReport::LinkStopped { number: 1 }))
         ));
 
         drop(queue);
-        report(SyncReport::OutboxChanged);
+        report(SyncReport::LinkStopped { number: 2 });
+        assert!(requests.blocking_recv().is_none());
+    }
+
+    /// The core keeps its owner's sink for as long as it lives, and the
+    /// worker holds the core.
+    #[test]
+    fn the_core_does_not_hold_the_queue() {
+        let (queue, mut requests) = unbounded_channel();
+        let ask = owner_requests(&queue);
+        assert_eq!(queue.strong_count(), 1);
+        ask(OwnerRequest::OutboxChanged);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::Owner(OwnerRequest::OutboxChanged))
+        ));
+
+        drop(queue);
+        ask(OwnerRequest::OutboxChanged);
         assert!(requests.blocking_recv().is_none());
     }
 

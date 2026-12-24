@@ -20,7 +20,7 @@ use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
 use crate::pairing::PairUri;
-use crate::seam::{EngineStart, LinkServer, Request, Seam};
+use crate::seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
 use crate::session_search::{SearchStep, SessionSearch};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
@@ -97,8 +97,13 @@ pub(crate) struct Shared {
     pub(crate) state: Mutex<State>,
     /// Where requests go: to the engine, or to whoever took the receiver.
     requests: Box<dyn Fn(Request) + Send + Sync>,
+    /// Where owner requests go: to the replica's owner, or to whoever took
+    /// the receiver.
+    owner: Box<dyn Fn(OwnerRequest) + Send + Sync>,
     /// A detached core's receiver, for [`Seam::take_requests`].
     pub(crate) request_rx: Mutex<Option<Receiver<Request>>>,
+    /// A detached core's receiver, for [`Seam::take_owner_requests`].
+    pub(crate) owner_rx: Mutex<Option<Receiver<OwnerRequest>>>,
     /// Last, so it is released only once the store above has closed.
     _lock: DataDirLock,
 }
@@ -134,27 +139,45 @@ impl Core {
     /// what an engine starts from (`SyncEngine::start`).
     ///
     /// Every later [`Request`] goes to `requests`, in the order the changes
-    /// were made. It is called while the state is locked, so it must only
-    /// hand the request on: never block, nor call the core.
+    /// were made, and every [`OwnerRequest`] to `owner`, which queues it for
+    /// the replica's owner. Both are called while the state is locked, so
+    /// they must only hand the request on: never block, nor call the core.
     ///
     pub fn open(
         data_dir: &Path,
         requests: impl Fn(Request) + Send + Sync + 'static,
+        owner: impl Fn(OwnerRequest) + Send + Sync + 'static,
     ) -> Result<(Core, EngineStart), CoreError> {
-        let shared = Shared::open(data_dir, Box::new(requests), None)?;
+        let sinks = Sinks {
+            requests: Box::new(requests),
+            owner: Box::new(owner),
+            request_rx: None,
+            owner_rx: None,
+        };
+        let shared = Shared::open(data_dir, sinks)?;
         let core = Core { shared };
         let start = core.seam().engine_start();
         Ok((core, start))
     }
 
-    /// Opens the core without a sync engine: requests wait in
-    /// [`Seam::take_requests`] for whoever plays the engine (tests).
+    /// Opens the core without a sync engine or an owner: requests wait in
+    /// [`Seam::take_requests`] for whoever plays the engine, and owner
+    /// requests in [`Seam::take_owner_requests`] for whoever plays the owner
+    /// (tests).
     pub fn open_detached(data_dir: &Path) -> Result<Core, CoreError> {
         let (requests, request_rx) = mpsc::channel();
-        // No receiver means nobody plays the engine; the outbox keeps the
-        // work for when one starts.
-        let requests = move |request| drop(requests.send(request));
-        let shared = Shared::open(data_dir, Box::new(requests), Some(request_rx))?;
+        let (owner, owner_rx) = mpsc::channel();
+        // No receiver means nobody plays the engine or the owner; the outbox
+        // keeps the work for when one starts.
+        let sinks = Sinks {
+            requests: Box::new(move |request| drop(requests.send(request))),
+            owner: Box::new(move |request| {
+                let _ = owner.send(request);
+            }),
+            request_rx: Some(request_rx),
+            owner_rx: Some(owner_rx),
+        };
+        let shared = Shared::open(data_dir, sinks)?;
         Ok(Core { shared })
     }
 
@@ -497,11 +520,11 @@ impl Core {
             .unwrap_or_else(|never| match never {});
     }
 
-    /// Asks the engine for `request`, behind what earlier changes asked. For
-    /// a page's own reads; what must survive a crash goes through
-    /// [`dispatch`](Core::dispatch).
-    pub fn request(&self, request: Request) {
-        self.shared.request(request);
+    /// Asks the engine, or the replica's owner, for `ask`, behind what
+    /// earlier changes asked. For a page's own reads; what must survive a
+    /// crash goes through [`dispatch`](Core::dispatch).
+    pub fn request(&self, ask: impl Into<Ask>) {
+        self.shared.ask(ask.into());
     }
 
     /// How many changes the core has made since it opened, by whatever
@@ -574,12 +597,33 @@ impl Core {
     }
 }
 
+/// Where a core's requests and owner requests go, and, detached, the
+/// receivers they wait in.
+struct Sinks {
+    requests: Box<dyn Fn(Request) + Send + Sync>,
+    owner: Box<dyn Fn(OwnerRequest) + Send + Sync>,
+    request_rx: Option<Receiver<Request>>,
+    owner_rx: Option<Receiver<OwnerRequest>>,
+}
+
+/// What one change asks for, sent once it is made ([`Shared::update`]).
+#[derive(Debug, Default)]
+pub(crate) struct Asks(Vec<Ask>);
+
+impl Asks {
+    pub(crate) fn push(&mut self, ask: impl Into<Ask>) {
+        self.0.push(ask.into());
+    }
+}
+
+impl<A: Into<Ask>> Extend<A> for Asks {
+    fn extend<I: IntoIterator<Item = A>>(&mut self, asks: I) {
+        self.0.extend(asks.into_iter().map(Into::into));
+    }
+}
+
 impl Shared {
-    fn open(
-        data_dir: &Path,
-        requests: Box<dyn Fn(Request) + Send + Sync>,
-        request_rx: Option<Receiver<Request>>,
-    ) -> Result<Arc<Shared>, CoreError> {
+    fn open(data_dir: &Path, sinks: Sinks) -> Result<Arc<Shared>, CoreError> {
         let lock = DataDirLock::take(data_dir)?;
         let store = Store::open(data_dir).map_err(CoreError::opening)?;
         let pairing = Pairing::open(data_dir, &store)?.map(Arc::new);
@@ -596,8 +640,10 @@ impl Shared {
                 last_lease: 0,
                 version: 0,
             }),
-            requests,
-            request_rx: Mutex::new(request_rx),
+            requests: sinks.requests,
+            owner: sinks.owner,
+            request_rx: Mutex::new(sinks.request_rx),
+            owner_rx: Mutex::new(sinks.owner_rx),
             _lock: lock,
         }))
     }
@@ -619,18 +665,18 @@ impl Shared {
     /// registered the same id again, never after.
     pub(crate) fn update<R, E>(
         &self,
-        change: impl FnOnce(&mut State, &mut Vec<Request>) -> Result<R, E>,
+        change: impl FnOnce(&mut State, &mut Asks) -> Result<R, E>,
     ) -> Result<R, E> {
         let mut state = lock(&self.state);
-        let mut requests = Vec::new();
-        let result = change(&mut state, &mut requests);
+        let mut asks = Asks::default();
+        let result = change(&mut state, &mut asks);
         state.version += 1;
         // Whatever made the crop page's blob available (a download, a
         // local crop, opening the page), its count is asked here, once.
-        requests.extend(state.model.count_wanted());
-        requests.extend(state.model.want_captures());
-        for request in requests {
-            (self.requests)(request);
+        asks.extend(state.model.count_wanted());
+        asks.extend(state.model.want_captures());
+        for ask in asks.0 {
+            self.ask(ask);
         }
         result
     }
@@ -638,6 +684,15 @@ impl Shared {
     /// Asks the engine for `request`, behind what earlier changes asked.
     pub(crate) fn request(&self, request: Request) {
         (self.requests)(request);
+    }
+
+    /// Asks the engine or the replica's owner for `ask`, behind what earlier
+    /// changes asked of it.
+    pub(crate) fn ask(&self, ask: Ask) {
+        match ask {
+            Ask::Engine(request) => (self.requests)(request),
+            Ask::Owner(request) => (self.owner)(request),
+        }
     }
 }
 
@@ -725,7 +780,7 @@ impl State {
         &mut self,
         effects: Vec<Effect>,
         data_dir: &Path,
-        requests: &mut Vec<Request>,
+        requests: &mut Asks,
     ) -> Result<(), CoreError> {
         for effect in effects {
             let done = match effect {
@@ -840,6 +895,10 @@ impl State {
                     Ok(())
                 }
                 Effect::Request(request) => {
+                    requests.push(request);
+                    Ok(())
+                }
+                Effect::Owner(request) => {
                     requests.push(request);
                     Ok(())
                 }
@@ -1044,15 +1103,17 @@ mod tests {
         let (core, id, blob) = with_a_blob(dir.path());
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
+        let owner = seam.take_owner_requests().unwrap();
         let file = crate::blob_dir(dir.path()).join(blob.0.to_string());
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "abc").unwrap();
         requests.try_iter().for_each(drop);
+        owner.try_iter().for_each(drop);
 
         // A withdrawal the store refuses: no such command.
         let effects = vec![
             Effect::DeleteLocally(id),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
             Effect::Withdraw {
                 id: CommandId::new(),
                 draft: None,
@@ -1071,7 +1132,11 @@ mod tests {
         );
         assert_eq!(
             requests.try_iter().collect::<Vec<_>>(),
-            [Request::BlobsPurged(vec![blob]), Request::OutboxChanged]
+            [Request::BlobsPurged(vec![blob])]
+        );
+        assert_eq!(
+            owner.try_iter().collect::<Vec<_>>(),
+            [OwnerRequest::OutboxChanged]
         );
         assert!(!file.exists(), "its file is gone");
         assert!(seam.blob(blob).unwrap().is_none());

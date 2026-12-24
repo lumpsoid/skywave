@@ -9,8 +9,6 @@
 //!   outcome ([`SyncReport::Pairing`]); storing it asks for `Connect`.
 //! - `Connect` (re)starts the link to the server it names, also after
 //!   `Rejected`.
-//! - `OutboxChanged` is passed on to the replica's owner, which decides what
-//!   to send ([`SyncReport::OutboxChanged`]).
 //! - `Link` is an order of the replica's owner; it goes to the running link.
 //! - `RetryNow` cuts short the link's backoff wait, if it is waiting, to
 //!   [`Backoff::RETRY_NOW_MIN`] after the failure.
@@ -29,10 +27,6 @@
 //!   the same way, each within its own timeout.
 //! - `IndexLines`, `ReadLines`, `Search` and `PrepareAttachment` use this
 //!   device's disk alone, on a blocking thread, and report the same way.
-//! - `ReclaimDeviceStorage` and `DeviceStorage` are passed on to the
-//!   replica's owner, who gives the database's free pages back, or reads this
-//!   device's storage report, a step at a time
-//!   ([`SyncReport::ReclaimDeviceSpace`], [`SyncReport::ReadDeviceStorage`]).
 //! - `PushWorkdirFile` and `Transcribe` each run on a task of their own, over
 //!   the side transport, and report as an answer too.
 //!
@@ -391,7 +385,6 @@ impl Engine {
                 self.rejected = watch::Sender::new(false);
                 self.start_link();
             }
-            Request::OutboxChanged => self.reports.send(SyncReport::OutboxChanged),
             Request::DraftImagesChanged => self.drafts.notify_one(),
             // Only a link already waiting is woken: no permit is stored, so
             // a press that lands mid-connect cannot skip the next wait.
@@ -434,12 +427,6 @@ impl Engine {
                 |transport| async move { transport.storage_report().await },
                 PageAnswer::Storage,
             ),
-            Request::DeviceStorage { req } => {
-                self.reports.send(SyncReport::ReadDeviceStorage { req });
-            }
-            Request::ReclaimDeviceStorage { req } => {
-                self.reports.send(SyncReport::ReclaimDeviceSpace { req });
-            }
             Request::ReclaimStorage { req } => self.ask(
                 "a storage reclaim",
                 RECLAIM_TIMEOUT,
@@ -1617,7 +1604,7 @@ mod tests {
     use skywave_replica::store::schema::*;
     use skywave_replica::transport::{BlobDownload, BoxFuture};
     use skywave_replica::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
-    use skywave_replica::{Core, Seam, SyncInbox};
+    use skywave_replica::{Core, OwnerRequest, Seam, SyncInbox};
 
     use crate::fakes::FakeConnector;
 
@@ -1798,19 +1785,23 @@ mod tests {
             }
         }
 
-        /// Passes on the orders, answers and outbox changes the core asked
-        /// for since the last call; other requests need an engine and are
-        /// dropped.
+        /// Passes on the orders and answers the core asked for since the
+        /// last call, and does what it asked of its owner; other requests
+        /// need an engine and are dropped.
         fn serve(&self) {
             loop {
-                let next = self.seam.next_request();
-                match next {
+                match self.seam.next_request() {
                     Some(request @ (Request::Link { .. } | Request::Blob { .. })) => {
                         (self.engine)(request);
                     }
-                    Some(Request::OutboxChanged) => self.take(SyncReport::OutboxChanged),
                     Some(_) => {}
-                    None => return,
+                    None => match self.seam.next_owner_request() {
+                        Some(request) => {
+                            self.inbox.lock().unwrap().serve(request);
+                            self.record();
+                        }
+                        None => return,
+                    },
                 }
             }
         }
@@ -3907,7 +3898,7 @@ mod tests {
             once.call_once(|| {
                 taker.with_store(|store| store.withdraw(one, None, None, None).unwrap());
                 // As the dispatch that takes it back does.
-                taker.request(Request::OutboxChanged);
+                taker.core().request(OwnerRequest::OutboxChanged);
             });
         }));
 

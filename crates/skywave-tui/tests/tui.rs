@@ -24,9 +24,10 @@ use skywave_proto::{
 };
 use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
-    Action, ApprovalId, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core, Decision,
-    Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, PairedCredentials, PairedLink,
-    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, WorkdirPane,
+    Action, ApprovalId, Ask, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core,
+    Decision, Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, OwnerRequest,
+    PairedCredentials, PairedLink, Request, Route, RunWhen, Screen, Seam, Seq, SessionId,
+    TimelineItem, WorkdirPane,
 };
 use skywave_tui::app::{Anchor, DRAFT_SAVE_AFTER, Field, PromptKind, READ_MARK_EVERY};
 use skywave_tui::clipboard::{self, Clip};
@@ -41,6 +42,7 @@ struct Harness {
     core: Core,
     seam: Seam,
     requests: Receiver<Request>,
+    owner: Receiver<OwnerRequest>,
     /// What [`Core::changes`] said when the app last read the core.
     changes: u64,
     app: App,
@@ -56,6 +58,7 @@ impl Harness {
         let core = Core::open_detached(dir.path()).unwrap();
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
+        let owner = seam.take_owner_requests().unwrap();
         let changes = core.changes();
         let t0 = Instant::now();
         let app = App::new(Snapshot::read(&core));
@@ -64,6 +67,7 @@ impl Harness {
             core,
             seam,
             requests,
+            owner,
             changes,
             app,
             t0,
@@ -194,8 +198,11 @@ impl Harness {
         self.key(KeyCode::Enter)
     }
 
-    fn drain_requests(&self) -> Vec<Request> {
-        self.requests.try_iter().collect()
+    /// What the core asked since the last call: of the engine, then of the
+    /// replica's owner.
+    fn drain_requests(&self) -> Vec<Ask> {
+        let engine = self.requests.try_iter().map(Ask::from);
+        engine.chain(self.owner.try_iter().map(Ask::from)).collect()
     }
 
     fn screen_at(&self, wall: DateTime<Utc>) -> String {
@@ -372,11 +379,11 @@ fn pairing_form_dispatches_pair_then_shows_progress_and_success() {
     assert_eq!(action, Some(expected));
     assert_eq!(
         h.drain_requests(),
-        vec![Request::Pair {
+        vec![Ask::Engine(Request::Pair {
             address: "srv:7443".parse().unwrap(),
             code: "ABCDE12345".into(),
             fingerprint: FP.into(),
-        }]
+        })]
     );
     assert_contains(&h.screen(), "Pairing with srv:7443…");
 
@@ -589,7 +596,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
     // Ctrl-R asks the engine to stop waiting.
     h.drain_requests();
     assert_eq!(h.key_with(ctrl('r')), Some(Action::RetryNow));
-    assert_eq!(h.drain_requests(), vec![Request::RetryNow]);
+    assert_eq!(h.drain_requests(), vec![Request::RetryNow.into()]);
 
     // A new attempt counts down to its own deadline.
     let later = t0 + TimeDelta::seconds(10);
@@ -646,7 +653,7 @@ fn settings_change_the_server_address_without_re_pairing() {
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
     let requests = h.drain_requests();
     assert!(
-        matches!(requests[..], [Request::Connect(_)]),
+        matches!(requests[..], [Ask::Engine(Request::Connect(_))]),
         "{requests:?}"
     );
     let screen = h.screen();
@@ -730,7 +737,7 @@ fn identity_faults_get_the_re_pair_screen_saying_why() {
     assert_eq!(h.key_with(ctrl('r')), Some(Action::RetryNow));
     let requests = h.drain_requests();
     assert!(
-        matches!(requests[..], [Request::Connect(_)]),
+        matches!(requests[..], [Ask::Engine(Request::Connect(_))]),
         "{requests:?}"
     );
 
@@ -1010,10 +1017,10 @@ fn settings_toggle_the_blob_policy_through_the_core() {
     );
     assert_eq!(
         h.drain_requests(),
-        vec![Request::BlobPolicyChanged {
+        vec![Ask::Engine(Request::BlobPolicyChanged {
             policy: BlobPolicy::Eager,
             blobs: Vec::new(),
-        }]
+        })]
     );
     assert_contains(&h.screen(), "(•) Eager");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -1206,7 +1213,7 @@ fn create_session_goes_from_queued_to_the_real_row() {
         create_asked(h.key(KeyCode::Enter)),
         Some(("/srv/new".into(), None, None))
     );
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
     // The create opened its session's page; back to the list to read its row.
     h.core
@@ -1446,7 +1453,7 @@ fn list_dirs_request(h: &Harness) -> (u64, String) {
         .drain_requests()
         .into_iter()
         .filter_map(|request| match request {
-            Request::ListDirs { req, dir } => Some((req, dir)),
+            Ask::Engine(Request::ListDirs { req, dir }) => Some((req, dir)),
             _ => None,
         });
     match listings.next_back() {
@@ -1568,7 +1575,7 @@ fn pasting_an_outside_conversation_asks_the_workdir_then_the_id() {
             None
         ))
     );
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
     // The create opened its session's page; back to the list, where the
     // prompt was.
@@ -1608,7 +1615,7 @@ fn open_conversations(h: &mut Harness) -> u64 {
     assert_eq!(h.key(KeyCode::Char('c')), Some(Action::ListConversations));
     assert!(h.app.conversation_picker().is_some(), "the picker opens");
     match h.drain_requests().as_slice() {
-        [Request::ListConversations { req }] => *req,
+        [Ask::Engine(Request::ListConversations { req })] => *req,
         other => panic!("expected one conversations request, got {other:?}"),
     }
 }
@@ -1683,7 +1690,7 @@ fn c_lists_the_servers_conversations_and_enter_continues_one() {
         Some(("/srv/web".into(), Some("c-old".into()), None))
     );
     assert!(h.app.conversation_picker().is_none(), "the core closes it");
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
 
     // The pick opened the new session's page; back to the list for its row.
     h.core
@@ -1813,7 +1820,7 @@ fn the_picker_says_when_it_cannot_list() {
     );
     // `r` asks again; an empty answer says so.
     assert_eq!(h.key(KeyCode::Char('r')), Some(Action::ListConversations));
-    let [Request::ListConversations { req }] = h.drain_requests()[..] else {
+    let [Ask::Engine(Request::ListConversations { req })] = h.drain_requests()[..] else {
         panic!("expected a new conversations request");
     };
     answer_conversations(&mut h, req, Vec::new());
@@ -2181,7 +2188,7 @@ fn own_messages_show_their_delivery_state() {
             text: "q? line one\nline two".into(),
         })
     );
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
     assert_eq!(h.app.composer().unwrap().text(), "", "sent drafts clear");
     let command = last_command(&h);
     let screen = h.screen();
@@ -2469,7 +2476,10 @@ fn a_long_message_shows_its_head_and_expands_to_its_whole() {
         h.key(KeyCode::Char('y')),
         Some(Action::DownloadBlob(blob_id))
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     assert_eq!(h.key(KeyCode::Enter), None, "already asked for");
     let dir = tempfile::tempdir().unwrap();
     downloaded(
@@ -3742,7 +3752,10 @@ fn tool_output_expands_through_every_blob_state() {
         h.key(KeyCode::Char('d')),
         Some(Action::DownloadBlob(blob_id))
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     // Until a worker takes it, it says it is waiting; neither expanding nor
     // `d` asks again.
     assert_contains(&h.screen(), "│ … full 9.8 KiB · requested ");
@@ -3763,7 +3776,10 @@ fn tool_output_expands_through_every_blob_state() {
         h.key(KeyCode::Char('d')),
         Some(Action::DownloadBlob(blob_id))
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     assert_contains(&h.screen(), "│ requested · waiting for a slot · 9.8 KiB");
 
     h.seam.set_link(PairedLink::Online { latency_ms: 20 });
@@ -4358,7 +4374,7 @@ fn a_message_over_the_cap_is_refused_before_queuing() {
         h.key(KeyCode::Enter),
         Some(Action::SendMessage { text, .. }) if text == long
     ));
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
 }
 
 #[test]
@@ -4651,7 +4667,7 @@ fn storage_asks_the_server_and_lists_what_takes_the_most() {
     // The screen also asks for this device's report: pick the server's out.
     let requests = h.drain_requests();
     let req = requests.iter().find_map(|request| match request {
-        Request::Storage { req } => Some(*req),
+        Ask::Engine(Request::Storage { req }) => Some(*req),
         _ => None,
     });
     let req = req.unwrap_or_else(|| panic!("expected a storage request, got {requests:?}"));
@@ -4702,7 +4718,7 @@ fn storage_asks_the_server_and_lists_what_takes_the_most() {
     assert!(
         h.drain_requests()
             .iter()
-            .any(|request| matches!(request, Request::Storage { .. }))
+            .any(|request| matches!(request, Ask::Engine(Request::Storage { .. })))
     );
     assert_contains(&h.screen(), "Refreshing…");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -4717,7 +4733,7 @@ fn usage_limits_are_asked_once_kept_and_refreshed_on_r() {
         Some(Action::Navigate(Route::UsageLimits))
     );
     let req = match h.drain_requests().as_slice() {
-        [Request::UsageLimits { req }] => *req,
+        [Ask::Engine(Request::UsageLimits { req })] => *req,
         other => panic!("expected one usage limits request, got {other:?}"),
     };
     assert_contains(&h.screen(), "Asking the agent…");
@@ -4758,7 +4774,7 @@ fn usage_limits_are_asked_once_kept_and_refreshed_on_r() {
     assert_eq!(h.key(KeyCode::Char('r')), Some(Action::RefreshUsageLimits));
     assert!(matches!(
         h.drain_requests().as_slice(),
-        [Request::UsageLimits { .. }]
+        [Ask::Engine(Request::UsageLimits { .. })]
     ));
     assert_contains(&h.screen(), "Refreshing…");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -4776,7 +4792,7 @@ fn the_session_info_page_shows_the_session_its_usage_and_its_subagents() {
     );
     assert!(matches!(
         h.drain_requests().as_slice(),
-        [Request::UsageLimits { .. }]
+        [Ask::Engine(Request::UsageLimits { .. })]
     ));
     let screen = h.screen();
     assert_contains(&screen, "Workdir  /srv/work");
@@ -5912,7 +5928,10 @@ fn a_call_revealed_before_its_result_downloads_the_output_when_it_comes() {
             event(id, 2, EventKind::ToolResult(done)),
         ],
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     let screen = h.screen();
     assert!(!screen.contains("not downloaded"), "{screen}");
     assert_contains(&screen, "requested");
@@ -7250,7 +7269,10 @@ fn y_on_undownloaded_blob_requests_it() {
         notice(&h).as_deref(),
         Some("downloading 1.2 MiB · press y again when it is here")
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("blob.part");
@@ -7828,7 +7850,10 @@ fn shift_d_confirms_and_removes_row() {
         h.key(KeyCode::Char('y')),
         Some(Action::DeleteSessionLocally { session_id: a })
     );
-    assert_eq!(h.drain_requests(), vec![Request::BlobsPurged(Vec::new())]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::BlobsPurged(Vec::new()).into()]
+    );
     let screen = h.screen();
     assert!(!screen.contains("/srv/a"), "{screen}");
     assert_contains(&screen, "Archived (1) · 0 active");
@@ -9341,7 +9366,10 @@ fn y_copies_a_runs_output_with_ansi_stripped() {
         notice(&h).as_deref(),
         Some("downloading 40 B · press y again when it is here")
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     // On its way: asked for once only.
     assert_eq!(h.key(KeyCode::Char('y')), None);
     assert_eq!(clip(&h), None);
@@ -9563,7 +9591,7 @@ fn workdir_asked(h: &Harness) -> (u64, WorkdirAsk) {
         .drain_requests()
         .into_iter()
         .filter_map(|request| match request {
-            Request::Workdir { req, ask } => Some((req, ask)),
+            Ask::Engine(Request::Workdir { req, ask }) => Some((req, ask)),
             _ => None,
         })
         .collect();
@@ -9859,7 +9887,7 @@ fn workdir_tab_to_files_and_into_a_directory_and_a_file() {
     assert!(
         !h.drain_requests()
             .iter()
-            .any(|r| matches!(r, Request::Workdir { .. })),
+            .any(|r| matches!(r, Ask::Engine(Request::Workdir { .. }))),
         "stored reads show without asking again"
     );
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -9989,7 +10017,7 @@ fn x_still_denies_and_shift_c_still_opens_contexts() {
 /// The id of the line count the crop page asked for.
 fn count_request(h: &Harness) -> u64 {
     match h.drain_requests().as_slice() {
-        [Request::IndexLines { req, .. }] => *req,
+        [Ask::Engine(Request::IndexLines { req, .. })] => *req,
         other => panic!("expected one line count, got {other:?}"),
     }
 }
@@ -10106,7 +10134,7 @@ fn storage_rows_move_with_j_k_and_act_on_their_blob() {
     // The screen also asks for this device's report: pick the server's out.
     let requests = h.drain_requests();
     let req = requests.iter().find_map(|request| match request {
-        Request::Storage { req } => Some(*req),
+        Ask::Engine(Request::Storage { req }) => Some(*req),
         _ => None,
     });
     let req = req.unwrap_or_else(|| panic!("expected a storage request, got {requests:?}"));

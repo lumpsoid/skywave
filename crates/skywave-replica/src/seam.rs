@@ -2,7 +2,9 @@
 //! how what it brings is written. Heads never use it (D2).
 //!
 //! Work flows out as [`Request`]s on one channel ([`Seam::take_requests`]).
-//! Results come back as [`SyncReport`](crate::SyncReport)s, which the
+//! Work for the replica's owner alone (the outbox's next command, a step of
+//! reading or reclaiming this device's storage) skips the engine: it goes
+//! straight to the owner as an [`OwnerRequest`]. Results come back as [`SyncReport`](crate::SyncReport)s, which the
 //! replica's owner ([`SyncInbox`](crate::SyncInbox)) writes through the
 //! [`Seam`] methods, each of which persists first, then updates the model and
 //! pushes a new snapshot. The engine and its tasks keep no [`Seam`].
@@ -23,7 +25,7 @@ use skywave_proto::{
 
 use crate::attachment::{AttachSource, attachment_path};
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files, sweep_blob_files};
-use crate::client::{Core, CoreError, State, lock};
+use crate::client::{Asks, Core, CoreError, State, lock};
 use crate::engine::downloads::Queue;
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
@@ -58,8 +60,6 @@ pub enum Request {
     /// A (new) pairing is in place, or its address changed, or a refused
     /// link is to be tried again: (re)connect to this server.
     Connect(LinkServer),
-    /// A command was queued; the sender should drain the outbox.
-    OutboxChanged,
     /// A draft gained images: the stager should upload the ones the server
     /// lacks.
     DraftImagesChanged,
@@ -110,25 +110,11 @@ pub enum Request {
     /// [`STORAGE_TIMEOUT`](crate::STORAGE_TIMEOUT). Reported as a
     /// `SyncReport::Answer` to `req`, written by [`Seam::storage_reported`].
     Storage { req: u64 },
-    /// Take the next step of reading this device's storage report (what its
-    /// replica, blobs and attachments take on its disk), for the storage
-    /// screen ([`Seam::device_storage_step`]). Needs no server. Each step
-    /// goes back to the replica's owner, behind what else it has to do, as
-    /// [`SyncReport::ReadDeviceStorage`](crate::SyncReport::ReadDeviceStorage),
-    /// naming `req`.
-    DeviceStorage { req: u64 },
     /// Ask the server to compact its database and report its storage, for the
     /// storage screen, within [`RECLAIM_TIMEOUT`](crate::RECLAIM_TIMEOUT).
     /// Reported as a `SyncReport::Answer` to `req`, written by
     /// [`Seam::storage_reclaimed`].
     ReclaimStorage { req: u64 },
-    /// Give a few of this device's database's free pages back to the disk, and
-    /// so on until none is left ([`Seam::reclaim_step`]), then read this
-    /// device's storage again. Needs no server. Each step goes back to the
-    /// replica's owner, behind what else it has to do, as
-    /// [`SyncReport::ReclaimDeviceSpace`](crate::SyncReport::ReclaimDeviceSpace),
-    /// naming `req`.
-    ReclaimDeviceStorage { req: u64 },
     /// Ask the server for its worktree list, for the worktrees page, within
     /// [`WORKTREES_TIMEOUT`](crate::WORKTREES_TIMEOUT). Reported as a
     /// `SyncReport::Answer` to `req`, which goes to the page and is not
@@ -192,6 +178,47 @@ pub enum Request {
     CancelTranscription { req: u64 },
     /// Remove the recording at this path: its transcription ended.
     DiscardRecording(PathBuf),
+}
+
+/// Work the core asks of the replica's owner: told to it directly, never
+/// through the engine, so the owner takes it on its own thread behind what
+/// is queued there. Sent only after the action that caused it is persisted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerRequest {
+    /// A command was queued or taken back: hand the engine the next one
+    /// ([`SyncInbox::serve`](crate::SyncInbox::serve)).
+    OutboxChanged,
+    /// Take the next step of reading this device's storage report (what its
+    /// replica, blobs and attachments take on its disk), for the storage
+    /// screen ([`Seam::device_storage_step`]). Each step asks for the next
+    /// the same way, so what else the owner has to do goes in between.
+    DeviceStorage { req: u64 },
+    /// Give a few of this device's database's free pages back to the disk,
+    /// and so on until none is left ([`Seam::reclaim_step`]), then read this
+    /// device's storage again, a step at a time like `DeviceStorage`.
+    ReclaimDeviceStorage { req: u64 },
+}
+
+/// What a change asks for once it is committed: work for the engine, or for
+/// the replica's owner.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    /// Goes to the engine's queue ([`Core::open`]'s `requests`).
+    Engine(Request),
+    /// Goes to the replica's owner ([`Core::open`]'s `owner`).
+    Owner(OwnerRequest),
+}
+
+impl From<Request> for Ask {
+    fn from(request: Request) -> Ask {
+        Ask::Engine(request)
+    }
+}
+
+impl From<OwnerRequest> for Ask {
+    fn from(request: OwnerRequest) -> Ask {
+        Ask::Owner(request)
+    }
 }
 
 /// Engine-side handle to a [`Core`]; see the module docs.
@@ -288,6 +315,13 @@ impl Seam {
     /// The request channel. There is one receiver; later calls get `None`.
     pub fn take_requests(&self) -> Option<Receiver<Request>> {
         lock(&self.core.shared.request_rx).take()
+    }
+
+    /// A detached core's channel of what it asks of the replica's owner
+    /// ([`Core::open_detached`]). There is one receiver; later calls, and a
+    /// core with an owner, get `None`.
+    pub fn take_owner_requests(&self) -> Option<Receiver<OwnerRequest>> {
+        lock(&self.core.shared.owner_rx).take()
     }
 
     /// The core's data directory, e.g. for blob files.
@@ -777,7 +811,7 @@ impl Seam {
             .unwrap_or_else(|never| match never {});
     }
 
-    /// The answer to [`Request::DeviceStorage`] `req`. Kept in memory only;
+    /// The answer to [`OwnerRequest::DeviceStorage`] `req`. Kept in memory only;
     /// an answer to an older request than the latest is ignored.
     pub fn device_storage_read(&self, req: u64, result: Result<DeviceStorage, String>) {
         self.core
@@ -802,7 +836,10 @@ impl Seam {
         let result = match step {
             None => return,
             Some(Ok(DeviceScanStep::More)) => {
-                return self.request(Request::DeviceStorage { req });
+                return self
+                    .core
+                    .shared
+                    .ask(OwnerRequest::DeviceStorage { req }.into());
             }
             Some(Ok(DeviceScanStep::Done(report))) => Ok(report),
             Some(Err(error)) => Err(error.to_string()),
@@ -810,7 +847,7 @@ impl Seam {
         self.device_storage_read(req, result);
     }
 
-    /// The reclaim [`Request::ReclaimDeviceStorage`] `req` could not go on.
+    /// The reclaim [`OwnerRequest::ReclaimDeviceStorage`] `req` could not go on.
     /// Kept in memory only; one older than the latest device request is
     /// ignored.
     pub fn device_reclaim_failed(&self, req: u64, error: String) {
@@ -824,15 +861,15 @@ impl Seam {
     }
 
     /// Gives a few of this device's database's free pages back to the disk for
-    /// the reclaim `req`, then asks the engine for the next step, or after the
-    /// last one for the report `req` waits on. The next step comes back
-    /// through the engine, so what else the owner has to do goes in between.
+    /// the reclaim `req`, then asks the owner for the next step, or after the
+    /// last one for the report `req` waits on. The next step is queued on the
+    /// owner, so what else it has to do goes in between.
     pub fn reclaim_step(&self, req: u64) -> Result<(), StoreError> {
         let next = match self.with_state(|state| state.store.reclaim_step())? {
-            Reclaim::More => Request::ReclaimDeviceStorage { req },
-            Reclaim::Done => Request::DeviceStorage { req },
+            Reclaim::More => OwnerRequest::ReclaimDeviceStorage { req },
+            Reclaim::Done => OwnerRequest::DeviceStorage { req },
         };
-        self.request(next);
+        self.core.shared.ask(next.into());
         Ok(())
     }
 
@@ -1113,7 +1150,7 @@ impl Seam {
     /// also on `Err` (`Shared::update`).
     fn update<R>(
         &self,
-        change: impl FnOnce(&mut State, &mut Vec<Request>) -> Result<R, CoreError>,
+        change: impl FnOnce(&mut State, &mut Asks) -> Result<R, CoreError>,
     ) -> Result<R, CoreError> {
         self.core.shared.update(|state, requests| {
             if !self.current(state) {

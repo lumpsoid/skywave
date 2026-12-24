@@ -59,28 +59,12 @@ pub enum SyncReport {
     /// `number` is a fresh one, so a report the stopped link still sent is
     /// older and dropped.
     LinkStopped { number: u64 },
-    /// The user queued a command or took one back.
-    OutboxChanged,
     /// What came of the core's request `req`, for the page that asked. It
     /// belongs to no connection, and is dropped unless the page still waits
     /// for `req`.
     Answer { req: u64, answer: PageAnswer },
     /// What came of a [`Request::Pair`](crate::Request::Pair).
     Pairing(Result<Paired, PairError>),
-    /// The user wants the free pages of this device's database back on its
-    /// disk ([`Request::ReclaimDeviceStorage`]). The owner gives a few back,
-    /// then asks for the next step, or after the last one for the storage
-    /// report `req` waits on ([`Request::DeviceStorage`]).
-    ///
-    /// [`Request::ReclaimDeviceStorage`]: crate::Request::ReclaimDeviceStorage
-    /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
-    ReclaimDeviceSpace { req: u64 },
-    /// The storage report `req` waits on wants its next step
-    /// ([`Request::DeviceStorage`]): the owner reads a few more of this
-    /// device's events, then asks for the step after, or shows the report.
-    ///
-    /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
-    ReadDeviceStorage { req: u64 },
     /// The blob downloader asks for `ask`, on behalf of a server's downloads:
     /// `replica` is that server's epoch ([`LinkServer::replica`]), whose
     /// replica alone is written. Answered with [`Request::Blob`] `number`.

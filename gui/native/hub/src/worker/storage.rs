@@ -245,8 +245,8 @@ mod tests {
         BlobId, BlobStorage, BlobUse, Event, EventBatch, EventKind, SessionStorage,
     };
     use skywave_replica::{
-        ContextId, DeviceId, LinkReport, PageAnswer, PairedLink, Request as CoreRequest, Seq,
-        SyncReport,
+        ContextId, DeviceId, LinkReport, OwnerRequest, PageAnswer, PairedLink,
+        Request as CoreRequest, Seq, SyncReport,
     };
 
     use super::super::Request;
@@ -315,12 +315,12 @@ mod tests {
             };
             f.ask(StorageIntent::Open { epoch: 0, visit: 1 });
             let asked: Vec<_> = f.synced.requests.try_iter().collect();
-            let [
-                CoreRequest::Storage { req },
-                CoreRequest::DeviceStorage { req: device },
-            ] = asked[..]
-            else {
-                panic!("expected both reports asked for, got {asked:?}");
+            let [CoreRequest::Storage { req }] = asked[..] else {
+                panic!("expected the server's report asked for, got {asked:?}");
+            };
+            let asked: Vec<_> = f.synced.owner.try_iter().collect();
+            let [OwnerRequest::DeviceStorage { req: device }] = asked[..] else {
+                panic!("expected this device's report asked for, got {asked:?}");
             };
             f.read_device(device);
             let report = f.report();
@@ -364,11 +364,11 @@ mod tests {
         /// step before asks for it.
         fn read_device(&mut self, req: u64) {
             loop {
-                let step = SyncReport::ReadDeviceStorage { req };
-                self.synced.worker.answer(Request::Sync(step));
-                let asked: Vec<_> = self.synced.requests.try_iter().collect();
+                let step = OwnerRequest::DeviceStorage { req };
+                self.synced.worker.answer(Request::Owner(step));
+                let asked: Vec<_> = self.synced.owner.try_iter().collect();
                 match &asked[..] {
-                    [CoreRequest::DeviceStorage { req: next }] if *next == req => {}
+                    [OwnerRequest::DeviceStorage { req: next }] if *next == req => {}
                     [] => break,
                     other => panic!("expected the next step, got {other:?}"),
                 }
@@ -491,12 +491,12 @@ mod tests {
         let running = StorageReclaimView::Running;
         assert_eq!(reclaims(&shown), [running.clone(), running.clone()]);
         let asked: Vec<_> = f.synced.requests.try_iter().collect();
-        let [
-            CoreRequest::ReclaimStorage { req },
-            CoreRequest::ReclaimDeviceStorage { req: device },
-        ] = asked[..]
-        else {
-            panic!("expected both reclaims asked for, got {asked:?}");
+        let [CoreRequest::ReclaimStorage { req }] = asked[..] else {
+            panic!("expected the server's reclaim asked for, got {asked:?}");
+        };
+        let asked: Vec<_> = f.synced.owner.try_iter().collect();
+        let [OwnerRequest::ReclaimDeviceStorage { req: device }] = asked[..] else {
+            panic!("expected this device's reclaim asked for, got {asked:?}");
         };
         let fresh = StorageReport {
             reclaimable: 0,
@@ -506,8 +506,8 @@ mod tests {
         assert_eq!(reclaims(&shown), [StorageReclaimView::Nothing, running]);
 
         f.synced.replica.core.db().refuse_writes().unwrap();
-        let step = SyncReport::ReclaimDeviceSpace { req: device };
-        let shown = storage(f.synced.worker.answer(Request::Sync(step)));
+        let step = OwnerRequest::ReclaimDeviceStorage { req: device };
+        let shown = storage(f.synced.worker.answer(Request::Owner(step)));
         let StorageShown::Storage {
             device_status_label: Some(said),
             ..

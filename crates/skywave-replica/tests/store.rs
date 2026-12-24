@@ -208,11 +208,11 @@ fn a_second_core_on_one_data_dir_is_refused_until_the_first_closes() {
     );
     // A core for an engine is refused the same way.
     assert!(matches!(
-        Core::open(&dir, |_| {}).err().unwrap(),
+        Core::open(&dir, |_| {}, |_| {}).err().unwrap(),
         CoreError::Lock(LockError::InUse { .. })
     ));
     drop(first);
-    let (again, _) = Core::open(&dir, |_| {}).unwrap();
+    let (again, _) = Core::open(&dir, |_| {}, |_| {}).unwrap();
     again.close().unwrap();
     Core::open_detached(&dir).unwrap();
 }

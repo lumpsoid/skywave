@@ -203,7 +203,7 @@ impl From<BlobPolicyView> for BlobPolicy {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_pages::preferences::PreferencesError;
-    use skywave_replica::{Action, LinkReport, PairedLink, SessionId, SyncReport};
+    use skywave_replica::{Action, LinkReport, OwnerRequest, PairedLink, SessionId};
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
     use super::super::{Request, Worker};
@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(rules[0].pending.as_deref(), Some("adding"));
         let same = synced
             .worker
-            .answer(Request::Sync(SyncReport::OutboxChanged));
+            .answer(Request::Owner(OwnerRequest::OutboxChanged));
         assert_eq!(same, [], "nothing changed since");
 
         for intent in [

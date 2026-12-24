@@ -81,7 +81,7 @@ pub use model::{
     SnippetId, TurnRecord, WorktreeSession,
 };
 pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_fingerprint, parse_pair_uri};
-pub use seam::{EngineStart, LinkServer, Request, Seam};
+pub use seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
 pub use session_search::{SearchStep, SessionSearch};
 pub use skywave_proto::PROTOCOL_VERSION;
 pub use skywave_proto::{

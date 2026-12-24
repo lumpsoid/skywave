@@ -131,7 +131,7 @@ mod tests {
     use chrono::{TimeDelta, Utc};
     use skywave_proto::HelloResponse;
     use skywave_replica::{
-        Action, LinkRejection, LinkReport, PairedLink, Request as CoreRequest, Seq, SyncReport,
+        Action, LinkRejection, LinkReport, OwnerRequest, PairedLink, Request as CoreRequest, Seq,
     };
 
     use super::super::Request;
@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(
             synced
                 .worker
-                .answer(Request::Sync(SyncReport::OutboxChanged)),
+                .answer(Request::Owner(OwnerRequest::OutboxChanged)),
             []
         );
     }

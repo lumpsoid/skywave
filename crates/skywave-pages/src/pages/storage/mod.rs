@@ -18,8 +18,8 @@ use skywave_present::format::bytes;
 use skywave_present::storage::{self, SessionFacts, row_target, rows};
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    Action, BlobCommand, BlobId, CommandId, Core, DeviceScanStep, DeviceStatus, DeviceStorage,
-    Request, SessionId, Storage, StorageReport, StorageStatus, StorageView, TransportError,
+    Action, Ask, BlobCommand, BlobId, CommandId, Core, DeviceScanStep, DeviceStatus, DeviceStorage,
+    OwnerRequest, SessionId, Storage, StorageReport, StorageStatus, StorageView, TransportError,
 };
 
 use selection::{Bulk, sessions_of};
@@ -355,7 +355,7 @@ impl StoragePage {
         let scan = self.storage.device_scan(req)?;
         let result = match modules.core.device_scan_step(scan) {
             Ok(DeviceScanStep::More) => {
-                modules.core.request(Request::DeviceStorage { req });
+                modules.core.request(OwnerRequest::DeviceStorage { req });
                 return None;
             }
             Ok(DeviceScanStep::Done(report)) => Ok(report),
@@ -482,10 +482,10 @@ impl StoragePage {
     }
 }
 
-/// Asks the engine for each of `asked`, in order.
-fn request(core: &Core, asked: impl IntoIterator<Item = Request>) {
-    for request in asked {
-        core.request(request);
+/// Asks the engine or the replica's owner for each of `asked`, in order.
+fn request<A: Into<Ask>>(core: &Core, asked: impl IntoIterator<Item = A>) {
+    for ask in asked {
+        core.request(ask);
     }
 }
 
@@ -603,7 +603,7 @@ mod tests {
     use skywave_proto::{
         BlobStorage, BlobUse, ContextId, Event, EventBatch, EventKind, SessionStorage,
     };
-    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Seam, Seq};
+    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Request, Seam, Seq};
 
     use super::*;
 
@@ -673,19 +673,27 @@ mod tests {
             id
         }
 
-        /// What was asked for since the last call.
-        fn asked(&self) -> Vec<Request> {
-            std::iter::from_fn(|| self.seam.next_request())
+        /// The reports and reclaims asked for since the last call: of the
+        /// engine, then of the replica's owner.
+        fn asked(&self) -> Vec<Ask> {
+            let engine = std::iter::from_fn(|| self.seam.next_request())
                 .filter(|request| {
                     matches!(
                         request,
-                        Request::Storage { .. }
-                            | Request::DeviceStorage { .. }
-                            | Request::ReclaimStorage { .. }
-                            | Request::ReclaimDeviceStorage { .. }
+                        Request::Storage { .. } | Request::ReclaimStorage { .. }
                     )
                 })
-                .collect()
+                .map(Ask::from);
+            let owner = std::iter::from_fn(|| self.seam.next_owner_request())
+                .filter(|request| {
+                    matches!(
+                        request,
+                        OwnerRequest::DeviceStorage { .. }
+                            | OwnerRequest::ReclaimDeviceStorage { .. }
+                    )
+                })
+                .map(Ask::from);
+            engine.chain(owner).collect()
         }
 
         fn call<T>(&mut self, op: impl FnOnce(&mut StoragePage, StorageModules<'_>) -> T) -> T {
@@ -696,8 +704,8 @@ mod tests {
         fn both_asked(&self) -> (u64, u64) {
             match self.asked()[..] {
                 [
-                    Request::Storage { req },
-                    Request::DeviceStorage { req: device },
+                    Ask::Engine(Request::Storage { req }),
+                    Ask::Owner(OwnerRequest::DeviceStorage { req: device }),
                 ] => (req, device),
                 ref other => panic!("expected both reports asked for, got {other:?}"),
             }
@@ -810,7 +818,10 @@ mod tests {
             if let Some(screen) = f.call(|page, modules| page.device_step(device, modules)) {
                 break screen;
             }
-            assert_eq!(f.asked(), [Request::DeviceStorage { req: device }]);
+            assert_eq!(
+                f.asked(),
+                [OwnerRequest::DeviceStorage { req: device }.into()]
+            );
             steps += 1;
         };
         assert_eq!(steps, 2, "the totals, then the one page of events");
@@ -834,7 +845,7 @@ mod tests {
         f.opened(report(&[], &[]));
         f.call(|page, modules| page.reclaim_device(modules));
         let asked = f.asked();
-        let [Request::ReclaimDeviceStorage { req }] = asked[..] else {
+        let [Ask::Owner(OwnerRequest::ReclaimDeviceStorage { req })] = asked[..] else {
             panic!("expected one reclaim, got {asked:?}");
         };
         let screen = f
@@ -862,7 +873,7 @@ mod tests {
             f.call(|page, modules| page.reclaim_server(modules));
         }
         let asked = f.asked();
-        let [Request::ReclaimStorage { req }] = asked[..] else {
+        let [Ask::Engine(Request::ReclaimStorage { req })] = asked[..] else {
             panic!("expected one reclaim, got {asked:?}");
         };
         let fresh = StorageReport {

@@ -14,7 +14,7 @@ use crate::engine::downloads::{BlobFacts, BlobQueueChange};
 use crate::engine::outbox::{HandOver, Step};
 use crate::model::BlobRefusal;
 use crate::pairing::{PairError, Paired};
-use crate::seam::{Request, Seam};
+use crate::seam::{OwnerRequest, Request, Seam};
 use crate::store::{LogCheck, StoreError};
 use crate::sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,
@@ -66,22 +66,12 @@ impl SyncInbox {
                     self.open = None;
                 }
             }
-            SyncReport::OutboxChanged => {
-                if let Some(open) = &mut self.open
-                    && let Err(error) = open.advance()
-                {
-                    let connection = open.id;
-                    self.fail(connection, &error);
-                }
-            }
             SyncReport::Answer { req, answer } => {
                 if let Err(error) = self.answered(req, answer) {
                     tracing::warn!(%error, req, "cannot keep a page's answer");
                 }
             }
             SyncReport::Pairing(outcome) => self.pairing_ended(outcome),
-            SyncReport::ReclaimDeviceSpace { req } => self.reclaim_device_space(req),
-            SyncReport::ReadDeviceStorage { req } => self.seam.device_storage_step(req),
             SyncReport::Blob {
                 replica,
                 number,
@@ -91,6 +81,25 @@ impl SyncInbox {
                 self.seam.request(Request::Blob { number, answer });
             }
             SyncReport::BlobQueue(change) => self.blob_queue_changed(change),
+        }
+    }
+
+    /// Does what the core asked of the replica's owner: hands the open
+    /// connection the next command, or takes one step of reading or
+    /// reclaiming this device's storage. A step asks for the next one the
+    /// same way, so what else the owner has queued goes in between.
+    pub fn serve(&mut self, request: OwnerRequest) {
+        match request {
+            OwnerRequest::OutboxChanged => {
+                if let Some(open) = &mut self.open
+                    && let Err(error) = open.advance()
+                {
+                    let connection = open.id;
+                    self.fail(connection, &error);
+                }
+            }
+            OwnerRequest::DeviceStorage { req } => self.seam.device_storage_step(req),
+            OwnerRequest::ReclaimDeviceStorage { req } => self.reclaim_device_space(req),
         }
     }
 
@@ -440,6 +449,7 @@ mod tests {
         _dir: tempfile::TempDir,
         seam: Seam,
         requests: Receiver<Request>,
+        owner: Receiver<OwnerRequest>,
         inbox: SyncInbox,
     }
 
@@ -449,11 +459,13 @@ mod tests {
             let seam = Core::open_detached(dir.path()).unwrap().seam();
             pair(&seam, "CA");
             let requests = seam.take_requests().unwrap();
+            let owner = seam.take_owner_requests().unwrap();
             Fixture {
                 _dir: dir,
                 inbox: SyncInbox::new(seam.clone()),
                 seam,
                 requests,
+                owner,
             }
         }
 
@@ -621,7 +633,7 @@ mod tests {
         fixture.orders();
 
         fixture.report(2, LinkReport::Hello(hello(Seq::ZERO)));
-        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.inbox.serve(OwnerRequest::OutboxChanged);
         assert_eq!(fixture.orders(), [LinkOrder::HistoryLost { seen: Seq(1) }]);
     }
 
@@ -647,7 +659,7 @@ mod tests {
         fixture.orders();
         fixture.seam.core.db().refuse_writes().unwrap();
 
-        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.inbox.serve(OwnerRequest::OutboxChanged);
         let orders = fixture.orders();
         assert!(
             matches!(orders.as_slice(), [LinkOrder::Failed { .. }]),
@@ -656,7 +668,7 @@ mod tests {
         assert_eq!(fixture.entry(id).tries, 0);
 
         // The connection is over.
-        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.inbox.serve(OwnerRequest::OutboxChanged);
         assert_eq!(fixture.orders(), []);
     }
 
@@ -700,7 +712,7 @@ mod tests {
         fixture.orders();
         let core = &fixture.seam.core;
         core.dispatch(Action::Discard(ids[0])).unwrap();
-        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.inbox.serve(OwnerRequest::OutboxChanged);
         assert_eq!(fixture.orders(), [LinkOrder::TakeBack(ids[0])]);
         fixture.sent(ids[0], SendOutcome::Unsent);
         assert_eq!(fixture.orders(), [fixture.send(ids[1])]);
@@ -761,10 +773,10 @@ mod tests {
     fn nothing_is_handed_over_while_no_connection_is_open() {
         let mut fixture = Fixture::new();
         let id = fixture.queue();
-        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.inbox.serve(OwnerRequest::OutboxChanged);
         fixture.report(1, LinkReport::Shown(PairedLink::Connecting));
         fixture.report(1, LinkReport::Opening);
-        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.inbox.serve(OwnerRequest::OutboxChanged);
         assert_eq!(fixture.orders(), [LinkOrder::Greet { since: None }]);
 
         let ends = [
@@ -785,7 +797,7 @@ mod tests {
                     outcome: SendOutcome::Unsent,
                 },
             );
-            fixture.inbox.take(SyncReport::OutboxChanged);
+            fixture.inbox.serve(OwnerRequest::OutboxChanged);
             assert_eq!(fixture.orders(), []);
         }
     }
@@ -800,7 +812,7 @@ mod tests {
             fixture.seam.core.link_facts().link,
             Link::Online { latency_ms: 7 }
         );
-        fixture.inbox.take(SyncReport::OutboxChanged);
+        fixture.inbox.serve(OwnerRequest::OutboxChanged);
         assert_eq!(fixture.orders(), [fixture.send(id)]);
     }
 
@@ -1225,24 +1237,28 @@ mod tests {
         let events = vec![created(session, None)];
         let from = Seq(1);
         f.seam.apply_events(&EventBatch { from, events }).unwrap();
-        let stale = ask(f, [Action::Navigate(Route::Storage)], asks!(DeviceStorage));
-        let req = ask(f, [Action::RefreshStorage], asks!(DeviceStorage));
+        let asked_device = |f: &Fixture, action| {
+            f.seam.core.dispatch(action).unwrap();
+            let asked: Vec<OwnerRequest> = f.owner.try_iter().collect();
+            match asked[..] {
+                [OwnerRequest::DeviceStorage { req }] => req,
+                ref other => panic!("expected a device storage request, got {other:?}"),
+            }
+        };
+        let stale = asked_device(f, Action::Navigate(Route::Storage));
+        let req = asked_device(f, Action::RefreshStorage);
         let waiting = f.seam.core.screen();
 
-        f.inbox.take(SyncReport::ReadDeviceStorage { req: stale });
-        assert_eq!(
-            f.requests.try_iter().count(),
-            0,
-            "a stale step reads nothing"
-        );
+        f.inbox.serve(OwnerRequest::DeviceStorage { req: stale });
+        assert_eq!(f.owner.try_iter().count(), 0, "a stale step reads nothing");
         assert_eq!(f.seam.core.screen(), waiting);
 
         let mut steps = 0;
         loop {
-            f.inbox.take(SyncReport::ReadDeviceStorage { req });
-            let next: Vec<Request> = f.requests.try_iter().collect();
+            f.inbox.serve(OwnerRequest::DeviceStorage { req });
+            let next: Vec<OwnerRequest> = f.owner.try_iter().collect();
             match &next[..] {
-                [Request::DeviceStorage { req: again }] if *again == req => steps += 1,
+                [OwnerRequest::DeviceStorage { req: again }] if *again == req => steps += 1,
                 [] => break,
                 other => panic!("expected the next step, got {other:?}"),
             }

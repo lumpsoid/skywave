@@ -15,7 +15,7 @@ use skywave_replica::model::{AttachedFile, AttachedImage};
 use skywave_replica::{
     Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
     ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
-    FullView, ImageType, Link, OutboxStatus, Outgoing, PairedCredentials, PairedLink,
+    FullView, ImageType, Link, OutboxStatus, Outgoing, OwnerRequest, PairedCredentials, PairedLink,
     PairingStatus, Pause, Query, Request, Route, RunWhen, Screen, ScreenAction, ScreenDevice,
     ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, SearchStep, ServerAddress,
     SessionView, SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store,
@@ -322,8 +322,10 @@ fn offline_send_is_persisted_first_and_appears_once() {
         text: "fix the build".into(),
     })
     .unwrap();
-    assert_eq!(drain(&requests), vec![Request::OutboxChanged]);
-    // By the time the engine hears of it, it is on disk.
+    assert_eq!(drain(&requests), vec![]);
+    let owner: Vec<_> = seam.take_owner_requests().unwrap().try_iter().collect();
+    assert_eq!(owner, [OwnerRequest::OutboxChanged]);
+    // By the time the owner hears of it, it is on disk.
     let on_disk = Store::open(dir.path()).unwrap().pending_outbox().unwrap();
     assert_eq!(on_disk.len(), 1);
     let command = on_disk[0].command.clone();
@@ -1522,7 +1524,8 @@ fn run_shell(session_id: SessionId, command: &str, when: RunWhen) -> Action {
 #[test]
 fn a_shell_run_is_queued_as_the_head_wrote_it() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, _seam, requests, sid) = core_with_session(dir.path());
+    let (core, seam, requests, sid) = core_with_session(dir.path());
+    let owner = seam.take_owner_requests().unwrap();
 
     // Blank, or for an unknown session: nothing is queued.
     core.dispatch(run_shell(sid, " \n\t", RunWhen::OnSuccess))
@@ -1530,12 +1533,15 @@ fn a_shell_run_is_queued_as_the_head_wrote_it() {
     core.dispatch(run_shell(SessionId::new(), "ls", RunWhen::Always))
         .unwrap();
     assert_eq!(drain(&requests), vec![]);
+    assert_eq!(owner.try_iter().count(), 0);
     assert!(queued_runs(dir.path()).is_empty());
 
     // The text and the condition go out verbatim, untrimmed.
     core.dispatch(run_shell(sid, "  make test \n", RunWhen::OnFailure))
         .unwrap();
-    assert_eq!(drain(&requests), vec![Request::OutboxChanged]);
+    assert_eq!(drain(&requests), vec![]);
+    let asked: Vec<_> = owner.try_iter().collect();
+    assert_eq!(asked, [OwnerRequest::OutboxChanged]);
     let runs = queued_runs(dir.path());
     assert_eq!(runs.len(), 1);
     assert_eq!(

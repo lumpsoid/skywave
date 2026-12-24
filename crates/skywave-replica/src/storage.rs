@@ -9,7 +9,7 @@
 
 use skywave_proto::StorageReport;
 
-use crate::seam::Request;
+use crate::seam::{Ask, OwnerRequest, Request};
 use crate::store::DeviceScan;
 use crate::transport::TransportError;
 use crate::view::{DeviceStatus, DeviceStorage, StorageStatus, StorageUnavailable};
@@ -26,8 +26,8 @@ pub struct Storage {
     waiting: Option<u64>,
     status: Option<StorageStatus>,
     report: Option<StorageReport>,
-    /// Id of the latest [`Request::DeviceStorage`] or
-    /// [`Request::ReclaimDeviceStorage`]; never reused.
+    /// Id of the latest [`OwnerRequest::DeviceStorage`] or
+    /// [`OwnerRequest::ReclaimDeviceStorage`]; never reused.
     device_req: u64,
     /// The device request the screen waits on, and the scan of this device
     /// that answers it once no reclaim runs; `None` when nothing is in
@@ -42,7 +42,7 @@ pub struct Storage {
 impl Storage {
     /// The screen opened: forget the last reports and any reclaim in flight,
     /// and ask again.
-    pub fn open(&mut self, online: bool) -> Vec<Request> {
+    pub fn open(&mut self, online: bool) -> Vec<Ask> {
         self.forget();
         self.refresh(online)
     }
@@ -62,7 +62,7 @@ impl Storage {
     /// once. Nothing while a server reclaim runs. This device's report is not
     /// asked while its own reclaim runs: its answer would supersede the
     /// reclaim's.
-    pub fn refresh(&mut self, online: bool) -> Vec<Request> {
+    pub fn refresh(&mut self, online: bool) -> Vec<Ask> {
         if self.reclaiming() {
             return Vec::new();
         }
@@ -71,13 +71,13 @@ impl Storage {
             self.req += 1;
             self.waiting = Some(self.req);
             self.status = Some(StorageStatus::Loading);
-            asked.push(Request::Storage { req: self.req });
+            asked.push(Request::Storage { req: self.req }.into());
         } else {
             self.waiting = None;
             self.status = Some(StorageStatus::Unavailable(StorageUnavailable::Offline));
         }
         if !self.reclaiming_device() {
-            asked.push(self.ask_device());
+            asked.push(self.ask_device().into());
         }
         asked
     }
@@ -103,14 +103,14 @@ impl Storage {
     /// Asks this device to reclaim its database's space, keeping the device
     /// report shown until the answer, which is this device's report read
     /// again. Nothing while a device reclaim runs.
-    pub fn reclaim_device(&mut self) -> Option<Request> {
+    pub fn reclaim_device(&mut self) -> Option<OwnerRequest> {
         if self.reclaiming_device() {
             return None;
         }
         self.device_req += 1;
         self.device_waiting = Some((self.device_req, DeviceScan::default()));
         self.device_status = DeviceStatus::Reclaiming;
-        Some(Request::ReclaimDeviceStorage {
+        Some(OwnerRequest::ReclaimDeviceStorage {
             req: self.device_req,
         })
     }
@@ -205,13 +205,13 @@ impl Storage {
         )
     }
 
-    /// Asks this device for its report: each [`Request::DeviceStorage`] comes
-    /// back to the holder as one step of its scan.
-    fn ask_device(&mut self) -> Request {
+    /// Asks this device for its report: each [`OwnerRequest::DeviceStorage`]
+    /// comes back to the holder as one step of its scan.
+    fn ask_device(&mut self) -> OwnerRequest {
         self.device_req += 1;
         self.device_waiting = Some((self.device_req, DeviceScan::default()));
         self.device_status = DeviceStatus::Reading;
-        Request::DeviceStorage {
+        OwnerRequest::DeviceStorage {
             req: self.device_req,
         }
     }
@@ -261,22 +261,22 @@ mod tests {
     }
 
     /// The id of the server's storage request among `asked`.
-    fn req(asked: Vec<Request>) -> u64 {
+    fn req(asked: Vec<Ask>) -> u64 {
         asked
             .iter()
             .find_map(|request| match request {
-                Request::Storage { req } => Some(*req),
+                Ask::Engine(Request::Storage { req }) => Some(*req),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no storage request in {asked:?}"))
     }
 
     /// The id of this device's storage request among `asked`.
-    fn device_req(asked: Vec<Request>) -> u64 {
+    fn device_req(asked: Vec<Ask>) -> u64 {
         asked
             .iter()
             .find_map(|request| match request {
-                Request::DeviceStorage { req } => Some(*req),
+                Ask::Owner(OwnerRequest::DeviceStorage { req }) => Some(*req),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no device storage request in {asked:?}"))
@@ -289,9 +289,9 @@ mod tests {
         }
     }
 
-    fn device_reclaim_req(request: Option<Request>) -> u64 {
+    fn device_reclaim_req(request: Option<OwnerRequest>) -> u64 {
         match request {
-            Some(Request::ReclaimDeviceStorage { req }) => req,
+            Some(OwnerRequest::ReclaimDeviceStorage { req }) => req,
             other => panic!("expected a device reclaim request, got {other:?}"),
         }
     }
@@ -350,7 +350,7 @@ mod tests {
     fn offline_no_server_report_is_asked() {
         let mut storage = Storage::default();
         let asked = storage.open(false);
-        assert_eq!(asked, [Request::DeviceStorage { req: 1 }]);
+        assert_eq!(asked, [OwnerRequest::DeviceStorage { req: 1 }.into()]);
         assert_eq!(
             storage.shown(),
             (
@@ -398,11 +398,14 @@ mod tests {
         // The server is still asked; this device's report is not, as its
         // answer would supersede the reclaim's.
         let asked = storage.refresh(true);
-        assert!(asked.contains(&Request::Storage { req: 2 }), "{asked:?}");
+        assert!(
+            asked.contains(&Request::Storage { req: 2 }.into()),
+            "{asked:?}"
+        );
         assert!(
             asked
                 .iter()
-                .all(|request| !matches!(request, Request::DeviceStorage { .. })),
+                .all(|ask| !matches!(ask, Ask::Owner(OwnerRequest::DeviceStorage { .. }))),
             "{asked:?}"
         );
         assert_eq!(storage.shown().2, Some(device(1)));

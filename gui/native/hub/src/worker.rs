@@ -3,7 +3,8 @@
 //!
 //! It is also the replica's one writer of what the link, the outbox and page
 //! answers bring: the engine's reports arrive as [`Request::Sync`] and go to
-//! the [`SyncInbox`] it owns.
+//! the [`SyncInbox`] it owns. What the core asks of its owner arrives as
+//! [`Request::Owner`], without passing through the engine.
 //!
 //! - [`Worker::answer`]: a request in, the signals it sends out.
 //! - `worker/<page>.rs`: one page's mapping.
@@ -63,7 +64,9 @@ use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::workdir::WorkdirPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Action, Core, Db, PageAnswer, SessionId, SyncInbox, SyncReport};
+use skywave_replica::{
+    Action, Core, Db, OwnerRequest, PageAnswer, SessionId, SyncInbox, SyncReport,
+};
 
 use crate::signals::{
     AlertShown, ApprovalsIntent, ApprovalsShown, Booted, CropIntent, CropShown, LinkIntent,
@@ -75,7 +78,7 @@ use crate::signals::{
     WorktreesShown,
 };
 
-pub(crate) use thread::{WorkerThread, sync_reports};
+pub(crate) use thread::{WorkerThread, owner_requests, sync_reports};
 
 /// One thing the worker is asked to do. Each page that moves adds its
 /// intents.
@@ -90,6 +93,9 @@ pub(crate) enum Request {
     RetryNow,
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
+    /// The core asks its owner for work of its own: the outbox's next
+    /// command, or a step of reading or reclaiming this device's storage.
+    Owner(OwnerRequest),
     /// A minute passed: what says how long ago something was may be out of
     /// date.
     Tick,
@@ -383,14 +389,18 @@ impl Worker {
             }) => session::attachment_prepared(shared, &mut pages.session, req, result, now)
                 .into_iter()
                 .collect(),
-            Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
-                storage::reclaim_step(shared, &mut pages.storage, req)
-            }
-            Request::Sync(SyncReport::ReadDeviceStorage { req }) => {
-                storage::device_step(shared, &mut pages.storage, req)
-            }
             Request::Sync(report) => {
                 self.inbox.take(report);
+                Vec::new()
+            }
+            Request::Owner(OwnerRequest::ReclaimDeviceStorage { req }) => {
+                storage::reclaim_step(shared, &mut pages.storage, req)
+            }
+            Request::Owner(OwnerRequest::DeviceStorage { req }) => {
+                storage::device_step(shared, &mut pages.storage, req)
+            }
+            Request::Owner(request @ OwnerRequest::OutboxChanged) => {
+                self.inbox.serve(request);
                 Vec::new()
             }
             Request::Tick => Vec::new(),
@@ -652,6 +662,7 @@ pub(crate) mod tests {
     pub(crate) struct Synced {
         pub(crate) replica: Replica,
         pub(crate) requests: Receiver<CoreRequest>,
+        pub(crate) owner: Receiver<OwnerRequest>,
         pub(crate) worker: Worker,
     }
 
@@ -679,6 +690,7 @@ pub(crate) mod tests {
                 .unwrap();
             Synced {
                 requests: seam.take_requests().unwrap(),
+                owner: seam.take_owner_requests().unwrap(),
                 worker: replica.worker(COUNTING),
                 replica,
             }
@@ -774,7 +786,7 @@ pub(crate) mod tests {
             worktree: None,
         };
         synced.replica.core.dispatch(create).unwrap();
-        let outbox_changed = Request::Sync(SyncReport::OutboxChanged);
+        let outbox_changed = Request::Owner(OwnerRequest::OutboxChanged);
         assert_eq!(synced.worker.answer(outbox_changed), []);
         let claimed = seam.pending_outbox().unwrap().remove(0);
         assert_eq!((claimed.status, claimed.tries), (OutboxStatus::Sending, 1));
@@ -868,11 +880,11 @@ pub(crate) mod tests {
     #[test]
     fn a_reclaim_runs_on_the_worker_then_the_storage_is_read() {
         let mut synced = Synced::new();
-        synced.requests.try_iter().for_each(drop);
-        let reclaim = SyncReport::ReclaimDeviceSpace { req: 7 };
-        assert_eq!(synced.worker.answer(Request::Sync(reclaim)), []);
-        let asked: Vec<_> = synced.requests.try_iter().collect();
-        assert_eq!(asked, [CoreRequest::DeviceStorage { req: 7 }]);
+        synced.owner.try_iter().for_each(drop);
+        let reclaim = OwnerRequest::ReclaimDeviceStorage { req: 7 };
+        assert_eq!(synced.worker.answer(Request::Owner(reclaim)), []);
+        let asked: Vec<_> = synced.owner.try_iter().collect();
+        assert_eq!(asked, [OwnerRequest::DeviceStorage { req: 7 }]);
     }
 
     /// A push and a transcription, each asked for by the open session's page

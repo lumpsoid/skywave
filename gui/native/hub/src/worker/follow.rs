@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use skywave_replica::{PageAnswer, SyncReport};
+use skywave_replica::{OwnerRequest, PageAnswer, SyncReport};
 
 use crate::signals::{
     ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, SearchIntent,
@@ -171,6 +171,7 @@ impl Followers {
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
+        Request::Owner(request) => owned(*request),
         Request::RetryNow => Followers {
             link: true,
             ..Followers::default()
@@ -579,22 +580,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// names the session it searches.
 fn synced(report: &SyncReport) -> Followers {
     match report {
-        SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
-            approvals: true,
-            crop: true,
-            link: true,
-            search: true,
-            sessions: true,
-            settings: true,
-            storage: true,
-            usage: true,
-            session: true,
-            session_info: true,
-            usage_limits: true,
-            workdir: true,
-            worktrees: true,
-            ..Followers::default()
-        },
+        SyncReport::Link { .. } => replica_wide(),
         SyncReport::Pairing(_) => Followers {
             approvals: true,
             crop: true,
@@ -636,10 +622,39 @@ fn synced(report: &SyncReport) -> Followers {
             workdir: true,
             ..Followers::default()
         },
-        // A device step answers its own page.
-        SyncReport::LinkStopped { .. }
-        | SyncReport::ReclaimDeviceSpace { .. }
-        | SyncReport::ReadDeviceStorage { .. } => Followers::default(),
+        SyncReport::LinkStopped { .. } => Followers::default(),
+    }
+}
+
+/// The pages what the core asks of its owner changes. Handing the link the
+/// outbox's next command writes the replica as a link report does; a device
+/// step answers its own page.
+fn owned(request: OwnerRequest) -> Followers {
+    match request {
+        OwnerRequest::OutboxChanged => replica_wide(),
+        OwnerRequest::DeviceStorage { .. } | OwnerRequest::ReclaimDeviceStorage { .. } => {
+            Followers::default()
+        }
+    }
+}
+
+/// Every page that shows what the replica holds, as the link writes it.
+fn replica_wide() -> Followers {
+    Followers {
+        approvals: true,
+        crop: true,
+        link: true,
+        search: true,
+        sessions: true,
+        settings: true,
+        storage: true,
+        usage: true,
+        session: true,
+        session_info: true,
+        usage_limits: true,
+        workdir: true,
+        worktrees: true,
+        ..Followers::default()
     }
 }
 

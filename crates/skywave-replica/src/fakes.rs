@@ -1,8 +1,8 @@
 //! What the tests of crates above this one do to a core that only its owner
-//! may: play the engine, and look at the store behind the model.
+//! may: play the engine or the owner, and look at the store behind the model.
 
 use crate::client::{Core, lock};
-use crate::seam::{Request, Seam};
+use crate::seam::{OwnerRequest, Request, Seam};
 use crate::store::Store;
 
 impl Seam {
@@ -15,6 +15,15 @@ impl Seam {
     /// stays for the next call, unlike with [`Seam::take_requests`].
     pub fn next_request(&self) -> Option<Request> {
         lock(&self.core.shared.request_rx)
+            .as_ref()
+            .and_then(|requests| requests.try_recv().ok())
+    }
+
+    /// The next owner request a detached core made, if one waits. The
+    /// receiver stays for the next call, unlike with
+    /// [`Seam::take_owner_requests`].
+    pub fn next_owner_request(&self) -> Option<OwnerRequest> {
+        lock(&self.core.shared.owner_rx)
             .as_ref()
             .and_then(|requests| requests.try_recv().ok())
     }

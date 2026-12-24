@@ -10,14 +10,14 @@ use std::thread;
 use std::time::Duration;
 
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Core, CoreError, StillInUse, SyncReport};
+use skywave_replica::{Core, CoreError, OwnerRequest, StillInUse, SyncReport};
 use skywave_replica_https::HttpsConnector;
 use skywave_sync::{EngineConfig, InsideRuntime, SyncEngine, engine_requests};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 
 use crate::signals::{Boot, BootFailed};
-use crate::worker::{Clock, Out, Worker, WorkerThread, sync_reports};
+use crate::worker::{Clock, Out, Worker, WorkerThread, owner_requests, sync_reports};
 
 /// The core's data dir under the directory Dart sends.
 pub const DATA_DIR: &str = "skywave";
@@ -68,10 +68,12 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     };
     let reset = boot.reset_replica;
     tracing::info!(dir = %dir.display(), reset, "opening the core");
-    // The worker's queue comes first: the engine reports to it from the
-    // moment the core opens, and the worker finds those reports waiting.
+    // The worker's queue comes first: the engine reports to it, and the core
+    // asks its owner through it, from the moment the core opens, and the
+    // worker finds those waiting.
     let (queue, requests) = unbounded_channel();
     let reports = sync_reports(&queue);
+    let owner = owner_requests(&queue);
     // Told of the engine's first panic, on its own thread; a send never
     // blocks.
     let (failing, core_failed) = oneshot::channel();
@@ -84,7 +86,7 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         if reset {
             Core::reset_replica(&dir).map_err(cannot_open)?;
         }
-        open_core(&dir, config, reports, engine_failed)
+        open_core(&dir, config, reports, owner, engine_failed)
     })
     .await;
     let (core, engine) = match opened {
@@ -128,16 +130,18 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     })
 }
 
-/// Opens the core over `dir` and starts its engine, which tells `failed` of a
-/// panic. Fails with what Dart shows.
+/// Opens the core over `dir`, asking its owner through `owner`, and starts
+/// its engine, which reports to `reports` and tells `failed` of a panic.
+/// Fails with what Dart shows.
 fn open_core(
     dir: &Path,
     config: EngineConfig,
     reports: impl Fn(SyncReport) + Send + Sync + 'static,
+    owner: impl Fn(OwnerRequest) + Send + Sync + 'static,
     failed: impl FnOnce(String) + Send + 'static,
 ) -> Result<(Core, SyncEngine), BootFailed> {
     let (requests, waiting) = engine_requests();
-    let (core, start) = Core::open(dir, requests).map_err(cannot_open)?;
+    let (core, start) = Core::open(dir, requests, owner).map_err(cannot_open)?;
     let engine =
         SyncEngine::start(start, config, waiting, reports, failed).map_err(|err| BootFailed {
             message: format!("Cannot start the sync engine: {err}"),
@@ -295,7 +299,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let open = || {
             let config = EngineConfig::new(HttpsConnector::default());
-            let (core, engine) = open_core(dir.path(), config, |_| {}, |_| {}).unwrap();
+            let (core, engine) = open_core(dir.path(), config, |_| {}, |_| {}, |_| {}).unwrap();
             let beside = Beside {
                 engine: Some(engine),
                 ..Beside::default()
@@ -348,7 +352,7 @@ pub(crate) mod tests {
             worker,
             ..
         } = running;
-        worker.send(Request::Sync(SyncReport::OutboxChanged));
+        worker.send(Request::Owner(OwnerRequest::OutboxChanged));
         let beside = Beside {
             worker: Some(worker),
             engine: Some(engine),

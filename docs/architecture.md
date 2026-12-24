@@ -1070,7 +1070,7 @@ D9. The server owns a CA; every device holds a certificate it signed.
 
 ## Client core
 
-`skywave-replica`. `Core::open(data_dir, requests)`, `dispatch(Action)`,
+`skywave-replica`. `Core::open(data_dir, requests, owner)`, `dispatch(Action)`,
 `changes()`, its reads (`screen()`, `link_facts()`, `attention()` and the
 narrower views the GUI's pages use) and `search()` with `search_step()` (a
 session a step, see **Search** below). The core runs nothing itself: no runtime, no thread, and it pushes
@@ -1078,6 +1078,10 @@ nothing. The state machine (`Model`) does no I/O: the network tasks receive
 `Request`s and report results as `SyncReport`s to the replica's owner,
 `SyncInbox` (see **Sync engine**); every report is persisted, and the head
 reads the core again once `Core::changes`, the core's count of changes, moved.
+Work for the owner alone goes to it straight, never through the engine: the
+core sends each `OwnerRequest` (a command was queued or taken back, a step of
+reading or reclaiming this device's storage) to the `owner` sink it was opened
+with, and the owner hands it to `SyncInbox::serve`.
 
 The head runs what goes beside the core, and stops it before
 `Core::close`:
@@ -1237,7 +1241,8 @@ no longer decodes rather than failing.
   at, which it carries itself, and asks for the next batch once the inbox
   has applied the last one and the new cursor in one transaction. The inbox
   hands over the oldest command, claimed on disk first, and the next once
-  the engine is done with it (`engine::outbox::HandOver`), and nothing while
+  the engine is done with it (`engine::outbox::HandOver`) or the core says
+  the outbox changed (`OwnerRequest::OutboxChanged`), and nothing while
   no connection is open: one command in flight, so the server sees commands
   in the order they were made. A command to be sent again is claimed and
   handed over anew. What a page asked for (listings, storage, worktrees,
@@ -1759,9 +1764,9 @@ no longer decodes rather than failing.
   replica with its WAL, blob bytes on disk, attachment files, and each
   session's event and blob bytes), and work offline too. The replica's owner
   reads it in short steps (`Store::device_scan_step`: the totals, then 500
-  events a step), each one `Request::DeviceStorage` that the engine hands
-  back as `SyncReport::ReadDeviceStorage`, so what else the owner has to do
-  goes in between and the report is no snapshot of one moment. The scan is
+  events a step), each one an `OwnerRequest::DeviceStorage` the core sends
+  straight to its owner's queue, never through the engine, so what else the
+  owner has to do goes in between and the report is no snapshot of one moment. The scan is
   kept with the request it answers (`Storage`), and a step of an older
   request reads nothing. The engine holds no handle to the replica (D72).
   `ReclaimServerSpace` (paired, online) asks `POST /v1/storage/reclaim`
@@ -1773,8 +1778,9 @@ no longer decodes rather than failing.
   database's free pages back 256 at a time (`Store::reclaim_step`,
   `PRAGMA incremental_vacuum`), the WAL truncated after the last; then this
   device's report is read again and replaces `StorageView::device`. Each step
-  is one `SyncReport::ReclaimDeviceSpace` to the replica's owner, which asks
-  the engine for the next, so what else the owner has to do goes in between.
+  is one `OwnerRequest::ReclaimDeviceStorage` to the replica's owner, which
+  queues the next on itself the same way, so what else it has to do goes in
+  between.
   A full `VACUUM` would hold the one connection, and so every page, for
   seconds. A database needs `auto_vacuum = INCREMENTAL` for this: a new one is
   created with it, and one of an older build is rewritten by one `VACUUM` when
@@ -2508,9 +2514,11 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   time (`Worker::answer`), then re-sends the screens of the pages the request
   changes (`worker/follow.rs`). The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
-  `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
-  Its queue is made before the core opens, so early reports wait in it; the
-  engine holds the queue weakly, as it outlives the worker. It runs over the
+  `SyncInbox`, and each report of the engine is a request (`Request::Sync`),
+  as is each owner request of the core (`Request::Owner`). Its queue is made
+  before the core opens, so early reports wait in it; the engine and the core
+  hold the queue weakly, as the engine outlives the worker and the worker
+  holds the core. It runs over the
   core's one database connection (`Core::db`), and stops
   before the core closes, since the connection and the inbox's handle to the
   core must be let go of first. The hub task tells it when the app comes on screen or leaves it; leaving,
