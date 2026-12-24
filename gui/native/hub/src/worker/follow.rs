@@ -40,8 +40,17 @@ pub(crate) struct Followers {
     echo: bool,
 }
 
+impl Followers {
+    /// The session page marked its session read after a request: the session
+    /// list says which sessions have news.
+    pub(crate) fn read_marked(&mut self) {
+        self.sessions = true;
+    }
+}
+
 /// The pages `request` changes besides its own. No `_` arm: a new request
-/// says here what it moves.
+/// says here what it moves. A read mark the session page makes when one is
+/// due after any request moves the session list ([`Followers::read_marked`]).
 ///
 /// - The app coming back on screen may be days later: the link page's login
 ///   warning counts them, and the session list says how long ago each session
@@ -135,6 +144,9 @@ pub(crate) struct Followers {
 /// - On the app screen, a listing of the devices, a pick (its capture), a
 ///   capture and each input join the link page's queue. A request's dismiss
 ///   goes by the row intent `Discard` above.
+/// - The session page marks what was seen read when it leaves its session
+///   (another `Open`, `Close`, `Cover`), which the session list shows. Whether
+///   the newest row is on screen moves nothing until a mark is due.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -169,7 +181,12 @@ pub(crate) fn followers(request: &Request) -> Followers {
                 ..Followers::default()
             }
         }
-        Request::Session(SessionIntent::InsertSnippet { .. }) => Followers {
+        Request::Session(
+            SessionIntent::InsertSnippet { .. }
+            | SessionIntent::Open { .. }
+            | SessionIntent::Close { .. }
+            | SessionIntent::Cover { .. },
+        ) => Followers {
             sessions: true,
             ..Followers::default()
         },
@@ -449,9 +466,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         )
         | Request::UsageLimits(UsageLimitsIntent::Close { .. })
         | Request::Session(
-            SessionIntent::Open { .. }
-            | SessionIntent::Close { .. }
-            | SessionIntent::Cover { .. }
+            SessionIntent::Following { .. }
             | SessionIntent::RetryLink { .. }
             | SessionIntent::ViewContext { .. }
             | SessionIntent::WriteAnswer { .. }

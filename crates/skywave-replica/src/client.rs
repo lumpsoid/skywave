@@ -29,7 +29,7 @@ use crate::storage::Storage;
 use crate::store::{Db, Store, StoreError};
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
-    ListKind, PairingView, SessionAskView, SessionComposerView, SessionContextsView,
+    ListKind, PairingView, Seq, SessionAskView, SessionComposerView, SessionContextsView,
     SessionFrameView, SessionId, SessionInfoView, SessionListView, SessionNowView,
     SessionScopeView, SessionSettingsView, SessionTimelineView, StorageView, UsageLimitsView,
     UsageView, ViewState, WorkdirPane, WorkdirView,
@@ -462,6 +462,14 @@ impl Core {
     /// hold.
     pub fn session_title(&self, id: SessionId) -> Option<String> {
         lock(&self.shared.state).model.session_title(id)
+    }
+
+    /// Seq of session `id`'s newest event: what
+    /// [`Action::MarkRead`](crate::Action::MarkRead) marks through once the
+    /// newest row is on screen. `None` for one the replica does not hold, or
+    /// holds only as this device's create on its way. Reads no events.
+    pub fn session_last_seq(&self, id: SessionId) -> Option<Seq> {
+        lock(&self.shared.state).model.session_last_seq(id)
     }
 
     /// Every approval this device can answer, from every session, oldest

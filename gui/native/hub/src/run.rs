@@ -27,11 +27,11 @@ use std::time::Duration;
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
-use tokio::time::{Instant as TokioInstant, sleep, sleep_until};
+use tokio::time::sleep;
 
 use crate::boot::{self, Running};
 use crate::dispatcher::Report;
-use crate::head::{Clock, Head, Out};
+use crate::head::{Head, Out};
 use crate::lifecycle::{Awake, Holder};
 use crate::panics::panic_message;
 use crate::signals::{
@@ -422,9 +422,9 @@ enum Served {
 /// threads beside the core, ends the loop where it
 /// happens, and the core is closed all the same: actions dispatched before
 /// it are applied (on the dispatch thread, those before the one that
-/// panicked), but nothing is asked of the head, so the stop's last draft
-/// save and read mark are not made. Closing releases the core's slot and
-/// data dir, so the next `Boot` opens it again.
+/// panicked), but a worker that panicked makes no last draft save or read
+/// mark. Closing releases the core's slot and data dir, so the next `Boot`
+/// opens it again.
 async fn serve(
     mut hub: Running,
     boot: &SignalReceiver<DartSignalPack<Boot>>,
@@ -477,8 +477,6 @@ async fn run(
     tell_worker(hub, &mut on_screen, head.awake());
     let mut shown = None;
     loop {
-        // Read afresh each turn: what is due changes with every step.
-        let wake = head.next_wake(Clock::read()).map(TokioInstant::from_std);
         let outs = tokio::select! {
             () = stop.fired() => break,
             // Dart lost its state (a retry racing the answer): the core is
@@ -495,7 +493,7 @@ async fn run(
                     );
                     continue;
                 }
-                head.on_intent(pack.message, Clock::read())
+                head.on_intent(pack.message)
             }
             Some(mut view) = hub.views.recv() => {
                 // Snapshots are whole: only the newest waiting one matters.
@@ -505,13 +503,13 @@ async fn run(
                 // The link page and the list show what the head's own
                 // actions change.
                 hub.worker.send(Request::ReplicaChanged);
-                head.on_view(view, Clock::read())
+                head.on_view(view)
             }
             // The channel closes only when the dispatch thread ends, which
             // while the hub runs means it panicked: then no action is
             // applied any more, so the hub fails rather than carry on.
             report = hub.results.recv() => match report {
-                Some(Report::Done(done)) => head.on_dispatched(done, Clock::read()),
+                Some(Report::Done(done)) => head.on_dispatched(done),
                 Some(Report::Panicked { message, .. }) => return Err(message),
                 None => return Err("the dispatch thread ended".to_owned()),
             },
@@ -522,9 +520,6 @@ async fn run(
             // The worker panicked: no page of its answers any more. Its
             // thread ends otherwise only once the loop has.
             Ok(message) = &mut hub.worker_failed => return Err(message),
-            () = sleep_until(wake.unwrap_or_else(TokioInstant::now)), if wake.is_some() => {
-                head.on_wake(Clock::read())
-            }
         };
         #[cfg(test)]
         tests::panic_if_asked();
@@ -532,9 +527,9 @@ async fn run(
         recovery.stepped(*head.awake());
         tell_worker(hub, &mut on_screen, head.awake());
     }
-    // The one way out of the loop: the unsaved draft and read mark are
-    // queued now, and closing applies everything queued before shutdown.
-    perform(head.on_stop(Clock::read()), hub, &mut shown);
+    // The one way out of the loop: closing stops the worker, which saves the
+    // unsaved draft and marks what was seen read, then applies everything
+    // queued before shutdown.
     Ok(())
 }
 
@@ -609,6 +604,7 @@ mod tests {
 
     use skywave_replica::Action;
     use tokio::sync::mpsc::unbounded_channel;
+    use tokio::time::Instant as TokioInstant;
 
     use super::*;
     use crate::dispatcher::Dispatcher;

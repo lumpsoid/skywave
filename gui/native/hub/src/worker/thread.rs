@@ -95,7 +95,7 @@ fn next(
     requests: &mut UnboundedReceiver<Request>,
     timer: &Runtime,
 ) -> Option<Request> {
-    let Some(wake) = worker.next_wake() else {
+    let Some(wake) = worker.next_wake(Instant::now()) else {
         return requests.blocking_recv();
     };
     timer

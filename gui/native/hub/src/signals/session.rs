@@ -474,6 +474,15 @@ pub enum SessionIntent {
     Cover {
         visit: u32,
     },
+    /// Whether the newest row of the timeline of `session_id` is on screen:
+    /// what reaches the session while it is counts as read. `subagent` names
+    /// the `Agent` call of a subagent's page, whose timeline says nothing of
+    /// the session's own.
+    Following {
+        session_id: String,
+        subagent: Option<String>,
+        following: bool,
+    },
 }
 
 /// A search page hit to open a session at.

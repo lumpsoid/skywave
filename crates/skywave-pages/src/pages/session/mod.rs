@@ -14,6 +14,7 @@ mod effect;
 mod frame;
 mod now;
 mod offers;
+mod reading;
 mod recreate;
 mod settings;
 mod shell;
@@ -60,6 +61,7 @@ pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
 use frame::{background_work, frame};
 pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
 use now::{can_interrupt, now};
+use reading::Reading;
 pub use recreate::Recreate;
 use recreate::recreate_screen;
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
@@ -269,6 +271,9 @@ pub struct SessionPage {
     /// session it went to; kept over a close, dropped by an `Open` on another
     /// session.
     moving: Option<(SessionId, ContextId)>,
+    /// How far the session the page was last open on is read, and whether its
+    /// newest row is on screen; replaced when the page opens on another.
+    reading: Option<Reading>,
 }
 
 #[derive(Debug, Default)]
@@ -356,6 +361,15 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> SessionShow {
+        // What was seen is marked before the replica moves off it.
+        self.mark_read(now, true, modules);
+        if self
+            .reading
+            .as_ref()
+            .is_none_or(|reading| reading.session() != session)
+        {
+            self.reading = Some(Reading::new(session));
+        }
         let kept = self.app_screen_kept.take() == Some(session);
         self.covered = None;
         let app_screen = kept
@@ -418,6 +432,8 @@ impl SessionPage {
         } = self.state
             && open == visit
         {
+            // What was seen is marked before the session leaves view.
+            self.mark_read(now, true, modules);
             // Seen by now.
             self.preparations.clear_refusals(session);
             self.app_screen_kept = (covered && app_screen).then_some(session);
@@ -1735,6 +1751,23 @@ impl SessionPage {
         }
         self.show(next.clone());
         Some(show(session, next))
+    }
+
+    /// The app goes away, or the hub stops: the draft is saved and what was
+    /// seen is marked read, both at once, whether or not the page is open.
+    pub fn away(&mut self, now: Instant, modules: SessionModules<'_>) {
+        self.save_now(now, modules);
+        self.mark_read(now, true, modules);
+    }
+
+    /// When something is due by itself at or after `now`: a draft whose typing
+    /// paused ([`SessionPage::save_due`]), or a read mark
+    /// ([`SessionPage::mark_due`]). `None` while nothing waits.
+    pub fn next_wake(&self, now: Instant, modules: SessionModules<'_>) -> Option<Instant> {
+        match (self.draft_wake(), self.read_wake(now, modules)) {
+            (Some(draft), Some(read)) => Some(draft.min(read)),
+            (draft, read) => draft.or(read),
+        }
     }
 
     /// [`SessionPage::run`] with what `action` makes of the agent as it is set

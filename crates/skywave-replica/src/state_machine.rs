@@ -4251,6 +4251,12 @@ impl Model {
         self.summary(id).map(|summary| self.title(summary).text)
     }
 
+    /// Seq of session `id`'s newest event; `None` for one the replica does not
+    /// hold, or holds only as this device's create on its way.
+    pub(crate) fn session_last_seq(&self, id: SessionId) -> Option<Seq> {
+        self.summary(id).map(|summary| summary.last_seq)
+    }
+
     /// What to call a session: this device's latest rename while it is on
     /// its way (unless it failed), else the session's own title.
     fn title(&self, summary: &SessionSummary) -> Title {

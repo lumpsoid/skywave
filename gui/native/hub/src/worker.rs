@@ -94,7 +94,7 @@ pub(crate) enum Request {
     /// date.
     Tick,
     /// The time [`Worker::next_wake`] asked for came, at the instant given:
-    /// what waited on a pause is due.
+    /// what waited on a pause is due, a draft or a read mark.
     Wake(Instant),
     /// The hub is closing: save what must be saved. The last request, but
     /// for what sync may still report.
@@ -254,7 +254,7 @@ impl Worker {
     /// pages it changed.
     pub(crate) fn answer(&mut self, request: Request) -> Vec<Out> {
         // Read before the request moves.
-        let followers = follow::followers(&request);
+        let mut followers = follow::followers(&request);
         // The monotonic time, once per request, for what waits on a pause.
         let now = if let Request::Wake(at) = request {
             at
@@ -269,7 +269,7 @@ impl Worker {
                     stay_connected::ask(shared)
                 } else {
                     // The system may end the app at any time while it is away.
-                    session::save_now(shared, &mut pages.session, now);
+                    session::away(shared, &mut pages.session, now);
                     Vec::new()
                 }
             }
@@ -278,7 +278,7 @@ impl Worker {
                 Vec::new()
             }
             Request::Stop => {
-                session::save_now(shared, &mut pages.session, now);
+                session::away(shared, &mut pages.session, now);
                 Vec::new()
             }
             Request::Booted => stay_connected::ask(shared),
@@ -387,14 +387,20 @@ impl Worker {
             #[cfg(test)]
             Request::Echo(intent) => probe::handle_echo(shared, &mut pages.echo, intent),
         };
+        // What the request brought on screen, or the time that passed, may
+        // be due to be read: the session list then shows it read.
+        if session::mark_due(shared, &mut pages.session, now) {
+            followers.read_marked();
+        }
         outs.extend(follow::refresh(followers, shared, pages, self.clock, now));
         outs
     }
 
-    /// When something is due without input, for [`Request::Wake`]: a draft
-    /// whose typing paused. `None` while nothing waits.
-    pub(crate) fn next_wake(&self) -> Option<Instant> {
-        self.pages.session.next_wake()
+    /// When something is due without input at or after `now`, for
+    /// [`Request::Wake`]: a draft whose typing paused, or a read mark. `None`
+    /// while nothing waits.
+    pub(crate) fn next_wake(&self, now: Instant) -> Option<Instant> {
+        session::next_wake(&self.shared, &self.pages.session, now)
     }
 }
 

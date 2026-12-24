@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/row_tile.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart' hide listEquals;
@@ -27,8 +26,8 @@ const timelineMaxWidth = 920.0;
 /// was when the rows below it change.
 ///
 /// It follows the newest row until the user scrolls away from it, and
-/// tells the hub whenever that changes (`FollowingChanged`: the read marks
-/// depend on it); a button brings it back. It scrolls to the current
+/// tells the session page whenever that changes (`Following`: the read
+/// marks depend on it); a button brings it back. It scrolls to the current
 /// search match (and its line), and [reveal]s rows on request.
 ///
 /// With no rows it says how to start, once Rust has sent the session's
@@ -38,7 +37,7 @@ class TimelineView extends StatefulWidget {
     required this.sessionId,
     required this.rows,
     required this.search,
-    required this.send,
+    required this.subagent,
     required this.sendSession,
     required this.onSubagent,
     required this.onCrop,
@@ -58,8 +57,9 @@ class TimelineView extends StatefulWidget {
   /// The search through the rows, while one is open.
   final TimelineSearchView? search;
 
-  /// For what is still `Head`'s: following, recreating a refused session.
-  final SendIntent send;
+  /// The `Agent` call of the subagent whose timeline this is; null for the
+  /// session's own.
+  final String? subagent;
   final ValueChanged<SessionIntent> sendSession;
 
   /// Opens the reader on the row of the key given.
@@ -155,7 +155,7 @@ class TimelineViewState extends State<TimelineView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _jumpToEnd();
-      widget.send(const GuiIntentFollowingChanged(following: true));
+      _sendFollowing(true);
     });
     // A search open already (a search page hit opened the session at it):
     // its match is brought into view once the rows are laid out.
@@ -170,14 +170,6 @@ class TimelineViewState extends State<TimelineView> {
     if (session || !listEquals(rows, _rows)) _rowsChanged(rows, session);
     if (!identical(widget.search, oldWidget.search)) {
       _searchChanged(widget.search);
-    }
-    // Shown again (a subagent's page over it went): the hub heard the
-    // other page's following last.
-    if (oldWidget.send != widget.send) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.send(GuiIntentFollowingChanged(following: _following));
-      });
     }
   }
 
@@ -196,7 +188,7 @@ class TimelineViewState extends State<TimelineView> {
       // Another session: start at its newest row.
       _reveal = null;
       _following = true;
-      widget.send(const GuiIntentFollowingChanged(following: true));
+      _sendFollowing(true);
     }
     if (!_following && _reveal == null && _held == null) {
       final held = [
@@ -304,8 +296,16 @@ class TimelineViewState extends State<TimelineView> {
   void _setFollowing(bool following, {bool force = false}) {
     if (following == _following && !force) return;
     setState(() => _following = following);
-    widget.send(GuiIntentFollowingChanged(following: following));
+    _sendFollowing(following);
   }
+
+  void _sendFollowing(bool following) => widget.sendSession(
+    SessionIntentFollowing(
+      sessionId: widget.sessionId,
+      subagent: widget.subagent,
+      following: following,
+    ),
+  );
 
   bool _onScroll(ScrollNotification note) {
     if (note.depth != 0) return false;

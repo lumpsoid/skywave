@@ -1997,15 +1997,17 @@ fn a_draft_is_saved_once_typing_pauses_or_at_once_while_away() {
     let now = Instant::now();
     f.type_in(rev, "draft", false, now);
     assert_eq!(f.saved_draft(), None, "not while typing");
-    let due = f.page.next_wake().unwrap();
+    let due = f
+        .call(|page, modules| page.next_wake(now, modules))
+        .unwrap();
     assert_eq!(due, now + skywave_present::policy::DRAFT_SAVE_AFTER);
     f.call(|page, modules| page.save_due(due, modules));
     assert_eq!(f.saved_draft().as_deref(), Some("draft"));
-    assert_eq!(f.page.next_wake(), None);
+    assert_eq!(f.call(|page, modules| page.next_wake(now, modules)), None);
 
     f.type_in(rev, "draft, away", true, now);
     assert_eq!(f.saved_draft().as_deref(), Some("draft, away"));
-    assert_eq!(f.page.next_wake(), None);
+    assert_eq!(f.call(|page, modules| page.next_wake(now, modules)), None);
 }
 
 #[test]
@@ -3974,4 +3976,138 @@ fn a_recreate_prompt_goes_with_its_page() {
     f.call(|page, modules| page.close(1, Instant::now(), modules));
     let reopened = f.call(|page, modules| page.open(2, created, Instant::now(), modules));
     assert_eq!(reopened.screen().recreate, None);
+}
+
+impl Fixture {
+    /// What of the session's agent output this device has not read.
+    fn unread(&self) -> u64 {
+        self.core
+            .sessions(skywave_replica::ListKind::All)
+            .sessions
+            .iter()
+            .find(|row| row.id == self.session)
+            .unwrap()
+            .unread
+    }
+
+    /// The head says whether the newest row of the session's own timeline is
+    /// on screen.
+    fn following(&mut self, following: bool) {
+        let session = self.session;
+        self.page.set_following(session, None, following);
+    }
+
+    fn mark_due(&mut self, now: Instant) -> bool {
+        self.call(|page, modules| page.mark_due(now, modules))
+    }
+}
+
+#[test]
+fn the_session_is_read_while_its_newest_row_is_on_screen() {
+    let mut f = Fixture::new();
+    f.open();
+    f.says("one");
+    let t0 = Instant::now();
+    assert!(!f.mark_due(t0), "not said to be on screen");
+    assert_eq!(f.unread(), 1);
+
+    f.following(true);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(t0, modules)),
+        Some(t0)
+    );
+    assert!(f.mark_due(t0), "the first mark at once");
+    assert_eq!(f.unread(), 0);
+    assert_eq!(f.call(|page, modules| page.next_wake(t0, modules)), None);
+
+    // More comes in: the next mark waits out the throttle.
+    f.says("two");
+    let every = skywave_present::policy::READ_MARK_EVERY;
+    let due = f.call(|page, modules| page.next_wake(t0, modules));
+    assert_eq!(due, Some(t0 + every));
+    assert!(!f.mark_due(t0 + every / 2));
+    assert_eq!(f.unread(), 1);
+    assert!(f.mark_due(t0 + every));
+    assert_eq!(f.unread(), 0);
+
+    // Scrolled away from the newest row, nothing more is read.
+    f.following(false);
+    f.says("three");
+    assert!(!f.mark_due(t0 + every * 3));
+    assert_eq!(f.call(|page, modules| page.next_wake(t0, modules)), None);
+    assert_eq!(f.unread(), 1);
+}
+
+#[test]
+fn nothing_is_read_from_a_subagents_view_another_tab_or_under_a_cover() {
+    let mut f = Fixture::new();
+    f.hello_offering(false, true);
+    let session = f.session;
+    let every = skywave_present::policy::READ_MARK_EVERY;
+    // Each past the throttle of the one before, so it cannot be what holds a
+    // mark back.
+    let t1 = Instant::now() + every * 2;
+    let t2 = t1 + every * 2;
+    let t3 = t2 + every * 2;
+    f.open();
+    let call = f.calls(None, "Agent", ToolKind::Subagent, "Explore sync");
+    f.call(|page, modules| page.open_subagent(2, session, call, Instant::now(), modules));
+    // The subagent's timeline says nothing of the session's own.
+    f.page.set_following(session, Some(call), true);
+    f.says("in the main view");
+    assert!(!f.mark_due(t1));
+    f.following(true);
+    assert!(!f.mark_due(t1), "the subagent's view shows");
+    assert_eq!(f.unread(), 1);
+
+    // Positive control: back on the session's own view, it is read.
+    f.call(|page, modules| page.open(3, session, Instant::now(), modules));
+    assert!(f.mark_due(t1));
+    assert_eq!(f.unread(), 0);
+
+    f.show_view(ViewKind::Shell).unwrap();
+    f.says("behind the shell");
+    assert!(!f.mark_due(t2), "the Shell tab shows");
+    assert_eq!(f.unread(), 1);
+
+    f.show_view(ViewKind::Chat).unwrap();
+    f.call(|page, modules| page.cover(3, Instant::now(), modules));
+    f.says("under a page of the head's");
+    assert!(!f.mark_due(t3), "covered");
+    assert_eq!(f.call(|page, modules| page.next_wake(t3, modules)), None);
+    assert_eq!(f.unread(), 1);
+}
+
+#[test]
+fn leaving_the_session_marks_it_read_at_once() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    let other = SessionId::new();
+    f.create(other);
+    // Every unforced mark at one instant: after the first, each is throttled.
+    let t0 = Instant::now();
+    let reads = |f: &mut Fixture, visit: u32| {
+        f.call(|page, modules| page.open(visit, session, Instant::now(), modules));
+        f.following(true);
+        f.mark_due(t0);
+        f.says("seen");
+        assert!(!f.mark_due(t0), "visit {visit}: only leaving marks it now");
+        assert_eq!(f.unread(), 1, "visit {visit}");
+    };
+
+    reads(&mut f, 1);
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    assert_eq!(f.unread(), 0, "closed");
+
+    reads(&mut f, 2);
+    f.call(|page, modules| page.cover(2, Instant::now(), modules));
+    assert_eq!(f.unread(), 0, "covered");
+
+    reads(&mut f, 3);
+    f.call(|page, modules| page.open(4, other, Instant::now(), modules));
+    assert_eq!(f.unread(), 0, "another session opened");
+
+    reads(&mut f, 5);
+    f.call(|page, modules| page.away(Instant::now(), modules));
+    assert_eq!(f.unread(), 0, "the app went away");
 }

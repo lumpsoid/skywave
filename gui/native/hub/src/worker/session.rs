@@ -43,6 +43,7 @@ impl PageIntent for SessionIntent {
             SessionIntent::Open { epoch, .. } => Some(*epoch),
             SessionIntent::Close { .. }
             | SessionIntent::Cover { .. }
+            | SessionIntent::Following { .. }
             | SessionIntent::SetMode { .. }
             | SessionIntent::SetModel { .. }
             | SessionIntent::SetEffort { .. }
@@ -184,6 +185,18 @@ fn screen(
         }
         SessionIntent::Cover { visit } => {
             page.cover(visit, now, modules);
+            return Ok(None);
+        }
+        SessionIntent::Following {
+            session_id,
+            subagent,
+            following,
+        } => {
+            let subagent = subagent
+                .as_deref()
+                .map(|call| intents::id("call", call))
+                .transpose()?;
+            page.set_following(session(&session_id)?, subagent, following);
             return Ok(None);
         }
         SessionIntent::SetMode { session_id, mode } => page.set_mode(
@@ -582,9 +595,21 @@ pub(crate) fn wake(shared: &Shared, page: &mut SessionPage, now: Instant) {
     page.save_due(now, modules(shared));
 }
 
-/// Saves the draft at once: the app leaves the screen, or the hub stops.
-pub(crate) fn save_now(shared: &Shared, page: &mut SessionPage, now: Instant) {
-    page.save_now(now, modules(shared));
+/// Saves the draft and marks what was seen read, both at once: the app leaves
+/// the screen, or the hub stops.
+pub(crate) fn away(shared: &Shared, page: &mut SessionPage, now: Instant) {
+    page.away(now, modules(shared));
+}
+
+/// Marks the session the page shows read if a mark is due by `now`; true once
+/// it is marked.
+pub(crate) fn mark_due(shared: &Shared, page: &mut SessionPage, now: Instant) -> bool {
+    page.mark_due(now, modules(shared))
+}
+
+/// When the page has something due by itself at or after `now`.
+pub(crate) fn next_wake(shared: &Shared, page: &SessionPage, now: Instant) -> Option<Instant> {
+    page.next_wake(now, modules(shared))
 }
 
 /// The page if the replica's change changed it, or that its session is gone,
@@ -2349,10 +2374,10 @@ mod tests {
         let rev = composer(&answer(&mut synced, open(session))).rev;
         answer(&mut synced, edited(session, rev, "draft"));
         assert_eq!(saved_draft(&synced, session), None, "not while typing");
-        let due = synced.worker.next_wake().unwrap();
+        let due = synced.worker.next_wake(Instant::now()).unwrap();
         synced.worker.answer(Request::Wake(due));
         assert_eq!(saved_draft(&synced, session).as_deref(), Some("draft"));
-        assert_eq!(synced.worker.next_wake(), None);
+        assert_eq!(synced.worker.next_wake(Instant::now()), None);
 
         answer(&mut synced, edited(session, rev, "draft, left"));
         synced.worker.answer(Request::OnScreen(false));
@@ -2365,7 +2390,7 @@ mod tests {
             saved_draft(&synced, session).as_deref(),
             Some("draft, away")
         );
-        assert_eq!(synced.worker.next_wake(), None);
+        assert_eq!(synced.worker.next_wake(Instant::now()), None);
 
         synced.worker.answer(Request::OnScreen(true));
         answer(&mut synced, edited(session, rev, "draft, stopped"));

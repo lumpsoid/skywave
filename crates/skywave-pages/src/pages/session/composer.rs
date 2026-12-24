@@ -807,8 +807,9 @@ impl SessionPage {
         }
     }
 
-    /// Saves the draft at once: the app goes away, or the hub stops.
-    pub fn save_now(&mut self, now: Instant, modules: SessionModules<'_>) {
+    /// Saves the draft at once: the page leaves it, the app goes away, or the
+    /// hub stops.
+    pub(super) fn save_now(&mut self, now: Instant, modules: SessionModules<'_>) {
         if let Some(composer) = &mut self.composer {
             composer.save(now, true, modules.core);
         }
@@ -816,7 +817,7 @@ impl SessionPage {
 
     /// When [`SessionPage::save_due`] has a draft to save; `None` while none
     /// waits.
-    pub fn next_wake(&self) -> Option<Instant> {
+    pub(super) fn draft_wake(&self) -> Option<Instant> {
         self.composer.as_ref()?.saver.next_wake()
     }
 

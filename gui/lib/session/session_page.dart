@@ -926,7 +926,7 @@ class _SessionPageState extends State<SessionPage> {
                         sessionId: _sessionId,
                         rows: shown?.rows,
                         search: shown?.search,
-                        send: widget.send,
+                        subagent: widget.subagent,
                         sendSession: _send,
                         onRead: (key) => showReader(
                           context,

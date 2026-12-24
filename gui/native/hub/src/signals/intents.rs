@@ -13,9 +13,6 @@ pub enum GuiIntent {
     AppReady,
     /// A plain core action.
     Act { action: ActionIntent },
-    /// Whether the newest timeline row is on screen; what reaches the
-    /// session while it is counts as read.
-    FollowingChanged { following: bool },
     /// The app went off screen (hidden or paused). Reported, not decided:
     /// the hub knows what that means on this platform.
     AppBackgrounded,
