@@ -29,10 +29,10 @@ use skywave_replica::{
 use super::clip::CopyTarget;
 
 pub use model::{
-    LineMarks, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
-    MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowMarks, RowOffers, SafetyFeedbackFacts,
-    SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow,
-    TimelineSearchScreen, ToolFacts, ToolKindView, ToolState,
+    CopyOffer, Fold, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell,
+    MarkdownKind, MarkdownRow, MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowMarks,
+    RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView,
+    TakeBack, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView, ToolState,
 };
 use row::{BlobHeads, RuleCandidates, creating_row, is_expanded, logged_at, row};
 use search::{Searching, Showing};
@@ -394,7 +394,13 @@ fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
         expanded: !folded,
         outgoing: None,
         delivery_label: None,
-        offers: RowOffers::default(),
+        offers: RowOffers {
+            fold: Some(match folded {
+                true => Fold::UnfoldSteps,
+                false => Fold::FoldSteps,
+            }),
+            ..RowOffers::default()
+        },
         command_id: None,
         tool: None,
         sections: Vec::new(),
@@ -491,6 +497,8 @@ mod tests {
         );
         assert_eq!(rows[1].text, "read a.txt, read b.txt");
         assert_eq!(rows[1].steps_label.as_deref(), Some("2 steps"));
+        assert_eq!(rows[1].offers.fold, Some(Fold::UnfoldSteps));
+        assert_eq!(rows[0].offers.copy, Some(CopyOffer::Text), "a message");
 
         let rows = folded(&view, &HashSet::from([Seq(2)]));
         assert_eq!(
@@ -504,6 +512,8 @@ mod tests {
             ]
         );
         assert_eq!(rows[1].text, "Hide 2 steps");
+        assert_eq!(rows[1].offers.fold, Some(Fold::FoldSteps));
+        assert_eq!(rows[2].offers.copy, Some(CopyOffer::Output), "a step");
     }
 
     fn keys(rows: &[TimelineRow]) -> Vec<RowKey> {

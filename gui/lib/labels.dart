@@ -58,3 +58,9 @@ String alwaysRuleLabel(AlwaysRule rule) => switch (rule) {
   AlwaysRule.one => 'Always allow',
   AlwaysRule.pick => 'Always allow…',
 };
+
+/// A row menu's Copy, by what it takes.
+String copyOfferLabel(CopyOffer copy) => switch (copy) {
+  CopyOffer.text => 'Copy',
+  CopyOffer.output => 'Copy output',
+};

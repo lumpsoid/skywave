@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
+import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/session/highlight.dart';
 import 'package:skywave_gui/session/images.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -75,23 +76,28 @@ class RowTile extends StatelessWidget {
   final int? currentLine;
   final Key? currentLineKey;
 
+  /// Folds or unfolds the row, as its offer says; nothing without one.
   void _tap() {
-    if (!row.expandable) return;
-    if (row.kind == RowKind.steps) {
-      sendSession(
-        SessionIntentUnfoldSteps(
-          sessionId: sessionId,
-          key: row.key,
-          unfold: !row.expanded,
-        ),
-      );
-      return;
-    }
-    sendSession(
-      row.expanded
-          ? SessionIntentCollapseItem(sessionId: sessionId, key: row.key)
-          : SessionIntentExpandItem(sessionId: sessionId, key: row.key),
-    );
+    final key = row.key;
+    final intent = switch (row.offers.fold) {
+      null => null,
+      RowFold.expand => SessionIntentExpandItem(sessionId: sessionId, key: key),
+      RowFold.collapse => SessionIntentCollapseItem(
+        sessionId: sessionId,
+        key: key,
+      ),
+      RowFold.unfoldSteps => SessionIntentUnfoldSteps(
+        sessionId: sessionId,
+        key: key,
+        unfold: true,
+      ),
+      RowFold.foldSteps => SessionIntentUnfoldSteps(
+        sessionId: sessionId,
+        key: key,
+        unfold: false,
+      ),
+    };
+    if (intent != null) sendSession(intent);
   }
 
   /// Takes back what the row has on its way, or dismisses it.
@@ -169,8 +175,6 @@ class RowTile extends StatelessWidget {
   }
 
   List<(String, IconData, _Choice)> _menuItems() {
-    // A steps row only folds and unfolds, on a tap.
-    if (row.kind == RowKind.steps) return const [];
     return [
       // First: the way to read a long message whole.
       if (row.readable) ('Read', Icons.chrome_reader_mode_outlined, _Read()),
@@ -184,9 +188,9 @@ class RowTile extends StatelessWidget {
     final key = row.key;
     final offers = row.offers;
     return [
-      if (offers.copy)
+      if (offers.copy case final copy?)
         (
-          row.tool == null ? 'Copy' : 'Copy output',
+          copyOfferLabel(copy),
           Icons.copy,
           SessionIntentCopy(
             sessionId: sessionId,
@@ -227,24 +231,29 @@ class RowTile extends StatelessWidget {
           Icons.verified_user_outlined,
           SessionIntentTrustCommand(sessionId: sessionId, words: const []),
         ),
-      if (row.expandable && !row.expanded) ...[
-        (
-          'Expand',
-          Icons.unfold_more,
-          SessionIntentExpandItem(sessionId: sessionId, key: key),
-        ),
-        (
-          'Download',
-          Icons.download,
-          SessionIntentDownloadItem(sessionId: sessionId, key: key),
-        ),
-      ],
-      if (row.expandable && row.expanded)
-        (
-          'Collapse',
-          Icons.unfold_less,
-          SessionIntentCollapseItem(sessionId: sessionId, key: key),
-        ),
+      // A steps row's fold is its tap only.
+      ...switch (offers.fold) {
+        RowFold.expand => [
+          (
+            'Expand',
+            Icons.unfold_more,
+            SessionIntentExpandItem(sessionId: sessionId, key: key),
+          ),
+          (
+            'Download',
+            Icons.download,
+            SessionIntentDownloadItem(sessionId: sessionId, key: key),
+          ),
+        ],
+        RowFold.collapse => [
+          (
+            'Collapse',
+            Icons.unfold_less,
+            SessionIntentCollapseItem(sessionId: sessionId, key: key),
+          ),
+        ],
+        RowFold.unfoldSteps || RowFold.foldSteps || null => const [],
+      },
       if (_messageTakenBack(row) case final commandId?) ...[
         (
           'Edit queued',

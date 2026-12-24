@@ -130,10 +130,10 @@ pub use storage::{
     StorageTotalView,
 };
 pub use timeline::{
-    BlobFacts, BlobStateKind, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
-    MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile, RowImage, RowKind, RowOffers,
-    SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TakeBack,
-    TimelineRow, ToolFacts, ToolKindView, ToolState,
+    BlobFacts, BlobStateKind, CopyOffer, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell,
+    MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile, RowFold,
+    RowImage, RowKind, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
+    SectionLine, SectionView, TakeBack, TimelineRow, ToolFacts, ToolKindView, ToolState,
 };
 pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageSpanView};
 pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};

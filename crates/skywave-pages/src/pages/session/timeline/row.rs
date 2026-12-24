@@ -34,10 +34,10 @@ use skywave_replica::{
 use crate::pieces::{BlobFacts, BlobTargetView, OutgoingState, OutgoingView};
 
 use super::model::{
-    LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan,
-    RowFile, RowImage, RowKey, RowKind, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView,
-    SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow, ToolFacts, ToolKindView,
-    ToolState,
+    CopyOffer, Fold, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
+    MarkdownRow, MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowOffers, SafetyFeedbackFacts,
+    SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow, ToolFacts,
+    ToolKindView, ToolState,
 };
 
 /// Most of a blob an expanded section shows.
@@ -242,7 +242,7 @@ pub(super) fn row(
             row.text = clean_text(text);
             row.outgoing = Some(OutgoingView::of(outgoing));
             row.offers = RowOffers {
-                copy: row.selectable,
+                copy: row.selectable.then_some(CopyOffer::Text),
                 snippet: true,
                 take_back: discardable.then_some(TakeBack::Message(*command_id)),
                 ..RowOffers::default()
@@ -510,9 +510,16 @@ pub(super) fn row(
         .as_ref()
         .map(BlobTargetView::of);
     row.offers = RowOffers {
-        copy: row.selectable,
+        copy: row.selectable.then_some(match row.tool {
+            Some(_) => CopyOffer::Output,
+            None => CopyOffer::Text,
+        }),
         copy_call: row.selectable && row.tool.is_some(),
         snippet: row.kind == RowKind::UserMessage,
+        fold: row.expandable.then_some(match row.expanded {
+            true => Fold::Collapse,
+            false => Fold::Expand,
+        }),
         ..RowOffers::default()
     };
     row
@@ -1128,7 +1135,7 @@ pub(in crate::pages::session) mod tests {
         assert_eq!(logged[0].command_id, None);
         // Logged, it can no longer be taken back; it still copies and saves.
         let offers = RowOffers {
-            copy: true,
+            copy: Some(CopyOffer::Text),
             snippet: true,
             ..RowOffers::default()
         };

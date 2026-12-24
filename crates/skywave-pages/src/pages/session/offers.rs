@@ -157,7 +157,7 @@ pub(super) fn copy(screen: &SessionScreen, key: ItemKey, target: CopyTarget) -> 
     screen.rows.iter().any(|row| {
         row.key == RowKey::Item(key)
             && match target {
-                CopyTarget::Main => row.offers.copy,
+                CopyTarget::Main => row.offers.copy.is_some(),
                 CopyTarget::Call => row.offers.copy_call,
             }
     })

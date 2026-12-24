@@ -7,11 +7,11 @@ use skywave_present::sections::ItemKey;
 use skywave_replica::Seq;
 
 use crate::signals::{
-    LineHit, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
-    MarkdownSpan, RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, RowOffers,
-    SafetyFeedbackFacts, SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView,
-    ShellRunKind, ShellRunView, TakeBack, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView,
-    ToolState, Utf16Range, count,
+    CopyOffer, LineHit, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
+    MarkdownRow, MarkdownSpan, RowEffectKind, RowEffectView, RowFile, RowFold, RowImage, RowKind,
+    RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SearchHit, SectionFormat, SectionLine,
+    SectionView, ShellRunKind, ShellRunView, TakeBack, TimelineRow, TimelineSearchView, ToolFacts,
+    ToolKindView, ToolState, Utf16Range, count,
 };
 use crate::views::key_string;
 
@@ -98,7 +98,10 @@ impl From<page::TimelineRow> for TimelineRow {
 impl From<page::RowOffers> for RowOffers {
     fn from(offers: page::RowOffers) -> Self {
         Self {
-            copy: offers.copy,
+            copy: offers.copy.map(|copy| match copy {
+                page::CopyOffer::Text => CopyOffer::Text,
+                page::CopyOffer::Output => CopyOffer::Output,
+            }),
             copy_call: offers.copy_call,
             snippet: offers.snippet,
             take_back: offers.take_back.map(|take_back| match take_back {
@@ -110,6 +113,12 @@ impl From<page::RowOffers> for RowOffers {
                 },
             }),
             recreate: offers.recreate,
+            fold: offers.fold.map(|fold| match fold {
+                page::Fold::Expand => RowFold::Expand,
+                page::Fold::Collapse => RowFold::Collapse,
+                page::Fold::UnfoldSteps => RowFold::UnfoldSteps,
+                page::Fold::FoldSteps => RowFold::FoldSteps,
+            }),
         }
     }
 }

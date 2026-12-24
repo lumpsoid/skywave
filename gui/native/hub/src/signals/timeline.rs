@@ -89,14 +89,14 @@ pub struct TimelineRow {
 }
 
 /// What a row's menu and buttons offer, besides what its other fields carry
-/// (`readable`, `expandable`, `tool`'s feedback and rule candidates,
-/// `blob_target`, `can_resend_replacing`). Rust refuses an intent no row on
+/// (`readable`, `tool`'s feedback and rule candidates, `blob_target`,
+/// `can_resend_replacing`). Rust refuses an intent no row on
 /// the screen offers, so Dart shows these and decides nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct RowOffers {
-    /// `Copy` with `CopyWhat::Main` takes its content: a message's text, a
-    /// tool's output.
-    pub copy: bool,
+    /// `Copy` with `CopyWhat::Main` takes its content, which this names;
+    /// `None` when there is nothing to copy.
+    pub copy: Option<CopyOffer>,
     /// `Copy` with `CopyWhat::Call` takes a tool row's call.
     pub copy_call: bool,
     /// `SaveSnippet` keeps a message's text as a snippet.
@@ -106,6 +106,32 @@ pub struct RowOffers {
     pub take_back: Option<TakeBack>,
     /// `StartRecreate` reopens the prompt of a create the server refused.
     pub recreate: bool,
+    /// What a tap on the row does, folding or unfolding it; `None` when it
+    /// has nothing more to show.
+    pub fold: Option<RowFold>,
+}
+
+/// What a row's `Copy` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum CopyOffer {
+    /// A message's text.
+    Text,
+    /// A tool's output.
+    Output,
+}
+
+/// How a tap folds or unfolds a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum RowFold {
+    /// `ExpandItem` shows the item whole; `DownloadItem` fetches what that
+    /// needs and leaves it collapsed.
+    Expand,
+    /// `CollapseItem` shows the item collapsed again.
+    Collapse,
+    /// `UnfoldSteps` with `unfold` shows the run's steps each in its own row.
+    UnfoldSteps,
+    /// `UnfoldSteps` without `unfold` folds them into the run's row again.
+    FoldSteps,
 }
 
 /// How a row takes back what this device has on its way.

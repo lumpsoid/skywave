@@ -115,7 +115,7 @@ TimelineRow row(String key, String text) => TimelineRow(
   expandable: false,
   expanded: false,
   offers: const RowOffers(
-    copy: true,
+    copy: CopyOffer.text,
     copyCall: false,
     snippet: false,
     recreate: false,
@@ -142,7 +142,7 @@ TimelineRow message(String key, String text, {required bool pending}) =>
       expandable: false,
       expanded: false,
       offers: const RowOffers(
-        copy: true,
+        copy: CopyOffer.text,
         copyCall: false,
         snippet: true,
         recreate: false,

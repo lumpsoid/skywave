@@ -8,6 +8,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 import '../fakes.dart';
 
 /// A row of any kind, plain unless told otherwise: it offers Copy alone.
+/// Its offers follow its facts as Rust sends them: Copy names a tool's
+/// output, and an [expandable] row folds as its kind and [expanded] say.
 TimelineRow anyRow(
   String key,
   RowKind kind,
@@ -57,11 +59,23 @@ TimelineRow anyRow(
   outgoing: outgoing,
   deliveryLabel: deliveryLabel,
   offers: RowOffers(
-    copy: copy,
+    copy: !copy
+        ? null
+        : tool == null
+        ? CopyOffer.text
+        : CopyOffer.output,
     copyCall: copyCall,
     snippet: snippet,
     takeBack: takeBack,
     recreate: recreate,
+    fold: !expandable
+        ? null
+        : switch ((kind == RowKind.steps, expanded)) {
+            (true, true) => RowFold.foldSteps,
+            (true, false) => RowFold.unfoldSteps,
+            (false, true) => RowFold.collapse,
+            (false, false) => RowFold.expand,
+          },
   ),
   commandId: commandId,
   tool: tool,
