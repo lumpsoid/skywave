@@ -23,7 +23,7 @@ use crate::seam::{EngineStart, LinkServer, Request, Seam};
 use crate::searcher::Searcher;
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
-use crate::store::{Db, Store, StoreError};
+use crate::store::{Db, DeviceScan, DeviceScanStep, Store, StoreError};
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
     ListKind, PairingView, Screen, Seq, SessionAskView, SessionComposerView, SessionContextsView,
@@ -529,6 +529,15 @@ impl Core {
     /// What searches the sessions, off this thread.
     pub fn searcher(&self) -> Searcher {
         Searcher::new(&self.shared)
+    }
+
+    /// Takes one step of `scan`, this device's storage report
+    /// ([`Store::device_scan_step`]), for a holder of [`Storage`] that keeps
+    /// it.
+    pub fn device_scan_step(&self, scan: &mut DeviceScan) -> Result<DeviceScanStep, StoreError> {
+        lock(&self.shared.state)
+            .store
+            .device_scan_step(&self.shared.data_dir, scan)
     }
 
     /// Closes the store, so the same data dir can be opened again at once,

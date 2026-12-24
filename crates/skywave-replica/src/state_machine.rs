@@ -39,8 +39,8 @@ use crate::seam::Request;
 use crate::shell_history::ShellHistory;
 use crate::snippets::Snippets;
 use crate::storage::Storage;
-use crate::store::Snapshot;
 use crate::store::WorkdirStored;
+use crate::store::{DeviceScan, Snapshot};
 use crate::transcription::Transcriptions;
 use crate::transport::TransportError;
 use crate::view::{
@@ -3212,6 +3212,10 @@ impl Model {
 
     pub(crate) fn device_storage_read(&mut self, req: u64, result: Result<DeviceStorage, String>) {
         self.storage.device_read(req, result);
+    }
+
+    pub(crate) fn device_scan(&mut self, req: u64) -> Option<&mut DeviceScan> {
+        self.storage.device_scan(req)
     }
 
     pub(crate) fn device_reclaim_failed(&mut self, req: u64, error: String) {

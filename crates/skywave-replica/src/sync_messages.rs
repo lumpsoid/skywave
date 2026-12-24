@@ -33,7 +33,7 @@ use crate::model::{
 };
 use crate::pairing::{PairError, Paired};
 use crate::transport::TransportError;
-use crate::view::{BlobId, CommandId, DeviceStorage, PairedLink, Seq};
+use crate::view::{BlobId, CommandId, PairedLink, Seq};
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
 /// One connection attempt of the link.
@@ -76,6 +76,12 @@ pub enum SyncReport {
     /// [`Request::ReclaimDeviceStorage`]: crate::Request::ReclaimDeviceStorage
     /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
     ReclaimDeviceSpace { req: u64 },
+    /// The storage report `req` waits on wants its next step
+    /// ([`Request::DeviceStorage`]): the owner reads a few more of this
+    /// device's events, then asks for the step after, or shows the report.
+    ///
+    /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
+    ReadDeviceStorage { req: u64 },
     /// The blob downloader asks for `ask`, on behalf of a server's downloads:
     /// `replica` is that server's epoch ([`LinkServer::replica`]), whose
     /// replica alone is written. Answered with [`Request::Blob`] `number`.
@@ -148,8 +154,6 @@ pub enum PageAnswer {
     Storage(Result<StorageReport, TransportError>),
     /// To [`Request::ReclaimStorage`](crate::Request::ReclaimStorage).
     StorageReclaimed(Result<StorageReport, TransportError>),
-    /// To [`Request::DeviceStorage`](crate::Request::DeviceStorage).
-    DeviceStorage(Result<DeviceStorage, String>),
     /// To [`Request::Worktrees`](crate::Request::Worktrees).
     Worktrees(Result<WorktreeList, TransportError>),
     /// To [`Request::UsageLimits`](crate::Request::UsageLimits).

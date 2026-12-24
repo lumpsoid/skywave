@@ -81,6 +81,7 @@ impl SyncInbox {
             }
             SyncReport::Pairing(outcome) => self.pairing_ended(outcome),
             SyncReport::ReclaimDeviceSpace { req } => self.reclaim_device_space(req),
+            SyncReport::ReadDeviceStorage { req } => self.seam.device_storage_step(req),
             SyncReport::Blob {
                 replica,
                 number,
@@ -115,7 +116,6 @@ impl SyncInbox {
             PageAnswer::Conversations(result) => seam.conversations_listed(req, result),
             PageAnswer::Storage(result) => seam.storage_reported(req, result),
             PageAnswer::StorageReclaimed(result) => seam.storage_reclaimed(req, result),
-            PageAnswer::DeviceStorage(result) => seam.device_storage_read(req, result),
             // The worktrees page takes it before it gets here: nothing of it
             // is stored.
             PageAnswer::Worktrees(_) => {
@@ -1222,6 +1222,41 @@ mod tests {
     }
 
     #[test]
+    fn this_devices_report_is_read_a_step_at_a_time_for_the_latest_ask() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let session = SessionId::new();
+        let events = vec![created(session, None)];
+        let from = Seq(1);
+        f.seam.apply_events(&EventBatch { from, events }).unwrap();
+        let stale = ask(f, [Action::Navigate(Route::Storage)], asks!(DeviceStorage));
+        let req = ask(f, [Action::RefreshStorage], asks!(DeviceStorage));
+        let waiting = f.seam.core.screen();
+
+        f.inbox.take(SyncReport::ReadDeviceStorage { req: stale });
+        assert_eq!(
+            f.requests.try_iter().count(),
+            0,
+            "a stale step reads nothing"
+        );
+        assert_eq!(f.seam.core.screen(), waiting);
+
+        let mut steps = 0;
+        loop {
+            f.inbox.take(SyncReport::ReadDeviceStorage { req });
+            let next: Vec<Request> = f.requests.try_iter().collect();
+            match &next[..] {
+                [Request::DeviceStorage { req: again }] if *again == req => steps += 1,
+                [] => break,
+                other => panic!("expected the next step, got {other:?}"),
+            }
+            assert_eq!(f.seam.core.screen(), waiting, "nothing shows halfway");
+        }
+        assert_eq!(steps, 2, "the totals, then the one page of events");
+        assert_ne!(f.seam.core.screen(), waiting, "the report shows");
+    }
+
+    #[test]
     fn a_page_takes_only_the_answer_it_waits_for() {
         const DOWN: TransportError = TransportError::BadStatus(503);
         let mut fixture = Fixture::new();
@@ -1245,10 +1280,6 @@ mod tests {
 
         let req = ask(f, [Action::ReclaimServerSpace], asks!(ReclaimStorage));
         taken_only_for(f, req, &PageAnswer::StorageReclaimed(Err(DOWN)));
-
-        let device = f.seam.device_reader().read().unwrap();
-        let req = ask(f, [Action::RefreshStorage], asks!(DeviceStorage));
-        taken_only_for(f, req, &PageAnswer::DeviceStorage(Ok(device)));
 
         let limits = [Action::Navigate(Route::UsageLimits)];
         let req = ask(f, limits, asks!(UsageLimits));

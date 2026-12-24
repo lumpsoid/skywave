@@ -6,7 +6,7 @@ use skywave_pages::pages::storage::{
     StorageRow, StorageScreen, Store, StoredSession, Total,
 };
 use skywave_present::format::bytes;
-use skywave_replica::{DeviceStorage, SessionId, StorageReport, TransportError};
+use skywave_replica::{SessionId, StorageReport, TransportError};
 
 use super::forward::PageIntent;
 use super::{Out, Shared};
@@ -103,14 +103,10 @@ pub(crate) fn reclaimed(
     outs(page.reclaimed(req, result, modules(shared)))
 }
 
-/// Hands the page this device's report, the answer to its request `req`.
-pub(crate) fn device_read(
-    shared: &Shared,
-    page: &mut StoragePage,
-    req: u64,
-    result: Result<DeviceStorage, String>,
-) -> Vec<Out> {
-    outs(page.device_read(req, result, modules(shared)))
+/// Takes the next step of reading this device's report for the page's
+/// request `req`.
+pub(crate) fn device_step(shared: &Shared, page: &mut StoragePage, req: u64) -> Vec<Out> {
+    outs(page.device_step(req, modules(shared)))
 }
 
 /// Takes one step of this device's reclaim `req`, the page open or not: once
@@ -297,6 +293,18 @@ mod tests {
             }));
             synced.requests.try_iter().for_each(drop);
 
+            // Free pages, so that this device's report offers a reclaim.
+            let ballast = "CREATE TABLE ballast (x);
+                INSERT INTO ballast VALUES (zeroblob(65536));
+                DROP TABLE ballast;";
+            synced
+                .replica
+                .core
+                .db()
+                .lock()
+                .execute_batch(ballast)
+                .unwrap();
+
             let mut f = Fixture {
                 synced,
                 session,
@@ -314,14 +322,7 @@ mod tests {
             else {
                 panic!("expected both reports asked for, got {asked:?}");
             };
-            let read = DeviceStorage {
-                database: 16384,
-                reclaimable: 2048,
-                blobs: 1024,
-                attachments: 0,
-                sessions: Vec::new(),
-            };
-            f.answered(device, PageAnswer::DeviceStorage(Ok(read)));
+            f.read_device(device);
             let report = f.report();
             f.shown = f.answered(req, PageAnswer::Storage(Ok(report)));
             f
@@ -357,6 +358,21 @@ mod tests {
 
         fn ask(&mut self, intent: StorageIntent) -> Vec<Out> {
             self.synced.worker.answer(Request::Storage(intent))
+        }
+
+        /// Takes each step of reading this device's report `req`, as the
+        /// step before asks for it.
+        fn read_device(&mut self, req: u64) {
+            loop {
+                let step = SyncReport::ReadDeviceStorage { req };
+                self.synced.worker.answer(Request::Sync(step));
+                let asked: Vec<_> = self.synced.requests.try_iter().collect();
+                match &asked[..] {
+                    [CoreRequest::DeviceStorage { req: next }] if *next == req => {}
+                    [] => break,
+                    other => panic!("expected the next step, got {other:?}"),
+                }
+            }
         }
 
         fn answered(&mut self, req: u64, answer: PageAnswer) -> StorageShown {
@@ -400,8 +416,15 @@ mod tests {
     #[test]
     fn the_answers_show_what_each_disk_holds() {
         let f = Fixture::new();
-        let offered = |size: &str| StorageReclaimView::Offered { size: size.into() };
-        assert_eq!(reclaims(&f.shown), [offered("4.0 KiB"), offered("2.0 KiB")]);
+        let [server, device] = reclaims(&f.shown);
+        let four = StorageReclaimView::Offered {
+            size: "4.0 KiB".into(),
+        };
+        assert_eq!(server, four);
+        assert!(
+            matches!(device, StorageReclaimView::Offered { .. }),
+            "{device:?}"
+        );
         let expected = StorageSessionView {
             session_id: f.session.0.to_string(),
             opens: true,

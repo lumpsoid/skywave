@@ -45,7 +45,7 @@ mod migrations;
 pub mod schema;
 
 pub use db::{DB_FILE, Db};
-pub use device::DeviceReader;
+pub use device::{DeviceScan, DeviceScanStep};
 pub use migrations::SCHEMA_VERSION;
 
 use db::{ask_reclaimable_pages, connect};
@@ -120,7 +120,7 @@ pub enum StoreError {
         "the database cannot give its free space back until the app starts with more free disk"
     )]
     NotReclaimable,
-    /// A [`DeviceReader`] outlived the store it reads.
+    /// A [`Searcher`](crate::Searcher) outlived the core it searches.
     #[error("the replica is closed")]
     Closed,
 }
@@ -932,12 +932,6 @@ impl Store {
             return Err(StoreError::NotReclaimable);
         }
         Ok(Reclaim::Done)
-    }
-
-    /// What reads this device's storage report, for whoever runs off the
-    /// thread that owns the store.
-    pub fn device_reader(&self, data_dir: &Path) -> DeviceReader {
-        DeviceReader::new(&self.db, data_dir)
     }
 
     /// Every stored turn's usage, in log order.

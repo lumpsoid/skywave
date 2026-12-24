@@ -89,7 +89,9 @@ pub use skywave_proto::{
     ScreenKey, ScreenOutcome, ScreenShot,
 };
 pub use storage::Storage;
-pub use store::{Applied, Db, DeviceReader, LogCheck, Reclaim, Snapshot, Store, StoreError};
+pub use store::{
+    Applied, Db, DeviceScan, DeviceScanStep, LogCheck, Reclaim, Snapshot, Store, StoreError,
+};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,

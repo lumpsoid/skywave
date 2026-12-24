@@ -35,7 +35,7 @@ use crate::model::{
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
 use crate::searcher::Searcher;
-use crate::store::{Applied, DeviceReader, LogCheck, Reclaim, StoreError};
+use crate::store::{Applied, DeviceScanStep, LogCheck, Reclaim, StoreError};
 use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
 use crate::view::{
@@ -112,10 +112,12 @@ pub enum Request {
     /// [`STORAGE_TIMEOUT`](crate::STORAGE_TIMEOUT). Reported as a
     /// `SyncReport::Answer` to `req`, written by [`Seam::storage_reported`].
     Storage { req: u64 },
-    /// Read this device's storage report (what its replica, blobs and
-    /// attachments take on its disk), for the storage screen, off the state
-    /// lock. Needs no server. Reported as a `SyncReport::Answer` to `req`,
-    /// written by [`Seam::device_storage_read`].
+    /// Take the next step of reading this device's storage report (what its
+    /// replica, blobs and attachments take on its disk), for the storage
+    /// screen ([`Seam::device_storage_step`]). Needs no server. Each step
+    /// goes back to the replica's owner, behind what else it has to do, as
+    /// [`SyncReport::ReadDeviceStorage`](crate::SyncReport::ReadDeviceStorage),
+    /// naming `req`.
     DeviceStorage { req: u64 },
     /// Ask the server to compact its database and report its storage, for the
     /// storage screen, within [`RECLAIM_TIMEOUT`](crate::RECLAIM_TIMEOUT).
@@ -231,8 +233,6 @@ pub struct EngineStart {
     pub server: Option<LinkServer>,
     /// The blobs to download.
     pub downloads: Queue,
-    /// Reads this device's storage report ([`Request::DeviceStorage`]).
-    pub device: DeviceReader,
     /// Searches the sessions ([`Request::Search`]).
     pub searcher: Searcher,
 }
@@ -263,14 +263,8 @@ impl Seam {
             data_dir: self.data_dir(),
             server: self.link_server(),
             downloads,
-            device: self.device_reader(),
             searcher: self.core.searcher(),
         }
-    }
-
-    /// What reads this device's storage report off the owner's thread.
-    pub fn device_reader(&self) -> DeviceReader {
-        self.with_state(|state| state.store.device_reader(&self.data_dir()))
     }
 
     /// The server a link would connect to now; `None` before pairing.
@@ -807,6 +801,27 @@ impl Seam {
                 Ok(())
             })
             .unwrap_or_else(|never| match never {});
+    }
+
+    /// Takes one step of reading this device's report for `req`
+    /// ([`Store::device_scan_step`](crate::Store::device_scan_step)), then
+    /// asks for the next, or shows the report once it is read. A step for an
+    /// older request than the latest does nothing.
+    pub fn device_storage_step(&self, req: u64) {
+        let data_dir = self.data_dir();
+        let step = self.with_state(|state| {
+            let scan = state.model.device_scan(req)?;
+            Some(state.store.device_scan_step(&data_dir, scan))
+        });
+        let result = match step {
+            None => return,
+            Some(Ok(DeviceScanStep::More)) => {
+                return self.request(Request::DeviceStorage { req });
+            }
+            Some(Ok(DeviceScanStep::Done(report))) => Ok(report),
+            Some(Err(error)) => Err(error.to_string()),
+        };
+        self.device_storage_read(req, result);
     }
 
     /// The reclaim [`Request::ReclaimDeviceStorage`] `req` could not go on.

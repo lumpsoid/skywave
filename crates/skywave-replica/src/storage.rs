@@ -10,6 +10,7 @@
 use skywave_proto::StorageReport;
 
 use crate::seam::Request;
+use crate::store::DeviceScan;
 use crate::transport::TransportError;
 use crate::view::{DeviceStatus, DeviceStorage, StorageStatus, StorageUnavailable};
 
@@ -28,9 +29,10 @@ pub struct Storage {
     /// Id of the latest [`Request::DeviceStorage`] or
     /// [`Request::ReclaimDeviceStorage`]; never reused.
     device_req: u64,
-    /// The device request the screen waits on; `None` when nothing is in
+    /// The device request the screen waits on, and the scan of this device
+    /// that answers it once no reclaim runs; `None` when nothing is in
     /// flight.
-    device_waiting: Option<u64>,
+    device_waiting: Option<(u64, DeviceScan)>,
     device: Option<DeviceStorage>,
     /// `Reclaiming` while the request `device_waiting` names is a
     /// `ReclaimDeviceStorage`.
@@ -106,7 +108,7 @@ impl Storage {
             return None;
         }
         self.device_req += 1;
-        self.device_waiting = Some(self.device_req);
+        self.device_waiting = Some((self.device_req, DeviceScan::default()));
         self.device_status = DeviceStatus::Reclaiming;
         Some(Request::ReclaimDeviceStorage {
             req: self.device_req,
@@ -153,7 +155,7 @@ impl Storage {
     /// This device's answer to device request `req`; a stale one is ignored.
     /// A failed read keeps the report before it.
     pub fn device_read(&mut self, req: u64, result: Result<DeviceStorage, String>) {
-        if self.device_waiting != Some(req) {
+        if !self.device_awaited(req) {
             return;
         }
         self.device_waiting = None;
@@ -172,11 +174,25 @@ impl Storage {
     /// This device's reclaim `req` could not go on; a stale one is ignored.
     /// The report before it is kept.
     pub fn device_reclaim_failed(&mut self, req: u64, error: String) {
-        if self.device_waiting != Some(req) {
+        if !self.device_awaited(req) {
             return;
         }
         self.device_waiting = None;
         self.device_status = DeviceStatus::ReclaimFailed(error);
+    }
+
+    /// The scan that answers device request `req`, to take its next step
+    /// ([`Store::device_scan_step`](crate::Store::device_scan_step)); `None`
+    /// for a stale one.
+    pub fn device_scan(&mut self, req: u64) -> Option<&mut DeviceScan> {
+        match &mut self.device_waiting {
+            Some((waiting, scan)) if *waiting == req => Some(scan),
+            Some(_) | None => None,
+        }
+    }
+
+    fn device_awaited(&self, req: u64) -> bool {
+        matches!(&self.device_waiting, Some((waiting, _)) if *waiting == req)
     }
 
     /// What the screen shows: its status, the latest server report and this
@@ -189,11 +205,11 @@ impl Storage {
         )
     }
 
-    /// Asks this device for its report, which the engine reads off the state
-    /// lock.
+    /// Asks this device for its report: each [`Request::DeviceStorage`] comes
+    /// back to the holder as one step of its scan.
     fn ask_device(&mut self) -> Request {
         self.device_req += 1;
-        self.device_waiting = Some(self.device_req);
+        self.device_waiting = Some((self.device_req, DeviceScan::default()));
         self.device_status = DeviceStatus::Reading;
         Request::DeviceStorage {
             req: self.device_req,

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -21,18 +21,6 @@ pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
 
-/// A [`Db`] that does not keep the connection open.
-#[derive(Debug, Clone)]
-pub(super) struct WeakDb(Weak<Mutex<Connection>>);
-
-impl WeakDb {
-    /// The database, unless its last [`Db`] is gone. Hold it for one query: a
-    /// store that closes meanwhile stays open as long.
-    pub(super) fn upgrade(&self) -> Option<Db> {
-        self.0.upgrade().map(Db)
-    }
-}
-
 impl Db {
     /// Opens (creating if needed) the database in `data_dir` and migrates it
     /// to the current schema. Takes no lock on the data dir: see
@@ -49,11 +37,6 @@ impl Db {
             tracing::warn!(%error, "the database cannot give its free pages back yet");
         }
         Ok(db)
-    }
-
-    /// A handle that does not keep the connection open.
-    pub(super) fn downgrade(&self) -> WeakDb {
-        WeakDb(Arc::downgrade(&self.0))
     }
 
     /// A database that lives only in memory, migrated: for tests.

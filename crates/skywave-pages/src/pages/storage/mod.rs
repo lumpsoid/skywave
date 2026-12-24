@@ -18,8 +18,8 @@ use skywave_present::format::bytes;
 use skywave_present::storage::{self, SessionFacts, row_target, rows};
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    Action, BlobCommand, BlobId, CommandId, Core, DeviceStatus, DeviceStorage, Request, SessionId,
-    Storage, StorageReport, StorageStatus, StorageView, TransportError,
+    Action, BlobCommand, BlobId, CommandId, Core, DeviceScanStep, DeviceStatus, DeviceStorage,
+    Request, SessionId, Storage, StorageReport, StorageStatus, StorageView, TransportError,
 };
 
 use selection::{Bulk, sessions_of};
@@ -346,15 +346,22 @@ impl StoragePage {
         self.take(modules, |storage| storage.reclaimed(req, result))
     }
 
-    /// Takes this device's report, the answer to device request `req`, as
-    /// [`reported`](StoragePage::reported) does.
-    pub fn device_read(
-        &mut self,
-        req: u64,
-        result: Result<DeviceStorage, String>,
-        modules: StorageModules<'_>,
-    ) -> Option<StorageScreen> {
-        self.take(modules, |storage| storage.device_read(req, result))
+    /// Takes the next step of reading this device's report for device
+    /// request `req`, then asks for the step after, or takes the report once
+    /// it is read, as [`reported`](StoragePage::reported) does. A step for an
+    /// older request reads nothing. `None` while closed, halfway, and when
+    /// the screen is the one already shown.
+    pub fn device_step(&mut self, req: u64, modules: StorageModules<'_>) -> Option<StorageScreen> {
+        let scan = self.storage.device_scan(req)?;
+        let result = match modules.core.device_scan_step(scan) {
+            Ok(DeviceScanStep::More) => {
+                modules.core.request(Request::DeviceStorage { req });
+                return None;
+            }
+            Ok(DeviceScanStep::Done(report)) => Ok(report),
+            Err(error) => Err(error.to_string()),
+        };
+        self.device_read(req, result, modules)
     }
 
     /// This device's reclaim `req` stopped halfway: the screen says why. An
@@ -382,6 +389,16 @@ impl StoragePage {
         }
         opened.gone = gone;
         self.changed(modules)
+    }
+
+    /// Takes this device's report, the answer to device request `req`.
+    fn device_read(
+        &mut self,
+        req: u64,
+        result: Result<DeviceStorage, String>,
+        modules: StorageModules<'_>,
+    ) -> Option<StorageScreen> {
+        self.take(modules, |storage| storage.device_read(req, result))
     }
 
     /// Lets `storage` take an answer. A new report can still list a blob that
@@ -772,6 +789,34 @@ mod tests {
         );
         assert!(screen.rows[0].session.unwrap().opens);
         assert_eq!(f.call(|page, modules| page.synced(modules)), None);
+    }
+
+    #[test]
+    fn this_devices_report_is_read_a_step_at_a_time_for_the_latest_ask() {
+        let mut f = Fixture::new();
+        f.session(false);
+        f.call(|page, modules| page.open(1, modules));
+        let (_, stale) = f.both_asked();
+        f.call(|page, modules| page.refresh(modules));
+        let (_, device) = f.both_asked();
+
+        assert_eq!(
+            f.call(|page, modules| page.device_step(stale, modules)),
+            None
+        );
+        assert_eq!(f.asked(), [], "a stale step reads nothing");
+        let mut steps = 0;
+        let screen = loop {
+            if let Some(screen) = f.call(|page, modules| page.device_step(device, modules)) {
+                break screen;
+            }
+            assert_eq!(f.asked(), [Request::DeviceStorage { req: device }]);
+            steps += 1;
+        };
+        assert_eq!(steps, 2, "the totals, then the one page of events");
+        assert_eq!(f.asked(), []);
+        assert_eq!(screen.device_status, None);
+        assert!(screen.device.is_some());
     }
 
     #[test]

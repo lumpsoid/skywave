@@ -27,10 +27,12 @@
 //! - `ListConversations`, `Storage`, `ReclaimStorage`, `Worktrees`,
 //!   `UsageLimits`, `LoginStart`, `LoginFinish` and `Workdir` ask the server
 //!   the same way, each within its own timeout.
-//! - `DeviceStorage`, `IndexLines`, `ReadLines`, `Search` and `PrepareAttachment`
-//!   use this device's disk alone, on a blocking thread, and report the same way.
-//! - `ReclaimDeviceStorage` is passed on to the replica's owner, who gives the
-//!   database's free pages back a step at a time ([`SyncReport::ReclaimDeviceSpace`]).
+//! - `IndexLines`, `ReadLines`, `Search` and `PrepareAttachment` use this
+//!   device's disk alone, on a blocking thread, and report the same way.
+//! - `ReclaimDeviceStorage` and `DeviceStorage` are passed on to the
+//!   replica's owner, who gives the database's free pages back, or reads this
+//!   device's storage report, a step at a time
+//!   ([`SyncReport::ReclaimDeviceSpace`], [`SyncReport::ReadDeviceStorage`]).
 //! - `PushWorkdirFile` and `Transcribe` each run on a task of their own, over
 //!   the side transport, and report as an answer too.
 //!
@@ -148,9 +150,9 @@ use skywave_replica::workdir::{
     PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
 };
 use skywave_replica::{
-    CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, DeviceReader, EngineStart, LOGIN_TIMEOUT,
-    LineIndex, LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request,
-    STORAGE_TIMEOUT, Searcher, SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
+    CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, EngineStart, LOGIN_TIMEOUT, LineIndex,
+    LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT,
+    Searcher, SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -251,8 +253,6 @@ pub(crate) struct Engine {
     tasks: EngineTasks,
     /// Where this device's files are.
     data_dir: PathBuf,
-    /// Reads this device's storage report.
-    device: DeviceReader,
     searcher: Searcher,
     /// The server of the last [`Request::Connect`], or the one the core
     /// opened with; `None` before pairing.
@@ -333,7 +333,6 @@ impl Engine {
         Engine {
             tasks,
             data_dir: start.data_dir,
-            device: start.device,
             searcher: start.searcher,
             server: start.server,
             blobs: Downloads::new(start.downloads, reports.clone()),
@@ -440,15 +439,8 @@ impl Engine {
                 |transport| async move { transport.storage_report().await },
                 PageAnswer::Storage,
             ),
-            // The scan of the events can take seconds.
             Request::DeviceStorage { req } => {
-                let device = self.device.clone();
-                self.read_device(
-                    "a device storage report",
-                    req,
-                    move || device.read(),
-                    PageAnswer::DeviceStorage,
-                );
+                self.reports.send(SyncReport::ReadDeviceStorage { req });
             }
             Request::ReclaimDeviceStorage { req } => {
                 self.reports.send(SyncReport::ReclaimDeviceSpace { req });

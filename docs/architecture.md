@@ -1750,12 +1750,15 @@ no longer decodes rather than failing.
   missing there is not on this device. Only the latest request's answer is kept;
   offline nothing is asked. Nothing is stored: opening the screen drops
   the last report and asks again. The same asks also read this device's
-  own report (`StorageView::device`, `store::DeviceReader`: the
+  own report (`StorageView::device`, `store::DeviceScan`: the
   replica with its WAL, blob bytes on disk, attachment files, and each
-  session's event and blob bytes), and work offline too. The reader runs on a
-  blocking thread of the engine over the core's one connection, which it holds
-  for one query at a time, 500 events each, so the report is no snapshot of
-  one moment.
+  session's event and blob bytes), and work offline too. The replica's owner
+  reads it in short steps (`Store::device_scan_step`: the totals, then 500
+  events a step), each one `Request::DeviceStorage` that the engine hands
+  back as `SyncReport::ReadDeviceStorage`, so what else the owner has to do
+  goes in between and the report is no snapshot of one moment. The scan is
+  kept with the request it answers (`Storage`), and a step of an older
+  request reads nothing. The engine holds no handle to the replica (D72).
   `ReclaimServerSpace` (paired, online) asks `POST /v1/storage/reclaim`
   within `RECLAIM_TIMEOUT` (610 s, above the server's 600 s `VACUUM`) and
   shows `Reclaiming` until its answer; a refresh or a second reclaim asks

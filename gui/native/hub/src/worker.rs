@@ -359,10 +359,6 @@ impl Worker {
             }) => storage::reclaimed(shared, &mut pages.storage, req, result),
             Request::Sync(SyncReport::Answer {
                 req,
-                answer: PageAnswer::DeviceStorage(result),
-            }) => storage::device_read(shared, &mut pages.storage, req, result),
-            Request::Sync(SyncReport::Answer {
-                req,
                 answer: PageAnswer::LinesIndexed(result),
             }) => crop::indexed(shared, &mut pages.crop, req, result)
                 .into_iter()
@@ -387,6 +383,9 @@ impl Worker {
                 .collect(),
             Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
                 storage::reclaim_step(shared, &mut pages.storage, req)
+            }
+            Request::Sync(SyncReport::ReadDeviceStorage { req }) => {
+                storage::device_step(shared, &mut pages.storage, req)
             }
             Request::Sync(report) => {
                 self.inbox.take(report);

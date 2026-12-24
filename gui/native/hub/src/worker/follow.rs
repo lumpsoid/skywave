@@ -635,9 +635,10 @@ fn synced(report: &SyncReport) -> Followers {
             workdir: true,
             ..Followers::default()
         },
-        SyncReport::LinkStopped { .. } | SyncReport::ReclaimDeviceSpace { .. } => {
-            Followers::default()
-        }
+        // A device step answers its own page.
+        SyncReport::LinkStopped { .. }
+        | SyncReport::ReclaimDeviceSpace { .. }
+        | SyncReport::ReadDeviceStorage { .. } => Followers::default(),
     }
 }
 

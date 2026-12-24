@@ -19,9 +19,9 @@ use skywave_replica::model::{AttachedFile, AttachedImage, OutboxFile};
 use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
     Action, AttachmentRefusal, BlobFate, BlobPolicy, BlobStatus, ComposerMode, ContextFill, Core,
-    CoreError, Draft, LockError, OutboxStatus, PairedCredentials, PendingCrop, ReadMark, Reclaim,
-    RunWhen, SafetyRule, Screen, ServerAddress, ServerFacts, Settings, Snippet, SnippetId, Store,
-    StoreError,
+    CoreError, DeviceScan, DeviceScanStep, DeviceStorage, Draft, LockError, OutboxStatus,
+    PairedCredentials, PendingCrop, ReadMark, Reclaim, RunWhen, SafetyRule, Screen, ServerAddress,
+    ServerFacts, Settings, Snippet, SnippetId, Store, StoreError,
 };
 
 fn event(session_id: SessionId, minute: u32, kind: EventKind) -> Event {
@@ -7210,7 +7210,7 @@ fn the_device_report_counts_events_blobs_and_attachments() {
     let draft = image("a draft");
     store.attach_to_draft(log.a, &draft, at(0)).unwrap();
 
-    let before = store.device_reader(&dir).read().unwrap();
+    let before = device_report(&store, &dir).0;
     assert!(before.database > 0);
     assert_eq!(before.attachments, draft.size);
     assert_eq!(before.blobs, 0, "a blob not downloaded takes no bytes");
@@ -7219,7 +7219,7 @@ fn the_device_report_counts_events_blobs_and_attachments() {
         path: "/data/blobs/x".into(),
     };
     store.set_blob_status(log.blob.id, &available).unwrap();
-    let report = store.device_reader(&dir).read().unwrap();
+    let report = device_report(&store, &dir).0;
     assert_eq!(report.blobs, log.blob.size);
     // The session whose event names the blob is largest, so first.
     let sessions: Vec<SessionId> = report.sessions.iter().map(|s| s.session).collect();
@@ -7230,7 +7230,7 @@ fn the_device_report_counts_events_blobs_and_attachments() {
     assert!(a.event_bytes > 0 && b.event_bytes > 0);
 
     store.delete_session_locally(log.b, at(2)).unwrap();
-    let after = store.device_reader(&dir).read().unwrap();
+    let after = device_report(&store, &dir).0;
     let sessions: Vec<SessionId> = after.sessions.iter().map(|s| s.session).collect();
     assert_eq!(sessions, [log.a], "a deleted session is not listed");
 }
@@ -7256,10 +7256,10 @@ fn reclaiming_space_gives_free_pages_back() {
     store.delete_session_locally(log.a, at(2)).unwrap();
     store.delete_session_locally(log.b, at(3)).unwrap();
 
-    let before = store.device_reader(&dir).read().unwrap();
+    let before = device_report(&store, &dir).0;
     assert!(before.reclaimable > 0, "{before:?}");
     while store.reclaim_step().unwrap() == Reclaim::More {}
-    let after = store.device_reader(&dir).read().unwrap();
+    let after = device_report(&store, &dir).0;
     assert_eq!(after.reclaimable, 0, "{after:?}");
     assert!(after.database < before.database, "{before:?} -> {after:?}");
 }
@@ -7287,7 +7287,7 @@ fn store_with_free_pages(dir: &Path) -> Store {
 fn space_is_reclaimed_a_step_at_a_time() {
     let (_tmp, dir) = data_dir();
     let mut store = store_with_free_pages(&dir);
-    let reclaimable = |store: &Store| store.device_reader(&dir).read().unwrap().reclaimable;
+    let reclaimable = |store: &Store| device_report(store, &dir).0.reclaimable;
 
     let before = reclaimable(&store);
     assert_eq!(store.reclaim_step().unwrap(), Reclaim::More);
@@ -7365,16 +7365,21 @@ fn the_device_report_counts_every_event_of_a_long_log() {
         )
         .unwrap();
 
-    let report = store.device_reader(&dir).read().unwrap();
+    let (report, steps) = device_report(&store, &dir);
     assert_eq!(report.sessions.len(), 1);
     assert_eq!(report.sessions[0].event_bytes, bytes as u64);
+    assert_eq!(steps, 4, "the totals, then 500 events a step");
 }
 
-#[test]
-fn a_device_reader_does_not_keep_the_store_open() {
-    let (_tmp, dir) = data_dir();
-    let store = Store::open(&dir).unwrap();
-    let reader = store.device_reader(&dir);
-    drop(store);
-    assert!(matches!(reader.read(), Err(StoreError::Closed)));
+/// This device's report over `dir`, read to its end, and how many steps
+/// asked for more.
+fn device_report(store: &Store, dir: &Path) -> (DeviceStorage, usize) {
+    let mut scan = DeviceScan::default();
+    let mut steps = 0;
+    loop {
+        match store.device_scan_step(dir, &mut scan).unwrap() {
+            DeviceScanStep::More => steps += 1,
+            DeviceScanStep::Done(report) => return (report, steps),
+        }
+    }
 }
