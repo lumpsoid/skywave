@@ -6,6 +6,7 @@ import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/pick_rule.dart';
 import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -50,8 +51,16 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
   /// The last list Rust sent; null before the answer to `Open`.
   ApprovalsShownList? _list;
 
-  /// Why the last answer was not given, shown until the user's next one.
-  String? _failure;
+  /// Why the last answer was not given, shown until the user's next one:
+  /// on the page, and in a link's dialog over it.
+  final _failure = ValueNotifier<String?>(null);
+
+  /// Where a prompt's link that did not open is told: Rust words it, and
+  /// the link's dialog shows [_failure], its answer.
+  late final _links = LinkFailures(
+    report: (reason) => _answer(ApprovalsIntentLinkNotOpened(reason: reason)),
+    failure: _failure,
+  );
 
   @override
   void initState() {
@@ -66,6 +75,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
     widget.channel.epoch.removeListener(_open);
     widget.channel.send(ApprovalsIntentClose(visit: _visit));
     unawaited(_subscription.cancel());
+    _failure.dispose();
     super.dispose();
   }
 
@@ -76,14 +86,14 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
   void _onShown(ApprovalsShown shown) {
     switch (shown) {
       case ApprovalsShownFailed(:final message):
-        setState(() => _failure = message);
+        setState(() => _failure.value = message);
       case final ApprovalsShownList list:
         setState(() => _list = list);
     }
   }
 
   void _answer(ApprovalsIntent intent) {
-    setState(() => _failure = null);
+    setState(() => _failure.value = null);
     widget.channel.send(intent);
   }
 
@@ -132,7 +142,8 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_failure case final failure?) FailureNote(message: failure),
+            if (_failure.value case final failure?)
+              FailureNote(message: failure),
             Expanded(
               child: switch (_list) {
                 null => const SizedBox.shrink(),
@@ -192,6 +203,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
               onDeny: () => _resolve(id, DecisionView.deny),
               onAlways: () => _approveAlways(id, prompt),
               onTrust: () => _trust(id, prompt.commands),
+              links: _links,
             ),
           ),
           ApprovalAskInSession(:final note) => Padding(

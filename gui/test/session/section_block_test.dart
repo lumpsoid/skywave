@@ -3,13 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/section_block.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
 import 'rows.dart';
 
 void main() {
   Future<void> pump(WidgetTester tester, SectionView section) =>
       tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: SectionBlock(section: section)),
+          home: Scaffold(
+            body: SectionBlock(section: section, links: silentLinks()),
+          ),
         ),
       );
 

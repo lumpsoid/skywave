@@ -3348,6 +3348,25 @@ fn open_full_opens_a_downloaded_blob_and_says_when_it_is_not_here() {
 }
 
 #[test]
+fn a_link_that_did_not_open_says_why_while_its_session_shows() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let failed = |session, reason| f.page.link_not_opened(session, reason);
+    assert_eq!(
+        failed(f.session, Some("denied".into())),
+        Err(LinkNotOpened::Refused {
+            reason: "denied".into()
+        }
+        .into())
+    );
+    assert_eq!(
+        failed(f.session, None).unwrap_err().to_string(),
+        "The link did not open: no app on this device opens it. Copy it instead."
+    );
+    assert_eq!(failed(SessionId::new(), None), Ok(None), "another session");
+}
+
+#[test]
 fn show_in_chat_unfolds_the_asked_calls_run_and_expands_it_once() {
     let mut f = Fixture::new();
     f.on_screen();

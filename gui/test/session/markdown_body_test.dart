@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 import 'rows.dart';
 
 MarkdownSpan span(
@@ -72,7 +74,11 @@ void main() {
       tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: MarkdownBody(blocks: blocks, style: const TextStyle()),
+            body: MarkdownBody(
+              blocks: blocks,
+              style: const TextStyle(),
+              links: silentLinks(),
+            ),
           ),
         ),
       );
@@ -182,6 +188,7 @@ void main() {
                 ]),
               ],
               style: const TextStyle(),
+              links: silentLinks(),
             ),
           ),
         ),
@@ -259,7 +266,11 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SelectionArea(
-            child: MarkdownBody(blocks: blocks, style: const TextStyle()),
+            child: MarkdownBody(
+              blocks: blocks,
+              style: const TextStyle(),
+              links: silentLinks(),
+            ),
           ),
         ),
       ),
@@ -428,20 +439,42 @@ void main() {
     expect(find.text('Open link?'), findsNothing);
   });
 
-  testWidgets('a link that does not open says so in its dialog, which stays', (
-    tester,
-  ) async {
+  testWidgets('a link that does not open is told to the page, whose answer '
+      'shows in its dialog, which stays', (tester) async {
     const bad = 'https://[not-a-url';
-    await pump(tester, [
-      paragraph([span('broken', link: bad)]),
-    ]);
+    final reasons = <String?>[];
+    final failure = ValueNotifier<String?>('an older failure');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MarkdownBody(
+            blocks: [
+              paragraph([span('broken', link: bad)]),
+            ],
+            style: const TextStyle(),
+            links: LinkFailures(report: reasons.add, failure: failure),
+          ),
+        ),
+      ),
+    );
     final link = spans(tester).firstWhere((s) => s.text == 'broken');
     (link.recognizer! as TapGestureRecognizer).onTap!();
     await tester.pumpAndSettle();
+    expect(
+      find.text('an older failure'),
+      findsNothing,
+      reason: 'not an answer to this dialog',
+    );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
+    expect(reasons, hasLength(1));
+    expect(reasons.single, isNotNull);
+
+    const message = 'The link did not open on this device: bad. Copy it.';
+    failure.value = message;
+    await tester.pump();
     expect(find.text('Open link?'), findsOneWidget);
-    expect(find.text('Could not open this link.'), findsOneWidget);
+    expect(find.text(message), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
   });
 
@@ -510,7 +543,11 @@ void main() {
             alignment: Alignment.topLeft,
             child: SizedBox(
               width: width,
-              child: MarkdownBody(blocks: blocks, style: const TextStyle()),
+              child: MarkdownBody(
+                blocks: blocks,
+                style: const TextStyle(),
+                links: silentLinks(),
+              ),
             ),
           ),
         ),

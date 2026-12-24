@@ -53,6 +53,10 @@ pub enum ApprovalsIntent {
         approval_id: String,
         rules: Vec<Vec<String>>,
     },
+    /// Dart could not open a link in a prompt, for the system's `reason`
+    /// (`None`: no app opens it): answered with `Failed` and why. Sent only
+    /// on a failure; the link's dialog stays and shows the answer.
+    LinkNotOpened { reason: Option<String> },
 }
 
 /// What the approvals page shows, or why an answer was not given.

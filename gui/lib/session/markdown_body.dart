@@ -15,7 +15,8 @@ import 'package:url_launcher/url_launcher.dart';
 /// An agent message's markdown blocks as the hub parsed them, in one
 /// column: a list item's content indented under its marker, a quote's
 /// behind a bar. Text takes [style]; a link opens only after a dialog
-/// shows where it goes.
+/// shows where it goes, and one that does not open is told to the page
+/// through [links].
 ///
 /// Selected text copies as markdown: blocks a line apart (list items) or a
 /// blank line apart, a block selected from its start behind its marker
@@ -25,12 +26,14 @@ class MarkdownBody extends StatelessWidget {
   const MarkdownBody({
     required this.blocks,
     required this.style,
+    required this.links,
     this.keys = const {},
     super.key,
   });
 
   final List<MarkdownBlock> blocks;
   final TextStyle style;
+  final LinkFailures links;
 
   /// Keys for blocks by index, so a reader can scroll to a heading.
   final Map<int, Key> keys;
@@ -148,9 +151,11 @@ class MarkdownBody extends StatelessWidget {
       MarkdownKindParagraph(:final spans) => MarkdownSpans(
         spans: spans,
         style: muted,
+        links: links,
       ),
       MarkdownKindHeading(:final level, :final spans) => MarkdownSpans(
         spans: spans,
+        links: links,
         style: muted.copyWith(
           fontSize: switch (level) {
             1 => theme.textTheme.titleLarge?.fontSize,
@@ -174,6 +179,7 @@ class MarkdownBody extends StatelessWidget {
         head: head,
         rows: rows,
         style: muted,
+        links: links,
       ),
       _ => const SizedBox.shrink(),
     };
@@ -321,13 +327,19 @@ TextStyle markdownSpanStyle(ColorScheme scheme, MarkdownSpan span) {
   );
 }
 
-/// Spans styled as [markdownSpanStyle] does, their links tappable. Stateful
-/// only to own the tap recognisers.
+/// Spans styled as [markdownSpanStyle] does, their links tappable, as
+/// [openLink] opens them. Stateful only to own the tap recognisers.
 class MarkdownSpans extends StatefulWidget {
-  const MarkdownSpans({required this.spans, required this.style, super.key});
+  const MarkdownSpans({
+    required this.spans,
+    required this.style,
+    required this.links,
+    super.key,
+  });
 
   final List<MarkdownSpan> spans;
   final TextStyle style;
+  final LinkFailures links;
 
   @override
   State<MarkdownSpans> createState() => _MarkdownSpansState();
@@ -376,7 +388,7 @@ class _MarkdownSpansState extends State<MarkdownSpans> {
     final link = span.link;
     if (link == null) return TextSpan(text: span.text, style: style);
     final tap = TapGestureRecognizer()
-      ..onTap = () => unawaited(openLink(context, link));
+      ..onTap = () => unawaited(openLink(context, link, widget.links));
     _taps.add(tap);
     return TextSpan(
       text: span.text,
@@ -456,47 +468,63 @@ class _RenderCodeBackdrop extends RenderProxyBox {
   }
 }
 
+/// Where a link in a message that did not open is told and answered, so
+/// the page words the failure: [report] sends the page the system's reason
+/// (null when the system only says no app opens the link), and [failure]
+/// is the page's failure until the user's next intent there, which the
+/// link's dialog shows.
+class LinkFailures {
+  const LinkFailures({required this.report, required this.failure});
+
+  final void Function(String? reason) report;
+  final foundation.ValueListenable<String?> failure;
+}
+
 /// Asks before opening [url] outside the app, showing it whole: a
-/// message's link text may say anything. A link that does not open says so
-/// in the dialog, which stays, so it can still be copied.
-Future<void> openLink(BuildContext context, String url) => showDialog<void>(
-  context: context,
-  builder: (context) => _OpenLinkDialog(url: url),
-);
+/// message's link text may say anything. A link that does not open is told
+/// to the page through [links]; the dialog stays and shows the page's
+/// answer beside its Copy button, so the link can still be copied.
+Future<void> openLink(BuildContext context, String url, LinkFailures links) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => _OpenLinkDialog(url: url, links: links),
+    );
 
 class _OpenLinkDialog extends StatefulWidget {
-  const _OpenLinkDialog({required this.url});
+  const _OpenLinkDialog({required this.url, required this.links});
 
   final String url;
+  final LinkFailures links;
 
   @override
   State<_OpenLinkDialog> createState() => _OpenLinkDialogState();
 }
 
 class _OpenLinkDialogState extends State<_OpenLinkDialog> {
-  /// Why the last Open failed; shown until the next one.
-  String? _failure;
+  /// This dialog told the page of an Open that failed, so the page's
+  /// failure is the answer to it: shown until the page clears it.
+  bool _reported = false;
 
   Future<void> _open() async {
-    setState(() => _failure = null);
-    final uri = Uri.tryParse(widget.url);
-    final opened =
-        uri != null &&
-        await launchUrl(
-          uri,
-          mode: LaunchMode.externalApplication,
-        ).catchError((_) => false);
-    if (!mounted) return;
-    if (opened) {
-      Navigator.pop(context);
-    } else {
-      setState(() => _failure = 'Could not open this link.');
+    String? reason;
+    try {
+      final uri = Uri.parse(widget.url);
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        if (mounted) Navigator.pop(context);
+        return;
+      }
+    } on FormatException catch (error) {
+      reason = error.message;
+    } on Exception catch (error) {
+      reason = '$error';
     }
+    if (!mounted) return;
+    setState(() => _reported = true);
+    widget.links.report(reason);
   }
 
   @override
   Widget build(BuildContext context) {
-    final failure = _failure;
     return AlertDialog(
       title: const Text('Open link?'),
       content: Column(
@@ -504,14 +532,19 @@ class _OpenLinkDialogState extends State<_OpenLinkDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SelectableText(widget.url),
-          if (failure != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                failure,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ValueListenableBuilder(
+            valueListenable: widget.links.failure,
+            builder: (context, failure, _) => switch (failure) {
+              final failure? when _reported => Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  failure,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
-            ),
+              _ => const SizedBox.shrink(),
+            },
+          ),
         ],
       ),
       actions: [
@@ -619,12 +652,14 @@ class _MdTable extends StatefulWidget {
     required this.head,
     required this.rows,
     required this.style,
+    required this.links,
   });
 
   final List<MarkdownAlign> align;
   final List<MarkdownCell> head;
   final List<MarkdownRow> rows;
   final TextStyle style;
+  final LinkFailures links;
 
   @override
   State<_MdTable> createState() => _MdTableState();
@@ -737,6 +772,7 @@ class _MdTableState extends State<_MdTable> {
               child: MarkdownSpans(
                 spans: i < cells.length ? cells[i].spans : const [],
                 style: style,
+                links: widget.links,
               ),
             ),
           ),
@@ -769,6 +805,7 @@ class _MdTableState extends State<_MdTable> {
                 head: widget.head,
                 rows: widget.rows,
                 style: widget.style,
+                links: widget.links,
               ),
             ),
           ),

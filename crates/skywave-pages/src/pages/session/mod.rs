@@ -36,7 +36,7 @@ use skywave_replica::{
     SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
-use crate::pieces::ApprovalAsk;
+use crate::pieces::{ApprovalAsk, LinkNotOpened};
 use crate::prompt_fields::PromptFields;
 
 pub use crate::prompt_fields::PromptField;
@@ -231,6 +231,8 @@ pub enum SessionPageError {
     /// `reason` is the system's, as the head gave it.
     #[error("The file did not open on this device: {reason}")]
     NotOpened { reason: String },
+    #[error(transparent)]
+    LinkNotOpened(#[from] LinkNotOpened),
 }
 
 /// The shared modules a session operation writes, lent for one call. Nearly
@@ -1447,6 +1449,16 @@ impl SessionPage {
     pub fn open_failed(&self, session: SessionId, reason: String) -> Answer {
         match self.shown_on(session) {
             Some(_) => Err(SessionPageError::NotOpened { reason }),
+            None => Ok(None),
+        }
+    }
+
+    /// The head could not open a link in a message of `session`, for the
+    /// system's `reason` (`None`: no app opens it): answers with why while
+    /// the page shows `session`. Changes nothing.
+    pub fn link_not_opened(&self, session: SessionId, reason: Option<String>) -> Answer {
+        match self.shown_on(session) {
+            Some(_) => Err(LinkNotOpened::of(reason).into()),
             None => Ok(None),
         }
     }

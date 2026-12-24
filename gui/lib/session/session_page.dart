@@ -13,6 +13,7 @@ import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/context_picker.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/now_strip.dart';
 import 'package:skywave_gui/session/pick_rule.dart';
 import 'package:skywave_gui/session/reader_page.dart';
@@ -146,6 +147,15 @@ class _SessionPageState extends State<SessionPage> {
   /// Why the last intent failed, shown until the user's next one: on the
   /// page, and on a sheet of its while one is open, which would cover it.
   final _failure = ValueNotifier<String?>(null);
+
+  /// Where a message's link that did not open is told: Rust words it, and
+  /// the link's dialog and the reader show [_failure], its answer.
+  late final _links = LinkFailures(
+    report: (reason) => _send(
+      SessionIntentLinkNotOpened(sessionId: _sessionId, reason: reason),
+    ),
+    failure: _failure,
+  );
 
   /// The session whose new name is asked for, as it was then.
   SessionShownPage? _renaming;
@@ -586,6 +596,7 @@ class _SessionPageState extends State<SessionPage> {
         ),
         onOpenFull: (blob) =>
             _send(SessionIntentOpenFull(sessionId: sessionId, blobId: blob)),
+        links: _links,
         onShowCall: onShowCall,
       ),
       AskViewQuestion(:final question) => QuestionAskView(
@@ -910,7 +921,9 @@ class _SessionPageState extends State<SessionPage> {
                           shown: _shown,
                           rowKey: key,
                           sendSession: _send,
+                          links: _links,
                         ),
+                        links: _links,
                         note: _rowNote(shown),
                         onSubagent: widget.onSubagent,
                         onCrop: widget.onCrop,

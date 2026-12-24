@@ -291,3 +291,15 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     assert_eq!(answer, Ok(None));
     assert_eq!(f.queued(), []);
 }
+
+#[test]
+fn a_link_that_did_not_open_says_why_while_open() {
+    let mut f = Fixture::new();
+    f.open();
+    assert_eq!(
+        f.page.link_not_opened(None),
+        Err(LinkNotOpened::NoApp.into())
+    );
+    f.page.close(1);
+    assert_eq!(f.page.link_not_opened(Some("denied".into())), Ok(None));
+}

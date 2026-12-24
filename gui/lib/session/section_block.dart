@@ -11,6 +11,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 class SectionBlock extends StatelessWidget {
   const SectionBlock({
     required this.section,
+    required this.links,
     this.hits = const {},
     this.mark,
     this.currentLine,
@@ -22,6 +23,9 @@ class SectionBlock extends StatelessWidget {
   });
 
   final SectionView section;
+
+  /// Where a link in the section's markdown that did not open is told.
+  final LinkFailures links;
 
   /// Search matches by line index.
   final Map<int, List<Utf16Range>> hits;
@@ -72,6 +76,7 @@ class SectionBlock extends StatelessWidget {
             style: theme.textTheme.bodyMedium!.copyWith(
               color: theme.colorScheme.onSurface,
             ),
+            links: links,
           )
         else if (lines.isNotEmpty)
           LineBox(

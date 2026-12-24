@@ -16,7 +16,8 @@ impl PageIntent for ApprovalsIntent {
             ApprovalsIntent::Open { epoch, .. } => Some(*epoch),
             ApprovalsIntent::Close { .. }
             | ApprovalsIntent::Resolve { .. }
-            | ApprovalsIntent::TrustAndApprove { .. } => None,
+            | ApprovalsIntent::TrustAndApprove { .. }
+            | ApprovalsIntent::LinkNotOpened { .. } => None,
         }
     }
 }
@@ -64,6 +65,7 @@ fn screen(
         ApprovalsIntent::TrustAndApprove { approval_id, rules } => {
             page.trust_and_approve(intents::id("approval", &approval_id)?, rules, modules)
         }
+        ApprovalsIntent::LinkNotOpened { reason } => page.link_not_opened(reason),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -275,5 +277,15 @@ mod tests {
         let approve = resolve(id, DecisionView::Approve, None);
         assert_eq!(answer(&mut synced, approve), []);
         assert_eq!(queued(&synced), []);
+    }
+
+    #[test]
+    fn a_link_that_did_not_open_goes_out_as_failed() {
+        let (mut synced, _, _) = waiting();
+        answer(&mut synced, OPEN);
+        let reason = Some("denied".to_owned());
+        let outs = answer(&mut synced, ApprovalsIntent::LinkNotOpened { reason });
+        let message = "The link did not open on this device: denied. Copy it instead.".into();
+        assert_eq!(outs, [Out::Approvals(ApprovalsShown::Failed { message })]);
     }
 }

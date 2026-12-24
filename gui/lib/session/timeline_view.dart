@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/row_tile.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart' hide listEquals;
 
@@ -42,6 +43,7 @@ class TimelineView extends StatefulWidget {
     required this.onSubagent,
     required this.onCrop,
     required this.onRead,
+    required this.links,
     this.note,
     this.highlight,
     super.key,
@@ -64,6 +66,9 @@ class TimelineView extends StatefulWidget {
 
   /// Opens the reader on the row of the key given.
   final ValueChanged<String> onRead;
+
+  /// Where a link in a row that did not open is told.
+  final LinkFailures links;
 
   /// The note of the user's last action on a row, under that row.
   final ({String key, String text})? note;
@@ -515,6 +520,7 @@ class TimelineViewState extends State<TimelineView> {
                             onSubagent: widget.onSubagent,
                             onCrop: widget.onCrop,
                             onRead: () => widget.onRead(row.key),
+                            links: widget.links,
                             onRecreate: () => widget.sendSession(
                               SessionIntentStartRecreate(
                                 sessionId: widget.sessionId,

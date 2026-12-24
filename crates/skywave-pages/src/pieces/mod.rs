@@ -1,8 +1,9 @@
 //! Screen pieces several pages show, each built here with its words, so no
 //! page and no head works them out again: a blob and where its download
 //! stands ([`BlobFacts`]), what may be done to a blob ([`BlobTargetView`]),
-//! how a command of this device's stands ([`OutgoingView`]), and an approval
-//! prompt with the answers it offers ([`ApprovalAsk`]).
+//! how a command of this device's stands ([`OutgoingView`]), an approval
+//! prompt with the answers it offers ([`ApprovalAsk`]), and why a message's
+//! link did not open ([`LinkNotOpened`]).
 
 mod approval;
 
@@ -138,6 +139,29 @@ impl OutgoingView {
                 Outgoing::Failed(_) => OutgoingState::Failed,
             },
             label: outgoing_label(outgoing),
+        }
+    }
+}
+
+/// Why the head could not open a link in what the agent wrote, as every
+/// page that shows one says it. The head reports only a failure; its dialog
+/// keeps the link to copy.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LinkNotOpened {
+    #[error("The link did not open: no app on this device opens it. Copy it instead.")]
+    NoApp,
+    /// `reason` is the system's, as the head gave it.
+    #[error("The link did not open on this device: {reason}. Copy it instead.")]
+    Refused { reason: String },
+}
+
+impl LinkNotOpened {
+    /// The failure for the system's `reason`; `None` when the system only
+    /// said no app opens the link.
+    pub fn of(reason: Option<String>) -> LinkNotOpened {
+        match reason {
+            Some(reason) => LinkNotOpened::Refused { reason },
+            None => LinkNotOpened::NoApp,
         }
     }
 }

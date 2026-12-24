@@ -6,7 +6,7 @@ use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::text::clean_line;
 use skywave_replica::{Action, ApprovalId, Asks, Core, Decision, SessionId, WaitingApproval};
 
-use crate::pieces::ApprovalAsk;
+use crate::pieces::{ApprovalAsk, LinkNotOpened};
 
 /// What the page shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +39,8 @@ pub enum Ask {
 pub enum ApprovalsPageError {
     #[error("Your answer to “{session}” could not be saved on this device. Answer it again.")]
     NotSaved { session: String },
+    #[error(transparent)]
+    LinkNotOpened(#[from] LinkNotOpened),
 }
 
 /// The shared modules an approvals operation writes, lent for one call.
@@ -116,6 +118,16 @@ impl ApprovalsPage {
         self.run(approval, modules, |session_id, prompt| {
             trust_and_approve(session_id, approval, &prompt.commands, rules)
         })
+    }
+
+    /// The head could not open a link in a prompt, for the system's
+    /// `reason` (`None`: no app opens it): answers with why. Changes
+    /// nothing; `None` while closed.
+    pub fn link_not_opened(&self, reason: Option<String>) -> Answer {
+        match self.state {
+            State::Open { .. } => Err(LinkNotOpened::of(reason).into()),
+            State::Closed => Ok(None),
+        }
     }
 
     /// The screen after the replica changed; `None` while closed, and when it

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/section_block.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -20,6 +21,7 @@ class ApprovalAskView extends StatelessWidget {
     required this.onTrust,
     required this.onDownload,
     required this.onOpenFull,
+    required this.links,
     this.onShowCall,
     super.key,
   });
@@ -36,6 +38,9 @@ class ApprovalAskView extends StatelessWidget {
   /// Downloads the preview's blob, or opens the whole of it.
   final ValueChanged<String> onDownload;
   final ValueChanged<String> onOpenFull;
+
+  /// Where a link in the preview that did not open is told.
+  final LinkFailures links;
 
   /// Reveals the gated call in the timeline; null when it is not there.
   final VoidCallback? onShowCall;
@@ -112,6 +117,7 @@ class ApprovalAskView extends StatelessWidget {
         if (approval.preview case final preview?)
           SectionBlock(
             section: preview,
+            links: this.links,
             onDownload: switch (preview.blob) {
               final blob? => () => onDownload(blob.blobId),
               null => null,

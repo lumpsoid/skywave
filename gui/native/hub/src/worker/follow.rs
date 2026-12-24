@@ -512,6 +512,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
             | SessionIntent::OpenFailed { .. }
+            | SessionIntent::LinkNotOpened { .. }
             | SessionIntent::ShowCall { .. }
             | SessionIntent::ExpandShellRun { .. }
             | SessionIntent::CollapseShellRun { .. }
@@ -544,7 +545,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | CropIntent::SetKeep { .. }
             | CropIntent::Download,
         )
-        | Request::Approvals(ApprovalsIntent::Open { .. } | ApprovalsIntent::Close { .. })
+        | Request::Approvals(
+            ApprovalsIntent::Open { .. }
+            | ApprovalsIntent::Close { .. }
+            | ApprovalsIntent::LinkNotOpened { .. },
+        )
         | Request::Search(
             SearchIntent::Open { .. }
             | SearchIntent::Close { .. }

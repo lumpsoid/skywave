@@ -398,6 +398,13 @@ pub enum SessionIntent {
         session_id: String,
         reason: String,
     },
+    /// Dart could not open a link in a message, for the system's `reason`
+    /// (`None`: no app opens it): answered with `Failed` and why. Sent only
+    /// on a failure; the link's dialog stays and shows the answer.
+    LinkNotOpened {
+        session_id: String,
+        reason: Option<String>,
+    },
     /// Show in chat the call the ask waits on (its `call_key`): its run of
     /// steps unfolds and it expands, and the answer's `row_effect` names the
     /// row to scroll to.

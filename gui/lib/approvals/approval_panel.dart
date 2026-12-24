@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/section_block.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -23,6 +24,7 @@ class ApprovalPanelView extends StatelessWidget {
     required this.onDeny,
     required this.onAlways,
     required this.onTrust,
+    required this.links,
     super.key,
   });
 
@@ -35,6 +37,9 @@ class ApprovalPanelView extends StatelessWidget {
 
   /// Trusts some of the prompt's commands. Offered when it has any.
   final VoidCallback onTrust;
+
+  /// Where a link in the preview that did not open is told.
+  final LinkFailures links;
 
   @override
   Widget build(BuildContext context) {
@@ -134,7 +139,7 @@ class ApprovalPanelView extends StatelessWidget {
         if (prompt.preview case final preview?)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: SectionBlock(section: preview),
+            child: SectionBlock(section: preview, links: links),
           ),
         if (prompt.inputLabel case final input?)
           Padding(

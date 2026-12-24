@@ -103,6 +103,7 @@ impl PageIntent for SessionIntent {
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
             | SessionIntent::OpenFailed { .. }
+            | SessionIntent::LinkNotOpened { .. }
             | SessionIntent::ShowCall { .. }
             | SessionIntent::StopShell { .. }
             | SessionIntent::StopShellRun { .. }
@@ -518,6 +519,9 @@ fn screen(
         } => page.open_full(session(&session_id)?, blob(&blob_id)?, modules),
         SessionIntent::OpenFailed { session_id, reason } => {
             page.open_failed(session(&session_id)?, reason)
+        }
+        SessionIntent::LinkNotOpened { session_id, reason } => {
+            page.link_not_opened(session(&session_id)?, reason)
         }
         SessionIntent::ShowCall { session_id, key } => {
             let session = session(&session_id)?;

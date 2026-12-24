@@ -32,6 +32,7 @@ class RowTile extends StatelessWidget {
     required this.onCrop,
     required this.onRead,
     required this.onRecreate,
+    required this.links,
     this.note,
     this.hit,
     this.current = false,
@@ -56,6 +57,9 @@ class RowTile extends StatelessWidget {
 
   /// Reopens the prompt of a session this device failed to create.
   final VoidCallback onRecreate;
+
+  /// Where a link in the row's text that did not open is told.
+  final LinkFailures links;
 
   /// What the user's last action on this row came to (`copied 4.0 KiB`),
   /// shown under it until their next intent.
@@ -282,6 +286,7 @@ class RowTile extends StatelessWidget {
         mark: mark,
         sessionId: sessionId,
         sendSession: sendSession,
+        links: links,
         onTap: row.selectable || row.expandable ? _tap : null,
       ),
       RowKind.tool ||
@@ -396,6 +401,7 @@ class RowTile extends StatelessWidget {
           padding: const EdgeInsets.only(top: 6),
           child: SectionBlock(
             section: section,
+            links: links,
             hits: lineHits[i] ?? const {},
             mark: mark,
             currentLine: i == blobSection ? currentLine : null,
@@ -634,6 +640,7 @@ class _Message extends StatelessWidget {
     required this.mark,
     required this.sessionId,
     required this.sendSession,
+    required this.links,
     required this.onTap,
   });
 
@@ -642,6 +649,7 @@ class _Message extends StatelessWidget {
   final TextStyle mark;
   final String sessionId;
   final ValueChanged<SessionIntent> sendSession;
+  final LinkFailures links;
 
   /// The row's tap, for a tap on the text.
   final VoidCallback? onTap;
@@ -814,7 +822,11 @@ class _Message extends StatelessWidget {
               // Search marks land in the raw text, so a message with
               // matches shows it raw.
               child: row.markdown.isNotEmpty && (hit?.text ?? const []).isEmpty
-                  ? MarkdownBody(blocks: row.markdown, style: body)
+                  ? MarkdownBody(
+                      blocks: row.markdown,
+                      style: body,
+                      links: links,
+                    )
                   : Text.rich(
                       TextSpan(
                         style: body,

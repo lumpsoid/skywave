@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
 
 /// Opens an agent message over the session at the window's full width, selectable, with an outline of its headings; back returns to the timeline where it was.
 Future<void> showReader(
@@ -11,20 +12,28 @@ Future<void> showReader(
   required ValueListenable<SessionShownPage?> shown,
   required String rowKey,
   required ValueChanged<SessionIntent> sendSession,
+  required LinkFailures links,
 }) => showDialog<void>(
   context: context,
   builder: (_) => Dialog.fullscreen(
-    child: ReaderView(shown: shown, rowKey: rowKey, sendSession: sendSession),
+    child: ReaderView(
+      shown: shown,
+      rowKey: rowKey,
+      sendSession: sendSession,
+      links: links,
+    ),
   ),
 );
 
 /// Follows the row as the session page sends it: an expanded long message
-/// shows whole, the section Rust names.
+/// shows whole, the section Rust names. It covers the page, so it shows the
+/// page's failure on top, until the user's next intent there.
 class ReaderView extends StatefulWidget {
   const ReaderView({
     required this.shown,
     required this.rowKey,
     required this.sendSession,
+    required this.links,
     super.key,
   });
 
@@ -32,6 +41,10 @@ class ReaderView extends StatefulWidget {
   final ValueListenable<SessionShownPage?> shown;
   final String rowKey;
   final ValueChanged<SessionIntent> sendSession;
+
+  /// Where a link in the message that did not open is told; its `failure`
+  /// is the page's, which the reader shows.
+  final LinkFailures links;
 
   @override
   State<ReaderView> createState() => _ReaderViewState();
@@ -49,9 +62,10 @@ class _ReaderViewState extends State<ReaderView> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: widget.shown,
-      builder: (context, page, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.shown, widget.links.failure]),
+      builder: (context, _) {
+        final page = widget.shown.value;
         final row = page?.rows
             .where((row) => row.key == widget.rowKey)
             .firstOrNull;
@@ -146,56 +160,66 @@ class _ReaderViewState extends State<ReaderView> {
           ),
         ],
       ),
-      body: row == null || sessionId == null
-          ? const Center(child: Text('This message is gone.'))
-          : SelectionArea(
-              child: Scrollbar(
-                controller: _scroll,
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      MarkdownBody(
-                        blocks: blocks,
-                        style: Theme.of(context).textTheme.bodyLarge!,
-                        keys: {
-                          for (final heading in headings)
-                            heading.index: _keys.putIfAbsent(
-                              heading.index,
-                              GlobalKey.new,
-                            ),
-                        },
-                      ),
-                      if (partial)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 16),
-                          child: Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 8,
-                            children: [
-                              const Text(
-                                'This is the start of a long message.',
-                              ),
-                              TextButton(
-                                key: const Key('reader-read-all'),
-                                onPressed: () => widget.sendSession(
-                                  SessionIntentExpandItem(
-                                    sessionId: sessionId,
-                                    key: widget.rowKey,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.links.failure.value case final failure?)
+            FailureNote(message: failure),
+          Expanded(
+            child: row == null || sessionId == null
+                ? const Center(child: Text('This message is gone.'))
+                : SelectionArea(
+                    child: Scrollbar(
+                      controller: _scroll,
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            MarkdownBody(
+                              blocks: blocks,
+                              style: Theme.of(context).textTheme.bodyLarge!,
+                              links: widget.links,
+                              keys: {
+                                for (final heading in headings)
+                                  heading.index: _keys.putIfAbsent(
+                                    heading.index,
+                                    GlobalKey.new,
                                   ),
+                              },
+                            ),
+                            if (partial)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 16),
+                                child: Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  children: [
+                                    const Text(
+                                      'This is the start of a long message.',
+                                    ),
+                                    TextButton(
+                                      key: const Key('reader-read-all'),
+                                      onPressed: () => widget.sendSession(
+                                        SessionIntentExpandItem(
+                                          sessionId: sessionId,
+                                          key: widget.rowKey,
+                                        ),
+                                      ),
+                                      child: const Text('Read it all'),
+                                    ),
+                                  ],
                                 ),
-                                child: const Text('Read it all'),
                               ),
-                            ],
-                          ),
+                          ],
                         ),
-                    ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
+          ),
+        ],
+      ),
     );
   }
 
