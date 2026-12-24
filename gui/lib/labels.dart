@@ -72,6 +72,12 @@ String blobPolicyDetail(BlobPolicyView policy) => switch (policy) {
   BlobPolicyView.eager => 'Ready offline; uses more data and disk',
 };
 
+/// What the user says the safety check got wrong, as its feedback asks it.
+String safetyJudgmentLabel(SafetyJudgmentView judgment) => switch (judgment) {
+  SafetyJudgmentView.shouldApprove => 'Should have been approved',
+  SafetyJudgmentView.shouldAsk => 'Should have asked',
+};
+
 /// A row menu's Copy, by what it takes.
 String copyOfferLabel(CopyOffer copy) => switch (copy) {
   CopyOffer.text => 'Copy',
