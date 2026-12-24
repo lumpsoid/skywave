@@ -225,7 +225,12 @@ mod tests {
         };
         let outs = synced.worker.answer(linked(logged(session, 3, cancelled)));
         assert_eq!(outs, [empty()]);
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        // Nothing new for the page; the alerts may have news of their own.
+        let outs = synced.worker.answer(Request::ReplicaChanged);
+        assert!(
+            !outs.iter().any(|out| matches!(out, Out::Approvals(_))),
+            "{outs:?}"
+        );
     }
 
     #[test]
