@@ -30,16 +30,19 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 
+use skywave_pages::alerts;
+
 use crate::boot::{self, Running};
 use crate::lifecycle::{Awake, Call, Holder, Moved};
 use crate::panics::panic_message;
 use crate::signals::{
-    AlertShown, ApprovalsIntent, Boot, CropIntent, HubFailed, LifecycleIntent, LinkIntent,
-    NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, SearchIntent,
-    ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
-    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
+    ApprovalsIntent, Boot, CropIntent, HubFailed, LifecycleIntent, LinkIntent, NotificationsIntent,
+    PairingIntent, PlatformEffect, SearchIntent, ServerAddressesIntent, SessionInfoIntent,
+    SessionIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent,
+    WorkdirIntent, WorktreesIntent,
 };
 use crate::worker::Request;
+use crate::worker::alerts::shown;
 use crate::worker::forward::forward;
 
 /// How often "N min ago" on a page is brought up to date.
@@ -289,25 +292,13 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
     }
 }
 
-/// The notification saying the hub stopped off screen: negative, apart from
-/// every session's (`NotificationId` is positive), and not -1, the background
-/// service's (`StayConnectedService.NOTIFICATION_ID`).
-const STOPPED: i32 = -2;
-
 /// Stops the background service, whose notification would claim a link
 /// that is gone, and says the hub stopped. The Restart page waits for the
 /// user; a successful boot takes the notification down.
 fn give_up() {
     tracing::error!("hub failed off screen again: stopping the background service");
     PlatformEffect::BackgroundService { run: false }.send_signal_to_dart();
-    AlertShown::Post {
-        id: STOPPED,
-        title: "Skywave stopped".to_owned(),
-        body: "An internal error stopped it in the background. Open it to restart.".to_owned(),
-        session_id: None,
-        kind: NotifyKind::Stopped,
-    }
-    .send_signal_to_dart();
+    shown(alerts::stopped()).send_signal_to_dart();
 }
 
 /// The hub's failures in this process. Each page's channel drops what Dart
@@ -374,7 +365,7 @@ async fn open_on_boot(
                         booted(&running);
                         // Up if the hub gave up off screen; the user has
                         // restarted it now.
-                        AlertShown::Dismiss { id: STOPPED }.send_signal_to_dart();
+                        shown(alerts::restarted()).send_signal_to_dart();
                         return Some((running, again));
                     }
                     Err(failed) => {

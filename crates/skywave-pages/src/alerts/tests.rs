@@ -145,6 +145,7 @@ fn split(out: &[Notification]) -> (Vec<(NotificationId, SessionId)>, Vec<Notific
         match notification {
             Notification::Post { id, session, .. } => posted.push((*id, *session)),
             Notification::Dismiss { id } => dismissed.push(*id),
+            Notification::Stopped { .. } => panic!("only the hub stops"),
         }
     }
     (posted, dismissed)
@@ -345,4 +346,15 @@ fn with_idle_off_a_session_going_idle_posts_nothing_but_still_dismisses() {
     // Switched back on, the next time the agent goes idle posts once.
     f.switches.idle = true;
     assert_eq!(split(&f.log(idle())), (vec![(id, session)], vec![]));
+}
+
+/// The app's own notification never takes a session's place, and opening
+/// the app again takes down the one it posted.
+#[test]
+fn the_stopped_notification_is_apart_from_every_session_and_taken_down_on_restart() {
+    let Notification::Stopped { id, .. } = stopped() else {
+        panic!("not the stopped notification");
+    };
+    assert!(id.0 < -1, "not a session's, nor the background service's");
+    assert_eq!(restarted(), Notification::Dismiss { id });
 }

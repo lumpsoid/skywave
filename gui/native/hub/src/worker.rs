@@ -14,7 +14,7 @@
 //! - [`forward`]: a page's Dart channel into the worker's queue.
 //! - [`thread`]: the thread and its queue.
 
-mod alerts;
+pub(crate) mod alerts;
 mod approvals;
 pub(crate) mod crop;
 mod follow;

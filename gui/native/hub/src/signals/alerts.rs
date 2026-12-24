@@ -11,7 +11,7 @@ pub enum AlertShown {
     /// `make test · exit 1 · <title>`; an agent gone idle, `agent idle ·
     /// <title>`). `title` is the session's, sanitised (may be empty); `body`
     /// the line to show; `session_id` the session to open on a tap. Also the
-    /// hub saying it stopped off screen (`run::STOPPED`, no session).
+    /// app saying it stopped off screen (`alerts::stopped`, no session).
     Post {
         id: i32,
         title: String,

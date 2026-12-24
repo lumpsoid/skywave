@@ -2510,7 +2510,9 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   new loop starts with the failed one's holders (off screen, service
   held). Only once per absence: a second failure before the app is back
   on screen stops the service and posts a "Skywave stopped" notification
-  (taken down by the next successful boot), and the Restart page waits.
+  (taken down by the next successful boot; both worded by the alerts
+  concept, `alerts::stopped` and `alerts::restarted`, which the hub
+  sends), and the Restart page waits.
 - **The worker** (D72, `gui/native/hub/src/worker.rs`): one plain thread,
   `skywave-hub-worker`, that owns every page and answers one `Request` at a
   time (`Worker::answer`), then re-sends the screens of the pages the request

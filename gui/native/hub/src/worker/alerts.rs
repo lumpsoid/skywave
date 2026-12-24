@@ -16,7 +16,8 @@ pub(crate) fn synced(shared: &Shared, alerts: &mut Alerts) -> Vec<Out> {
         .collect()
 }
 
-fn shown(notification: Notification) -> AlertShown {
+/// `notification` as Dart posts or takes it down.
+pub(crate) fn shown(notification: Notification) -> AlertShown {
     match notification {
         Notification::Post {
             id,
@@ -36,6 +37,13 @@ fn shown(notification: Notification) -> AlertShown {
             },
         },
         Notification::Dismiss { id } => AlertShown::Dismiss { id: id.0 },
+        Notification::Stopped { id, title, body } => AlertShown::Post {
+            id: id.0,
+            title,
+            body,
+            session_id: None,
+            kind: NotifyKind::Stopped,
+        },
     }
 }
 
