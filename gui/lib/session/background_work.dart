@@ -11,14 +11,18 @@ class BackgroundWork extends StatelessWidget {
   const BackgroundWork({
     required this.page,
     required this.sendSession,
+    required this.onSubagent,
     this.onLeave,
     super.key,
   });
 
   final SessionShownPage page;
 
-  /// Sends the page's own intents: a task's Stop and Open.
+  /// Sends the page's own intents: a task's Stop.
   final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the page of the subagent that the `Agent` call started.
+  final ValueChanged<String> onSubagent;
 
   /// Runs before Open leaves for a subagent's steps: a sheet closes.
   final VoidCallback? onLeave;
@@ -43,9 +47,7 @@ class BackgroundWork extends StatelessWidget {
             onOpen: switch (task.call) {
               final call? => () {
                 onLeave?.call();
-                sendSession(
-                  SessionIntentViewSubagent(sessionId: sessionId, call: call),
-                );
+                onSubagent(call);
               },
               null => null,
             },

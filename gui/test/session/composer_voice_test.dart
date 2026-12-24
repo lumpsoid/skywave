@@ -92,6 +92,8 @@ void main() {
           screen: screenWith(),
           subagent: null,
           send: (_) {},
+          onBack: () {},
+          onSubagent: (_) {},
           onSearch: () {},
           onDetails: () {},
           onWorkdir: () {},

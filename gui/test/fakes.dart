@@ -185,16 +185,12 @@ SettingsShownSettings settingsShown({
   version: '0.1.0 (abc1234)',
 );
 
-/// The session [sessionId], in the view of the subagent of the
-/// call [subagent] if given; its composer
-/// is always the one it opened with (rev 1, empty).
-ScreenUpdate sessionScreen({String sessionId = 's1', String? subagent}) =>
-    ScreenUpdate(
-      screen: ScreenViewSession(
-        session: SessionScreen(sessionId: sessionId, subagent: subagent),
-      ),
-      canGoBack: true,
-    );
+/// The session [sessionId]; its composer is always the one it opened with
+/// (rev 1, empty).
+ScreenUpdate sessionScreen({String sessionId = 's1'}) => ScreenUpdate(
+  screen: ScreenViewSession(session: SessionScreen(sessionId: sessionId)),
+  canGoBack: true,
+);
 
 /// A subagent's header: its `Agent` call is [call].
 SubagentHeaderView subagentHeader(

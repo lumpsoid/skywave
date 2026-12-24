@@ -87,6 +87,7 @@ class RouteStack extends ChangeNotifier {
         CoreRoute(:final sessionId?) ||
         CropRoute(:final sessionId?) ||
         SessionInfoRoute(:final sessionId) ||
+        SubagentRoute(:final sessionId) ||
         WorkdirRoute(:final sessionId) => sessionId != session,
         _ => false,
       };

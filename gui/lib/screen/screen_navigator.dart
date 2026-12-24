@@ -29,7 +29,7 @@ import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
 /// The booted app: the link page's banner over a navigator with the pages of
-/// [RouteStack]. A subagent's view is one page more, over its session's.
+/// [RouteStack]. A subagent's view is a route of its own, over its session's.
 /// System back goes back on a page Dart opened, which closes it unless the page
 /// has somewhere to go back to inside, and on the session list goes to its
 /// active tab first; on a screen of Rust's it is `Back` while Rust says it
@@ -142,20 +142,28 @@ class ScreenNavigator extends StatelessWidget {
     void close() => holders.routes.close(route);
     switch (route) {
       case CoreRoute(:final update):
-        final kind = update.screen.kind;
-        final subagent = _subagentCall(update);
         return [
           MaterialPage(
-            key: ValueKey((at, kind, null)),
-            child: _page(link, route, top: top && subagent == null),
+            key: ValueKey((at, update.screen.kind)),
+            child: _page(link, route, top: top),
           ),
-          // A subagent's view goes over its session's, which stays: its
-          // composer keeps what was typed in it, and back pops to it.
-          if (subagent != null)
-            MaterialPage(
-              key: ValueKey((at, kind, subagent)),
-              child: _page(link, route, top: top, subagent: subagent),
+        ];
+      case SubagentRoute(:final sessionId, :final call):
+        // Over its session's page, which stays: its composer keeps what was
+        // typed in it, and back pops to it.
+        return [
+          MaterialPage(
+            key: ValueKey((at, route)),
+            child: _sessionPage(
+              link,
+              route,
+              SessionScreen(sessionId: sessionId),
+              top ? send : _quiet,
+              top: top,
+              subagent: call,
+              onBack: close,
             ),
+          ),
         ];
       case ApprovalsRoute():
         return [
@@ -341,21 +349,10 @@ class ScreenNavigator extends StatelessWidget {
     }
   }
 
-  /// The `Agent` call of the subagent whose view is shown, if one is.
-  static String? _subagentCall(ScreenUpdate update) => switch (update.screen) {
-    ScreenViewSession(:final session) => session.subagent,
-    _ => null,
-  };
-
   /// The page for a screen of Rust's. One under the [top] page is kept for
   /// its state and sends nothing.
-  Widget _page(
-    AppBarLink link,
-    CoreRoute route, {
-    required bool top,
-    String? subagent,
-  }) =>
-      _pageFor(link, route, top ? send : _quiet, top: top, subagent: subagent);
+  Widget _page(AppBarLink link, CoreRoute route, {required bool top}) =>
+      _pageFor(link, route, top ? send : _quiet, top: top);
 
   static void _quiet(GuiIntent _) {}
 
@@ -364,7 +361,6 @@ class ScreenNavigator extends StatelessWidget {
     CoreRoute route,
     SendIntent send, {
     required bool top,
-    required String? subagent,
   }) {
     final update = route.update;
     return switch (update.screen) {
@@ -389,31 +385,53 @@ class ScreenNavigator extends StatelessWidget {
         onWorktrees: () =>
             holders.routes.open(const WorktreesRoute(), from: route),
       ),
-      ScreenViewSession(:final session) => SessionPage(
-        channel: channels.session,
-        onTop: top,
-        link: link,
-        screen: session,
-        subagent: subagent,
-        hit: holders.routes.hitFor(session.sessionId),
-        onHitTaken: holders.routes.takeHit,
-        send: send,
-        onSearch: () => holders.routes.open(
-          SearchRoute(sessionId: session.sessionId),
-          from: route,
-        ),
-        onDetails: () => holders.routes.open(
-          SessionInfoRoute(session.sessionId),
-          from: route,
-        ),
-        onWorkdir: () =>
-            holders.routes.open(WorkdirRoute(session.sessionId), from: route),
-        onCrop: (target) => holders.routes.open(
-          CropRoute(target.blobId, target.title, sessionId: session.sessionId),
-          from: route,
-        ),
+      ScreenViewSession(:final session) => _sessionPage(
+        link,
+        route,
+        session,
+        send,
+        top: top,
+        subagent: null,
+        onBack: () => send.act(const ActionIntentBack()),
       ),
       _ => const SizedBox.shrink(),
     };
+  }
+
+  /// The page of [screen]'s session, on [route]: the session's own, or with
+  /// [subagent] that subagent's.
+  Widget _sessionPage(
+    AppBarLink link,
+    AppRoute route,
+    SessionScreen screen,
+    SendIntent send, {
+    required bool top,
+    required String? subagent,
+    required VoidCallback onBack,
+  }) {
+    final sessionId = screen.sessionId;
+    return SessionPage(
+      channel: channels.session,
+      onTop: top,
+      link: link,
+      screen: screen,
+      subagent: subagent,
+      hit: subagent == null ? holders.routes.hitFor(sessionId) : null,
+      onHitTaken: holders.routes.takeHit,
+      send: send,
+      onBack: onBack,
+      onSubagent: (call) =>
+          holders.routes.open(SubagentRoute(sessionId, call), from: route),
+      onSearch: () =>
+          holders.routes.open(SearchRoute(sessionId: sessionId), from: route),
+      onDetails: () =>
+          holders.routes.open(SessionInfoRoute(sessionId), from: route),
+      onWorkdir: () =>
+          holders.routes.open(WorkdirRoute(sessionId), from: route),
+      onCrop: (target) => holders.routes.open(
+        CropRoute(target.blobId, target.title, sessionId: sessionId),
+        from: route,
+      ),
+    );
   }
 }

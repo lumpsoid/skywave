@@ -259,9 +259,11 @@ void main() {
     // Rust's composer stays at the `rev` the session opened with, so only a
     // page that stayed still has the text.
     session.shown = shownSubagent(subagentHeader('call-1'));
-    holders.screen.apply(sessionScreen(subagent: 'call-1'));
+    const first = SubagentRoute('s1', 'call-1');
+    holders.routes.open(first, from: holders.routes.routes.last);
     await tester.pumpAndSettle();
     expect(find.text('Explore sync'), findsOneWidget);
+    expect(session.sent.whereType<SessionIntentOpen>().last.subagent, 'call-1');
     final top = tester.state(find.byType(SessionPage));
     expect(top, isNot(same(main)), reason: 'a page of its own');
     expect(
@@ -270,15 +272,23 @@ void main() {
       reason: 'the session page stays under it',
     );
 
-    // Another subagent is another page.
+    // A subagent inside it is another page, over it.
     session.shown = shownSubagent(subagentHeader('call-2'));
-    holders.screen.apply(sessionScreen(subagent: 'call-2'));
+    const inner = SubagentRoute('s1', 'call-2');
+    holders.routes.open(inner, from: first);
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(SessionPage)), isNot(same(top)));
 
+    // Back out of each: the page under opens again on its own view.
+    session.shown = shownSubagent(subagentHeader('call-1'));
+    holders.routes.back(inner);
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(SessionPage)), same(top));
+    expect(session.sent.whereType<SessionIntentOpen>().last.subagent, 'call-1');
+
     sent.clear();
     session.shown = tabsWith();
-    holders.screen.apply(sessionScreen());
+    holders.routes.back(first);
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(SessionPage)), same(main));
     expect(find.byType(SessionPage, skipOffstage: false), findsOneWidget);
@@ -308,7 +318,8 @@ void main() {
     expect(find.text('ask · Sonnet · medium'), findsOneWidget);
 
     session.shown = shownSubagent(subagentHeader('call-1'));
-    holders.screen.apply(sessionScreen(subagent: 'call-1'));
+    const subagent = SubagentRoute('s1', 'call-1');
+    holders.routes.open(subagent, from: holders.routes.routes.last);
     await tester.pumpAndSettle();
     session.show(agent: running('plan · Sonnet · medium'));
     await tester.pumpAndSettle();
@@ -316,7 +327,7 @@ void main() {
 
     session.sent.clear();
     session.shown = tabsWith();
-    holders.screen.apply(sessionScreen());
+    holders.routes.back(subagent);
     await tester.pumpAndSettle();
     final [open, close] = session.sent;
     expect(open, isA<SessionIntentOpen>());

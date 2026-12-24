@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/session/row_tile.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
@@ -465,13 +466,14 @@ void main() {
 
       session.rows = [for (var i = 100; i < 120; i++) row('s:$i', 'row $i')];
       session.shown = shownSubagent(subagentHeader('call-1'));
-      holders.screen.apply(sessionScreen(subagent: 'call-1'));
+      const subagent = SubagentRoute('s1', 'call-1');
+      holders.routes.open(subagent, from: holders.routes.routes.last);
       await tester.pumpAndSettle();
       expect(find.text('Explore sync'), findsOneWidget);
 
       session.rows = sixty();
       session.shown = tabsWith();
-      holders.screen.apply(sessionScreen());
+      holders.routes.back(subagent);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);

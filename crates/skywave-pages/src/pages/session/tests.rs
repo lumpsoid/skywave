@@ -1450,10 +1450,10 @@ impl Fixture {
         self.call(|page, modules| page.show_view(session, view, Instant::now(), modules))
     }
 
-    fn view_subagent(&mut self, call: CallId) -> Shown {
+    /// Opens the page of the subagent `call` started, over the session's.
+    fn open_subagent(&mut self, call: CallId) -> Shown {
         let session = self.session;
-        self.call(|page, modules| page.view_subagent(session, call, modules))
-            .unwrap()
+        self.call(|page, modules| page.open_subagent(2, session, call, Instant::now(), modules))
             .unwrap()
             .shown
     }
@@ -1562,25 +1562,24 @@ fn a_subagents_view_says_whose_it_is_and_has_no_tabs() {
     f.show_view(ViewKind::Shell).unwrap();
 
     let title = f.open().frame.title;
-    let shown = subagent_of(f.view_subagent(outer));
+    let shown = subagent_of(f.open_subagent(outer));
     assert_eq!((shown.call, shown.title.as_str()), (outer, "Review"));
     assert_eq!(shown.trail, title);
     assert!(shown.live);
     assert_eq!(shown.task, Some(TaskId("t1".into())));
 
-    let shown = subagent_of(f.view_subagent(inner));
+    let shown = subagent_of(f.open_subagent(inner));
     assert_eq!((shown.call, shown.title.as_str()), (inner, "Explore"));
     assert_eq!(shown.trail, format!("{title} › Review"));
     assert_eq!(shown.task, None, "it ends with the turn");
 
     // A call that started none, and a tab, change nothing here.
-    assert_eq!(subagent_of(f.view_subagent(shell)).call, inner);
+    assert_eq!(subagent_of(f.open_subagent(shell)).call, inner);
     let shown = f.show_view(ViewKind::Chat).unwrap().unwrap().shown;
     assert_eq!(subagent_of(shown).call, inner);
 
-    f.core.dispatch(Action::Back).unwrap();
-    assert_eq!(subagent_of(f.open().shown).call, outer);
-    f.core.dispatch(Action::Back).unwrap();
+    // Back on the page under: the outer subagent's, then the session's own.
+    assert_eq!(subagent_of(f.open_subagent(outer)).call, outer);
     assert_eq!(tabs_of(&f.open().shown).0, ViewKind::Shell);
 }
 
@@ -2361,8 +2360,8 @@ fn an_expanded_item_downloads_what_it_needs_and_stays_so_over_a_subagents_view()
     f.expand(seq).unwrap();
     assert_eq!(downloads(&requests), Vec::new(), "it waits for a slot");
 
-    f.view_subagent(subagent);
-    f.core.dispatch(Action::Back).unwrap();
+    f.open_subagent(subagent);
+    f.open();
     let rows = f.rows();
     assert!(
         row_of(&rows, "cargo test").unwrap().expanded,

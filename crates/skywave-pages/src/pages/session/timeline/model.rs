@@ -221,7 +221,7 @@ pub struct ToolFacts {
     /// While collapsed, the state of a blob no visible section shows:
     /// `input 4.2 KiB`, `output 1.0 MiB · requested`.
     pub aside: Option<String>,
-    /// The call id to open with `ViewSubagent`: set only for a call that
+    /// The call whose subagent's page opens: set only for a call that
     /// starts a subagent whose steps are known.
     pub opens: Option<CallId>,
     /// How the subagent it starts stands: `running · 14 steps · Write

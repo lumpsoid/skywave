@@ -50,8 +50,9 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// holder. What a row action asks of Dart (copy, open a file, scroll to a
 /// row) it does once, and says its note under the row. A session and its
 /// subagents' views, each a page of its own, share the channel: the one
-/// [onTop] opens it, and covers it once covered, so Rust knows the session
-/// is out of view.
+/// [onTop] opens it on its view, and covers it once covered, so Rust knows
+/// the session is out of view. A subagent's page is a route of Dart's: Open
+/// on a row or a task asks [onSubagent] for it, and back closes it.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
 /// selected: then it cuts; in the Shell tab it stops the shell), Ctrl+F
@@ -66,6 +67,8 @@ class SessionPage extends StatefulWidget {
     required this.screen,
     required this.subagent,
     required this.send,
+    required this.onBack,
+    required this.onSubagent,
     required this.onSearch,
     required this.onDetails,
     required this.onWorkdir,
@@ -87,6 +90,13 @@ class SessionPage extends StatefulWidget {
   /// session's own.
   final String? subagent;
   final SendIntent send;
+
+  /// Goes back: out of a subagent's page, or out of the session.
+  final VoidCallback onBack;
+
+  /// Opens the page of the subagent that the `Agent` call started, over this
+  /// one.
+  final ValueChanged<String> onSubagent;
 
   /// Opens the search page, scoped to this session.
   final VoidCallback onSearch;
@@ -197,6 +207,7 @@ class _SessionPageState extends State<SessionPage> {
         epoch: widget.channel.epoch.value,
         visit: visit,
         sessionId: _screen.sessionId,
+        subagent: widget.subagent,
         hit: hit,
       ),
     );
@@ -435,6 +446,7 @@ class _SessionPageState extends State<SessionPage> {
           pickContext(context, page, sendSession: _send, send: widget.send),
       onDetails: widget.onDetails,
       onWorkdir: widget.onWorkdir,
+      onSubagent: widget.onSubagent,
       onLeave: onLeave,
     );
   }
@@ -460,8 +472,12 @@ class _SessionPageState extends State<SessionPage> {
   /// sheet on every width, the side panel's other sections being no
   /// answer to the count.
   void _openWork() => _openSheet(
-    (page, leave) =>
-        BackgroundWorkSheet(page: page, sendSession: _send, onLeave: leave),
+    (page, leave) => BackgroundWorkSheet(
+      page: page,
+      sendSession: _send,
+      onSubagent: widget.onSubagent,
+      onLeave: leave,
+    ),
   );
 
   /// Opens the agent settings in a sheet; a setting's dialog opens over
@@ -706,7 +722,7 @@ class _SessionPageState extends State<SessionPage> {
       } else if (_composerFocus.hasFocus) {
         timeline?.focusNode.requestFocus();
       } else {
-        widget.send.act(const ActionIntentBack());
+        widget.onBack();
       }
       return KeyEventResult.handled;
     }
@@ -750,9 +766,7 @@ class _SessionPageState extends State<SessionPage> {
           child: Row(
             children: [
               const SizedBox(width: 4),
-              BackButton(
-                onPressed: () => widget.send.act(const ActionIntentBack()),
-              ),
+              BackButton(onPressed: widget.onBack),
               const SizedBox(width: 4),
               Expanded(
                 child: InkWell(
@@ -894,12 +908,7 @@ class _SessionPageState extends State<SessionPage> {
                           sendSession: _send,
                         ),
                         note: _rowNote(shown),
-                        onSubagent: (call) => _send(
-                          SessionIntentViewSubagent(
-                            sessionId: screen.sessionId,
-                            call: call,
-                          ),
-                        ),
+                        onSubagent: widget.onSubagent,
                         onCrop: widget.onCrop,
                         highlight: _highlight,
                       ),

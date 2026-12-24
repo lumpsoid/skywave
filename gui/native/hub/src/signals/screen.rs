@@ -27,10 +27,6 @@ pub enum ScreenView {
 #[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
 pub struct SessionScreen {
     pub session_id: String,
-    /// The `Agent` call of the subagent whose page Rust is on, over the
-    /// session's; `None` on the session's own. Only which page it is: what it
-    /// says comes by `SessionShown`.
-    pub subagent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]

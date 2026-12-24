@@ -37,6 +37,7 @@ class SessionPanel extends StatelessWidget {
     required this.onPickContext,
     required this.onDetails,
     required this.onWorkdir,
+    required this.onSubagent,
     this.onLeave,
     super.key,
   });
@@ -60,6 +61,9 @@ class SessionPanel extends StatelessWidget {
 
   /// Opens the session's workdir page.
   final VoidCallback onWorkdir;
+
+  /// Opens the page of the subagent that the `Agent` call started.
+  final ValueChanged<String> onSubagent;
 
   /// Runs before an action that leaves the panel for something else: a
   /// sheet closes. A task's Stop stays, to show its progress.
@@ -125,6 +129,7 @@ class SessionPanel extends StatelessWidget {
           BackgroundWork(
             page: page,
             sendSession: sendSession,
+            onSubagent: onSubagent,
             onLeave: onLeave,
           ),
           const _Heading('Usage'),
@@ -236,14 +241,18 @@ class BackgroundWorkSheet extends StatelessWidget {
   const BackgroundWorkSheet({
     required this.page,
     required this.sendSession,
+    required this.onSubagent,
     this.onLeave,
     super.key,
   });
 
   final SessionShownPage page;
 
-  /// Sends the page's own intents: a task's Stop and Open.
+  /// Sends the page's own intents: a task's Stop.
   final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the page of the subagent that the `Agent` call started.
+  final ValueChanged<String> onSubagent;
 
   /// Runs before Open leaves for a subagent's steps: the sheet closes.
   final VoidCallback? onLeave;
@@ -260,6 +269,7 @@ class BackgroundWorkSheet extends StatelessWidget {
           BackgroundWork(
             page: page,
             sendSession: sendSession,
+            onSubagent: onSubagent,
             onLeave: onLeave,
           ),
         ],

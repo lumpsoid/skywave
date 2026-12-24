@@ -117,6 +117,26 @@ final class StorageRoute extends AppRoute {
   const StorageRoute();
 }
 
+/// The own steps of the subagent that the `Agent` call [call] of
+/// [sessionId] started, over that session's page or the subagent it runs
+/// under. Its page shares the session page's channel, and opens it on the
+/// subagent.
+final class SubagentRoute extends AppRoute {
+  const SubagentRoute(this.sessionId, this.call);
+
+  final String sessionId;
+  final String call;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SubagentRoute &&
+      other.sessionId == sessionId &&
+      other.call == call;
+
+  @override
+  int get hashCode => Object.hash(SubagentRoute, sessionId, call);
+}
+
 /// The usage limits, over the usage page.
 final class UsageLimitsRoute extends AppRoute {
   const UsageLimitsRoute();

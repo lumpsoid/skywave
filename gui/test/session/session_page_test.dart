@@ -2776,7 +2776,8 @@ void main() {
     testWidgets('a subagent\'s view has no tab row', (tester) async {
       await pumpSession(
         tester,
-        screen: screenWith(subagent: 'call-1'),
+        screen: screenWith(),
+        subagent: 'call-1',
         session: FakeSession(shown: shownSubagent(subagentHeader('call-1'))),
         timeline: holding([]),
         sent: [],
@@ -2793,6 +2794,33 @@ void main() {
         sent: [],
       );
       expect(find.byKey(const Key('view-tabs')), findsOneWidget);
+    });
+
+    testWidgets('a subagent\'s page opens on its call; its back goes back', (
+      tester,
+    ) async {
+      final session = FakeSession(
+        shown: shownSubagent(subagentHeader('call-1')),
+      );
+      var backs = 0;
+      await pumpSession(
+        tester,
+        screen: screenWith(),
+        subagent: 'call-1',
+        session: session,
+        timeline: holding([]),
+        sent: [],
+        onBack: () => backs++,
+      );
+      expect(
+        session.sent.whereType<SessionIntentOpen>().map(
+          (open) => open.subagent,
+        ),
+        ['call-1'],
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      expect(backs, 1);
     });
 
     testWidgets('Ctrl+X stops the shell in the Shell tab and interrupts in '
@@ -3471,6 +3499,8 @@ void main() {
           screen: screenWith(),
           subagent: null,
           send: (_) {},
+          onBack: () {},
+          onSubagent: (_) {},
           onSearch: () {},
           onDetails: () {},
           onWorkdir: () {},
@@ -4055,6 +4085,8 @@ void main() {
             screen: screenWith(),
             subagent: null,
             send: (_) {},
+            onBack: () {},
+            onSubagent: (_) {},
             onSearch: () {},
             onDetails: () {},
             onWorkdir: () {},
@@ -4258,6 +4290,8 @@ void main() {
                 screen: screenWith(),
                 subagent: null,
                 send: (_) {},
+                onBack: () {},
+                onSubagent: (_) {},
                 onSearch: () {},
                 onDetails: () {},
                 onWorkdir: () {},
@@ -4395,6 +4429,8 @@ void main() {
               screen: screenWith(),
               subagent: null,
               send: (_) {},
+              onBack: () {},
+              onSubagent: (_) {},
               onSearch: () {},
               onDetails: () {},
               onWorkdir: () {},
@@ -4600,6 +4636,8 @@ void main() {
             screen: screenWith(),
             subagent: null,
             send: (_) {},
+            onBack: () {},
+            onSubagent: (_) {},
             onSearch: () {},
             onDetails: () {},
             onWorkdir: () {},
@@ -4877,9 +4915,10 @@ void main() {
       ruleCandidates: const <List<String>>[],
     );
 
-    testWidgets('a subagent row shows how it stands; Open sends '
-        'ViewSubagent; another call has no Open', (tester) async {
+    testWidgets('a subagent row shows how it stands; Open opens its page; '
+        'another call has no Open', (tester) async {
       final session = FakeSession();
+      final opened = <String>[];
       await pumpSession(
         tester,
         screen: screenWith(),
@@ -4889,6 +4928,7 @@ void main() {
           anyRow('s:2', RowKind.tool, '', tool: shellFacts('ls')),
         ]),
         sent: [],
+        onSubagent: opened.add,
       );
       expect(
         find.text('running · 3 steps · Write src/sync.rs'),
@@ -4900,9 +4940,8 @@ void main() {
       expect(find.widgetWithText(TextButton, 'Open'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, 'Open'));
       await tester.pump();
-      expect(session.asked, [
-        const SessionIntentViewSubagent(sessionId: 's1', call: 'call-1'),
-      ]);
+      expect(opened, ['call-1']);
+      expect(session.asked, isEmpty);
     });
 
     testWidgets('its approval says which subagent asks', (tester) async {
@@ -4961,12 +5000,14 @@ void main() {
           ],
         ),
       );
+      final opened = <String>[];
       await pumpSession(
         tester,
         screen: screenWith(),
         session: session,
         timeline: holding([]),
         sent: [],
+        onSubagent: opened.add,
       );
       await openPanel(tester);
       // The workdir's Open is the panel's too: look among the work only.
@@ -4978,9 +5019,8 @@ void main() {
       expect(work('Open'), findsOneWidget);
       await tester.tap(work('Open'));
       await tester.pumpAndSettle();
-      expect(session.asked, [
-        const SessionIntentViewSubagent(sessionId: 's1', call: 'call-1'),
-      ]);
+      expect(opened, ['call-1']);
+      expect(session.asked, isEmpty);
       expect(find.text('npm test'), findsNothing, reason: 'the sheet closed');
     });
 
@@ -4993,7 +5033,8 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(subagent: 'call-1'),
+        screen: screenWith(),
+        subagent: 'call-1',
         composer: composerWith(toLabel: 'to the main agent'),
         session: session,
         timeline: holding([]),
@@ -5044,7 +5085,8 @@ void main() {
       );
       await pumpSession(
         tester,
-        screen: screenWith(subagent: 'call-1'),
+        screen: screenWith(),
+        subagent: 'call-1',
         session: session,
         timeline: holding([]),
         sent: [],
@@ -5398,8 +5440,9 @@ void main() {
         WidgetTester tester,
         Size size,
         List<TaskRow> tasks,
-        List<GuiIntent> sent,
-      ) async {
+        List<GuiIntent> sent, {
+        ValueChanged<String>? onSubagent,
+      }) async {
         tester.view
           ..physicalSize = size
           ..devicePixelRatio = 1;
@@ -5420,6 +5463,7 @@ void main() {
           session: session,
           timeline: holding([]),
           sent: sent,
+          onSubagent: onSubagent,
         );
         return session;
       }
@@ -5431,10 +5475,14 @@ void main() {
       testWidgets('opens the background work alone on a phone; the sheet '
           'follows Rust and closes on Open', (tester) async {
         final sent = <GuiIntent>[];
-        final session = await show(tester, const Size(360, 780), [
-          shell,
-          subagent,
-        ], sent);
+        final opened = <String>[];
+        final session = await show(
+          tester,
+          const Size(360, 780),
+          [shell, subagent],
+          sent,
+          onSubagent: opened.add,
+        );
         expect(
           find.descendant(of: count, matching: find.text('2')),
           findsOneWidget,
@@ -5457,10 +5505,7 @@ void main() {
 
         await tester.tap(inSheet(find.text('Open')));
         await tester.pumpAndSettle();
-        expect(
-          session.asked.last,
-          const SessionIntentViewSubagent(sessionId: 's1', call: 'call-1'),
-        );
+        expect(opened, ['call-1']);
         expect(find.byType(BottomSheet), findsNothing);
       });
 

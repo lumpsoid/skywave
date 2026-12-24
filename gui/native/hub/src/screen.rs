@@ -33,10 +33,6 @@ pub fn update(view: &ViewState) -> ScreenUpdate {
 fn session_view(session: &SessionView) -> SessionScreen {
     SessionScreen {
         session_id: session.id.0.to_string(),
-        subagent: session
-            .subagent
-            .as_ref()
-            .map(|header| header.call.0.to_string()),
     }
 }
 

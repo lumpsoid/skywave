@@ -2195,7 +2195,12 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   shell mode) and Screen (where the server drives screens), with
   Search at its right end in Chat; a lone Chat tab is
   left out, and a subagent's view has no row: it is `ShownView::Subagent`,
-  with its header, opened by `ViewSubagent`. The session page
+  with its header. A subagent's view is a route of Dart's,
+  `SubagentRoute(sessionId, call)`, over its session's page or the subagent
+  it runs under: a row's or a task's Open pushes it, its page's
+  `SessionIntent::Open` names the call (`subagent`), and the page puts the
+  core's scope there (`Action::ViewSubagent`); back pops the route, and the
+  page under opens again on its own view. The session page
   (`session/views.rs`) works the view out from the core's composer mode and
   from whether it has the app screen open (D65), so there is one source:
   `SessionIntent::ShowView` sets them (Chat and Shell through

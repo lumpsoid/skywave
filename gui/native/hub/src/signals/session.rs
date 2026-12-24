@@ -25,11 +25,14 @@ pub enum SessionIntent {
     /// any). `visit` tells this opening from every other of this run of the
     /// app. With a `hit`, a search page hit opens in its timeline: the
     /// matches of its query marked, and its item current and shown once the
-    /// timeline holds it.
+    /// timeline holds it. With a `subagent`, an `Agent` call (a row's `opens`,
+    /// a task's `call`), the page is that subagent's and shows its own steps;
+    /// messages still go to the main agent.
     Open {
         epoch: u32,
         visit: u32,
         session_id: String,
+        subagent: Option<String>,
         hit: Option<SessionHit>,
     },
     /// The page of `visit` is gone. One that comes after the next `Open`
@@ -120,12 +123,6 @@ pub enum SessionIntent {
     ShowView {
         session_id: String,
         view: SessionViewKind,
-    },
-    /// Show the steps of the subagent that `call` (a row's `opens`, a task's
-    /// `call`) started; Rust opens its page. Messages still go to the main agent.
-    ViewSubagent {
-        session_id: String,
-        call: String,
     },
     /// End the agent's turn; the agent runs on.
     Interrupt {
@@ -1244,8 +1241,8 @@ pub struct TaskRow {
     pub stop_label: Option<String>,
     /// No stop of this device's is on its way.
     pub can_stop: bool,
-    /// The `Agent` call of the subagent it runs, to open with
-    /// `ViewSubagent`; `None` for any other task.
+    /// The `Agent` call of the subagent it runs, whose page opens; `None` for
+    /// any other task.
     pub call: Option<String>,
 }
 

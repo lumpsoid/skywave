@@ -276,8 +276,9 @@ impl SessionPage {
     /// stays open, and the composer keeps what was typed under a new `rev`, so
     /// the view built anew takes it; back from a cover on the same session, the
     /// app screen shows again if it showed. The session is in view from then
-    /// on. `None` while the replica does not hold `session`: the screen comes
-    /// once it does.
+    /// on, by its own view: a subagent's shown until then steps aside. `None`
+    /// while the replica does not hold `session`: the screen comes once it
+    /// does.
     pub fn open(
         &mut self,
         visit: u32,
@@ -285,7 +286,22 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
-        self.open_with(visit, session, None, now, modules)
+        self.open_with(visit, session, None, None, now, modules)
+    }
+
+    /// Opens the page for `visit` on `session` as [`SessionPage::open`] does,
+    /// by the own steps of the subagent that `call` started. A call that
+    /// started none leaves the view as it was, and so does a session whose
+    /// events the replica has not loaded yet.
+    pub fn open_subagent(
+        &mut self,
+        visit: u32,
+        session: SessionId,
+        call: CallId,
+        now: Instant,
+        modules: SessionModules<'_>,
+    ) -> Option<SessionScreen> {
+        self.open_with(visit, session, Some(call), None, now, modules)
     }
 
     /// Opens the page for `visit` on `session` as [`SessionPage::open`] does,
@@ -302,13 +318,14 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
-        self.open_with(visit, session, Some((query, at)), now, modules)
+        self.open_with(visit, session, None, Some((query, at)), now, modules)
     }
 
     fn open_with(
         &mut self,
         visit: u32,
         session: SessionId,
+        subagent: Option<CallId>,
         hit: Option<(String, Seq)>,
         now: Instant,
         modules: SessionModules<'_>,
@@ -328,6 +345,7 @@ impl SessionPage {
         };
         self.effects = Effects::default();
         in_view(None, modules);
+        view_subagent(session, subagent, modules);
         self.follow_composer(now, modules);
         self.refill_composer(session);
         if let Some((query, at)) = hit {
@@ -689,26 +707,6 @@ impl SessionPage {
             *app_screen = was;
         }
         answer
-    }
-
-    /// Shows the own steps of the subagent that `call` started, over what shows;
-    /// back leaves them. The one already shown (a second tap), and a call that
-    /// started none, change nothing, as for a session the page is not open on.
-    pub fn view_subagent(
-        &mut self,
-        session: SessionId,
-        call: CallId,
-        modules: SessionModules<'_>,
-    ) -> Answer {
-        self.run(session, modules, || {
-            let on = modules.core.session_scope(session)?.subagent;
-            let action = Action::ViewSubagent {
-                session_id: session,
-                call: Some(call),
-            };
-            on.is_none_or(|on| on.call != call)
-                .then_some((action, SessionPageError::ViewNotChanged))
-        })
     }
 
     /// Queues interrupting the turn of `session`'s agent, stored before this
@@ -1909,6 +1907,26 @@ fn dispatch_download(action: Action, modules: SessionModules<'_>) {
 fn in_view(covered: Option<SessionId>, modules: SessionModules<'_>) {
     if let Err(error) = modules.core.dispatch(Action::CoverSession(covered)) {
         tracing::warn!(%error, "whether the session is in view not told");
+    }
+}
+
+/// Shows the own steps of the subagent that `call` started, or with `None` the
+/// session's own view, unless that shows already. The replica ignores a call
+/// that started no subagent, and holds no view of a session whose events it
+/// has not loaded.
+fn view_subagent(session: SessionId, call: Option<CallId>, modules: SessionModules<'_>) {
+    let Some(scope) = modules.core.session_scope(session) else {
+        return;
+    };
+    if scope.subagent.map(|on| on.call) == call {
+        return;
+    }
+    let action = Action::ViewSubagent {
+        session_id: session,
+        call,
+    };
+    if let Err(error) = modules.core.dispatch(action) {
+        tracing::warn!(%error, "the subagent's view not shown");
     }
 }
 

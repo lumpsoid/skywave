@@ -60,7 +60,6 @@ impl PageIntent for SessionIntent {
             | SessionIntent::DiscardMove { .. }
             | SessionIntent::ViewContext { .. }
             | SessionIntent::ShowView { .. }
-            | SessionIntent::ViewSubagent { .. }
             | SessionIntent::Interrupt { .. }
             | SessionIntent::RetryLink { .. }
             | SessionIntent::Resolve { .. }
@@ -158,16 +157,24 @@ fn screen(
             epoch: _,
             visit,
             session_id,
+            subagent,
             hit,
         } => {
             let session = session(&session_id)?;
+            let subagent = subagent
+                .as_deref()
+                .map(|call| intents::id("call", call))
+                .transpose()?;
             let hit = match hit {
                 Some(SessionHit { at, query }) => rows::logged_item(&at)?.map(|at| (query, at)),
                 None => None,
             };
-            return Ok(match hit {
-                Some((query, at)) => page.open_at_hit(visit, session, query, at, now, modules),
-                None => page.open(visit, session, now, modules),
+            return Ok(match (subagent, hit) {
+                (Some(call), _) => page.open_subagent(visit, session, call, now, modules),
+                (None, Some((query, at))) => {
+                    page.open_at_hit(visit, session, query, at, now, modules)
+                }
+                (None, None) => page.open(visit, session, now, modules),
             });
         }
         SessionIntent::Close { visit } => {
@@ -258,9 +265,6 @@ fn screen(
         ),
         SessionIntent::ShowView { session_id, view } => {
             page.show_view(session(&session_id)?, view.into(), now, modules)
-        }
-        SessionIntent::ViewSubagent { session_id, call } => {
-            page.view_subagent(session(&session_id)?, intents::id("call", &call)?, modules)
         }
         SessionIntent::Interrupt { session_id } => page.interrupt(session(&session_id)?, modules),
         SessionIntent::RetryLink { session_id } => page.retry_link(session(&session_id)?, modules),
@@ -1119,6 +1123,7 @@ mod tests {
             epoch: 0,
             visit: 1,
             session_id: session.0.to_string(),
+            subagent: None,
             hit: None,
         }
     }
@@ -1530,11 +1535,14 @@ mod tests {
         let outs = answer(&mut synced, show(shell));
         assert_eq!(tabs(&outs), (shell, vec![chat, shell]));
 
-        let steps = |call: String| SessionIntent::ViewSubagent {
+        let steps = |call: &str| SessionIntent::Open {
+            epoch: 0,
+            visit: 2,
             session_id: session_id.clone(),
-            call,
+            subagent: Some(call.into()),
+            hit: None,
         };
-        let outs = answer(&mut synced, steps(agent.0.to_string()));
+        let outs = answer(&mut synced, steps(&agent.0.to_string()));
         let ShownView::Subagent { subagent } = view(&outs) else {
             panic!("expected the subagent's view, got {outs:?}");
         };
@@ -1544,7 +1552,7 @@ mod tests {
         let failed = Out::Session(SessionShown::Failed {
             message: "not a call id: \"c1\"".into(),
         });
-        assert_eq!(answer(&mut synced, steps("c1".into())), [failed]);
+        assert_eq!(answer(&mut synced, steps("c1")), [failed]);
     }
 
     /// The Now strip, of a page that is the first of `outs`.
@@ -2184,6 +2192,7 @@ mod tests {
             epoch: 0,
             visit: 1,
             session_id: session.0.to_string(),
+            subagent: None,
             hit: Some(SessionHit {
                 at: at.into(),
                 query: "needle".into(),

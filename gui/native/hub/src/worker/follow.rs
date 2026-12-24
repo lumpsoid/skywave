@@ -454,7 +454,6 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::Cover { .. }
             | SessionIntent::RetryLink { .. }
             | SessionIntent::ViewContext { .. }
-            | SessionIntent::ViewSubagent { .. }
             | SessionIntent::WriteAnswer { .. }
             | SessionIntent::AttachFiles { .. }
             | SessionIntent::AttachImageBytes { .. }
