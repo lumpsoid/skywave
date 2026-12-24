@@ -15,6 +15,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 class SessionRow extends StatelessWidget {
   const SessionRow({
     required this.row,
+    required this.nextSessionId,
     required this.onOpen,
     required this.onRename,
     required this.send,
@@ -23,6 +24,9 @@ class SessionRow extends StatelessWidget {
   });
 
   final SessionRowView row;
+
+  /// The list's id for the session New session here starts.
+  final String nextSessionId;
   final VoidCallback onOpen;
 
   /// Asks for the new name.
@@ -159,7 +163,12 @@ class SessionRow extends StatelessWidget {
           ),
         ),
         isThreeLine: workdir != null,
-        trailing: _RowMenu(row: row, onRename: onRename, send: send),
+        trailing: _RowMenu(
+          row: row,
+          nextSessionId: nextSessionId,
+          onRename: onRename,
+          send: send,
+        ),
         onTap: onOpen,
       ),
     );
@@ -264,11 +273,13 @@ class _RowAction {
 class _RowMenu extends StatelessWidget {
   const _RowMenu({
     required this.row,
+    required this.nextSessionId,
     required this.onRename,
     required this.send,
   });
 
   final SessionRowView row;
+  final String nextSessionId;
   final VoidCallback onRename;
   final void Function(SessionsIntent intent) send;
 
@@ -285,7 +296,12 @@ class _RowMenu extends StatelessWidget {
         _RowAction(
           icon: Icons.add,
           title: 'New session here',
-          onTap: () => send(SessionsIntentCreateLike(sessionId: row.sessionId)),
+          onTap: () => send(
+            SessionsIntentCreateLike(
+              sessionId: row.sessionId,
+              newSessionId: nextSessionId,
+            ),
+          ),
         ),
       _RowAction(icon: Icons.edit, title: 'Rename', onTap: onRename),
       if (row.archived)

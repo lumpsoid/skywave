@@ -240,9 +240,12 @@ pub struct SessionModules<'a> {
 
 /// The session page. A session and its subagents' views share it: the one on
 /// top opens it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SessionPage {
     state: State,
+    /// The id the next New session here gives its session, offered in every
+    /// screen; replaced once a create took it.
+    next_session: SessionId,
     /// What the user picked for the question they picked for last. Kept over a
     /// close, so leaving the session loses none of it.
     picks: Option<Picks>,
@@ -309,6 +312,28 @@ enum State {
 pub type Answer = Result<Option<SessionScreen>, SessionPageError>;
 
 impl SessionPage {
+    /// A closed page whose first New session here gives its session
+    /// `next_session`.
+    pub fn new(next_session: SessionId) -> Self {
+        Self {
+            state: State::Closed,
+            next_session,
+            picks: None,
+            preparations: Preparations::default(),
+            composer: None,
+            revs: 0,
+            timeline: None,
+            shell: None,
+            app_screen: None,
+            effects: Effects::default(),
+            prompt_revs: 0,
+            app_screen_kept: None,
+            covered: None,
+            moving: None,
+            reading: None,
+        }
+    }
+
     /// Opens the page for `visit` on `session`, in place of the session it was
     /// open on, whose draft is saved first. On the same session the app screen
     /// stays open, and the composer keeps what was typed under a new `rev`, so
@@ -571,16 +596,21 @@ impl SessionPage {
     }
 
     /// Queues `new`, a new session in `session`'s workdir, once this one's
-    /// draft is saved; the screen names `new` in `opened` for the head to open.
-    /// One with no workdir changes nothing, and so does a second tap with the
-    /// same `new`.
+    /// draft is saved; the screen names `new` in `opened` for the head to open,
+    /// and its frame offers `fresh` as `next_session`. `new` is the frame's
+    /// `next_session` the user tapped: a second tap of that screen, or one with
+    /// no workdir, changes nothing.
     pub fn create_like(
         &mut self,
         session: SessionId,
         new: SessionId,
+        fresh: SessionId,
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
+        if new != self.next_session {
+            return Ok(self.current(modules));
+        }
         if self.is_open_on(session) {
             self.save_now(now, modules);
         }
@@ -594,6 +624,9 @@ impl SessionPage {
             };
             Some((vec![action], failure))
         })?;
+        if created {
+            self.next_session = fresh;
+        }
         // A create the replica refused (an id it has) makes none.
         if created
             && modules.core.session_frame(new).is_some()
@@ -608,11 +641,12 @@ impl SessionPage {
     /// already stopped, or whose stop is on its way (a second tap), changes
     /// nothing, as for a session the page is not open on.
     pub fn stop_agent(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
+        let next_session = self.next_session;
         self.change(session, modules, |view| {
             let action = Action::StopSession {
                 session_id: session,
             };
-            frame(view, false)
+            frame(view, next_session, false)
                 .can_stop
                 .then_some((action, SessionPageError::AgentNotStopped))
         })
@@ -1985,6 +2019,7 @@ impl SessionPage {
                 State::Open { opened, .. } => *opened,
                 State::Closed => None,
             },
+            next_session: self.next_session,
         };
         look(session, app_screen, page, (rows, search, shell), modules)
     }
@@ -2021,6 +2056,7 @@ struct Looked<'a> {
     row_effect: Option<&'a RowEffect>,
     recreate: Option<&'a PromptFields>,
     opened: Option<SessionId>,
+    next_session: SessionId,
 }
 
 /// What `slot` holds of `session`'s app screen, in place of another session's,
@@ -2124,6 +2160,7 @@ fn look(
         row_effect,
         recreate,
         opened,
+        next_session,
     } = page;
     let held = modules.core.draft_attachments(session)?;
     let sendable = Sendable {
@@ -2145,7 +2182,7 @@ fn look(
     Some(SessionScreen {
         session,
         shown,
-        frame: frame(&view, settings.agent.model.is_none()),
+        frame: frame(&view, next_session, settings.agent.model.is_none()),
         contexts: contexts(
             &modules.core.session_contexts(session)?,
             work.stop_warning.as_deref(),

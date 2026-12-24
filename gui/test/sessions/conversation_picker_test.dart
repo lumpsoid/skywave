@@ -20,6 +20,7 @@ SessionsShownList withPicker(ConversationsView? conversations) =>
       creating: const [],
       canCreate: true,
       marksArchived: false,
+      nextSessionId: 'n1',
       newSession: NewSessionView(
         prompt: const CreatePrompt(
           input: '',

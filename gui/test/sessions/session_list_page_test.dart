@@ -63,6 +63,7 @@ SessionsShownList list({
   marksArchived: kind == ListKindView.all,
   newSession: newSession,
   openedId: openedId,
+  nextSessionId: 'n1',
 );
 
 List<SessionGroupView> _byWorkdir(List<SessionRowView> rows) {
@@ -514,7 +515,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('New session here'));
     await tester.pumpAndSettle();
-    expect(asked, [const SessionsIntentCreateLike(sessionId: 'a')]);
+    expect(asked, [
+      const SessionsIntentCreateLike(sessionId: 'a', newSessionId: 'n1'),
+    ]);
   });
 
   testWidgets('delete asks first, then deletes from this device', (

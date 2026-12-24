@@ -72,7 +72,7 @@ fn measure(length: usize) {
         log.apply(chunk.to_vec());
     }
 
-    let mut page = SessionPage::default();
+    let mut page = SessionPage::new(SessionId::new());
     let modules = SessionModules { core: &core };
     core.dispatch(Action::OpenSession(session)).unwrap();
     let opened = Instant::now();

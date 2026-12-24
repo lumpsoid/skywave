@@ -222,8 +222,12 @@ fn screen(
             session_id,
             archived,
         } => page.set_archived(session(&session_id)?, archived, modules),
-        SessionIntent::CreateLike { session_id } => {
-            page.create_like(session(&session_id)?, SessionId::new(), now, modules)
+        SessionIntent::CreateLike {
+            session_id,
+            new_session_id,
+        } => {
+            let new = session(&new_session_id)?;
+            page.create_like(session(&session_id)?, new, SessionId::new(), now, modules)
         }
         SessionIntent::StartRecreate { session_id } => {
             page.start_recreate(session(&session_id)?, modules)
@@ -870,6 +874,7 @@ fn frame_view(frame: Frame) -> SessionFrameView {
         archived: frame.archived,
         archived_label: frame.archived_label,
         can_create_here: frame.can_create_here,
+        next_session_id: frame.next_session.0.to_string(),
         can_stop: frame.can_stop,
         stop_label: frame.stop_label,
         usage: frame.usage.into_iter().map(info_field).collect(),
@@ -1467,7 +1472,13 @@ mod tests {
         };
         let outs = answer(&mut synced, stop_agent);
         assert_eq!(page(&outs).0.stop_label.as_deref(), Some("stop queued"));
-        answer(&mut synced, SessionIntent::CreateLike { session_id });
+        let create_like = SessionIntent::CreateLike {
+            session_id,
+            new_session_id: page(&outs).0.next_session_id,
+        };
+        answer(&mut synced, create_like.clone());
+        // A second tap of the same screen starts none.
+        answer(&mut synced, create_like);
         assert!(matches!(
             &queued(&synced)[..],
             [

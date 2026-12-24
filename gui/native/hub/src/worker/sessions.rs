@@ -95,8 +95,12 @@ fn operate(
         SessionsIntent::RemoveWorktree { session_id } => {
             page.remove_worktree(session(session_id)?, modules, now)
         }
-        SessionsIntent::CreateLike { session_id } => {
-            page.create_like(session(session_id)?, SessionId::new(), modules, now)
+        SessionsIntent::CreateLike {
+            session_id,
+            new_session_id,
+        } => {
+            let new = session(new_session_id)?;
+            page.create_like(session(session_id)?, new, SessionId::new(), modules, now)
         }
         SessionsIntent::Dismiss { command_id } => {
             page.dismiss(intents::id("command", &command_id)?, modules, now)
@@ -213,6 +217,7 @@ fn shown(screen: SessionsScreen) -> SessionsShown {
         marks_archived: screen.marks_archived,
         new_session: screen.new_session.map(new_session_view),
         opened_id: screen.opened.map(|id| id.0.to_string()),
+        next_session_id: screen.next_session.0.to_string(),
     }
 }
 
@@ -430,6 +435,26 @@ mod tests {
         }
     }
 
+    /// The id the list that went out offers New session here.
+    fn next_session_id(outs: &[Out]) -> String {
+        match outs {
+            [
+                Out::Sessions(SessionsShown::List {
+                    next_session_id, ..
+                }),
+            ] => next_session_id.clone(),
+            other => panic!("expected the list, got {other:?}"),
+        }
+    }
+
+    /// A row's New session here, as Dart sends it from the list `outs`.
+    fn create_like(session: SessionId, outs: &[Out]) -> SessionsIntent {
+        SessionsIntent::CreateLike {
+            session_id: session.0.to_string(),
+            new_session_id: next_session_id(outs),
+        }
+    }
+
     /// The commands waiting to be sent, oldest first.
     fn queued(synced: &Synced) -> Vec<CommandKind> {
         let outbox = synced.replica.core.seam().pending_outbox().unwrap();
@@ -479,7 +504,9 @@ mod tests {
             marks_archived: false,
             new_session: None,
             opened_id: None,
+            next_session_id: next_session_id(&outs),
         };
+        let next = next_session_id(&outs);
         assert_eq!(outs, [Out::Sessions(shown)]);
 
         let archived = SessionsIntent::Show {
@@ -496,6 +523,7 @@ mod tests {
             marks_archived: false,
             new_session: None,
             opened_id: None,
+            next_session_id: next,
         };
         assert_eq!(sessions(&mut synced, archived), [Out::Sessions(shown)]);
     }
@@ -512,10 +540,12 @@ mod tests {
         };
         let outs = sessions(&mut synced, rename);
         assert!(!row(&outs).rename.as_ref().unwrap().failed);
-        let like = SessionsIntent::CreateLike {
-            session_id: session_id(),
-        };
-        assert_eq!(creating(&sessions(&mut synced, like)).len(), 1);
+        let like = create_like(session, &outs);
+        let created = sessions(&mut synced, like.clone());
+        assert_eq!(creating(&created).len(), 1);
+        assert_ne!(next_session_id(&created), next_session_id(&outs));
+        // A second tap of the same list starts none.
+        sessions(&mut synced, like);
         let remove = SessionsIntent::RemoveWorktree {
             session_id: session_id(),
         };
@@ -568,11 +598,8 @@ mod tests {
     #[test]
     fn a_refused_creation_is_dismissed() {
         let (mut synced, session) = synced();
-        sessions(&mut synced, OPEN);
-        let like = SessionsIntent::CreateLike {
-            session_id: session.0.to_string(),
-        };
-        sessions(&mut synced, like);
+        let outs = sessions(&mut synced, OPEN);
+        sessions(&mut synced, create_like(session, &outs));
         let seam = synced.replica.core.seam();
         let id = seam.pending_outbox().unwrap()[0].command.id;
         seam.command_sending(id).unwrap();

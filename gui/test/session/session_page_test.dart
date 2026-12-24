@@ -3326,7 +3326,7 @@ void main() {
     await tapInPanel(tester, 'New session here');
     expect(session.asked, const [
       SessionIntentSetArchived(sessionId: 's1', archived: true),
-      SessionIntentCreateLike(sessionId: 's1'),
+      SessionIntentCreateLike(sessionId: 's1', newSessionId: 'n1'),
     ]);
     expect(find.text(failure), findsNothing);
   });
@@ -3678,7 +3678,10 @@ void main() {
       expect(find.text('Safety check'), findsNothing);
 
       for (final (label, intent) in const [
-        ('New session here', SessionIntentCreateLike(sessionId: 's1')),
+        (
+          'New session here',
+          SessionIntentCreateLike(sessionId: 's1', newSessionId: 'n1'),
+        ),
         ('Stop agent', SessionIntentStopAgent(sessionId: 's1')),
       ]) {
         await tapInPanel(tester, label);

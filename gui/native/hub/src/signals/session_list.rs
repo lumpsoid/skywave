@@ -36,7 +36,12 @@ pub enum SessionsIntent {
     /// unless `removable`. Ask the user first.
     RemoveWorktree { session_id: String },
     /// Start a session in this one's workdir; Rust then opens it.
-    CreateLike { session_id: String },
+    /// `new_session_id` is the list's `next_session_id`, so a second tap
+    /// starts none.
+    CreateLike {
+        session_id: String,
+        new_session_id: String,
+    },
     /// Take the refused creation off the list; ignored unless `dismissable`.
     Dismiss { command_id: String },
     /// Open the new-session prompt. Only over the active list; an open one
@@ -122,6 +127,9 @@ pub enum SessionsShown {
         /// The session the page's last create made: open it, once, as each
         /// create names another. `None` again after the page's next `Open`.
         opened_id: Option<String>,
+        /// The id a row's New session here starts its session with:
+        /// `CreateLike` sends it back. Another once one is started.
+        next_session_id: String,
     },
     /// The page keeps the list it showed and says `message` until the user's
     /// next intent there.

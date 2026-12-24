@@ -63,7 +63,7 @@ use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::workdir::WorkdirPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Action, Core, Db, PageAnswer, SyncInbox, SyncReport};
+use skywave_replica::{Action, Core, Db, PageAnswer, SessionId, SyncInbox, SyncReport};
 
 use crate::signals::{
     AlertShown, ApprovalsIntent, ApprovalsShown, Booted, CropIntent, CropShown, LinkIntent,
@@ -195,7 +195,7 @@ pub(crate) struct Shared {
 }
 
 /// Every page's controller.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Pages {
     approvals: ApprovalsPage,
     crop: CropPage,
@@ -217,6 +217,35 @@ pub(crate) struct Pages {
     probe: probe::ProbePage,
     #[cfg(test)]
     echo: probe::EchoPage,
+}
+
+impl Pages {
+    /// Every page, closed. The session pages are given the ids their first
+    /// New session here starts.
+    fn new() -> Pages {
+        Pages {
+            approvals: ApprovalsPage::default(),
+            crop: CropPage::default(),
+            link: LinkPage::default(),
+            notifications: NotificationsPage::default(),
+            pairing: PairingPage::default(),
+            search: SearchPage::default(),
+            server_addresses: ServerAddressesPage::default(),
+            session: SessionPage::new(SessionId::new()),
+            session_info: SessionInfoPage::default(),
+            sessions: SessionsPage::new(SessionId::new()),
+            settings: SettingsPage::default(),
+            storage: StoragePage::default(),
+            usage: UsagePage::default(),
+            usage_limits: UsageLimitsPage::default(),
+            workdir: WorkdirPage::default(),
+            worktrees: WorktreesPage::default(),
+            #[cfg(test)]
+            probe: probe::ProbePage::default(),
+            #[cfg(test)]
+            echo: probe::EchoPage::default(),
+        }
+    }
 }
 
 /// Owns every shared concept, every page and the replica's side of sync.
@@ -252,7 +281,7 @@ impl Worker {
                 core,
                 preferences,
             },
-            pages: Pages::default(),
+            pages: Pages::new(),
             clock,
             on_screen: true,
         }

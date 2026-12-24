@@ -66,9 +66,11 @@ pub enum SessionIntent {
         session_id: String,
         archived: bool,
     },
-    /// Start a session in the same workdir; Rust opens it.
+    /// Start a session in the same workdir; Rust opens it. `new_session_id`
+    /// is the frame's `next_session_id`, so a second tap starts none.
     CreateLike {
         session_id: String,
+        new_session_id: String,
     },
     /// Open the prompt that recreates the session, whose create was refused
     /// (the `Creating` row's Recreate).
@@ -971,6 +973,9 @@ pub struct SessionFrameView {
     pub archived_label: Option<String>,
     /// `CreateLike` can start a session.
     pub can_create_here: bool,
+    /// The id `CreateLike` starts its session with, sent back as its
+    /// `new_session_id`. Another once one is started.
+    pub next_session_id: String,
     /// `StopAgent` has an agent to stop, and no stop is on its way.
     pub can_stop: bool,
     /// Why there is nothing to stop, or `stop queued`, `stop failed: <why>`.

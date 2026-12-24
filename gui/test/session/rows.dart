@@ -251,6 +251,7 @@ SessionFrameView frameWith({
   archived: archivedLabel != null,
   archivedLabel: archivedLabel,
   canCreateHere: canCreateHere,
+  nextSessionId: 'n1',
   canStop: canStop,
   stopLabel: stopLabel,
   usage: usage,

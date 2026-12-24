@@ -313,6 +313,7 @@ class _SessionListPageState extends State<SessionListPage> {
           _RowEntry(:final row) => SessionRow(
             key: ValueKey(row.sessionId),
             row: row,
+            nextSessionId: shown.nextSessionId,
             onOpen: () => _openSession(row.sessionId),
             onRename: () => setState(() => _renaming = row),
             send: _send,

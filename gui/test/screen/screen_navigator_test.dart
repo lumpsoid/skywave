@@ -94,6 +94,7 @@ void main() {
         emptyLabel: 'No sessions yet. Start one.',
         canCreate: true,
         marksArchived: false,
+        nextSessionId: 'n1',
       ),
     );
     await tester.pumpAndSettle();
@@ -759,6 +760,7 @@ void main() {
           creating: [],
           canCreate: true,
           marksArchived: false,
+          nextSessionId: 'n1',
         ),
       );
       await tester.pumpAndSettle();

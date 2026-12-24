@@ -52,7 +52,7 @@ impl Fixture {
             seam,
             me,
             session,
-            page: SessionPage::default(),
+            page: SessionPage::new(SessionId::new()),
         };
         fixture.create(session);
         fixture
@@ -685,15 +685,25 @@ fn a_new_session_starts_in_the_same_workdir_and_a_second_tap_starts_none() {
     let mut f = Fixture::new();
     let session = f.session;
     f.core.dispatch(Action::OpenSession(session)).unwrap();
-    assert!(f.open().frame.can_create_here);
-    let new = SessionId::new();
+    let screen = f.open();
+    assert!(screen.frame.can_create_here);
+    // Two taps of one screen send its id twice.
+    let new = screen.frame.next_session;
+    let mut offered = Vec::new();
     for _ in 0..2 {
+        let fresh = SessionId::new();
         let shown = f
-            .call(|page, modules| page.create_like(session, new, Instant::now(), modules))
+            .call(|page, modules| page.create_like(session, new, fresh, Instant::now(), modules))
             .unwrap()
             .unwrap();
         assert_eq!(shown.opened, Some(new), "named for the head to open");
+        offered.push((fresh, shown.frame.next_session));
     }
+    let [(first_fresh, first), (_, second)] = offered[..] else {
+        panic!("two answers");
+    };
+    assert_eq!(first, first_fresh, "the next tap starts another");
+    assert_eq!(second, first, "the late tap took none");
     assert!(matches!(
         &f.queued()[..],
         [CommandKind::CreateSession { session_id, workdir, .. }]
@@ -706,10 +716,13 @@ fn a_new_session_starts_in_the_same_workdir_and_a_second_tap_starts_none() {
 fn a_new_session_that_could_not_be_queued_names_none() {
     let mut f = Fixture::new();
     let session = f.session;
-    assert_eq!(f.on_screen().opened, None);
+    let screen = f.on_screen();
+    assert_eq!(screen.opened, None);
     f.core.db().refuse_writes().unwrap();
-    let new = SessionId::new();
-    let refused = f.call(|page, modules| page.create_like(session, new, Instant::now(), modules));
+    let new = screen.frame.next_session;
+    let refused = f.call(|page, modules| {
+        page.create_like(session, new, SessionId::new(), Instant::now(), modules)
+    });
     assert_eq!(
         refused,
         Err(SessionPageError::NotCreated {
@@ -717,6 +730,11 @@ fn a_new_session_that_could_not_be_queued_names_none() {
         })
     );
     assert_eq!(f.synced().and_then(|shown| shown.opened), None);
+    assert_eq!(
+        f.open().frame.next_session,
+        new,
+        "a tap again sends the same id"
+    );
 }
 
 #[test]
@@ -2135,13 +2153,15 @@ impl Fixture {
 #[test]
 fn a_new_session_here_keeps_the_draft_typed_just_before() {
     let mut f = Fixture::new();
-    let rev = f.on_screen().composer.rev;
-    f.type_in(rev, "unsent", false, Instant::now());
+    let screen = f.on_screen();
+    f.type_in(screen.composer.rev, "unsent", false, Instant::now());
     assert_eq!(f.saved_draft(), None, "still within the debounce");
     let session = f.session;
-    let new = SessionId::new();
-    f.call(|page, modules| page.create_like(session, new, Instant::now(), modules))
-        .unwrap();
+    let new = screen.frame.next_session;
+    f.call(|page, modules| {
+        page.create_like(session, new, SessionId::new(), Instant::now(), modules)
+    })
+    .unwrap();
     let view = f.core.session_composer(session).unwrap();
     assert_eq!(
         view.draft.map(|draft| draft.text).as_deref(),

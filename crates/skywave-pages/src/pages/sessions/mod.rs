@@ -47,6 +47,10 @@ pub struct SessionsScreen {
     /// The session the page's last create made, for the head to open: once,
     /// as each create makes another. Until the page's next `Open`.
     pub opened: Option<SessionId>,
+    /// The id a row's New session here gives the session it starts: the
+    /// intent sends it back, so a second tap of this screen starts none.
+    /// Another once one is started.
+    pub next_session: SessionId,
 }
 
 /// Where a session is deleted from.
@@ -94,10 +98,13 @@ pub struct SessionsModules<'a> {
 }
 
 /// The session list page.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SessionsPage {
     state: State,
     counters: Counters,
+    /// The id the next New session here gives its session, offered in every
+    /// screen; replaced once a create took it.
+    next_session: SessionId,
 }
 
 /// The latest numbers handed out, kept over a closed prompt and never used
@@ -133,6 +140,16 @@ struct Opened {
 type Answer = Result<Option<SessionsScreen>, SessionsPageError>;
 
 impl SessionsPage {
+    /// A closed page whose first New session here gives its session
+    /// `next_session`.
+    pub fn new(next_session: SessionId) -> Self {
+        Self {
+            state: State::Closed,
+            counters: Counters::default(),
+            next_session,
+        }
+    }
+
     /// Opens the page for `visit` on `list`.
     pub fn open(
         &mut self,
@@ -141,7 +158,7 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> SessionsScreen {
-        let screen = screen(modules, list, None, None, now);
+        let screen = screen(modules, list, None, None, self.next_session, now);
         self.state = State::Open(Opened {
             visit,
             list,
@@ -311,17 +328,20 @@ impl SessionsPage {
     }
 
     /// Queues `new`, a new session in `session`'s directory, which the screen
-    /// names in `opened` for the head to open. One with no directory changes
-    /// nothing, and so does a second tap with the same `new`. `None` while
-    /// closed.
+    /// names in `opened` for the head to open, and offers `fresh` as its
+    /// `next_session`. `new` is the `next_session` of the screen the user
+    /// tapped: a second tap of that screen, or one with no directory, changes
+    /// nothing. `None` while closed.
     pub fn create_like(
         &mut self,
         session: SessionId,
         new: SessionId,
+        fresh: SessionId,
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Answer {
-        if let Some(row) = self.find(session, modules)
+        if new == self.next_session
+            && let Some(row) = self.find(session, modules)
             && let Some(workdir) = row.workdir
         {
             let action = Action::CreateSessionLike {
@@ -331,6 +351,7 @@ impl SessionsPage {
             save(modules.core, action, || SessionsPageError::NotCreated {
                 workdir: clean_line(&workdir),
             })?;
+            self.next_session = fresh;
             self.made(new, modules.core);
         }
         Ok(self.answer(modules, now))
@@ -373,6 +394,7 @@ impl SessionsPage {
             opened.list,
             opened.prompt.as_deref(),
             opened.opened,
+            self.next_session,
             now,
         );
         if screen == *opened.shown {
@@ -392,6 +414,7 @@ impl SessionsPage {
             opened.list,
             opened.prompt.as_deref(),
             opened.opened,
+            self.next_session,
             now,
         );
         *opened.shown = screen.clone();
@@ -441,6 +464,7 @@ fn screen(
     list: ListKind,
     prompt: Option<&Prompt>,
     opened: Option<SessionId>,
+    next_session: SessionId,
     now: i64,
 ) -> SessionsScreen {
     let SessionsModules { core, preferences } = modules;
@@ -461,6 +485,7 @@ fn screen(
         marks_archived: list == ListKind::All,
         new_session: prompt.map(|prompt| prompt.view(core, now)),
         opened,
+        next_session,
     }
 }
 
@@ -511,7 +536,7 @@ mod tests {
                 core,
                 seam,
                 me,
-                page: SessionsPage::default(),
+                page: SessionsPage::new(SessionId::new()),
                 now: 1_800_000_000,
             }
         }
@@ -805,13 +830,21 @@ mod tests {
     fn a_new_session_like_another_is_created_once_and_can_be_dismissed_once_refused() {
         let mut f = Fixture::new();
         let id = f.session("/srv/app", None);
-        f.open(ListKind::Active);
-        // A second tap with the same id creates none.
-        let new = SessionId::new();
+        // Two taps of one screen send its id twice; the second creates none.
+        let new = f.open(ListKind::Active).next_session;
+        let mut offered = Vec::new();
         for _ in 0..2 {
-            let shown = f.does(|page, m, now| page.create_like(id, new, m, now));
-            assert_eq!(shown.unwrap().unwrap().opened, Some(new));
+            let fresh = SessionId::new();
+            let shown = f.does(|page, m, now| page.create_like(id, new, fresh, m, now));
+            let shown = shown.unwrap().unwrap();
+            assert_eq!(shown.opened, Some(new));
+            offered.push((fresh, shown.next_session));
         }
+        let [(first_fresh, first), (_, second)] = offered[..] else {
+            panic!("two answers");
+        };
+        assert_eq!(first, first_fresh, "the next tap starts another");
+        assert_eq!(second, first, "the late tap took none");
         assert!(matches!(f.core.screen(), Screen::Session(_)));
         f.core
             .dispatch(Action::Navigate(Route::SessionList))
