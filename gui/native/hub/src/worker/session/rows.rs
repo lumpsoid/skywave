@@ -56,9 +56,7 @@ pub(super) fn item(key: &str) -> Result<ItemKey, String> {
             .parse()
             .map(|seq| ItemKey::Logged(Seq(seq)))
             .map_err(|_| bad()),
-        Some(("p", id)) => uuid::Uuid::parse_str(id)
-            .map(|id| ItemKey::Pending(id.into()))
-            .map_err(|_| bad()),
+        Some(("p", id)) => id.parse().map(ItemKey::Pending).map_err(|_| bad()),
         _ => Err(bad()),
     }
 }

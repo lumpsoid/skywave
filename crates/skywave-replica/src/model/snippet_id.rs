@@ -22,3 +22,14 @@ impl From<Uuid> for SnippetId {
         SnippetId(uuid)
     }
 }
+
+/// Any UUID in text form, as the wire's ids read.
+impl std::str::FromStr for SnippetId {
+    type Err = skywave_proto::InvalidId;
+
+    fn from_str(text: &str) -> Result<SnippetId, Self::Err> {
+        Uuid::parse_str(text)
+            .map(SnippetId)
+            .map_err(|_| skywave_proto::InvalidId(text.to_owned()))
+    }
+}

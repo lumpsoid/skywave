@@ -933,7 +933,6 @@ dependencies = [
  "chrono",
  "rinf",
  "serde",
- "serde_json",
  "skywave-pages",
  "skywave-present",
  "skywave-proto",

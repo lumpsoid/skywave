@@ -1,8 +1,9 @@
 //! What intents carry, as the core takes it: ids parsed from the strings Dart
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
+use std::str::FromStr;
+
 use skywave_replica::{Decision, Effort, PermissionMode};
-use uuid::Uuid;
 
 use crate::signals::{DecisionView, EffortView, PermissionModeView};
 
@@ -40,10 +41,9 @@ pub(crate) fn effort(effort: EffortView) -> Effort {
     }
 }
 
-/// A UUID id of the kind `what`, as core's id types take it.
-pub fn id<T: From<Uuid>>(what: &str, text: &str) -> Result<T, String> {
-    Uuid::parse_str(text)
-        .map(T::from)
+/// An id of the kind `what`, parsed by its own type.
+pub fn id<T: FromStr>(what: &str, text: &str) -> Result<T, String> {
+    text.parse()
         .map_err(|_| format!("not a {what} id: {text:?}"))
 }
 
