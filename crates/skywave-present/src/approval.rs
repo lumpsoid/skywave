@@ -69,32 +69,27 @@ pub fn resolution(
         })
 }
 
-/// Trusts each of `rules` in `session`, then approves `approval`, which a rule
-/// alone would leave waiting. Each rule is the first words of one of the
-/// `commands` offered; `None` if one is not, or there is none.
+/// Trusts each of `rules` in `session` and approves `approval`, which a rule
+/// alone would leave waiting, as one action, so the rules and the approval
+/// are stored together or not at all. Each rule is the first words of one of
+/// the `commands` offered; `None` if one is not, or there is none.
 pub fn trust_and_approve(
     session: SessionId,
     approval: ApprovalId,
     commands: &[Vec<String>],
     rules: Vec<Vec<String>>,
-) -> Option<Vec<Action>> {
+) -> Option<Action> {
     let offered = |rule: &Vec<String>| {
         !rule.is_empty() && commands.iter().any(|words| words.starts_with(rule))
     };
     if rules.is_empty() || !rules.iter().all(offered) {
         return None;
     }
-    let trust = rules.into_iter().map(|words| Action::SetSafetyRule {
+    Some(Action::TrustAndApprove {
         session_id: session,
-        words,
-        on: true,
-    });
-    let approve = Action::ResolveApproval {
         id: approval,
-        decision: Decision::Approve,
-        rule: None,
-    };
-    Some(trust.chain([approve]).collect())
+        rules,
+    })
 }
 
 /// Names the whole input kept as `blob`, when nothing else of it shows: `full

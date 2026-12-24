@@ -73,6 +73,8 @@ pub(crate) enum Effect {
     /// Write the command to the outbox, with the files it carries (the
     /// session's draft files it was written from, in order).
     Enqueue(Command, Vec<AttachedFile>),
+    /// Several commands, with no files, queued in one transaction.
+    EnqueueAll(Vec<Command>),
     SaveBlobPolicy(BlobPolicy),
     /// Keep the permission mode new sessions start in; `None` deletes it.
     SaveDefaultMode(Option<PermissionMode>),
@@ -1197,6 +1199,30 @@ impl Model {
                     Vec::new(),
                 )
             }
+            Action::TrustAndApprove {
+                session_id,
+                id,
+                rules,
+            } => {
+                let blank =
+                    |words: &Vec<String>| words.is_empty() || words.iter().any(String::is_empty);
+                // A question takes answers, never an approval.
+                let asks = self.asked(id).is_some();
+                if !self.can_answer(id) || asks || rules.is_empty() || rules.iter().any(blank) {
+                    return Vec::new();
+                }
+                let trust = rules.into_iter().map(|words| CommandKind::SetSafetyRule {
+                    session_id,
+                    words,
+                    on: true,
+                });
+                let approve = CommandKind::ResolveApproval {
+                    id,
+                    decision: Decision::Approve,
+                    rule: None,
+                };
+                self.enqueue_all(trust.chain([approve]).collect())
+            }
             Action::AnswerQuestion { id, answers } => {
                 let fits = self
                     .asked(id)
@@ -2081,6 +2107,34 @@ impl Model {
         });
         vec![
             Effect::Enqueue(command, files),
+            Effect::Owner(OwnerRequest::OutboxChanged),
+        ]
+    }
+
+    /// Queues `kinds`, in order and with no files, as [`Model::enqueue`]
+    /// does, but in one write: a refused one queues none.
+    fn enqueue_all(&mut self, kinds: Vec<CommandKind>) -> Vec<Effect> {
+        if self.device().is_none() {
+            return Vec::new();
+        }
+        let commands: Vec<Command> = kinds
+            .into_iter()
+            .map(|kind| Command {
+                id: CommandId::new(),
+                kind,
+            })
+            .collect();
+        self.outbox
+            .extend(commands.iter().map(|command| OutboxEntry {
+                command: command.clone(),
+                status: OutboxStatus::Queued,
+                tries: 0,
+                first_sent_at: None,
+                answered_at: None,
+                files: Vec::new(),
+            }));
+        vec![
+            Effect::EnqueueAll(commands),
             Effect::Owner(OwnerRequest::OutboxChanged),
         ]
     }
@@ -8086,6 +8140,46 @@ mod tests {
             }
         );
         assert!(approvals_view(&f).items.is_empty());
+    }
+
+    #[test]
+    fn trust_and_approve_queues_its_rules_and_the_approval_as_one_write() {
+        let mut f = Fixture::paired();
+        let sid = f.session("/srv/a");
+        let approval = ApprovalId::new();
+        f.log(sid, vec![approval_requested(approval, None)]);
+        f.dispatch(Action::Navigate(Route::Approvals));
+        f.load_approvals(sid);
+        let trust = |rules: Vec<Vec<String>>| Action::TrustAndApprove {
+            session_id: sid,
+            id: approval,
+            rules,
+        };
+        assert!(f.dispatch(trust(Vec::new())).is_empty());
+        assert!(f.dispatch(trust(vec![vec![String::new()]])).is_empty());
+
+        let effects = f.dispatch(trust(vec![vec!["git".into()], vec!["make".into()]]));
+        let [
+            Effect::EnqueueAll(commands),
+            Effect::Owner(OwnerRequest::OutboxChanged),
+        ] = effects.as_slice()
+        else {
+            panic!("expected one write and an outbox wake-up, got {effects:?}");
+        };
+        let kinds: Vec<_> = commands.iter().map(|command| &command.kind).collect();
+        let rule = |word: &str| CommandKind::SetSafetyRule {
+            session_id: sid,
+            words: vec![word.into()],
+            on: true,
+        };
+        let approve = CommandKind::ResolveApproval {
+            id: approval,
+            decision: Decision::Approve,
+            rule: None,
+        };
+        assert_eq!(kinds, [&rule("git"), &rule("make"), &approve]);
+        assert!(approvals_view(&f).items.is_empty());
+        assert!(f.dispatch(trust(vec![vec!["git".into()]])).is_empty());
     }
 
     #[test]

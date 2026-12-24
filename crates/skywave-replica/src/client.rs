@@ -785,6 +785,7 @@ impl State {
         for effect in effects {
             let done = match effect {
                 Effect::Enqueue(command, files) => self.store.enqueue(&command, &files),
+                Effect::EnqueueAll(commands) => self.store.enqueue_all(&commands),
                 Effect::SaveBlobPolicy(policy) => self.store.set_blob_policy(policy),
                 Effect::SaveDefaultMode(mode) => self.store.set_default_mode(mode),
                 Effect::SaveDefaultSafetyCheck(on) => self.store.set_default_safety_check(on),

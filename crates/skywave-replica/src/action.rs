@@ -283,6 +283,16 @@ pub enum Action {
         decision: Decision,
         rule: Option<u8>,
     },
+    /// Trust each of `rules` as [`Action::SetSafetyRule`] does, logged in
+    /// `session_id`, and approve `id`, in one write: either every command
+    /// is queued or none is. A no-op unless `id` can be approved as
+    /// [`Action::ResolveApproval`] would, and `rules` is not empty and holds
+    /// no empty rule or word.
+    TrustAndApprove {
+        session_id: SessionId,
+        id: ApprovalId,
+        rules: Vec<Vec<String>>,
+    },
     /// Answer a question ([`QuestionPrompt`](crate::QuestionPrompt)), one
     /// answer per question in order. A no-op unless the open session asks
     /// it and the answers fit ([`skywave_proto::answers_fit`]); decline it

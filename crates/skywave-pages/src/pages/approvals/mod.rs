@@ -140,13 +140,12 @@ impl ApprovalsPage {
     ) -> Answer {
         self.run(approval, modules, |_, prompt| {
             resolution(approval, decision, rule, prompt.rules.len())
-                .into_iter()
-                .collect()
         })
     }
 
-    /// Queues the trust in each of `rules`, then the approval, which a rule
-    /// alone would leave waiting. Each rule is the first words of a command
+    /// Queues the trust in each of `rules` and the approval, which a rule
+    /// alone would leave waiting, in one write: a refused one stores none.
+    /// Each rule is the first words of a command
     /// `approval` offers; if one is not, or there is none, nothing changes, as
     /// for an approval no longer waiting.
     pub fn trust_and_approve(
@@ -156,7 +155,7 @@ impl ApprovalsPage {
         modules: ApprovalsModules<'_>,
     ) -> Answer {
         self.run(approval, modules, |session_id, prompt| {
-            trust_and_approve(session_id, approval, &prompt.commands, rules).unwrap_or_default()
+            trust_and_approve(session_id, approval, &prompt.commands, rules)
         })
     }
 
@@ -173,31 +172,31 @@ impl ApprovalsPage {
         })
     }
 
-    /// Dispatches what `actions` makes of the prompt of `approval`, if it still
+    /// Dispatches what `action` makes of the prompt of `approval`, if it still
     /// waits here, and shows what follows.
     fn run(
         &mut self,
         approval: ApprovalId,
         modules: ApprovalsModules<'_>,
-        actions: impl FnOnce(SessionId, &Prompt) -> Vec<Action>,
+        action: impl FnOnce(SessionId, &Prompt) -> Option<Action>,
     ) -> Answer {
         let State::Open { shown, .. } = &mut self.state else {
             return Ok(None);
         };
         // As it waits now: another device may have answered since.
         let items = look(modules).items;
-        if let Some((item, prompt)) = items.iter().find_map(|item| match &item.ask {
+        let waiting = items.iter().find_map(|item| match &item.ask {
             Ask::Here(prompt) if item.approval == approval => Some((item, prompt)),
             Ask::Here(_) | Ask::InSession { .. } => None,
-        }) {
-            for action in actions(item.session, prompt) {
-                modules.core.dispatch(action).map_err(|error| {
-                    tracing::warn!(approval = %approval.0, %error, "approval not answered");
-                    ApprovalsPageError::NotSaved {
-                        session: item.session_title.clone(),
-                    }
-                })?;
-            }
+        });
+        let answer = waiting.and_then(|(item, prompt)| Some((item, action(item.session, prompt)?)));
+        if let Some((item, action)) = answer {
+            modules.core.dispatch(action).map_err(|error| {
+                tracing::warn!(approval = %approval.0, %error, "approval not answered");
+                ApprovalsPageError::NotSaved {
+                    session: item.session_title.clone(),
+                }
+            })?;
         }
         *shown = look(modules);
         Ok(Some(shown.clone()))

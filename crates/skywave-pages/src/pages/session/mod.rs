@@ -879,8 +879,9 @@ impl SessionPage {
         })
     }
 
-    /// Queues the trust in each of `rules`, then the approval `asked`, which a
-    /// rule alone would leave waiting. Each rule is the first words of a command
+    /// Queues the trust in each of `rules` and the approval `asked`, which a
+    /// rule alone would leave waiting, in one write: a refused one stores none.
+    /// Each rule is the first words of a command
     /// the approval offers; if one is not, or there is none, nothing changes, as
     /// for what [`SessionPage::resolve`] leaves alone.
     pub fn trust_and_approve(
@@ -894,7 +895,7 @@ impl SessionPage {
             SessionAskView::Approval { prompt, item } if prompt.id == asked => {
                 // It offers none once answered.
                 let commands = approval(&prompt, item.as_ref()).commands;
-                trust_and_approve(session, asked, &commands, rules)
+                trust_and_approve(session, asked, &commands, rules).map(|action| vec![action])
             }
             SessionAskView::Approval { .. } | SessionAskView::Question { .. } => None,
         })

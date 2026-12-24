@@ -975,36 +975,18 @@ impl Store {
     pub fn enqueue(&self, command: &Command, files: &[AttachedFile]) -> Result<(), StoreError> {
         let mut conn = self.db.lock();
         let tx = conn.transaction()?;
-        let written = match &command.kind {
-            CommandKind::SendMessage { session_id, .. } => Some((session_id, ComposerMode::Agent)),
-            CommandKind::RunShell { session_id, .. } => Some((session_id, ComposerMode::Shell)),
-            _ => None,
-        };
-        if let Some((session_id, mode)) = written {
-            tx.execute(
-                &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1 AND {MODE} = ?2"),
-                params![session_id.0.to_string(), mode_sql(mode)],
-            )?;
-            if mode == ComposerMode::Agent {
-                tx.execute(
-                    &format!("DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1"),
-                    [session_id.0.to_string()],
-                )?;
-                tx.execute(
-                    &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
-                    [session_id.0.to_string()],
-                )?;
-            }
-        }
-        let inserted = tx.execute(
-            &format!(
-                "INSERT INTO {OUTBOX} ({COMMAND_ID}, {COMMAND}) VALUES (?1, ?2)
-             ON CONFLICT ({COMMAND_ID}) DO NOTHING"
-            ),
-            params![command.id.0.to_string(), to_json(command)?],
-        )?;
-        if inserted == 1 {
-            insert_outbox_files(&tx, command.id, files)?;
+        enqueue_in(&tx, command, files)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Persists `commands` as [`Store::enqueue`] does, with no files, in
+    /// one transaction: a refused one leaves none queued.
+    pub fn enqueue_all(&self, commands: &[Command]) -> Result<(), StoreError> {
+        let mut conn = self.db.lock();
+        let tx = conn.transaction()?;
+        for command in commands {
+            enqueue_in(&tx, command, &[])?;
         }
         tx.commit()?;
         Ok(())
@@ -2568,6 +2550,46 @@ fn outbox_files(conn: &Connection, id: CommandId) -> Result<Vec<OutboxFile>, Sto
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// [`Store::enqueue`]'s writes, inside `tx`.
+fn enqueue_in(
+    tx: &Transaction<'_>,
+    command: &Command,
+    files: &[AttachedFile],
+) -> Result<(), StoreError> {
+    let written = match &command.kind {
+        CommandKind::SendMessage { session_id, .. } => Some((session_id, ComposerMode::Agent)),
+        CommandKind::RunShell { session_id, .. } => Some((session_id, ComposerMode::Shell)),
+        _ => None,
+    };
+    if let Some((session_id, mode)) = written {
+        tx.execute(
+            &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1 AND {MODE} = ?2"),
+            params![session_id.0.to_string(), mode_sql(mode)],
+        )?;
+        if mode == ComposerMode::Agent {
+            tx.execute(
+                &format!("DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1"),
+                [session_id.0.to_string()],
+            )?;
+            tx.execute(
+                &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
+                [session_id.0.to_string()],
+            )?;
+        }
+    }
+    let inserted = tx.execute(
+        &format!(
+            "INSERT INTO {OUTBOX} ({COMMAND_ID}, {COMMAND}) VALUES (?1, ?2)
+             ON CONFLICT ({COMMAND_ID}) DO NOTHING"
+        ),
+        params![command.id.0.to_string(), to_json(command)?],
+    )?;
+    if inserted == 1 {
+        insert_outbox_files(tx, command.id, files)?;
+    }
+    Ok(())
 }
 
 /// Writes `files` as the entry `id`'s files, in order, within `tx`.

@@ -213,6 +213,35 @@ fn trusting_queues_each_rule_then_approves() {
 }
 
 #[test]
+fn a_refused_approval_saves_none_of_its_rules() {
+    let mut f = Fixture::new();
+    let session = f.session("/srv/a");
+    let id = ApprovalId::new();
+    f.asks(session, id, "git status");
+    let shown = f.open();
+    // The rule's write would succeed on its own; only the approval's fails.
+    f.core
+        .db()
+        .lock()
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_approval BEFORE INSERT ON outbox
+             WHEN NEW.command LIKE '%\"type\":\"resolve_approval\"%'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    let rules = vec![vec!["git".to_owned()]];
+    let failed = f.call(|page, modules| page.trust_and_approve(id, rules, modules));
+    assert_eq!(
+        failed,
+        Err(ApprovalsPageError::NotSaved {
+            session: shown.items[0].session_title.clone()
+        })
+    );
+    assert_eq!(f.queued(), []);
+    assert_eq!(f.open(), shown);
+}
+
+#[test]
 fn an_answer_that_can_not_be_saved_says_so_and_still_waits() {
     let mut f = Fixture::new();
     let session = f.session("/srv/a");

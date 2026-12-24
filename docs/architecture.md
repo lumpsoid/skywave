@@ -517,8 +517,10 @@ the daemon's appends, which would otherwise stop `serve` (below).
   (`skywave_safety::simple_commands`) as rule candidates. The approval panel
   offers the same candidates for the approval's `shell` command (so a
   subagent's too) as **Trust…**. **Trust and approve** sends one
-  `SetSafetyRule` per kept prefix, then approves: a rule is checked when a
-  call arrives, never against an approval already pending (D61).
+  `SetSafetyRule` per kept prefix, then approves, all queued in one
+  transaction (`Action::TrustAndApprove`), so a refused write stores no rule
+  without its approval: a rule is checked when a call arrives, never against
+  an approval already pending (D61).
 
   Both events carry the `shell` command. A device can then send
   `SafetyCheckFeedback` on such a call: `ShouldApprove` where a person was
@@ -1935,7 +1937,7 @@ no longer decodes rather than failing.
   It reads the same list through `Core::approvals`, which moves no screen of
   the core and reads the sessions it lacks facts for on each call. An answer
   names its approval, so one that another device answered first changes
-  nothing; Trust… is one intent, which sets the rules and then approves. A
+  nothing; Trust… is one intent, which sets the rules and approves in one write. A
   failed answer shows on the page until the user's next one. Open on an item
   goes to its session, and back from there returns to the page, unless that
   session lay under it.
