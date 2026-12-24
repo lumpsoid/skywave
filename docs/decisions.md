@@ -1574,8 +1574,10 @@ N` (absent = 0 = restart) and appends; any other N answers
   the partial.
 - The device starts at the held bytes (0 if more than the file), re-PUTs
   from 0 once after a `HashMismatch` to a resumed PUT, and gives up after
-  3 PUTs with a retryable transport error, so the next attempt starts
-  from the HEAD again.
+  3 PUTs (`Uploaded::GaveUp`), so the next attempt starts from the HEAD
+  again. Until coreaudit-05 (2026-12-24) giving up was a made-up
+  retryable transport error; it is its own verdict, which each caller's
+  rule handles.
 
 **Rejected:**
 - A `Range`-style `Content-Range` on PUT. A custom header with one meaning

@@ -46,6 +46,9 @@ pub enum Uploaded {
     /// The server holds the file.
     Stored,
     Refused(UploadRefusal),
+    /// The server's offset moved at every PUT: start over later, asking what
+    /// it holds. Not a network fault: the server answered every PUT.
+    GaveUp,
 }
 
 /// What to do after a PUT was answered.
@@ -55,9 +58,6 @@ pub enum AfterPut {
     /// PUT again, from [`Resume::from`].
     Again,
     Done(Uploaded),
-    /// The server's offset moved at every PUT: start over later, asking what
-    /// it holds.
-    GiveUp,
 }
 
 /// One upload of a file, from where the server's partial of it ends.
@@ -90,8 +90,8 @@ impl Resume {
     /// What to do now that the PUT from [`Resume::from`] was answered. An
     /// `OffsetMismatch` goes on from what the server has. A `HashMismatch`
     /// of a resumed PUT starts over from 0, as the server dropped its
-    /// partial; one of a whole PUT is final. Either gives up after
-    /// [`UPLOAD_ATTEMPTS`] PUTs.
+    /// partial; one of a whole PUT is final. Either gives up
+    /// ([`Uploaded::GaveUp`]) after [`UPLOAD_ATTEMPTS`] PUTs.
     pub fn after(&mut self, answer: &UploadResult) -> AfterPut {
         let refused = |refusal| AfterPut::Done(Uploaded::Refused(refusal));
         match answer {
@@ -108,7 +108,7 @@ impl Resume {
         if self.puts < UPLOAD_ATTEMPTS {
             AfterPut::Again
         } else {
-            AfterPut::GiveUp
+            AfterPut::Done(Uploaded::GaveUp)
         }
     }
 
@@ -123,12 +123,14 @@ impl Resume {
 pub enum ImageStaging {
     /// The server holds the image.
     Staged,
-    /// A low disk stopped the upload. The message is posted anyway: the
-    /// server then refuses it itself, where waiting here would hold up the
-    /// one outbox.
+    /// A low disk stopped the upload. What the message does then is
+    /// [`Staged::after_image`](crate::engine::staging::Staged::after_image)'s
+    /// to say.
     DiskLow,
     /// The image cannot be staged, and why.
     Refused(AttachmentRefusal),
+    /// Its upload gave up ([`Uploaded::GaveUp`]).
+    GaveUp,
 }
 
 impl From<Uploaded> for ImageStaging {
@@ -139,6 +141,7 @@ impl From<Uploaded> for ImageStaging {
             Uploaded::Refused(
                 refusal @ (UploadRefusal::TooLarge | UploadRefusal::HashMismatch),
             ) => ImageStaging::Refused(refusal.into()),
+            Uploaded::GaveUp => ImageStaging::GaveUp,
         }
     }
 }
@@ -153,6 +156,8 @@ pub enum FileWrite {
     Exists(ContentHash),
     /// The file cannot be written, and why.
     Refused(AttachmentRefusal),
+    /// Its upload gave up ([`Uploaded::GaveUp`]).
+    GaveUp,
 }
 
 /// What to do after a write was answered.
@@ -257,7 +262,7 @@ mod tests {
         let mut upload = Resume::new(10, 0);
         assert_eq!(upload.after(&moved(1)), AfterPut::Again);
         assert_eq!(upload.after(&moved(2)), AfterPut::Again);
-        assert_eq!(upload.after(&moved(3)), AfterPut::GiveUp);
+        assert_eq!(upload.after(&moved(3)), AfterPut::Done(Uploaded::GaveUp));
     }
 
     #[test]
@@ -294,6 +299,7 @@ mod tests {
             AttachmentRefusal::ServerDiskLow
         );
         assert_eq!(ImageStaging::from(Uploaded::Stored), ImageStaging::Staged);
+        assert_eq!(ImageStaging::from(Uploaded::GaveUp), ImageStaging::GaveUp);
         assert_eq!(
             ImageStaging::from(Uploaded::Refused(UploadRefusal::HashMismatch)),
             ImageStaging::Refused(AttachmentRefusal::HashMismatch)

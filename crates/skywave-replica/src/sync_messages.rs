@@ -227,6 +227,21 @@ pub enum SendOutcome {
     Unsent,
 }
 
+impl SendOutcome {
+    /// Whether the command is over by what the server or the device said of
+    /// it, which counts as progress for the link's backoff. One the log is
+    /// to settle is not: the pull that settles it is progress of its own.
+    pub fn settles(&self) -> bool {
+        match self {
+            SendOutcome::Answered(_)
+            | SendOutcome::AttachmentRefused(_)
+            | SendOutcome::FileExists { .. }
+            | SendOutcome::Undeliverable => true,
+            SendOutcome::ReplyLost { .. } | SendOutcome::Unsent => false,
+        }
+    }
+}
+
 /// What the replica's owner answers a connection of the link, or asks of it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinkOrder {
@@ -251,4 +266,28 @@ pub enum LinkOrder {
     TakeBack(CommandId),
     /// The replica could not be read or written: end the connection.
     Failed { message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_command_over_by_what_was_said_of_it_settles() {
+        let accepted = CommandResult::Accepted { seq: Seq(4) };
+        for outcome in [
+            SendOutcome::Answered(accepted),
+            SendOutcome::AttachmentRefused(AttachmentRefusal::Missing),
+            SendOutcome::FileExists {
+                position: 0,
+                existing: ContentHash::of(b"other"),
+            },
+            SendOutcome::Undeliverable,
+        ] {
+            assert!(outcome.settles(), "{outcome:?}");
+        }
+        for outcome in [SendOutcome::ReplyLost { head: Seq(9) }, SendOutcome::Unsent] {
+            assert!(!outcome.settles(), "{outcome:?}");
+        }
+    }
 }

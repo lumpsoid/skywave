@@ -1223,6 +1223,8 @@ no longer decodes rather than failing.
   connection ends (wait, or stop), `engine::outbox` when a send fails (send
   again, give up, or let the log settle it), `engine::upload` when an upload
   or a workdir write is answered (go on from an offset, refuse the file),
+  `engine::staging` when a message's images and files are staged (post it,
+  settle it unposted, or start over) and which draft images to stage,
   `engine::transcription` when a transcription is (upload, ask again, or
   done). The link and the outbox sender
   never touch the replica (D72): they exchange messages (`sync_messages`)
@@ -1271,7 +1273,10 @@ no longer decodes rather than failing.
   interrupted upload (`skywave-upload-offset`, v37), the PUT resumes there:
   an `OffsetMismatch { have }` answer re-PUTs from `have`, a `HashMismatch` to
   a resumed PUT restarts once from 0, and an offset that keeps moving after 3
-  PUTs is a transport error, retried from the HEAD (D58). A missing,
+  PUTs gives the upload up (`Uploaded::GaveUp`, its own verdict, not a
+  transport error): the message is sent again after a resend's backoff, from
+  the HEAD (D58), a transcription starts over, and a workdir push fails with
+  nothing written. A missing,
   unreadable or too-large local file, or an upload the server refuses as too
   large or a hash mismatch, fails the
   message as

@@ -422,6 +422,10 @@ fn push_row(push: &WorkdirPush) -> PushRow {
             "The file changed while it was sent".to_owned(),
             PushStage::Failed,
         ),
+        PushState::Done(PushOutcome::UploadGaveUp) => (
+            "The server kept losing the upload: nothing written. Retry sends it again.".to_owned(),
+            PushStage::Failed,
+        ),
         PushState::Done(PushOutcome::Cancelled) => (
             "Cancelled before writing: nothing written. Retry resumes the upload.".to_owned(),
             PushStage::Failed,

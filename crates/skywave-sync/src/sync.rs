@@ -120,9 +120,10 @@
 //! have their writes refused from then on, until the `Connect` that follows
 //! restarts them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -137,6 +138,7 @@ use skywave_replica::attachment::{attach, attachment_path};
 use skywave_replica::engine::backoff::Backoff;
 use skywave_replica::engine::link::{Ended, LinkError, Next, Reconnect, synced};
 use skywave_replica::engine::outbox::{AfterFailure, Resends};
+use skywave_replica::engine::staging::{DraftStaging, DraftStep, Posting, Staged};
 use skywave_replica::engine::upload::{
     AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
 };
@@ -197,11 +199,6 @@ impl EngineConfig {
             connector: Arc::new(connector),
             wall_clock: WallClock::system(),
         }
-    }
-
-    /// The wait after failure number `failures` in a row, freshly jittered.
-    pub(crate) fn backoff_delay(&self, failures: u32) -> Duration {
-        self.backoff.delay(failures, self.jitter.sample())
     }
 }
 
@@ -1164,46 +1161,16 @@ async fn send(
         let handed_over = next(commands).await;
         let id = handed_over.command.id;
         let outcome = send_command(connection, &handed_over, taken_back, resends).await?;
-        if settles(&outcome) {
+        if outcome.settles() {
             progress.store(true, Ordering::Relaxed);
         }
         connection.report(LinkReport::Sent { id, outcome });
     }
 }
 
-/// Whether the command is over by what the server or the device said of it.
-/// One the log is to settle is not: the pull that settles it is progress of
-/// its own.
-fn settles(outcome: &SendOutcome) -> bool {
-    match outcome {
-        SendOutcome::Answered(_)
-        | SendOutcome::AttachmentRefused(_)
-        | SendOutcome::FileExists { .. }
-        | SendOutcome::Undeliverable => true,
-        SendOutcome::ReplyLost { .. } | SendOutcome::Unsent => false,
-    }
-}
-
-/// What staging a message's images and files came to.
-enum Staged {
-    /// Post the message: its images are staged, or a low disk stopped the
-    /// uploads, and its files are in the workdir.
-    Post,
-    /// The message cannot be posted, and why.
-    Refused(AttachmentRefusal),
-    /// The user took the message back meanwhile: it is not posted.
-    Withdrawn,
-    /// The workdir holds other content at file `position`'s name, with the
-    /// hash `existing`: the message cannot be posted.
-    Exists {
-        position: usize,
-        existing: ContentHash,
-    },
-}
-
 /// Uploads the images a `SendMessage` names, in order, so the server holds
-/// them staged when the message is posted. [`Staged::Post`] means post now;
-/// [`Staged::Refused`] means the message cannot be posted, and why.
+/// them staged when the message is posted. What each image's staging means
+/// for the message is [`Staged::after_image`]'s to say.
 ///
 /// Every hash is checked with a HEAD on every attempt, and the ones not
 /// staged are PUT from the local file. Nothing is remembered between
@@ -1211,12 +1178,8 @@ enum Staged {
 /// cached "staged" would post an image the server no longer holds. A local
 /// file that is missing or unreadable, or over [`ATTACHMENT_MAX_BYTES`], is
 /// refused without an upload, as is an upload the server refuses as too
-/// large, not an image or a hash mismatch. A `DiskLow` answer stops the
-/// uploads and posts the message anyway: the server then refuses it with a
-/// stored `DiskLow` rejection like any message on a low disk. Waiting here
-/// would hold up the one outbox, interrupts and approvals included. A
-/// transport error is returned for [`send_command`] to handle, as its
-/// request's error would be.
+/// large, not an image or a hash mismatch. A transport error is returned for
+/// [`send_command`] to handle, as its request's error would be.
 ///
 /// Whether the user took the message back is looked at before each image's
 /// HEAD, and [`Staged::Withdrawn`] stops everything. A PUT already in flight
@@ -1233,10 +1196,9 @@ async fn stage_attachments(
         if taken_back.has(command.id) {
             return Ok(Staged::Withdrawn);
         }
-        match stage_one(connection.transport, &connection.ctx.data_dir, sha).await? {
-            ImageStaging::Staged => {}
-            ImageStaging::DiskLow => break,
-            ImageStaging::Refused(reason) => return Ok(Staged::Refused(reason)),
+        let staging = stage_one(connection.transport, &connection.ctx.data_dir, sha).await?;
+        if let ControlFlow::Break(staged) = Staged::after_image(staging) {
+            return Ok(staged);
         }
     }
     Ok(Staged::Post)
@@ -1277,10 +1239,8 @@ async fn stage_one(
 }
 
 /// Writes the files a message carries into the workdir root, in order, so
-/// they are there when it is posted. [`Staged::Post`] means post now: every
-/// file is written, or the message has none. A file the workdir already holds
-/// with other content stops the message as [`Staged::Exists`], and a file
-/// that cannot be written as [`Staged::Refused`]. The user taking the message
+/// they are there when it is posted. What each file's write means for the
+/// message is [`Staged::after_file`]'s to say. The user taking the message
 /// back is checked as [`stage_attachments`] checks it. A transport error is
 /// returned for [`send_command`] to handle.
 async fn write_files(
@@ -1296,10 +1256,9 @@ async fn write_files(
         if taken_back.has(command.id) {
             return Ok(Staged::Withdrawn);
         }
-        match write_one(transport, &ctx.data_dir, *session_id, &file.file).await? {
-            FileWrite::Written => {}
-            FileWrite::Exists(existing) => return Ok(Staged::Exists { position, existing }),
-            FileWrite::Refused(reason) => return Ok(Staged::Refused(reason)),
+        let write = write_one(transport, &ctx.data_dir, *session_id, &file.file).await?;
+        if let ControlFlow::Break(staged) = Staged::after_file(position, write) {
+            return Ok(staged);
         }
     }
     Ok(Staged::Post)
@@ -1338,8 +1297,9 @@ pub(crate) async fn hash_file(path: &Path) -> std::io::Result<(ContentHash, u64)
 }
 
 /// Uploads `file` as `sha256` from the `held` bytes the server keeps of an
-/// interrupted upload, going on after each answer as [`Resume`] says. One it
-/// gives up on is a retryable error: the caller starts from the HEAD.
+/// interrupted upload, going on after each answer as [`Resume`] says, until
+/// it ends: stored, refused, or given up ([`Uploaded::GaveUp`]), which the
+/// caller's rule handles.
 pub(crate) async fn upload_resuming(
     transport: &dyn Transport,
     sha256: ContentHash,
@@ -1354,9 +1314,6 @@ pub(crate) async fn upload_resuming(
         match resume.after(&answer) {
             AfterPut::Again => {}
             AfterPut::Done(uploaded) => return Ok(uploaded),
-            AfterPut::GiveUp => {
-                return Err(TransportError::Io("upload offset kept moving".to_owned()));
-            }
         }
     }
 }
@@ -1416,6 +1373,7 @@ async fn write_one(
             match upload_resuming(transport, sha, upload, held).await? {
                 Uploaded::Stored => {}
                 Uploaded::Refused(refusal) => return Ok(FileWrite::Refused(refusal.into())),
+                Uploaded::GaveUp => return Ok(FileWrite::GaveUp),
             }
         }
         let answer = transport.write_workdir_file(&request).await?;
@@ -1483,6 +1441,7 @@ pub(crate) async fn push_workdir_file(
                 Uploaded::Refused(refusal) => {
                     return Ok(Err(PushOutcome::UploadRefused(refusal)));
                 }
+                Uploaded::GaveUp => return Ok(Err(PushOutcome::UploadGaveUp)),
             }
         }
         Ok::<_, TransportError>(Ok(sha))
@@ -1517,65 +1476,40 @@ pub(crate) async fn push_workdir_file(
 /// gains as soon as it gains them, so on a bad link the bytes are usually on
 /// the server before the message is sent. It runs beside the pull and the
 /// outbox sender, and wakes when a draft gains images
-/// ([`Request::DraftImagesChanged`]).
-///
-/// Each image is staged once per connection. `done` only stops this loop
-/// from repeating itself; nothing else trusts it. The outbox still HEADs
-/// every hash before it posts a message, since the server unlinks the staged
-/// files a message uses. Abandoned drafts leave staged files behind, which
-/// the server's own cap and age eviction remove. A refused or missing image
-/// is marked done and left for the outbox to report when its message is
-/// sent. A transport error waits a backoff and tries again: it never ends
-/// the connection, as the pull is what notices a dead link.
+/// ([`Request::DraftImagesChanged`]). Which images it stages, and how long it
+/// waits after a failure, is [`DraftStaging`]'s to say. Abandoned drafts
+/// leave staged files behind, which the server's own cap and age eviction
+/// remove.
 async fn stage_drafts(
     connection: Connection<'_>,
     draft_images: &mut mpsc::UnboundedReceiver<Vec<ContentHash>>,
 ) -> Result<Infallible, LinkError> {
     let Connection { ctx, transport, .. } = connection;
-    let mut done: HashSet<ContentHash> = HashSet::new();
-    let mut failures = 0u32;
+    let mut drafts = DraftStaging::default();
     loop {
         connection.report(LinkReport::DraftImages);
-        let wanted: Vec<ContentHash> = next(draft_images)
-            .await
-            .into_iter()
-            .filter(|sha| !done.contains(sha))
-            .collect();
+        let wanted = drafts.wanted(next(draft_images).await);
         if wanted.is_empty() {
             ctx.drafts.notified().await;
             continue;
         }
-        let mut failed = false;
         for sha in wanted {
-            match stage_one(transport, &ctx.data_dir, sha).await {
-                Ok(ImageStaging::Staged) => {}
-                Ok(ImageStaging::DiskLow) => {
-                    tracing::debug!(sha256 = %sha.to_hex(), "disk low; left for the outbox");
+            let staging = stage_one(transport, &ctx.data_dir, sha).await;
+            match &staging {
+                Ok(staged) => {
+                    tracing::debug!(?staged, sha256 = %sha.to_hex(), "draft image staged")
                 }
-                Ok(ImageStaging::Refused(reason)) => {
-                    tracing::debug!(
-                        ?reason,
-                        sha256 = %sha.to_hex(),
-                        "refused; left for the outbox"
-                    );
-                }
-                Err(error) => {
-                    tracing::debug!(%error, "staging a draft image failed; trying again later");
-                    failed = true;
-                    break;
-                }
+                Err(error) => tracing::debug!(%error, "staging a draft image failed"),
             }
-            done.insert(sha);
-        }
-        if failed {
-            failures = failures.saturating_add(1);
-            let after = ctx.config.backoff_delay(failures);
-            tokio::select! {
-                () = tokio::time::sleep(after) => {}
-                () = ctx.drafts.notified() => {}
+            let unit = ctx.config.jitter.sample();
+            if let DraftStep::Wait(after) = drafts.staged(sha, &staging, &ctx.config.backoff, unit)
+            {
+                tokio::select! {
+                    () = tokio::time::sleep(after) => {}
+                    () = ctx.drafts.notified() => {}
+                }
+                break;
             }
-        } else {
-            failures = 0;
         }
     }
 }
@@ -1595,12 +1529,11 @@ async fn stage_drafts(
 /// read after the reply came back, so it covers any event the command logged.
 ///
 /// Before the request, a message's images are staged ([`stage_attachments`]),
-/// then its files are written into the workdir ([`write_files`]). An image or
-/// file that cannot be staged or written settles the message as
-/// `AttachmentRefused`, final and never posted, and the link stays up. A
-/// transport error while staging is handled as the same error from the
-/// request itself, and the staging runs again on the resend. A command taken
-/// back before its request leaves is not posted.
+/// then its files are written into the workdir ([`write_files`]); what that
+/// came to decides whether it is posted ([`Staged::posting`]), and the link
+/// stays up either way. A transport error while staging is handled as the
+/// same error from the request itself, and the staging runs again on the
+/// resend, as it does after an upload that gave up.
 async fn send_command(
     connection: Connection<'_>,
     handed_over: &HandedOver,
@@ -1614,36 +1547,25 @@ async fn send_command(
         Ok(Staged::Post) => write_files(connection, handed_over, taken_back).await,
         other => other,
     };
-    let answered = match staged {
-        Ok(Staged::Post) if !taken_back.has(id) => transport.send_command(command).await,
-        Ok(Staged::Post | Staged::Withdrawn) => {
-            tracing::debug!(?id, "taken back before it was posted; not posting it");
-            return Ok(SendOutcome::Unsent);
+    let backoff = &ctx.config.backoff;
+    let error = match staged.map(|staged| staged.posting(taken_back.has(id))) {
+        Ok(Posting::Post) => match transport.send_command(command).await {
+            Ok(result) => return Ok(SendOutcome::Answered(result)),
+            Err(error) => error,
+        },
+        Ok(Posting::Settle(outcome)) => {
+            tracing::info!(?id, ?outcome, "not posting the message");
+            return Ok(outcome);
         }
-        Ok(Staged::Refused(reason)) => {
-            tracing::warn!(
-                ?reason,
-                ?id,
-                "the outbox could not stage an attachment; giving up on the message"
-            );
-            return Ok(SendOutcome::AttachmentRefused(reason));
+        Ok(Posting::StartOver) => {
+            let after = resends.upload_gave_up(id, backoff, ctx.config.jitter.sample());
+            tracing::debug!(?id, ?after, "an upload kept restarting; sending again");
+            return Ok(resend_after(after, id, taken_back).await);
         }
-        Ok(Staged::Exists { position, existing }) => {
-            tracing::warn!(
-                ?id,
-                position,
-                "a message file is in the workdir with other content; giving up on the message"
-            );
-            return Ok(SendOutcome::FileExists { position, existing });
-        }
-        Err(error) => Err(error),
-    };
-    let error = match answered {
-        Ok(result) => return Ok(SendOutcome::Answered(result)),
         Err(error) => error,
     };
     let unit = ctx.config.jitter.sample();
-    match resends.after(id, &error, &ctx.config.backoff, unit) {
+    match resends.after(id, &error, backoff, unit) {
         AfterFailure::GiveUp => {
             tracing::warn!(%error, ?id, "server refused the command; giving up on it");
             Ok(SendOutcome::Undeliverable)
@@ -1655,19 +1577,25 @@ async fn send_command(
         }
         AfterFailure::Resend(after) => {
             tracing::debug!(%error, ?id, ?after, "command not answered; sending again");
-            tokio::select! {
-                () = tokio::time::sleep(after) => {}
-                () = taken_back.wait(id) => {}
-            }
-            Ok(SendOutcome::Unsent)
+            Ok(resend_after(after, id, taken_back).await)
         }
         AfterFailure::EndConnection => Err(error.into()),
     }
 }
 
+/// Waits `after` before command `id` is sent again, or less if the user takes
+/// it back meanwhile: either way it is [`SendOutcome::Unsent`].
+async fn resend_after(after: Duration, id: CommandId, taken_back: &TakenBack) -> SendOutcome {
+    tokio::select! {
+        () = tokio::time::sleep(after) => {}
+        () = taken_back.wait(id) => {}
+    }
+    SendOutcome::Unsent
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, VecDeque};
+    use std::collections::{HashMap, HashSet, VecDeque};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
@@ -3792,8 +3720,8 @@ mod tests {
         );
     }
 
-    /// An offset that keeps moving is three PUTs and then a retryable error,
-    /// and the next attempt starts again from the HEAD.
+    /// An offset that keeps moving is three PUTs, then the upload gives up
+    /// and the message is sent again after a backoff, from the HEAD.
     #[tokio::test(start_paused = true)]
     async fn an_offset_that_keeps_moving_backs_off_to_the_head() {
         let dir = tempfile::tempdir().unwrap();

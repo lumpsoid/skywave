@@ -164,6 +164,9 @@ pub enum PushOutcome {
     Unreadable { reason: String },
     /// The upload was refused; nothing was written.
     UploadRefused(UploadRefusal),
+    /// The upload gave up, as the server's offset moved at every PUT;
+    /// nothing was written. Pushing again starts it over.
+    UploadGaveUp,
     /// The server's answer to the write.
     Written(WriteFileResult),
     /// Cancelled by the user before its write was sent: nothing was

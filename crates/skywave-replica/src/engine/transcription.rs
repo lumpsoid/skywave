@@ -61,7 +61,9 @@ impl Asking {
         }
     }
 
-    /// What to do now that staging the recording ended as `staged`.
+    /// What to do now that staging the recording ended as `staged`. An
+    /// upload that gave up starts over after a backoff, as a failure the
+    /// link can fix does.
     pub fn staged(
         &mut self,
         staged: Result<Uploaded, TransportError>,
@@ -82,6 +84,7 @@ impl Asking {
                     reason: "the recording changed while it was sent".into(),
                 },
             })),
+            Ok(Uploaded::GaveUp) => self.start_over(backoff, unit),
             Err(error) => self.failed(error, backoff, unit),
         }
     }
@@ -92,6 +95,11 @@ impl Asking {
         if !error.is_retryable() {
             return Step::Done(Err(error));
         }
+        self.start_over(backoff, unit)
+    }
+
+    /// Starts over after a backoff for one more failure in a row.
+    fn start_over(&mut self, backoff: &Backoff, unit: f64) -> Step {
         self.staged = false;
         self.failures = self.failures.saturating_add(1);
         Step::StartOver(backoff.delay(self.failures, unit))
@@ -176,6 +184,18 @@ mod tests {
             staged(&mut Asking::default(), Err(refused())),
             Step::Done(Err(refused()))
         );
+    }
+
+    #[test]
+    fn an_upload_that_gave_up_starts_over_after_a_backoff() {
+        let mut asking = Asking::default();
+        assert_eq!(staged(&mut asking, Ok(Uploaded::GaveUp)), backoff(1));
+        assert_eq!(
+            answered(&mut asking, Ok(TranscribeResult::NotStaged)),
+            Step::Stage,
+            "staged again"
+        );
+        assert_eq!(staged(&mut asking, Ok(Uploaded::GaveUp)), backoff(2));
     }
 
     #[test]

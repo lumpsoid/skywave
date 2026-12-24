@@ -7,5 +7,6 @@ pub mod link;
 pub mod outbox;
 pub mod projection;
 pub mod search;
+pub mod staging;
 pub mod transcription;
 pub mod upload;

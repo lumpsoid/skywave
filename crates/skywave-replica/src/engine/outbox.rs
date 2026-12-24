@@ -94,6 +94,16 @@ impl Resends {
         }
         AfterFailure::EndConnection
     }
+
+    /// How long to wait before sending command `id` again, staging from the
+    /// start, after an upload before its request gave up
+    /// ([`Uploaded::GaveUp`](crate::engine::upload::Uploaded::GaveUp)). Like
+    /// a request that failed on its own, it is no answer about the command:
+    /// it is sent again as often as it takes, with the same backoff.
+    pub fn upload_gave_up(&mut self, id: CommandId, backoff: &Backoff, unit: f64) -> Duration {
+        let count = self.failed_requests.note(id);
+        backoff.delay(count, unit)
+    }
 }
 
 /// A count of failures of the command at the head of the outbox.
@@ -354,6 +364,23 @@ mod tests {
             let _ = after(resends, id, TransportError::Timeout);
         }
         assert_eq!(after(resends, id, TransportError::Timeout), resend(8));
+    }
+
+    #[test]
+    fn an_upload_that_gave_up_resends_as_a_failed_request_does() {
+        let resends = &mut Resends::default();
+        let id = CommandId::new();
+        let gave_up = |resends: &mut Resends| resends.upload_gave_up(id, &BACKOFF, 1.0);
+        assert_eq!(gave_up(resends), Duration::from_secs(1));
+        assert_eq!(after(resends, id, TransportError::Timeout), resend(2));
+        assert_eq!(gave_up(resends), Duration::from_secs(4));
+        assert_eq!(
+            after(resends, id, TransportError::BadStatus(500)),
+            resend(1),
+            "no server error"
+        );
+        resends.connected();
+        assert_eq!(gave_up(resends), Duration::from_secs(1));
     }
 
     #[test]
