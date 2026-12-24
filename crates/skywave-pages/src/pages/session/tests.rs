@@ -744,6 +744,14 @@ impl Fixture {
         self.open().now
     }
 
+    /// The Now strip of the page of the subagent `call` started.
+    fn open_subagent_now(&mut self, call: CallId) -> Now {
+        let session = self.session;
+        self.call(|page, modules| page.open_subagent(2, session, call, Instant::now(), modules))
+            .unwrap()
+            .now
+    }
+
     fn state_is(&self, state: skywave_proto::SessionState) {
         self.log(EventKind::SessionStateChanged(state));
     }
@@ -909,13 +917,7 @@ fn in_a_subagents_view_the_strip_is_the_subagents() {
     f.calls(None, "Read", ToolKind::FileRead, "a.rs");
     assert_eq!(f.now().step, step(Some("Read"), "a.rs"));
 
-    f.core
-        .dispatch(Action::ViewSubagent {
-            session_id: f.session,
-            call: Some(background),
-        })
-        .unwrap();
-    let now = f.now();
+    let now = f.open_subagent_now(background);
     assert_eq!(now.state, NowState::Working);
     assert_eq!(now.state_label, "running · 1 step · Backoff::");
     assert_eq!(now.step, step(Some("Grep"), "Backoff::"));
@@ -925,13 +927,7 @@ fn in_a_subagents_view_the_strip_is_the_subagents() {
     assert!(now.can_interrupt, "the turn goes on beside it");
 
     // It has no task: it ends with the turn.
-    f.core
-        .dispatch(Action::ViewSubagent {
-            session_id: f.session,
-            call: Some(foreground),
-        })
-        .unwrap();
-    let now = f.now();
+    let now = f.open_subagent_now(foreground);
     assert_eq!(now.step, step(Some("Bash"), "ls src"));
     assert_eq!(now.stop.unwrap().target, StopTarget::Interrupt);
 }
