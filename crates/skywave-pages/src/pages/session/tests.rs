@@ -507,7 +507,7 @@ fn covered(core: &Core) -> bool {
 }
 
 #[test]
-fn a_close_covers_the_session_until_the_next_open_and_a_late_close_does_not() {
+fn a_close_or_a_cover_puts_the_session_out_of_view_until_the_next_open() {
     let mut f = Fixture::new();
     let session = f.session;
     f.on_screen();
@@ -515,19 +515,23 @@ fn a_close_covers_the_session_until_the_next_open_and_a_late_close_does_not() {
 
     f.call(|page, modules| page.close(1, Instant::now(), modules));
     assert!(covered(&f.core));
-
     f.call(|page, modules| page.open(2, session, Instant::now(), modules));
+    f.call(|page, modules| page.cover(2, Instant::now(), modules));
+    assert!(covered(&f.core));
+
+    f.call(|page, modules| page.open(3, session, Instant::now(), modules));
     assert!(!covered(&f.core));
+    f.call(|page, modules| page.cover(2, Instant::now(), modules));
     f.call(|page, modules| page.close(1, Instant::now(), modules));
     assert!(!covered(&f.core));
 }
 
 #[test]
-fn back_from_a_close_the_app_screen_shows_again() {
+fn back_from_a_cover_the_app_screen_shows_again() {
     let mut f = Fixture::new();
     let session = f.session;
     f.on_app_screen();
-    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    f.call(|page, modules| page.cover(1, Instant::now(), modules));
 
     let back = f
         .call(|page, modules| page.open(2, session, Instant::now(), modules))
@@ -536,7 +540,7 @@ fn back_from_a_close_the_app_screen_shows_again() {
 
     let other = SessionId::new();
     f.create(other);
-    f.call(|page, modules| page.close(2, Instant::now(), modules));
+    f.call(|page, modules| page.cover(2, Instant::now(), modules));
     f.call(|page, modules| page.open(3, other, Instant::now(), modules));
     let again = f
         .call(|page, modules| page.open(4, session, Instant::now(), modules))

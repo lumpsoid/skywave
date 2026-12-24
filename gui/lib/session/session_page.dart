@@ -50,7 +50,7 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// holder. What a row action asks of Dart (copy, open a file, scroll to a
 /// row) it does once, and says its note under the row. A session and its
 /// subagents' views, each a page of its own, share the channel: the one
-/// [onTop] opens it, and closes it once covered, so Rust knows the session
+/// [onTop] opens it, and covers it once covered, so Rust knows the session
 /// is out of view.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
@@ -300,8 +300,8 @@ class _SessionPageState extends State<SessionPage> {
     if (moved || !widget.onTop) _renaming = null;
     final hit =
         widget.onTop && widget.hit != null && !identical(widget.hit, _hitSent);
-    // Covered, the session is out of view: Rust hears it by the close.
-    if (!widget.onTop && oldWidget.onTop) _close();
+    // Covered, the session is out of view: Rust hears it by the cover.
+    if (!widget.onTop && oldWidget.onTop) _close(covered: true);
     if (moved || (widget.onTop && !oldWidget.onTop) || hit) _open();
     // After the frame: the sheet rebuilds from this, not during our build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -341,10 +341,15 @@ class _SessionPageState extends State<SessionPage> {
     });
   }
 
-  /// Ends the page's last visit, if one is open.
-  void _close() {
+  /// Ends the page's last visit, if one is open: [covered] by another page,
+  /// or gone.
+  void _close({required bool covered}) {
     if (_visit case final visit?) {
-      widget.channel.send(SessionIntentClose(visit: visit));
+      widget.channel.send(
+        covered
+            ? SessionIntentCover(visit: visit)
+            : SessionIntentClose(visit: visit),
+      );
     }
     _visit = null;
   }
@@ -352,7 +357,7 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void dispose() {
     widget.channel.epoch.removeListener(_open);
-    _close();
+    _close(covered: false);
     unawaited(_subscription.cancel());
     _shown.dispose();
     _composerFocus.dispose();

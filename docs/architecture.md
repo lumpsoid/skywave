@@ -2522,7 +2522,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   its directory), and is `Back` on a screen of Rust's.
   A page under the top one stays built, and one of Rust's sends nothing
   meanwhile. A session under a page of Dart's stays the core's open one, but is
-  not in view: the session page sends `Close` once covered and `Open` once back on top, and its
+  not in view: the session page sends `Cover` once covered (`Close` once gone) and `Open` once back on top, and its
   controller tells the core (`Action::CoverSession`), so meanwhile its approvals count as
   elsewhere, a long shell run there alerts, and nothing is marked read. The re-pair notice covers the whole stack, unless the pairing page
   is on top; back from that brings the notice again. A device never paired is

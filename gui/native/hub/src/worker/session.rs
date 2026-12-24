@@ -42,6 +42,7 @@ impl PageIntent for SessionIntent {
         match self {
             SessionIntent::Open { epoch, .. } => Some(*epoch),
             SessionIntent::Close { .. }
+            | SessionIntent::Cover { .. }
             | SessionIntent::SetMode { .. }
             | SessionIntent::SetModel { .. }
             | SessionIntent::SetEffort { .. }
@@ -171,6 +172,10 @@ fn screen(
         }
         SessionIntent::Close { visit } => {
             page.close(visit, now, modules);
+            return Ok(None);
+        }
+        SessionIntent::Cover { visit } => {
+            page.cover(visit, now, modules);
             return Ok(None);
         }
         SessionIntent::SetMode { session_id, mode } => page.set_mode(

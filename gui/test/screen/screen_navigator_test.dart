@@ -1350,13 +1350,13 @@ void main() {
       expect(sent.whereType<GuiIntentAct>(), isEmpty);
     });
 
-    testWidgets('closes the session page under it, which opens again once '
+    testWidgets('covers the session page under it, which opens again once '
         'back on top', (tester) async {
       await open(tester);
       final opened = session.sent.whereType<SessionIntentOpen>().last;
       expect(
         session.sent.last,
-        SessionIntentClose(visit: opened.visit),
+        SessionIntentCover(visit: opened.visit),
         reason: 'covered, the session is out of view',
       );
       await tester.binding.handlePopRoute();

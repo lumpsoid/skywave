@@ -243,8 +243,8 @@ pub struct SessionPage {
     /// The last `rev` the recreate prompt's fields were filled at, kept over a
     /// close, so an edit of an earlier prompt fits no later one.
     prompt_revs: u32,
-    /// The session whose app screen showed when the page closed: a page of
-    /// Dart's covered it, and back on top it shows the app screen again.
+    /// The session whose app screen showed when a page of the head's covered
+    /// the page ([`SessionPage::cover`]): back on top it shows it again.
     app_screen_kept: Option<SessionId>,
 }
 
@@ -274,7 +274,7 @@ impl SessionPage {
     /// Opens the page for `visit` on `session`, in place of the session it was
     /// open on, whose draft is saved first. On the same session the app screen
     /// stays open, and the composer keeps what was typed under a new `rev`, so
-    /// the view built anew takes it; back from a close on the same session, the
+    /// the view built anew takes it; back from a cover on the same session, the
     /// app screen shows again if it showed. The session is in view from then
     /// on. `None` while the replica does not hold `session`: the screen comes
     /// once it does.
@@ -341,7 +341,19 @@ impl SessionPage {
     /// Closes the page if `visit` is the one it was opened for, saves its draft,
     /// and tells the replica its session is out of view (covered) until the
     /// next `Open`; a `Close` that comes after the next `Open` changes nothing.
+    /// Leaving the session closes the app screen.
     pub fn close(&mut self, visit: u32, now: Instant, modules: SessionModules<'_>) {
+        self.end(visit, false, now, modules);
+    }
+
+    /// Closes the page as [`SessionPage::close`] does, for a page of the head's
+    /// that covers it: back on top, its next `Open` on the same session shows
+    /// the app screen again if it showed.
+    pub fn cover(&mut self, visit: u32, now: Instant, modules: SessionModules<'_>) {
+        self.end(visit, true, now, modules);
+    }
+
+    fn end(&mut self, visit: u32, covered: bool, now: Instant, modules: SessionModules<'_>) {
         if let State::Open {
             visit: open,
             session,
@@ -352,7 +364,7 @@ impl SessionPage {
         {
             // Seen by now.
             self.preparations.clear_refusals(session);
-            self.app_screen_kept = app_screen.then_some(session);
+            self.app_screen_kept = (covered && app_screen).then_some(session);
             self.state = State::Closed;
             self.effects = Effects::default();
             self.save_now(now, modules);

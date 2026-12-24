@@ -451,6 +451,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         | Request::Session(
             SessionIntent::Open { .. }
             | SessionIntent::Close { .. }
+            | SessionIntent::Cover { .. }
             | SessionIntent::RetryLink { .. }
             | SessionIntent::ViewContext { .. }
             | SessionIntent::ViewSubagent { .. }

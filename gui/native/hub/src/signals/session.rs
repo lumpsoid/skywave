@@ -471,6 +471,12 @@ pub enum SessionIntent {
         rev: u32,
         text: String,
     },
+    /// A page of Dart's covers the page of `visit`: it ends as by `Close`,
+    /// but what it showed (the app screen) shows again at its next `Open`.
+    /// One that comes after the next `Open` changes nothing.
+    Cover {
+        visit: u32,
+    },
 }
 
 /// A search page hit to open a session at.
