@@ -135,6 +135,7 @@ enum State {
 impl LinkPage {
     /// Opens the page for `visit`.
     pub fn open(&mut self, visit: u32, core: &Core, now: i64) -> LinkScreen {
+        self.follow(core);
         let shown = self.look(core, now);
         self.state = State::Open {
             visit,
@@ -222,6 +223,7 @@ impl LinkPage {
     /// closed, and when it is the one already shown: most changes to the
     /// replica are not the link's.
     pub fn synced(&mut self, core: &Core, now: i64) -> Option<LinkScreen> {
+        self.follow(core);
         let next = self.look(core, now);
         match &mut self.state {
             State::Open { shown, .. } if **shown != next => {
@@ -234,6 +236,7 @@ impl LinkPage {
 
     /// The screen as it stands, taken as shown; `None` while closed.
     fn answer(&mut self, core: &Core, now: i64) -> Option<LinkScreen> {
+        self.follow(core);
         let next = self.look(core, now);
         let State::Open { shown, .. } = &mut self.state else {
             return None;
@@ -242,13 +245,19 @@ impl LinkPage {
         Some(next)
     }
 
-    fn look(&mut self, core: &Core, now: i64) -> LinkScreen {
+    /// Follows the link: a dismissed re-pair notice is forgotten once the
+    /// link has none, so the next stop shows its own.
+    fn follow(&mut self, core: &Core) {
+        self.repair_dismissed &= repair(&core.link_facts().link).is_some();
+    }
+
+    /// The screen for the link as it is now. Changes nothing.
+    fn look(&self, core: &Core, now: i64) -> LinkScreen {
         let mut next = screen(
             &core.link_facts(),
             self.dismissed.as_deref(),
             DateTime::from_timestamp(now, 0),
         );
-        self.repair_dismissed &= next.repair.is_some();
         if self.repair_dismissed {
             next.repair = None;
         }

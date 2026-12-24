@@ -162,6 +162,7 @@ where
             return None;
         };
         self.query = clean_query(query);
+        open.follow(&self.query, modules.core);
         open.start(&self.query, modules.core);
         Some(open.answer(&self.query, modules.core, now, &self.zone))
     }
@@ -216,6 +217,7 @@ where
         let State::Open(open) = &mut self.state else {
             return None;
         };
+        open.follow(&self.query, modules.core);
         let before = open.shown.take();
         let next = open.answer(&self.query, modules.core, now, &self.zone);
         (before.as_ref() != Some(&next)).then_some(next)
@@ -240,8 +242,19 @@ impl Opened {
         self.start(query, core);
     }
 
-    /// The page as the replica now has it, kept as the last answer. A scope
-    /// whose session is gone becomes every session.
+    /// Follows the replica: a scope whose session is gone becomes every
+    /// session, searched anew.
+    fn follow(&mut self, query: &str, core: &Core) {
+        if self
+            .scope
+            .is_some_and(|session| core.session_title(session).is_none())
+        {
+            self.widen(query, core);
+        }
+    }
+
+    /// The page as the replica now has it, kept as the last answer. Searches
+    /// nothing: [`Opened::follow`] first drops a scope whose session is gone.
     fn answer<Tz: TimeZone>(
         &mut self,
         query: &str,
@@ -258,9 +271,6 @@ impl Opened {
                 title: clean_line(&title),
             })
         });
-        if scope.is_none() && self.scope.is_some() {
-            self.widen(query, core);
-        }
         let now = DateTime::<Utc>::from_timestamp(now, 0).unwrap_or_default();
         let (found_query, hits) = match &self.found {
             Some((query, found)) => (
