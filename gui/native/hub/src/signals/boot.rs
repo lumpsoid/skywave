@@ -42,7 +42,7 @@ pub struct BootFailed {
     pub unreadable: bool,
 }
 
-/// The hub panicked (its task, or the dispatch thread): `message` is the
+/// The hub panicked (its task, the worker's thread or the sync engine): `message` is the
 /// panic's. The core is closed and nothing the GUI sends is acted on until
 /// Dart sends [`Boot`] again, which opens the core afresh and answers
 /// [`Booted`] (or [`BootFailed`]). Off screen with the background service

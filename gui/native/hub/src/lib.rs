@@ -1,15 +1,14 @@
-//! The rinf bridge between `skywave-replica` and the Flutter GUI: turns Dart
-//! signals into core actions and core snapshots into Rust signals. It holds
-//! no business logic: what the head decides is skywave-present's, driven
-//! the way the TUI drives it. Entry point of the Rust side of the app.
+//! The rinf bridge between the page controllers (`skywave-pages`) and the
+//! Flutter GUI (`ARCH-CORE-HEAD.md`): maps each page's intents to its
+//! controller and its screens to signals. It holds no business logic. Entry
+//! point of the Rust side of the app, and its composition root.
 //!
 //! - [`signals`]: the Dart contract.
-//! - `screen`, `intents`, `views`: the mapping, one feature each.
-//! - `notify`: system notification ids, one per session.
+//! - `screen`, `intents`, `views`, `crop`: lossless conversions the pages'
+//!   mappings share.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
 //!   `boot`: opening the core and closing it.
-//! - `worker`: the thread that runs the pages that left the head, one
-//!   request at a time (`ARCH-CORE-HEAD.md`).
+//! - `worker`: the thread that owns every page, one request at a time.
 //! - `lifecycle`: what the app leaving and returning to the screen does to
 //!   the core, per platform.
 

@@ -99,7 +99,7 @@ impl LoopIntents {
     }
 }
 
-/// The Dart channels of the pages that left the head, one field each.
+/// The Dart channels of the pages, one field each.
 struct PageIntents {
     approvals: SignalReceiver<DartSignalPack<ApprovalsIntent>>,
     crop: SignalReceiver<DartSignalPack<CropIntent>>,
@@ -207,8 +207,8 @@ async fn tick(worker: UnboundedSender<Request>) -> Infallible {
 struct Recovery {
     /// The `Boot` that opened the core last; a restart opens it again.
     boot: Option<Boot>,
-    /// The holders after the running head's last step, and the ones the
-    /// next head starts with.
+    /// The holders after the running loop's last step, and the ones the
+    /// next loop starts with.
     holders: Awake,
     /// The hub restarted itself since the app was last on screen.
     restarted: bool,
@@ -226,7 +226,7 @@ enum Recover {
 }
 
 impl Recovery {
-    /// The running head's holders after a whole step: on screen, the next
+    /// The running loop's holders after a whole step: on screen, the next
     /// failure may restart again.
     fn stepped(&mut self, holders: Awake) {
         if holders.holds(Holder::Visible) {
@@ -235,7 +235,7 @@ impl Recovery {
         self.holders = holders;
     }
 
-    /// The hub failed. A restarted head starts with the holders the failed
+    /// The hub failed. A restarted loop starts with the holders the failed
     /// one had; any other starts on screen, as Dart's `Boot` follows the
     /// user's tap.
     fn failed(&mut self) -> Recover {
@@ -579,7 +579,7 @@ mod tests {
             assert_eq!(
                 recovery.holders,
                 Awake::default(),
-                "the next head starts on screen"
+                "the next loop starts on screen"
             );
         }
     }
@@ -595,10 +595,10 @@ mod tests {
         assert_eq!(
             recovery.holders,
             away(true),
-            "the restarted head starts away"
+            "the restarted loop starts away"
         );
 
-        // The restarted head fails again, before or after a step off screen.
+        // The restarted loop fails again, before or after a step off screen.
         recovery.stepped(recovery.holders);
         assert!(matches!(recovery.failed(), Recover::GiveUp));
         assert_eq!(recovery.holders, Awake::default());
@@ -621,8 +621,8 @@ mod tests {
         assert!(matches!(recovery.failed(), Recover::GiveUp));
     }
 
-    /// The whole path: a head off screen under the service panics, and the
-    /// hub reopens the core without a `Boot`, its head starting away.
+    /// The whole path: a loop off screen under the service panics, and the
+    /// hub reopens the core without a `Boot`, its loop starting away.
     #[tokio::test(flavor = "current_thread")]
     async fn a_hub_failing_off_screen_under_the_service_reopens_the_core_itself() {
         let dir = tempfile::tempdir().unwrap();
@@ -649,7 +649,7 @@ mod tests {
     }
 
     thread_local! {
-        /// Makes the hub's next step panic, after the head has taken its
+        /// Makes the hub's next step panic, after the loop has taken its
         /// input: the test's own thread, as a current-thread runtime runs
         /// the loop on it.
         static PANIC_NEXT_STEP: Cell<bool> = const { Cell::new(false) };

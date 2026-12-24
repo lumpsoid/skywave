@@ -1,6 +1,5 @@
-//! The worker: one thread that owns every page that left the head, and
-//! answers one [`Request`] at a time (`ARCH-CORE-HEAD.md` C6-C8). It runs
-//! beside the head, over the same core, until no page is left there.
+//! The worker: one thread that owns every page, and answers one
+//! [`Request`] at a time (`ARCH-CORE-HEAD.md` C6-C8).
 //!
 //! It is also the replica's one writer of what the link, the outbox and page
 //! answers bring: the engine's reports arrive as [`Request::Sync`] and go to

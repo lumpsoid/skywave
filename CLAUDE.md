@@ -158,9 +158,8 @@ Meta: `<meta id>` · Commits: <shas>
   page is worktrees: `crates/skywave-pages/src/pages/worktrees/`,
   `signals/worktrees.rs` and `worker/worktrees.rs` in `gui/native/hub/src/`,
   `gui/lib/worktrees/worktrees_page.dart`, and their tests. Read it before
-  writing a page. The pages not moved yet still run on `Head`, `GuiIntent`
-  and `Holders`, and move one by one (D72). Write new GUI code to it, and
-  don't restructure existing code as a side effect (principle 12).
+  writing a page. Every page runs on it (D72); write new GUI code to it,
+  and don't restructure existing code as a side effect (principle 12).
 
 ## Layout
 

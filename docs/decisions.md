@@ -299,11 +299,11 @@ rinf's message passing keeps Rust's state off the Dart side.
 notifications while suspended and deep links. "Stay connected" returned on
 Android (D21). QR scanning
 returned on Android (D20).
-**Replaced by D72, page by page:** the hub that owns the head's state, the
+**Replaced by D72:** the hub that owns the head's state, the
 one `GuiIntent` enum, the timeline diffs, the dispatch thread and a Dart
-holder per signal. Flutter over rinf, Dart that only renders, and leaving
-the app being reported and not decided all stay. Until a page moves, this
-entry describes it.
+holder per signal are gone; every page has moved. Flutter over rinf, Dart
+that only renders, and leaving the app being reported and not decided all
+stay.
 
 ## D25. The GUI has its own data dir and pairs as its own device
 The hub opens the core in `<application support dir>/skywave`, which Dart
@@ -2245,10 +2245,10 @@ replaces most of D24; each says how.
   `chrono` (when the agent's login expires), `thiserror`, `tracing`.
 - `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`
   (durations and ages).
-- `hub`: `skywave-safety` (the simple commands of a call), `skywave-version`
-  (the settings page), `tracing-subscriber` (it is the composition root).
-  Its `chrono`, `uuid` and `serde_json` serve code that moves into the pages
-  crate; what is left of them is settled when the old stack is retired.
+- `hub`: `skywave-version` (the settings page), `tracing-subscriber` (it is
+  the composition root). `chrono` and `uuid` only as dev-dependencies, for
+  the views and replies its tests build; it parses the ids Dart sends
+  through their `FromStr`.
 
 **Why:** in the D24 design the hub grew into the place where decisions are
 made (`Head` holds about 30 fields of page state, runs the policies and

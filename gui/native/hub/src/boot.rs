@@ -38,7 +38,7 @@ static CORE_SLOT: Mutex<()> = Mutex::const_new(());
 /// and of what sync brings. Its panic arrives on `worker_failed`.
 pub struct Running {
     pub core: Core,
-    /// Keeps the replica in step with the server; the head's lifecycle
+    /// Keeps the replica in step with the server; the hub's lifecycle
     /// suspends and resumes it.
     pub engine: SyncEngine,
     pub failed: oneshot::Receiver<String>,
