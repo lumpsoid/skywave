@@ -95,8 +95,9 @@ pub enum ShellRunKind {
 }
 
 /// What the page holds of one session's shell runs besides the replica's: which
-/// show their whole output, and the outputs read for them, so a file is read
-/// once and not on every screen. A downloaded blob's file does not change.
+/// show their whole output, and the outputs [`ShellRuns::follow`] read for
+/// them, so a file is read once and not on every screen. A downloaded blob's
+/// file does not change.
 #[derive(Debug)]
 pub(super) struct ShellRuns {
     expanded: HashSet<CommandId>,
@@ -112,9 +113,30 @@ impl ShellRuns {
         }
     }
 
+    /// Reads the whole output of each expanded run of `shell` whose blob is
+    /// here and was not read yet, before a screen of it.
+    pub(super) fn follow(&mut self, shell: &ShellView) {
+        for run in shell
+            .runs
+            .iter()
+            .filter(|run| self.expanded.contains(&run.run))
+        {
+            if let WholeOutput::Blob(blob) = whole_output(run)
+                && let BlobState::Available { path } = &blob.state
+            {
+                self.read.entry(blob.id).or_insert_with(|| {
+                    read_output(path)
+                        .map(|text| clean_text(&text))
+                        .map_err(|error| format!("cannot read {}: {error}", path.display()))
+                });
+            }
+        }
+    }
+
     /// Every run of `shell`, `session`'s, oldest first; the expanded ones
-    /// with their whole output.
-    pub(super) fn rows(&mut self, session: SessionId, shell: &ShellView) -> Vec<ShellRunRow> {
+    /// with their whole output. Reads no file: what [`ShellRuns::follow`]
+    /// read shows.
+    pub(super) fn rows(&self, session: SessionId, shell: &ShellView) -> Vec<ShellRunRow> {
         shell
             .runs
             .iter()
@@ -143,7 +165,7 @@ impl ShellRuns {
     }
 
     /// An expanded run's `whole` and `whole_note`.
-    fn whole(&mut self, run: &ShellRun) -> (Option<String>, Option<String>) {
+    fn whole(&self, run: &ShellRun) -> (Option<String>, Option<String>) {
         let earlier = |text: &str, why: Option<&str>| {
             let n = lines_before(run, text);
             let why = why.map(|why| format!(" · {why}")).unwrap_or_default();
@@ -156,17 +178,12 @@ impl ShellRuns {
                 Some(earlier(text, Some(&note)).unwrap_or_else(|| note.into_owned())),
             ),
             WholeOutput::Blob(blob) => match &blob.state {
-                BlobState::Available { path } => {
-                    let read = self.read.entry(blob.id).or_insert_with(|| {
-                        read_output(path)
-                            .map(|text| clean_text(&text))
-                            .map_err(|error| format!("cannot read {}: {error}", path.display()))
-                    });
-                    match read {
-                        Ok(text) => (Some(text.clone()), earlier(text, None)),
-                        Err(error) => (None, Some(error.clone())),
-                    }
-                }
+                BlobState::Available { .. } => match self.read.get(&blob.id) {
+                    Some(Ok(text)) => (Some(text.clone()), earlier(text, None)),
+                    Some(Err(error)) => (None, Some(error.clone())),
+                    // Not read yet: shown as before it came.
+                    None => (None, None),
+                },
                 BlobState::NotDownloaded { .. }
                 | BlobState::Requested { .. }
                 | BlobState::Downloading { .. }

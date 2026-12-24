@@ -70,8 +70,9 @@ impl Timeline {
     /// The rows of `view`, `session`'s timeline: the creating row, if any,
     /// then the timeline as [`layout`] orders it, each row placed against the
     /// one shown before. `data_dir` is where a queued message's images are.
+    /// Reads no file: what [`Timeline::follow`] read for `view` shows.
     pub(super) fn rows(
-        &mut self,
+        &self,
         session: SessionId,
         view: &SessionTimelineView,
         data_dir: &Path,
@@ -87,8 +88,7 @@ impl Timeline {
                 Shown::Item(index) => {
                     let item = &view.timeline[index];
                     let open = is_expanded(item, &self.expanded);
-                    let (heads, candidates) = (&mut self.heads, &mut self.candidates);
-                    row(item, session, open, heads, candidates, data_dir)
+                    row(item, session, open, &self.heads, &self.candidates, data_dir)
                 }
                 Shown::Steps { run, folded } => steps_row(run, folded),
             };
@@ -98,9 +98,30 @@ impl Timeline {
         out
     }
 
-    /// The downloads the expanded items of `view` need and have not asked for
-    /// yet, a blob that arrived while its item was open included.
-    pub(super) fn due(&mut self, view: &SessionTimelineView) -> Vec<Action> {
+    /// Follows `view` as it is now, before a screen of it: a search page hit
+    /// waiting for its item opens once the item is there, an open search
+    /// finds its matches again, and the rows that show get what they need
+    /// read, the heads of the expanded items' downloaded blobs and each
+    /// shell call's rule candidates. Returns the downloads the expanded items
+    /// need and have not asked for yet, a blob that arrived while its item
+    /// was open included.
+    pub(super) fn follow(&mut self, view: &SessionTimelineView) -> Vec<Action> {
+        let showing = Showing {
+            expanded: &mut self.expanded,
+            unfolded: &mut self.unfolded,
+        };
+        self.searching.follow(&view.timeline, showing);
+        let runs = steps::runs(&view.timeline);
+        for shown in layout(view.timeline.len(), &runs, &self.unfolded) {
+            let Shown::Item(index) = shown else {
+                continue;
+            };
+            let item = &view.timeline[index];
+            self.candidates.load(item);
+            if is_expanded(item, &self.expanded) {
+                self.heads.load(item);
+            }
+        }
         self.fetch.due(&view.timeline, &self.expanded)
     }
 
@@ -149,20 +170,10 @@ impl Timeline {
 
     /// Opens a search page hit: the matches of `query` in this timeline,
     /// jumped to at logged item `at` and shown, from the first
-    /// [`Timeline::follow_search`] whose timeline holds `at`. It takes the
-    /// place of the search open, if any.
+    /// [`Timeline::follow`] whose timeline holds `at`. It takes the place of
+    /// the search open, if any.
     pub(super) fn open_hit(&mut self, query: String, at: Seq) {
         self.searching = Searching::Revealing { query, at };
-    }
-
-    /// Follows `view` as it is now: a hit waiting for its item opens once
-    /// the item is there, and an open search finds its matches again.
-    pub(super) fn follow_search(&mut self, view: &SessionTimelineView) {
-        let showing = Showing {
-            expanded: &mut self.expanded,
-            unfolded: &mut self.unfolded,
-        };
-        self.searching.follow(&view.timeline, showing);
     }
 
     /// Jumps to the next `older` (else newer) match of the open search, round

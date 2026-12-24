@@ -236,8 +236,9 @@ pub enum SessionPageError {
 }
 
 /// The shared modules a session operation writes, lent for one call. Nearly
-/// every operation writes, [`SessionPage::synced`] too: a look asks for the
-/// downloads that expanded items still need.
+/// every operation writes, [`SessionPage::follow`] too: it asks for the
+/// downloads that expanded items still need. [`SessionPage::synced`] only
+/// reads.
 pub struct SessionModules<'a> {
     pub core: &'a mut Core,
 }
@@ -421,6 +422,8 @@ impl SessionPage {
                 .timeline
                 .open_hit(query, at);
         }
+        // A blob may have come while the page was closed.
+        self.follow_rows(core);
         let shown = self.look(session, app_screen, core);
         self.show(shown.clone());
         show(session, shown)
@@ -1008,8 +1011,8 @@ impl SessionPage {
 
     /// Attaches what preparation `req` made to the draft it was asked for, stored
     /// before this returns, or keeps why not for that session's screen. The page
-    /// need not be open on it. What [`SessionPage::synced`] answers; an answer
-    /// to nothing asked changes nothing.
+    /// need not be open on it. What [`SessionPage::synced`] answers after
+    /// [`SessionPage::follow`]; an answer to nothing asked changes nothing.
     pub fn attachment_prepared(
         &mut self,
         req: u64,
@@ -1032,7 +1035,8 @@ impl SessionPage {
         if let Err(refusal) = done {
             self.preparations.refuse(session, &refusal);
         }
-        self.synced(now, modules)
+        self.follow(now, SessionModules { core: modules.core });
+        self.synced(modules.core)
     }
 
     /// Takes the image `sha256` off `session`'s next message, stored before this
@@ -1809,12 +1813,23 @@ impl SessionPage {
         matches!(&self.state, State::Open { session: open, .. } if *open == session)
     }
 
-    /// The screen after the replica changed, the composer following the core's
-    /// draft, or [`SessionShow::Gone`] once the replica no longer holds the
-    /// session; `None` while closed, and when it is what was given already.
-    pub fn synced(&mut self, now: Instant, modules: SessionModules<'_>) -> Option<SessionShow> {
+    /// Follows the replica's change, before [`SessionPage::synced`]: the
+    /// composer takes the core's draft (saving the one it leaves, and ending a
+    /// transcript it takes), the page's move settles, and the rows get what
+    /// they show: a search hit opens once its item is there, the downloads
+    /// the expanded items need are asked for, and what came for them is read.
+    /// Nothing while closed.
+    pub fn follow(&mut self, now: Instant, modules: SessionModules<'_>) {
         self.follow_composer(now, modules.core);
         self.settle_move(modules.core);
+        self.follow_rows(modules.core);
+    }
+
+    /// The screen after the replica changed, as [`SessionPage::follow`] left
+    /// the page, or [`SessionShow::Gone`] once the replica no longer holds the
+    /// session; `None` while closed, and when it is what was given already.
+    /// Reads only.
+    pub fn synced(&mut self, core: &Core) -> Option<SessionShow> {
         let State::Open {
             session,
             app_screen,
@@ -1823,7 +1838,7 @@ impl SessionPage {
         else {
             return None;
         };
-        let next = self.look(session, app_screen, modules.core);
+        let next = self.look(session, app_screen, core);
         if matches!(&self.state, State::Open { shown, .. } if **shown == next) {
             return None;
         }
@@ -2007,9 +2022,27 @@ impl SessionPage {
             return None;
         };
         self.effects.answer();
+        self.follow_rows(core);
         let next = self.look(session, app_screen, core);
         self.show(next.clone());
         next
+    }
+
+    /// Gets the open session's rows what they show, before a look: its search
+    /// follows the timeline first, so a jump it makes shows; then it asks for
+    /// the downloads the expanded items still need, as they need them while
+    /// they show, and reads what came for them. Nothing while closed.
+    fn follow_rows(&mut self, core: &mut Core) {
+        let State::Open { session, .. } = self.state else {
+            return;
+        };
+        let held = held_of(&mut self.held, session);
+        if let Some(view) = core.session_timeline(session) {
+            for action in held.timeline.follow(&view) {
+                dispatch_download(action, core);
+            }
+        }
+        held.shell.follow(&core.session_shell(session));
     }
 
     /// Keeps `screen` as the last one given.
@@ -2019,21 +2052,16 @@ impl SessionPage {
         }
     }
 
-    /// The screen of `session` as it is now. Its search follows the timeline
-    /// first, so a jump it makes shows; then it asks for the downloads the
-    /// expanded items still need, as they need them while they show.
-    fn look(
-        &mut self,
-        session: SessionId,
-        app_screen: bool,
-        core: &mut Core,
-    ) -> Option<SessionScreen> {
-        let held = held_of(&mut self.held, session);
+    /// The screen of `session` as it is now, as
+    /// [`SessionPage::follow_rows`] left its rows. Reads only. `None` while
+    /// the replica does not hold `session`; the page holds what it showed of
+    /// it since the `Open`.
+    fn look(&self, session: SessionId, app_screen: bool, core: &Core) -> Option<SessionScreen> {
+        let held = self
+            .held
+            .as_ref()
+            .filter(|held| held.session() == session)?;
         let view = core.session_timeline(session)?;
-        held.timeline.follow_search(&view);
-        for action in held.timeline.due(&view) {
-            dispatch_download(action, core);
-        }
         let rows = held.timeline.rows(session, &view, core.data_dir());
         let search = held.timeline.search_screen(&view, &rows);
         let shell = held.shell.rows(session, &core.session_shell(session));

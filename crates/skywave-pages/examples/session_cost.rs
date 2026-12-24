@@ -88,7 +88,9 @@ fn measure(length: usize) {
         log.apply(vec![turns.event(n)]);
         applied.push(started.elapsed());
         let started = Instant::now();
-        let shown = page.synced(Instant::now(), SessionModules { core: &mut core });
+        // What the worker does after each change: the follow, then the screen.
+        page.follow(Instant::now(), SessionModules { core: &mut core });
+        let shown = page.synced(&core);
         synced.push(started.elapsed());
         assert!(shown.is_some(), "each event changes the screen");
     }

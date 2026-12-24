@@ -170,9 +170,16 @@ impl Fixture {
             .screen()
     }
 
+    /// The page follows the replica's change, as the hub has it do after one.
+    fn follow(&mut self) {
+        self.call(|page, modules| page.follow(Instant::now(), modules));
+    }
+
+    /// The screen after the replica changed: the follow, then the screen, as
+    /// the hub sends it.
     fn synced(&mut self) -> Option<SessionScreen> {
-        self.call(|page, modules| page.synced(Instant::now(), modules))
-            .map(SessionShow::screen)
+        self.follow();
+        self.page.synced(&self.core).map(SessionShow::screen)
     }
 
     fn set_mode(&mut self, mode: PermissionMode) -> SessionScreen {
@@ -517,7 +524,8 @@ fn a_session_deleted_from_this_device_is_gone_once() {
             session_id: session,
         })
         .unwrap();
-    let gone = f.call(|page, modules| page.synced(Instant::now(), modules));
+    f.follow();
+    let gone = f.page.synced(&f.core);
     assert_eq!(gone, Some(SessionShow::Gone(session)));
     assert_eq!(f.synced(), None, "said once");
 }
@@ -2646,6 +2654,56 @@ fn an_expanded_item_downloads_what_it_needs_and_stays_so_over_a_subagents_view()
         .unwrap()
         .rows;
     assert!(!row_of(&rows, "cargo test").unwrap().expanded);
+}
+
+#[test]
+fn a_synced_screen_asks_for_nothing_and_the_follow_asks() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.on_screen();
+    let blob = |id, title: &str| {
+        Some(skywave_proto::Full::Blob(skywave_proto::BlobRef {
+            id,
+            size: 4096,
+            sha256: ContentHash::of(title.as_bytes()),
+        }))
+    };
+    let (body, output, call) = (BlobId::new(), BlobId::new(), CallId::new());
+    f.log(EventKind::ToolCall(ToolCall {
+        call: Some(call),
+        parent: None,
+        name: "Bash".into(),
+        display: ToolDisplay {
+            kind: ToolKind::Shell,
+            title: "cargo test".into(),
+            detail: None,
+            body: Some(skywave_proto::Body {
+                format: skywave_proto::BodyFormat::Text,
+                preview: "line 1\n".into(),
+                lines: 400,
+                full: blob(body, "body"),
+            }),
+        },
+        input: None,
+    }));
+    let run = run_of(&f.rows());
+    let seq = seq_of(row_of(&f.unfold(run, true), "cargo test").unwrap());
+    f.expand(seq).unwrap();
+    assert_eq!(downloads(&requests), vec![body]);
+
+    // Its output comes while it is expanded.
+    f.log(EventKind::ToolResult(skywave_proto::ToolResult {
+        call: Some(call),
+        is_error: false,
+        status: Some("exit 0".into()),
+        preview: "ok\n".into(),
+        lines: 400,
+        output: blob(output, "output"),
+    }));
+    assert!(f.page.synced(&f.core).is_some());
+    assert_eq!(downloads(&requests), Vec::new(), "the screen only reads");
+    f.follow();
+    assert_eq!(downloads(&requests), vec![output], "the follow asks");
 }
 
 #[test]

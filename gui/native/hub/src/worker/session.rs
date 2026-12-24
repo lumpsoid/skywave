@@ -641,12 +641,17 @@ pub(crate) fn next_wake(shared: &Shared, page: &SessionPage, now: Instant) -> Op
     page.next_wake(now, &shared.core)
 }
 
+/// Has the page follow the replica's change: the composer takes the core's
+/// draft, and the expanded rows ask for the downloads they need and read what
+/// came. Before the follows.
+pub(crate) fn follow(shared: &mut Shared, page: &mut SessionPage, now: Instant) {
+    page.follow(now, modules(shared));
+}
+
 /// The page if the replica's change changed it, or that its session is gone,
-/// for a follow; `None` while closed.
-pub(crate) fn refresh(shared: &mut Shared, page: &mut SessionPage, now: Instant) -> Option<Out> {
-    page.synced(now, modules(shared))
-        .map(shown)
-        .map(Out::Session)
+/// for a follow; `None` while closed. Asks for nothing.
+pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage) -> Option<Out> {
+    page.synced(&shared.core).map(shown).map(Out::Session)
 }
 
 fn modules(shared: &mut Shared) -> SessionModules<'_> {

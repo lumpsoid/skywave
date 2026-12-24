@@ -86,9 +86,9 @@ fn measure(length: usize) {
     for n in length..length + TIMED {
         log.apply(vec![turns.event(n)]);
         let started = Instant::now();
-        let screen = page
-            .synced(Instant::now(), SessionModules { core: &mut core })
-            .unwrap();
+        // What the worker does after each change: the follow, then the screen.
+        page.follow(Instant::now(), SessionModules { core: &mut core });
+        let screen = page.synced(&core).unwrap();
         synced.push(started.elapsed());
         let started = Instant::now();
         let shown = hub::shown_bytes(screen).unwrap();

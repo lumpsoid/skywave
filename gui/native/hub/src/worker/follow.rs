@@ -1,8 +1,6 @@
 //! The one list of cross-page links (`ARCH-CORE-HEAD.md` C8): when a request
 //! on one page changes what another shows, it is here and nowhere else.
 
-use std::time::Instant;
-
 use skywave_replica::{OwnerRequest, PageAnswer, SyncReport};
 
 use crate::signals::{
@@ -669,14 +667,14 @@ fn replica_wide() -> Followers {
     }
 }
 
-/// The screens of `followers`, as they stand. A closed page has none. The
-/// session page's look asks for what it shows, so this writes.
+/// The screens of `followers`, as they stand. A closed page has none. Only
+/// reads: a page that follows a change by asking for more did so before, in
+/// its own `follow` the worker calls.
 pub(crate) fn refresh(
     followers: Followers,
-    shared: &mut Shared,
+    shared: &Shared,
     pages: &mut Pages,
     clock: Clock,
-    now: Instant,
 ) -> Vec<Out> {
     let mut outs = Vec::new();
     if followers.approvals {
@@ -701,7 +699,7 @@ pub(crate) fn refresh(
         ));
     }
     if followers.session {
-        outs.extend(session::refresh(shared, &mut pages.session, now));
+        outs.extend(session::refresh(shared, &mut pages.session));
     }
     if followers.session_info {
         outs.extend(session_info::refresh(
@@ -815,6 +813,66 @@ mod tests {
         };
         let outs = synced.worker.answer(Request::Session(open));
         assert_eq!(rings(&outs), Some(false), "{outs:?}");
+    }
+
+    /// The follows only read: with pages open on a replica that changed
+    /// beside the worker, sending every screen again asks nothing of the
+    /// engine or the owner and changes nothing. A page that asks for more
+    /// does it in its own follow, before.
+    #[test]
+    fn a_follow_writes_nothing() {
+        let (mut synced, session) = waiting();
+        let open = SessionIntent::Open {
+            epoch: 0,
+            visit: 1,
+            session_id: session.0.to_string(),
+            subagent: None,
+            hit: None,
+        };
+        synced.worker.answer(Request::Session(open));
+        let seam = synced.replica.core.seam();
+        let asked = EventKind::ApprovalRequested {
+            id: ApprovalId::new(),
+            call: None,
+            tool: "Bash".into(),
+            summary: "pwd".into(),
+            input: None,
+            suggestions: Vec::new(),
+            shell: None,
+        };
+        seam.apply_events(&EventBatch {
+            from: Seq(seam.cursor().unwrap().0 + 1),
+            events: vec![Event {
+                session_id: session,
+                at: chrono::Utc::now(),
+                command_id: None,
+                context: ContextId::first_of(session),
+                kind: asked,
+            }],
+        })
+        .unwrap();
+        synced.requests.try_iter().for_each(drop);
+        synced.owner.try_iter().for_each(drop);
+
+        let before = synced.worker.shared.core.changes();
+        let everything = Followers {
+            pairing: true,
+            server_addresses: true,
+            ..replica_wide()
+        };
+        let clock = synced.worker.clock.read();
+        let outs = refresh(
+            everything,
+            &synced.worker.shared,
+            &mut synced.worker.pages,
+            clock,
+        );
+
+        let session_shown = outs.iter().any(|out| matches!(out, Out::Session(_)));
+        assert!(session_shown, "the new approval shows: {outs:?}");
+        assert_eq!(synced.worker.shared.core.changes(), before);
+        assert_eq!(synced.requests.try_iter().count(), 0, "nothing asked");
+        assert_eq!(synced.owner.try_iter().count(), 0, "nothing asked");
     }
 
     /// A minute passing lists no link page, and moves it only once the
