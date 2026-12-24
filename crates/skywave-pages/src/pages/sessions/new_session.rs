@@ -7,7 +7,9 @@
 //! takes a completion, and then hands out a new `rev`: an edit made on an
 //! older one was typed into a text that is gone.
 
-use chrono::{DateTime, Utc};
+use std::fmt;
+
+use chrono::{DateTime, TimeZone, Utc};
 use skywave_present::format::{
     conversation_detail, conversation_link, conversation_title, conversations_empty,
     conversations_status,
@@ -117,7 +119,10 @@ pub(super) struct Prompt {
 
 /// The prompt's operations. Each answers with the screen, `None` while the
 /// page is closed, and changes nothing while the prompt is.
-impl SessionsPage {
+impl<Tz: TimeZone> SessionsPage<Tz>
+where
+    Tz::Offset: fmt::Display,
+{
     /// Opens a blank prompt and lists what completes it. Only over the active
     /// list; an open prompt stays as it is.
     pub fn start_new(
@@ -566,6 +571,9 @@ mod tests {
 
     use super::super::tests::{Fixture, credentials};
     use super::*;
+
+    /// The page as tests build it: dates in UTC, whatever the machine's zone.
+    type SessionsPage = super::SessionsPage<Utc>;
 
     impl Fixture {
         /// The prompt after `operation`.

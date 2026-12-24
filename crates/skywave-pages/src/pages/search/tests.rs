@@ -3,6 +3,9 @@ use skywave_replica::{DeviceId, PairedCredentials, Seam};
 
 use super::*;
 
+/// The page as tests build it: hit times in UTC, whatever the machine's zone.
+type SearchPage = super::SearchPage<Utc>;
+
 const NOW: i64 = 1_793_448_000;
 
 /// A paired core with no engine and two sessions: "a fox asked" in `/srv/a`,
@@ -35,7 +38,7 @@ impl Fixture {
             seam,
             a: SessionId::new(),
             b: SessionId::new(),
-            page: SearchPage::default(),
+            page: SearchPage::new(Utc),
         };
         for (session, workdir) in [(f.a, "/srv/a"), (f.b, "/srv/b")] {
             f.log(

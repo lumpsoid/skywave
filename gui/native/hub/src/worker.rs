@@ -45,6 +45,7 @@ pub use session::shown_bytes;
 use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use chrono::Local;
 use rinf::RustSignal;
 use skywave_pages::alerts::Alerts;
 use skywave_pages::pages::approvals::ApprovalsPage;
@@ -239,14 +240,14 @@ impl Pages {
             link: LinkPage::default(),
             notifications: NotificationsPage::default(),
             pairing: PairingPage::default(),
-            search: SearchPage::default(),
+            search: SearchPage::new(Local),
             server_addresses: ServerAddressesPage::default(),
             session: SessionPage::new(SessionId::new()),
             session_info: SessionInfoPage::default(),
-            sessions: SessionsPage::new(SessionId::new()),
+            sessions: SessionsPage::new(SessionId::new(), Local),
             settings: SettingsPage::new(skywave_version::VERSION),
             storage: StoragePage::default(),
-            usage: UsagePage::default(),
+            usage: UsagePage::new(Local),
             usage_limits: UsageLimitsPage::default(),
             workdir: WorkdirPage::default(),
             worktrees: WorktreesPage::default(),

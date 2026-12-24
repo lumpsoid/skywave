@@ -45,8 +45,10 @@ pub struct UsageModules<'a> {
 
 /// The usage page. The span and the grouping picked are kept over a close,
 /// for this run of the app.
-#[derive(Debug, Default)]
-pub struct UsagePage {
+#[derive(Debug)]
+pub struct UsagePage<Tz = Local> {
+    /// Draws the day lines: the device's own zone, or a test's.
+    zone: Tz,
     span: Span,
     grouping: Grouping,
     state: State,
@@ -64,7 +66,18 @@ enum State {
     },
 }
 
-impl UsagePage {
+impl<Tz: TimeZone> UsagePage<Tz> {
+    /// A closed page whose days begin and end in `zone`, on the default span
+    /// and grouping.
+    pub fn new(zone: Tz) -> Self {
+        Self {
+            zone,
+            span: Span::default(),
+            grouping: Grouping::default(),
+            state: State::Closed,
+        }
+    }
+
     /// Opens the page for `visit`, on the span and grouping last picked.
     pub fn open(&mut self, visit: u32, modules: UsageModules<'_>, now: i64) -> UsageScreen {
         let screen = self.look(modules, now);
@@ -141,7 +154,7 @@ impl UsagePage {
     fn look(&self, modules: UsageModules<'_>, now: i64) -> UsageScreen {
         let now = DateTime::<Utc>::from_timestamp(now, 0)
             .unwrap_or_default()
-            .with_timezone(&Local);
+            .with_timezone(&self.zone);
         screen(&modules.core.usage(), self.span, self.grouping, &now)
     }
 }
@@ -188,6 +201,9 @@ mod tests {
 
     use super::*;
 
+    /// The page as tests build it: day lines in UTC, whatever the machine's zone.
+    type UsagePage = super::UsagePage<Utc>;
+
     /// 2026-10-31, noon UTC.
     const NOON: i64 = 1_793_448_000;
     /// Far enough that no time zone keeps [`NOON`]'s day in the last 30.
@@ -211,7 +227,7 @@ mod tests {
                 seam: core.seam(),
                 core,
                 session: SessionId::new(),
-                page: UsagePage::default(),
+                page: UsagePage::new(Utc),
             };
             fixture.log(EventKind::SessionCreated {
                 workdir: "/srv/work".into(),

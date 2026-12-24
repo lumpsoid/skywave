@@ -6,9 +6,10 @@
 //! ([`SearchPage::step`]), whenever the page's holder has nothing else to
 //! do. What matches is [`skywave_replica::engine::search`]'s.
 
+use std::fmt;
 use std::ops::Range;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, TimeZone, Utc};
 use skywave_present::format::activity_label;
 use skywave_present::search_hits;
 use skywave_present::text::clean_line;
@@ -59,8 +60,10 @@ pub struct SearchModules<'a> {
 }
 
 /// The search page.
-#[derive(Debug, Default)]
-pub struct SearchPage {
+#[derive(Debug)]
+pub struct SearchPage<Tz = Local> {
+    /// Says when a hit happened: the device's own zone, or a test's.
+    zone: Tz,
     /// Kept over a close: the page opens again with it.
     query: String,
     state: State,
@@ -86,7 +89,19 @@ struct Opened {
     shown: Option<SearchScreen>,
 }
 
-impl SearchPage {
+impl<Tz: TimeZone> SearchPage<Tz>
+where
+    Tz::Offset: fmt::Display,
+{
+    /// A closed page with no query, which says when hits happened in `zone`.
+    pub fn new(zone: Tz) -> Self {
+        Self {
+            zone,
+            query: String::new(),
+            state: State::Closed,
+        }
+    }
+
     /// Opens the page for `visit` on `scope`, or on every session if there is
     /// none or it is gone, and searches at once. Without a `query` it takes the
     /// one last typed.
@@ -109,7 +124,7 @@ impl SearchPage {
             shown: None,
         });
         open.start(&self.query, modules.core);
-        let screen = open.answer(&self.query, modules.core, now);
+        let screen = open.answer(&self.query, modules.core, now, &self.zone);
         self.state = State::Open(open);
         screen
     }
@@ -148,7 +163,7 @@ impl SearchPage {
         };
         self.query = clean_query(query);
         open.start(&self.query, modules.core);
-        Some(open.answer(&self.query, modules.core, now))
+        Some(open.answer(&self.query, modules.core, now, &self.zone))
     }
 
     /// Drops the scope and searches every session. Without a scope nothing
@@ -164,7 +179,7 @@ impl SearchPage {
         if open.scope.is_some() {
             open.widen(&self.query, modules.core);
         }
-        Some(open.answer(&self.query, modules.core, now))
+        Some(open.answer(&self.query, modules.core, now, &self.zone))
     }
 
     /// Searches the next session of the search under way
@@ -202,7 +217,7 @@ impl SearchPage {
             return None;
         };
         let before = open.shown.take();
-        let next = open.answer(&self.query, modules.core, now);
+        let next = open.answer(&self.query, modules.core, now, &self.zone);
         (before.as_ref() != Some(&next)).then_some(next)
     }
 }
@@ -227,7 +242,16 @@ impl Opened {
 
     /// The page as the replica now has it, kept as the last answer. A scope
     /// whose session is gone becomes every session.
-    fn answer(&mut self, query: &str, core: &Core, now: i64) -> SearchScreen {
+    fn answer<Tz: TimeZone>(
+        &mut self,
+        query: &str,
+        core: &Core,
+        now: i64,
+        zone: &Tz,
+    ) -> SearchScreen
+    where
+        Tz::Offset: fmt::Display,
+    {
         let scope = self.scope.and_then(|session| {
             core.session_title(session).map(|title| Scope {
                 session,
@@ -241,7 +265,11 @@ impl Opened {
         let (found_query, hits) = match &self.found {
             Some((query, found)) => (
                 query.as_str().to_owned(),
-                found.hits.iter().map(|it| hit(it, query, now)).collect(),
+                found
+                    .hits
+                    .iter()
+                    .map(|it| hit(it, query, now, zone))
+                    .collect(),
             ),
             None => (String::new(), Vec::new()),
         };
@@ -272,7 +300,10 @@ impl Opened {
 }
 
 /// `hit` as a row. Titles and what matched are the server's text.
-fn hit(hit: &SessionHit, query: &Query, now: DateTime<Utc>) -> Hit {
+fn hit<Tz: TimeZone>(hit: &SessionHit, query: &Query, now: DateTime<Utc>, zone: &Tz) -> Hit
+where
+    Tz::Offset: fmt::Display,
+{
     let (snippet, matched) = search_hits::snippet(hit, query);
     let at = hit.item.as_ref().map_or(hit.last_activity, |item| item.at);
     Hit {
@@ -280,7 +311,7 @@ fn hit(hit: &SessionHit, query: &Query, now: DateTime<Utc>) -> Hit {
         at: hit.item.as_ref().map(|item| item.seq),
         title: clean_line(&hit.title),
         kind: search_hits::kind_label(hit),
-        time: activity_label(at, now, &Local),
+        time: activity_label(at, now, zone),
         snippet,
         matched,
     }

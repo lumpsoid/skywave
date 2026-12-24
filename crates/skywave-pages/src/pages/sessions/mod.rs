@@ -13,8 +13,9 @@ mod rows;
 mod wording;
 
 use std::collections::HashSet;
+use std::fmt;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, TimeZone, Utc};
 use skywave_present::text::clean_line;
 use skywave_replica::{Action, CommandId, Core, ListKind, SessionId, SessionRow, WorktreeSession};
 
@@ -102,7 +103,9 @@ pub struct SessionsModules<'a> {
 
 /// The session list page.
 #[derive(Debug)]
-pub struct SessionsPage {
+pub struct SessionsPage<Tz = Local> {
+    /// Dates the rows: the device's own zone, or a test's.
+    zone: Tz,
     state: State,
     counters: Counters,
     /// The list shown, kept while the page is closed: it opens on the one
@@ -144,11 +147,15 @@ struct Opened {
 
 type Answer = Result<Option<SessionsScreen>, SessionsPageError>;
 
-impl SessionsPage {
+impl<Tz: TimeZone> SessionsPage<Tz>
+where
+    Tz::Offset: fmt::Display,
+{
     /// A closed page whose first New session here gives its session
-    /// `next_session`.
-    pub fn new(next_session: SessionId) -> Self {
+    /// `next_session`, and whose rows are dated in `zone`.
+    pub fn new(next_session: SessionId, zone: Tz) -> Self {
         Self {
+            zone,
             state: State::Closed,
             counters: Counters::default(),
             list: ListKind::Active,
@@ -173,6 +180,7 @@ impl SessionsPage {
             None,
             self.next_session,
             now,
+            &self.zone,
         );
         self.state = State::Open(Opened {
             visit,
@@ -422,6 +430,7 @@ impl SessionsPage {
             opened.opened,
             self.next_session,
             now,
+            &self.zone,
         );
         if screen == *opened.shown {
             return None;
@@ -448,6 +457,7 @@ impl SessionsPage {
             opened.opened,
             self.next_session,
             now,
+            &self.zone,
         );
         *opened.shown = screen.clone();
         Some(screen)
@@ -489,7 +499,11 @@ fn save(
     })
 }
 
-fn screen(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the page's parts a screen is built of, each borrowed apart"
+)]
+fn screen<Tz: TimeZone>(
     core: &Core,
     preferences: &Preferences,
     list: ListKind,
@@ -497,7 +511,11 @@ fn screen(
     opened: Option<SessionId>,
     next_session: SessionId,
     now: i64,
-) -> SessionsScreen {
+    zone: &Tz,
+) -> SessionsScreen
+where
+    Tz::Offset: fmt::Display,
+{
     let view = core.sessions(list);
     let removable: HashSet<SessionId> = core
         .worktree_sessions()
@@ -512,7 +530,7 @@ fn screen(
         rows: view
             .sessions
             .iter()
-            .map(|row| rows::row(row, removable.contains(&row.id), now, &Local))
+            .map(|row| rows::row(row, removable.contains(&row.id), now, zone))
             .collect(),
         plain: preferences.plain_list(),
         groups: rows::groups(&view.sessions),
@@ -536,6 +554,9 @@ mod tests {
     use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Seam, Seq};
 
     use super::*;
+
+    /// The page as tests build it: dates in UTC, whatever the machine's zone.
+    type SessionsPage = super::SessionsPage<Utc>;
 
     pub(super) fn credentials(device_id: DeviceId) -> PairedCredentials {
         PairedCredentials {
@@ -573,7 +594,7 @@ mod tests {
                 core,
                 seam,
                 me,
-                page: SessionsPage::new(SessionId::new()),
+                page: SessionsPage::new(SessionId::new(), Utc),
                 now: 1_800_000_000,
             }
         }
