@@ -2402,6 +2402,59 @@ mod tests {
     }
 
     #[test]
+    fn a_read_mark_follows_the_session_list_and_waits_for_its_wake() {
+        let (mut synced, session) = synced();
+        synced
+            .worker
+            .answer(Request::Sessions(SessionsIntent::Open {
+                epoch: 0,
+                visit: 1,
+                list: ListKindView::Active,
+            }));
+        answer(&mut synced, open(session));
+        let moves_list = |outs: &[Out]| outs.iter().any(|out| matches!(out, Out::Sessions(_)));
+        let following = |following: bool| SessionIntent::Following {
+            session_id: session.0.to_string(),
+            subagent: None,
+            following,
+        };
+
+        let outs = answer(&mut synced, following(true));
+        assert!(
+            moves_list(&outs),
+            "the first mark is made at once: {outs:?}"
+        );
+        assert_eq!(synced.worker.next_wake(Instant::now()), None);
+
+        let said = EventKind::AgentMessage {
+            parent: None,
+            text: "news".into(),
+            full: None,
+        };
+        synced.worker.answer(linked(logged(session, 2, said)));
+        let due = synced
+            .worker
+            .next_wake(Instant::now())
+            .expect("the next mark waits for its wake");
+        let outs = synced.worker.answer(Request::Wake(due));
+        assert!(moves_list(&outs), "{outs:?}");
+        assert_eq!(synced.worker.next_wake(Instant::now()), None);
+
+        let said = EventKind::AgentMessage {
+            parent: None,
+            text: "unseen".into(),
+            full: None,
+        };
+        answer(&mut synced, following(false));
+        synced.worker.answer(linked(logged(session, 3, said)));
+        assert_eq!(
+            synced.worker.next_wake(Instant::now()),
+            None,
+            "nothing is read while the newest row is out of sight"
+        );
+    }
+
+    #[test]
     fn a_message_is_sent_once_and_a_refused_one_goes_out_as_failed() {
         let (mut synced, session) = synced();
         let session_id = session.0.to_string();

@@ -547,7 +547,10 @@ void main() {
         tester.state<TimelineViewState>(find.byType(TimelineView)).following,
         isFalse,
       );
-      expect(sent.last, const GuiIntentFollowingChanged(following: false));
+      expect(
+        timeline.session.following.last,
+        const SessionIntentFollowing(sessionId: 's1', following: false),
+      );
 
       timeline.remove('s:59');
       await tester.pumpAndSettle();
@@ -557,7 +560,10 @@ void main() {
         tester.state<TimelineViewState>(find.byType(TimelineView)).following,
         isTrue,
       );
-      expect(sent.last, const GuiIntentFollowingChanged(following: true));
+      expect(
+        timeline.session.following.last,
+        const SessionIntentFollowing(sessionId: 's1', following: true),
+      );
 
       timeline.upsert(row('s:60', 'row 60'), timeline.rows.length);
       await tester.pumpAndSettle();

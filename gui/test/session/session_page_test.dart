@@ -2276,12 +2276,18 @@ void main() {
       timeline: timeline,
       sent: sent,
     );
-    expect(sent, [const GuiIntentFollowingChanged(following: true)]);
+    expect(session.following, [
+      const SessionIntentFollowing(sessionId: 's1', following: true),
+    ]);
+    expect(sent, isEmpty, reason: 'nothing of it is the hub\'s');
     expect(find.text('row 59'), findsOneWidget);
 
     await tester.drag(find.byType(ListView), const Offset(0, 400));
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentFollowingChanged(following: false));
+    expect(
+      session.following.last,
+      const SessionIntentFollowing(sessionId: 's1', following: false),
+    );
     expect(byTooltip('Jump to newest'), findsOneWidget);
 
     // New rows do not move a view scrolled back: the rows in view stay put.
@@ -2297,12 +2303,11 @@ void main() {
 
     await tester.drag(find.byType(ListView), const Offset(0, -4000));
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentFollowingChanged(following: true));
     expect(
-      sent.whereType<GuiIntentFollowingChanged>().length,
-      3,
-      reason: 'only changes are sent',
+      session.following.last,
+      const SessionIntentFollowing(sessionId: 's1', following: true),
     );
+    expect(session.following.length, 3, reason: 'only changes are sent');
 
     // Following, a new row scrolls into view.
     session.show(
@@ -2363,7 +2368,10 @@ void main() {
       find.descendant(of: find.byType(ListView), matching: find.text('row 3')),
       findsOneWidget,
     );
-    expect(sent.last, const GuiIntentFollowingChanged(following: false));
+    expect(
+      session.following.last,
+      const SessionIntentFollowing(sessionId: 's1', following: false),
+    );
   });
 
   testWidgets('Ctrl+F opens a search; Ctrl+X interrupts', (tester) async {

@@ -41,6 +41,7 @@ void main() {
     addTearDown(sessions.close);
     final holders = fakeHolders();
     final sent = <GuiIntent>[];
+    final session = FakeSession(rows: [row('s:1', 'hello')]);
     await tester.pumpWidget(
       MaterialApp(
         home: ScreenNavigator(
@@ -52,7 +53,7 @@ void main() {
             notifications: silentChannel(),
             pairing: silentChannel(),
             workdir: silentChannel(),
-            session: FakeSession(rows: [row('s:1', 'hello')]).channel,
+            session: session.channel,
             sessionInfo: silentChannel(),
             sessions: SessionsChannel(
               shown: sessions.stream,
@@ -103,8 +104,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SessionPage), findsOneWidget);
     expect(find.text('hello'), findsOneWidget);
-    // The session view reports that it shows the newest row.
-    expect(sent, [const GuiIntentFollowingChanged(following: true)]);
+    // The session view tells its page that it shows the newest row.
+    expect(session.following, [
+      const SessionIntentFollowing(sessionId: 's1', following: true),
+    ]);
+    expect(sent, isEmpty);
   });
 
   testWidgets('the screen leaves the top inset to the banner while it shows', (
@@ -298,16 +302,16 @@ void main() {
     expect(tester.state(find.byType(SessionPage)), same(top));
     expect(session.sent.whereType<SessionIntentOpen>().last.subagent, 'call-1');
 
-    sent.clear();
+    session.sent.clear();
     session.shown = tabsWith();
     holders.routes.back(first);
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(SessionPage)), same(main));
     expect(find.byType(SessionPage, skipOffstage: false), findsOneWidget);
     expect(find.text('half a thought'), findsOneWidget);
-    // The page under sent nothing while it was under; shown again, it says
-    // whether it follows.
-    expect(sent, [const GuiIntentFollowingChanged(following: true)]);
+    // Shown again, the page under says nothing of following: Rust dropped
+    // the subagents' and kept what this one said last.
+    expect(session.following, isEmpty);
   });
 
   testWidgets('a session gone from this device closes its pages, a '

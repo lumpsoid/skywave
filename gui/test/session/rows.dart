@@ -403,20 +403,26 @@ class FakeSession {
     epoch: epoch,
   );
 
-  /// What the user asked for: all but the page's own `Open`, `Close` and `Cover`, and
-  /// the `DraftEdited` of each keystroke (those are in [sent], and [edits]).
+  /// What the user asked for: all but the page's own `Open`, `Close` and `Cover`,
+  /// the `DraftEdited` of each keystroke and the timeline's `Following` (those
+  /// are in [sent], [edits] and [following]).
   List<SessionIntent> get asked => [
     for (final intent in sent)
       if (intent is! SessionIntentOpen &&
           intent is! SessionIntentClose &&
           intent is! SessionIntentCover &&
-          intent is! SessionIntentDraftEdited)
+          intent is! SessionIntentDraftEdited &&
+          intent is! SessionIntentFollowing)
         intent,
   ];
 
   /// What the composer's field reported, in order.
   List<SessionIntentDraftEdited> get edits =>
       sent.whereType<SessionIntentDraftEdited>().toList();
+
+  /// What the timeline reported of its newest row being on screen, in order.
+  List<SessionIntentFollowing> get following =>
+      sent.whereType<SessionIntentFollowing>().toList();
 
   void _onSent(SessionIntent intent) {
     sent.add(intent);
