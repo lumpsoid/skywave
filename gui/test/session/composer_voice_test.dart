@@ -154,6 +154,7 @@ void main() {
       find.text('Allow the microphone to record a message.'),
       findsOneWidget,
     );
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testOnAndroid(

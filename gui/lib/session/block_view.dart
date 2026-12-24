@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/copy_button.dart';
 
 /// Shows [body] over the session, fullscreen, under [title] and [actions],
 /// with a close button. The dialog is on the root navigator, so back closes
@@ -206,15 +207,7 @@ Future<void> showCode(
   context,
   title: Text(lang ?? 'Code'),
   actions: [
-    IconButton(
-      tooltip: 'Copy code',
-      icon: const Icon(Icons.copy),
-      onPressed: () {
-        unawaited(Clipboard.setData(ClipboardData(text: text)));
-        ScaffoldMessenger.maybeOf(context)
-            ?.showSnackBar(const SnackBar(content: Text('Code copied')));
-      },
-    ),
+    CopyButton(text: text, tooltip: 'Copy code', copied: 'Code copied'),
   ],
   body: _CodeView(text: text, style: style),
 );
@@ -284,14 +277,10 @@ Future<void> showTable(
   context,
   title: const Text('Table'),
   actions: [
-    IconButton(
+    CopyButton(
+      text: tableTsv(head, rows),
       tooltip: 'Copy table',
-      icon: const Icon(Icons.copy),
-      onPressed: () {
-        unawaited(Clipboard.setData(ClipboardData(text: tableTsv(head, rows))));
-        ScaffoldMessenger.maybeOf(context)
-            ?.showSnackBar(const SnackBar(content: Text('Table copied')));
-      },
+      copied: 'Table copied',
     ),
   ],
   body: _TableView(align: align, head: head, rows: rows, style: style),

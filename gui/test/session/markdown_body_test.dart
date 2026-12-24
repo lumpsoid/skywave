@@ -428,6 +428,23 @@ void main() {
     expect(find.text('Open link?'), findsNothing);
   });
 
+  testWidgets('a link that does not open says so in its dialog, which stays', (
+    tester,
+  ) async {
+    const bad = 'https://[not-a-url';
+    await pump(tester, [
+      paragraph([span('broken', link: bad)]),
+    ]);
+    final link = spans(tester).firstWhere((s) => s.text == 'broken');
+    (link.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open link?'), findsOneWidget);
+    expect(find.text('Could not open this link.'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   testWidgets(
     'an agent message shows its markdown, raw while search marks it',
     (tester) async {

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:skywave_gui/session/block_view.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/copy_button.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// An agent message's markdown blocks as the hub parsed them, in one
@@ -456,43 +457,81 @@ class _RenderCodeBackdrop extends RenderProxyBox {
 }
 
 /// Asks before opening [url] outside the app, showing it whole: a
-/// message's link text may say anything.
-Future<void> openLink(BuildContext context, String url) async {
-  final open = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
+/// message's link text may say anything. A link that does not open says so
+/// in the dialog, which stays, so it can still be copied.
+Future<void> openLink(BuildContext context, String url) => showDialog<void>(
+  context: context,
+  builder: (context) => _OpenLinkDialog(url: url),
+);
+
+class _OpenLinkDialog extends StatefulWidget {
+  const _OpenLinkDialog({required this.url});
+
+  final String url;
+
+  @override
+  State<_OpenLinkDialog> createState() => _OpenLinkDialogState();
+}
+
+class _OpenLinkDialogState extends State<_OpenLinkDialog> {
+  /// Why the last Open failed; shown until the next one.
+  String? _failure;
+
+  Future<void> _open() async {
+    setState(() => _failure = null);
+    final uri = Uri.tryParse(widget.url);
+    final opened =
+        uri != null &&
+        await launchUrl(
+          uri,
+          mode: LaunchMode.externalApplication,
+        ).catchError((_) => false);
+    if (!mounted) return;
+    if (opened) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _failure = 'Could not open this link.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final failure = _failure;
+    return AlertDialog(
       title: const Text('Open link?'),
-      content: SelectableText(url),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SelectableText(widget.url),
+          if (failure != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                failure,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
       actions: [
         TextButton(
           onPressed: () {
-            unawaited(Clipboard.setData(ClipboardData(text: url)));
-            Navigator.pop(context, false);
+            unawaited(Clipboard.setData(ClipboardData(text: widget.url)));
+            Navigator.pop(context);
           },
           child: const Text('Copy'),
         ),
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, true),
+          onPressed: () => unawaited(_open()),
           child: const Text('Open'),
         ),
       ],
-    ),
-  );
-  if (open != true) return;
-  final uri = Uri.tryParse(url);
-  final opened =
-      uri != null &&
-      await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      ).catchError((_) => false);
-  if (!opened && context.mounted) {
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text('Could not open $url')));
+    );
   }
 }
 
@@ -550,17 +589,12 @@ class _CodeBlock extends StatelessWidget {
                   showCode(context, lang: lang, text: text, style: style),
                 ),
               ),
-              IconButton(
+              CopyButton(
+                text: text,
                 tooltip: 'Copy code',
+                copied: 'Code copied',
                 visualDensity: VisualDensity.compact,
                 iconSize: 16,
-                icon: const Icon(Icons.copy),
-                onPressed: () {
-                  unawaited(Clipboard.setData(ClipboardData(text: text)));
-                  ScaffoldMessenger.maybeOf(
-                    context,
-                  )?.showSnackBar(const SnackBar(content: Text('Code copied')));
-                },
               ),
             ],
           ),

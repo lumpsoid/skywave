@@ -99,6 +99,10 @@ class ComposerState extends State<Composer> {
   /// A start or stop of the recorder is on its way: the button waits.
   bool _recorderBusy = false;
 
+  /// The last tap on the microphone could not record: the system refused
+  /// it. Shown over the field until the next tap.
+  bool _microphoneRefused = false;
+
   @override
   void initState() {
     super.initState();
@@ -163,18 +167,17 @@ class ComposerState extends State<Composer> {
   /// Starts recording, or stops and sends the recording for its words.
   Future<void> _toggleRecording() async {
     if (_recorderBusy) return;
-    setState(() => _recorderBusy = true);
+    setState(() {
+      _recorderBusy = true;
+      _microphoneRefused = false;
+    });
     try {
       if (!_recording) {
         final recorder = _recorder ??= makeRecorder();
         final started = await recorder.start();
         if (!mounted) return;
         if (!started) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Allow the microphone to record a message.'),
-            ),
-          );
+          setState(() => _microphoneRefused = true);
           return;
         }
         setState(() => _recording = true);
@@ -456,6 +459,10 @@ class ComposerState extends State<Composer> {
                 HistoryPicker(view: search, onPick: _acceptHistorySearch),
               if (composer?.unsavedNote case final note?)
                 FailureNote(message: note),
+              if (_microphoneRefused)
+                const FailureNote(
+                  message: 'Allow the microphone to record a message.',
+                ),
               if (composer?.sendNote case final note?)
                 Padding(
                   key: const Key('send-note'),

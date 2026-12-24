@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/link/link_status.dart';
@@ -8,6 +7,7 @@ import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/session/field_rows.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/copy_button.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 
@@ -254,15 +254,11 @@ class _IdRow extends StatelessWidget {
                 : SelectableText(id, style: theme.textTheme.bodyMedium),
           ),
           if (id != null)
-            IconButton(
+            CopyButton(
+              text: id,
               tooltip: copyTooltip,
+              copied: copiedMessage,
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.copy),
-              onPressed: () {
-                unawaited(Clipboard.setData(ClipboardData(text: id)));
-                ScaffoldMessenger.maybeOf(context)
-                    ?.showSnackBar(SnackBar(content: Text(copiedMessage)));
-              },
             ),
         ],
       ),

@@ -248,10 +248,6 @@ class _SessionPageState extends State<SessionPage> {
         }
         _carryOut(page.rowEffect);
         _openNamed(page.openedId);
-        // Those of the first answer were not news here.
-        if (before != null) {
-          _announceRefusals(_refusals(before), _refusals(page));
-        }
     }
   }
 
@@ -341,38 +337,6 @@ class _SessionPageState extends State<SessionPage> {
     // After the frame: the sheet rebuilds from this, not during our build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _work.value = widget.sessionId;
-    });
-  }
-
-  /// What the agent or server refused, in words: a mode, a model, the safety
-  /// check, an interrupt.
-  static List<String?> _refusals(SessionShownPage page) => [
-    page.agent.modeRefusal,
-    page.agent.modelRefusal,
-    page.safetyCheck.refusal,
-    page.now.interruptRefusal,
-  ];
-
-  /// Says each refusal of [now] that [was] did not have at its place, once, in
-  /// a snack bar; its control keeps it afterwards.
-  void _announceRefusals(List<String?> was, List<String?> now) {
-    // A page kept under a subagent's is the same session's: the top one
-    // says it.
-    if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
-    final news = [
-      for (var i = 0; i < now.length; i++)
-        if (now[i] case final refusal? when refusal != was[i]) refusal,
-    ];
-    if (news.isEmpty) return;
-    // Not mid-build: the messenger above rebuilds to show it.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      for (final refusal in news) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(refusal), showCloseIcon: true),
-        );
-      }
     });
   }
 

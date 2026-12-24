@@ -2250,7 +2250,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   warning-coloured safety-off icon while the safety check is off. A tap
   opens a sheet with the permission mode, model, effort, the safety check
   switch and the rules granted here; each opens its own dialog. A refusal
-  turns the pill and its row red (and is said once in a snack bar). The
+  turns the pill and its row red, and its words stay on the row. The
   pill hides in shell mode. They come by the session page's own
   channel, `SessionIntent` and `SessionShown`
   (`skywave_pages::pages::session::SessionPage`, mapped in
@@ -2414,7 +2414,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `ComposerScreenView::microphone` is set in agent mode when the session view says
   the server transcribes; Dart shows the mic button then, on Android, while
   no transcription of the session shows. A tap asks for the microphone
-  (`record`'s `hasPermission`; a refusal is a snack bar) and records AAC in
+  (`record`'s `hasPermission`; a refusal is a note over the field until the next tap) and records AAC in
   an M4A file in the temporary directory, mono at 16 kHz and 32 kbit/s. A
   bar above the field counts the seconds and has a ✕ that throws the
   recording away; the button, now a stop, sends the file's path as

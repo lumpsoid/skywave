@@ -2531,11 +2531,10 @@ void main() {
     ], reason: 'and so can its Stop');
   });
 
-  testWidgets('a refusal that arrives is said once in a snack bar', (
+  testWidgets('a refusal stays on its control, never in a snack bar', (
     tester,
   ) async {
-    // Already refused when the page opened: not news.
-    final session = FakeSession(now: nowWith(interruptRefusal: 'old news'));
+    final session = FakeSession();
     await pumpSession(
       tester,
       sessionId: 's1',
@@ -2543,7 +2542,6 @@ void main() {
       timeline: holding([]),
       sent: [],
     );
-    expect(find.byType(SnackBar), findsNothing);
     Future<void> show(NowStrip now) async {
       session.show(now: now);
       await tester.pumpAndSettle();
@@ -2562,30 +2560,15 @@ void main() {
           models: askAgent.models,
           efforts: askAgent.efforts,
         );
-    Finder snack(String text) =>
-        find.descendant(of: find.byType(SnackBar), matching: find.text(text));
-    Future<void> dismiss() async {
-      await tester.tap(find.byIcon(Icons.close));
-      await tester.pumpAndSettle();
-    }
 
     await show(nowWith(interruptRefusal: 'the server could not take it'));
-    expect(snack('Stop failed: the server could not take it'), findsOneWidget);
-    await dismiss();
-    // The same refusal again, as on any rebuild: said once.
-    await show(nowWith(interruptRefusal: 'the server could not take it'));
     expect(find.byType(SnackBar), findsNothing);
-    // It stays on Stop.
     expect(
       byTooltip('Stop failed: the server could not take it'),
       findsOneWidget,
     );
 
     await show(nowWith());
-    session.show(agent: refusing(mode: 'bypass refused: not launched for it'));
-    await tester.pumpAndSettle();
-    expect(snack('bypass refused: not launched for it'), findsOneWidget);
-    await dismiss();
     session.show(
       agent: refusing(
         mode: 'bypass refused: not launched for it',
@@ -2593,9 +2576,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(snack('bogus refused: unknown model'), findsOneWidget);
-    expect(snack('bypass refused: not launched for it'), findsNothing);
-    await dismiss();
+    expect(find.byType(SnackBar), findsNothing);
     // The pill keeps both, a line each.
     expect(
       byTooltip(
@@ -3222,8 +3203,6 @@ void main() {
       pending: false,
     );
     final session = FakeSession();
-    Finder snack(String text) =>
-        find.descendant(of: find.byType(SnackBar), matching: find.text(text));
 
     await pumpSession(
       tester,
@@ -3234,13 +3213,6 @@ void main() {
     );
     expect(find.byType(SnackBar), findsNothing);
 
-    session.show(safetyCheck: refused);
-    await tester.pumpAndSettle();
-    expect(snack(refusal), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.close));
-    await tester.pumpAndSettle();
-
-    // The same refusal again, as on any rebuild: said once.
     session.show(safetyCheck: refused);
     await tester.pumpAndSettle();
     expect(find.byType(SnackBar), findsNothing);

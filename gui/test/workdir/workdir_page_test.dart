@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
 import 'package:skywave_gui/workdir/opening.dart';
 import 'package:skywave_gui/workdir/pushing.dart';
 import 'package:skywave_gui/workdir/saving.dart';
@@ -642,7 +643,8 @@ void main() {
     await tester.tap(find.text('Save…'));
     await tester.pumpAndSettle();
     expect(saves, [('/data/blobs/c', 'c.zip')]);
-    expect(find.text('Saved out/c.zip'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(FailureNote), findsNothing);
   });
 
   testWidgets('a failed save says why', (tester) async {
@@ -669,7 +671,6 @@ void main() {
       find.textContaining('Could not save out/c.zip', findRichText: true),
       findsOneWidget,
     );
-    expect(find.textContaining('Saved out/c.zip'), findsNothing);
   });
 
   WorkdirScreen downloaded(String path) => screen(

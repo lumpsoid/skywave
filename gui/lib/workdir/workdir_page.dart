@@ -169,14 +169,11 @@ class _WorkdirPageState extends State<WorkdirPage> {
   void _saveDownload(String source, String path) {
     setState(() => _failure = null);
     unawaited(
-      _try(() async {
-        final name = path.split('/').last;
-        final saved = await saveWorkdirFile(source: source, name: name);
-        if (saved != null && mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Saved $path')));
-        }
-      }, failed: 'Could not save $path'),
+      // The save dialog closing is the acknowledgement: nothing to dismiss.
+      _try(
+        () => saveWorkdirFile(source: source, name: path.split('/').last),
+        failed: 'Could not save $path',
+      ),
     );
   }
 
