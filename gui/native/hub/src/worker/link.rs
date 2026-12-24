@@ -278,6 +278,29 @@ mod tests {
         );
     }
 
+    /// The lifecycle's retry, with no page open: the app came back on screen
+    /// while the background service held the link.
+    #[test]
+    fn the_apps_retry_reaches_the_engine_with_no_page_open() {
+        let mut synced = expiring();
+        synced
+            .worker
+            .answer(linked(LinkReport::Shown(PairedLink::Reconnecting {
+                attempt: 1,
+                retry_at: Utc::now(),
+                offline_since: Utc::now(),
+                reason: skywave_replica::LinkFailure::Unreachable,
+            })));
+        synced.requests.try_iter().for_each(drop);
+        assert_eq!(synced.worker.answer(Request::RetryNow), []);
+        assert!(
+            synced
+                .requests
+                .try_iter()
+                .any(|request| matches!(request, CoreRequest::RetryNow))
+        );
+    }
+
     #[test]
     fn a_refused_reset_goes_out_as_failed() {
         let mut synced = expiring();

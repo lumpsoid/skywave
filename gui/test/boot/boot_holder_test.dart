@@ -119,6 +119,7 @@ void main() {
         holders: fakeHolders(),
         channels: silentChannels(),
         send: sent.add,
+        reportLifecycle: (_) {},
       ),
     );
     expect(find.byType(StartupPage), findsOneWidget);
@@ -153,6 +154,7 @@ void main() {
         holders: fakeHolders(),
         channels: silentChannels(),
         send: (_) {},
+        reportLifecycle: (_) {},
       ),
     );
     holder.booted();
@@ -182,13 +184,14 @@ void main() {
   testWidgets('leaving and returning to the screen is reported once each', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
+    final sent = <LifecycleIntent>[];
     await tester.pumpWidget(
       SkywaveApp(
         boot: BootHolder(),
         holders: fakeHolders(),
         channels: silentChannels(),
-        send: sent.add,
+        send: (_) {},
+        reportLifecycle: sent.add,
       ),
     );
 
@@ -200,7 +203,7 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    expect(sent, [const GuiIntentAppBackgrounded()]);
+    expect(sent, [const LifecycleIntentBackgrounded()]);
 
     // Back: the same way up to resumed.
     sent.clear();
@@ -211,12 +214,12 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    expect(sent, [const GuiIntentAppForegrounded()]);
+    expect(sent, [const LifecycleIntentForegrounded()]);
   });
 
   testWidgets('a detached Activity keeps the core, and a new one reports '
       'the return and checks its launch', (tester) async {
-    final sent = <GuiIntent>[];
+    final sent = <LifecycleIntent>[];
     var finalized = 0;
     var reattached = 0;
     await tester.pumpWidget(
@@ -224,7 +227,8 @@ void main() {
         boot: BootHolder(),
         holders: fakeHolders(),
         channels: silentChannels(),
-        send: sent.add,
+        send: (_) {},
+        reportLifecycle: sent.add,
         finalize: () => finalized++,
         onReattach: () => reattached++,
       ),
@@ -239,14 +243,14 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    expect(sent, [const GuiIntentAppBackgrounded()]);
+    expect(sent, [const LifecycleIntentBackgrounded()]);
     expect(finalized, 0);
     expect(reattached, 0);
 
     // A new Activity attaches: detached straight to resumed.
     sent.clear();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    expect(sent, [const GuiIntentAppForegrounded()]);
+    expect(sent, [const LifecycleIntentForegrounded()]);
     expect(reattached, 1);
     expect(finalized, 0);
 
@@ -261,8 +265,8 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
     expect(sent, [
-      const GuiIntentAppBackgrounded(),
-      const GuiIntentAppForegrounded(),
+      const LifecycleIntentBackgrounded(),
+      const LifecycleIntentForegrounded(),
     ]);
     expect(reattached, 1);
     expect(finalized, 0);
@@ -276,6 +280,7 @@ void main() {
         holders: fakeHolders(),
         channels: silentChannels(),
         send: (_) {},
+        reportLifecycle: (_) {},
         finalize: () => finalized++,
       ),
     );

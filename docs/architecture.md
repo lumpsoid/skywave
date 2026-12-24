@@ -2558,9 +2558,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   the hub opens the core in `<dir>/skywave`. The GUI is its own device with
   its own data (D25). A hot restart reruns Rust's `main` and reopens the
   core behind `CORE_SLOT` (D27).
-- **Lifecycle:** Dart reports `AppBackgrounded`/`AppForegrounded`, and
+- **Lifecycle:** Dart reports `Backgrounded`/`Foregrounded`, and
   Kotlin `BackgroundService { running }` once the foreground service started
-  or stopped. Two things hold the link: the app on screen and the running
+  or stopped, all on one channel of no page (`LifecycleIntent`), which the hub
+  task takes itself and the hub's epoch does not fence. Two things hold the link: the app on screen and the running
   service. On Android and iOS the hub suspends the engine when nothing holds
   it, and resumes it then retries the link when something holds it again
   (D21's rule); a report that changes no holder does nothing. Coming on
@@ -2576,7 +2577,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   app owns the Flutter engine (`MainActivity.engine`), so Dart and the core
   outlive the Activity: a detach does not close the core, which only
   desktop's exit request does. When a new Activity attaches to the live
-  engine, Dart reports `AppForegrounded` and checks whether a notification
+  engine, Dart reports `Foregrounded` and checks whether a notification
   tap launched it.
 - **Preferences** (`skywave_pages::preferences`): Stay connected, the
   notification switches (D64) and the session list's layout are this device's

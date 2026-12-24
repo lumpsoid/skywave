@@ -63,7 +63,7 @@ use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::workdir::WorkdirPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
+use skywave_replica::{Action, Core, Db, PageAnswer, SyncInbox, SyncReport};
 
 use crate::signals::{
     AlertShown, ApprovalsIntent, ApprovalsShown, CropIntent, CropShown, LinkIntent, LinkShown,
@@ -84,6 +84,9 @@ pub(crate) enum Request {
     Booted,
     /// The app came on screen, or left it.
     OnScreen(bool),
+    /// Cut the link's backoff wait short: the app came back on screen while
+    /// the background service held the link, or something took it again.
+    RetryNow,
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
     /// The replica changed, by sync or by what the head dispatched: what it
@@ -282,6 +285,12 @@ impl Worker {
                 Vec::new()
             }
             Request::Booted => stay_connected::ask(shared),
+            Request::RetryNow => {
+                if let Err(error) = shared.core.dispatch(Action::RetryNow) {
+                    tracing::warn!(%error, "cannot retry the link");
+                }
+                Vec::new()
+            }
             // Kept nowhere, so each goes to its page and not to the inbox.
             Request::Sync(SyncReport::Answer {
                 req,

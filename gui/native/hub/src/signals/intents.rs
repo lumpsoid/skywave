@@ -1,9 +1,9 @@
 use rinf::{DartSignal, SignalPiece};
 use serde::Deserialize;
 
-/// Everything the GUI tells the hub after boot, in one type: rinf orders
-/// signals only within a type, and the order matters (the app going off
-/// screen before it comes back).
+/// What the GUI tells the hub after boot but for the pages' channels and
+/// the app's moves (`LifecycleIntent`), in one type: rinf orders signals
+/// only within a type.
 ///
 /// Ids and keys are strings as the hub sent them; one that does not parse
 /// is logged, never acted on.
@@ -13,15 +13,6 @@ pub enum GuiIntent {
     AppReady,
     /// A plain core action.
     Act { action: ActionIntent },
-    /// The app went off screen (hidden or paused). Reported, not decided:
-    /// the hub knows what that means on this platform.
-    AppBackgrounded,
-    /// The app is on screen again (shown or resumed).
-    AppForegrounded,
-    /// Kotlin's definitive report on the background service: `running`
-    /// once `startForeground` succeeded, not once the service stopped or
-    /// the system refused it. Reported, not decided, like the two above.
-    BackgroundService { running: bool },
     /// Dart got `HubFailed` with this `epoch`: every intent sent before
     /// this one was for the head that failed. Sent once per `HubFailed`,
     /// before anything else; never reaches a head.

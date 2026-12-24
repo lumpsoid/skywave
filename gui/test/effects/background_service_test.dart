@@ -9,7 +9,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const channel = MethodChannel('test/background');
 
-  late List<GuiIntent> sent;
+  late List<LifecycleIntent> sent;
   late BackgroundService service;
 
   setUp(() {
@@ -55,7 +55,9 @@ void main() {
     await report('stopped');
 
     expect(
-      sent.map((intent) => (intent as GuiIntentBackgroundService).running),
+      sent.map(
+        (intent) => (intent as LifecycleIntentBackgroundService).running,
+      ),
       [true, false],
     );
   });

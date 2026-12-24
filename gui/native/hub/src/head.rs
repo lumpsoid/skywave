@@ -1,14 +1,11 @@
 //! The head: core's latest snapshot plus what the GUI head keeps itself
-//! (what was sent to Dart, who holds the link). Snapshots, intents and
+//! (what was sent to Dart). Snapshots, intents and
 //! dispatch results go in; signals for Dart and actions for the dispatcher
 //! come out, in order. No rinf here: the loop in `run` sends what comes out.
 
 use skywave_replica::{Action, ViewState};
 
 use crate::dispatcher::{Dispatched, Tag};
-#[cfg(test)]
-use crate::lifecycle::Target;
-use crate::lifecycle::{Awake, Call, Moved};
 use crate::signals::{GuiIntent, ScreenUpdate};
 
 use crate::{intents, screen};
@@ -19,10 +16,6 @@ pub enum Out {
     Screen(ScreenUpdate),
     /// Hand `action` to the dispatcher with `tag`.
     Dispatch(Tag, Action),
-    /// Pause the engine's network loops (`SyncEngine::suspend`).
-    Suspend,
-    /// Start them again (`Core::resume`).
-    Resume,
 }
 
 /// What Dart was sent last, so only changes go out.
@@ -37,31 +30,9 @@ pub struct Head {
     view: Option<ViewState>,
     next_tag: Tag,
     sent: Sent,
-    /// Who holds the link: whether the core runs.
-    awake: Awake,
 }
 
 impl Head {
-    /// A head that starts with `awake`'s holders rather than on screen:
-    /// the one a hub failure off screen restarts, while the service still
-    /// runs and Dart reports no move.
-    pub fn holding(awake: Awake) -> Head {
-        Head {
-            awake,
-            ..Head::default()
-        }
-    }
-
-    /// A head for `target` rather than the one built for.
-    #[cfg(test)]
-    pub(crate) fn with_target(target: Target) -> Head {
-        Head::holding(Awake::new(target))
-    }
-
-    pub(crate) fn awake(&self) -> &Awake {
-        &self.awake
-    }
-
     /// A snapshot from the core.
     pub fn on_view(&mut self, view: ViewState) -> Vec<Out> {
         let mut out = Vec::new();
@@ -101,34 +72,10 @@ impl Head {
                 let action = intents::action(action)?;
                 self.dispatch(action, out);
             }
-            GuiIntent::AppBackgrounded => self.moved(Moved::Backgrounded, out),
-            GuiIntent::AppForegrounded => self.moved(Moved::Foregrounded, out),
-            GuiIntent::BackgroundService { running } => {
-                let calls = self.awake.service(running);
-                self.call(calls, out);
-            }
             // The hub task's, which keeps it from every head.
             GuiIntent::HubFailedSeen { .. } => {}
         }
         Ok(())
-    }
-
-    /// The app left or came back to the screen: what that does to the core
-    /// is [`Awake::moved`]'s to say.
-    fn moved(&mut self, moved: Moved, out: &mut Vec<Out>) {
-        let calls = self.awake.moved(moved);
-        self.call(calls, out);
-    }
-
-    /// Makes `calls` in order.
-    fn call(&mut self, calls: Vec<Call>, out: &mut Vec<Out>) {
-        for call in calls {
-            match call {
-                Call::Suspend => out.push(Out::Suspend),
-                Call::Resume => out.push(Out::Resume),
-                Call::Dispatch(action) => self.dispatch(action, out),
-            }
-        }
     }
 
     fn dispatch(&mut self, action: Action, out: &mut Vec<Out>) {

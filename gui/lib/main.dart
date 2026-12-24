@@ -43,7 +43,8 @@ Future<void> main() async {
     onOpenSession: (sessionId) => holders.routes.openSession(sessionId),
   );
   // Listening before runApp: Kotlin may report the service already.
-  final background = BackgroundService(sendToRust)..listen();
+  final background = BackgroundService((intent) => intent.sendSignalToRust())
+    ..listen();
   final sink = AppEffectSink(notifications, background);
   holders = Holders(effects: sink)..connect();
   AlertsListener(sink).connect();
@@ -143,6 +144,7 @@ Future<void> main() async {
         ),
       ),
       send: sendToRust,
+      reportLifecycle: (intent) => intent.sendSignalToRust(),
       onReattach: () => unawaited(notifications.openLaunching()),
     ),
   );

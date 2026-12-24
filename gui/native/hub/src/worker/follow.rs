@@ -70,6 +70,8 @@ impl Followers {
 ///   shows nothing the head changes while it is open.
 /// - The link page's reset empties the replica, and its retry can move the
 ///   link; the other pages are told by the reports that follow.
+/// - The retry of the app coming back on screen can move the link, as the
+///   link page's own.
 /// - An attempt to pair shows on the pairing page alone. What it comes to is
 ///   sync's to bring.
 /// - What the session list and the worktrees page queue, the link page counts.
@@ -150,6 +152,10 @@ impl Followers {
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
+        Request::RetryNow => Followers {
+            link: true,
+            ..Followers::default()
+        },
         Request::OnScreen(_) | Request::ReplicaChanged => Followers {
             approvals: true,
             crop: true,

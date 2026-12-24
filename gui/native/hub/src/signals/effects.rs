@@ -7,6 +7,6 @@ use serde::Serialize;
 pub enum PlatformEffect {
     /// Start (`run`) or stop the Android stay-connected service. Asked,
     /// not assumed: Kotlin reports the outcome back as
-    /// `GuiIntent::BackgroundService`, and only that report holds the link.
+    /// `LifecycleIntent::BackgroundService`, and only that report holds the link.
     BackgroundService { run: bool },
 }

@@ -1,7 +1,7 @@
 //! What the app leaving or returning to the screen, and the background
 //! service starting or stopping, do to the core. Dart and Kotlin only
-//! report them (`AppBackgrounded`, `AppForegrounded`, `BackgroundService`);
-//! [`Awake`] decides.
+//! report them (`LifecycleIntent`); [`Awake`] decides, and `run.rs`, which
+//! holds the engine, makes its calls.
 //!
 //! On a phone the system may freeze or kill a backgrounded app, so the
 //! engine's network loops are paused while nothing holds the link, and the
@@ -20,8 +20,6 @@
 //! worker's `OnScreen(false)`, and again on its `Stop` when the hub task
 //! stops, whatever stopped it; suspend only pauses the network loops, and the
 //! worker still writes the store after it.
-
-use skywave_replica::Action;
 
 /// The kind of platform, as far as the app's lifecycle goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +51,9 @@ pub enum Call {
     Suspend,
     /// `Core::resume`.
     Resume,
-    /// Hand the action to the dispatcher.
-    Dispatch(Action),
+    /// Cut a backoff wait short (`Action::RetryNow`, which the worker
+    /// dispatches).
+    RetryNow,
 }
 
 /// What keeps the link up.
@@ -115,7 +114,7 @@ impl Awake {
                     && self.holds(Holder::Service);
                 let mut calls = self.set(Holder::Visible, true);
                 if retry {
-                    calls.push(Call::Dispatch(Action::RetryNow));
+                    calls.push(Call::RetryNow);
                 }
                 calls
             }
@@ -145,7 +144,7 @@ impl Awake {
             (Target::Mobile, true, false) => vec![Call::Suspend],
             // Resumed, the link starts over from `Connecting`; the retry
             // cuts short a backoff wait that began before the suspend.
-            (Target::Mobile, false, true) => vec![Call::Resume, Call::Dispatch(Action::RetryNow)],
+            (Target::Mobile, false, true) => vec![Call::Resume, Call::RetryNow],
             (Target::Mobile, ..) => Vec::new(),
         }
     }
@@ -156,7 +155,7 @@ mod tests {
     use super::*;
 
     fn resume() -> Vec<Call> {
-        vec![Call::Resume, Call::Dispatch(Action::RetryNow)]
+        vec![Call::Resume, Call::RetryNow]
     }
 
     #[test]
@@ -206,10 +205,7 @@ mod tests {
         let mut awake = Awake::new(Target::Mobile);
         awake.service(true);
         awake.moved(Moved::Backgrounded);
-        assert_eq!(
-            awake.moved(Moved::Foregrounded),
-            vec![Call::Dispatch(Action::RetryNow)]
-        );
+        assert_eq!(awake.moved(Moved::Foregrounded), vec![Call::RetryNow]);
     }
 
     #[test]

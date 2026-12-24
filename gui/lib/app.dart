@@ -22,6 +22,7 @@ class SkywaveApp extends StatefulWidget {
     required this.holders,
     required this.channels,
     required this.send,
+    required this.reportLifecycle,
     this.finalize = finalizeRust,
     this.onReattach,
     super.key,
@@ -31,6 +32,9 @@ class SkywaveApp extends StatefulWidget {
   final Holders holders;
   final PageChannels channels;
   final SendIntent send;
+
+  /// Hands where the app went to Rust, on its own channel; tests record it.
+  final void Function(LifecycleIntent intent) reportLifecycle;
 
   /// Stops Rust, which closes the core. Tests replace it.
   final VoidCallback finalize;
@@ -68,8 +72,8 @@ class _SkywaveAppState extends State<SkywaveApp> {
       // means on this platform. Pausing always passes through hidden (also
       // before a detach), and resuming through shown or, after a detach,
       // through [_reattached], so each move is reported once.
-      onHide: () => widget.send(const GuiIntentAppBackgrounded()),
-      onShow: () => widget.send(const GuiIntentAppForegrounded()),
+      onHide: () => widget.reportLifecycle(const LifecycleIntentBackgrounded()),
+      onShow: () => widget.reportLifecycle(const LifecycleIntentForegrounded()),
     );
   }
 
@@ -78,7 +82,7 @@ class _SkywaveAppState extends State<SkywaveApp> {
   void _reattached() {
     if (!_detached) return;
     _detached = false;
-    widget.send(const GuiIntentAppForegrounded());
+    widget.reportLifecycle(const LifecycleIntentForegrounded());
     widget.onReattach?.call();
   }
 

@@ -11,6 +11,8 @@
 //! - [`boot`]: `Boot` in, `Booted`/`BootFailed` out, `HubFailed` on a
 //!   panic.
 //! - [`intents`]: every GUI intent after boot, as one ordered `GuiIntent`.
+//! - [`lifecycle`]: the app's moves and the background service's reports
+//!   (`LifecycleIntent`), the one channel in of no page.
 //! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
 //!   out): the banner, the status line, the approvals elsewhere and the
 //!   re-pair notice.
@@ -55,6 +57,7 @@ mod boot;
 mod crop;
 mod effects;
 mod intents;
+mod lifecycle;
 mod link;
 mod notifications;
 mod pairing;
@@ -84,6 +87,7 @@ pub use crop::{
 };
 pub use effects::PlatformEffect;
 pub use intents::{ActionIntent, DecisionView, GuiIntent};
+pub use lifecycle::LifecycleIntent;
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
