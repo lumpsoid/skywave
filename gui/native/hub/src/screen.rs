@@ -1,40 +1,17 @@
-//! The screen as [`ScreenUpdate`]: core's [`Screen`] with the head's own
-//! state (the open prompt), every label
+//! The screen as [`ScreenUpdate`]: core's [`Screen`], every label
 //! worded here as the TUI words it without its key hints.
 
-use skywave_replica::{Effort, PermissionMode, Screen, SessionId, SessionView, ViewState};
+use skywave_replica::{Effort, PermissionMode, Screen, SessionView, ViewState};
 
-use crate::signals::{
-    CreatePrompt, EffortView, PermissionModeView, ScreenUpdate, ScreenView, SessionScreen,
-};
+use crate::signals::{EffortView, PermissionModeView, ScreenUpdate, ScreenView, SessionScreen};
 
-/// The head's own state the screen shows.
-#[derive(Debug, Clone, Copy)]
-pub struct Ui<'a> {
-    pub recreate: Option<&'a RecreateUi>,
-}
-
-/// The prompt that recreates a refused session, its fields as the hub knows
-/// them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecreateUi {
-    pub session: SessionId,
-    /// Of the hub's one fill of the fields; an edit names it.
-    pub rev: u32,
-    pub workdir: String,
-    /// The outside conversation to continue; blank for none.
-    pub conversation: String,
-    /// The branch of the worktree to run in; blank for none.
-    pub worktree: String,
-}
-
-/// The screen for `view` with the head's `ui`.
-pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
+/// The screen for `view`.
+pub fn update(view: &ViewState) -> ScreenUpdate {
     let screen = match &view.screen {
         Screen::Pairing(_) => ScreenView::Unpaired,
         Screen::SessionList(_) => ScreenView::SessionList,
         Screen::Session(session) => ScreenView::Session {
-            session: session_view(session, ui),
+            session: session_view(session),
         },
         // The TUI's. The GUI never sends the core there: they are pages of
         // Dart's, over the session list or a session.
@@ -53,29 +30,13 @@ pub fn update(view: &ViewState, ui: Ui) -> ScreenUpdate {
     }
 }
 
-/// The prompt that recreates a refused session. Nothing completes its workdir.
-fn recreate_prompt(recreate: &RecreateUi) -> CreatePrompt {
-    CreatePrompt {
-        input: recreate.workdir.clone(),
-        input_rev: recreate.rev,
-        workdir_problem: None,
-        popup: None,
-        conversation: recreate.conversation.clone(),
-        worktree: recreate.worktree.clone(),
-    }
-}
-
-fn session_view(session: &SessionView, ui: Ui) -> SessionScreen {
+fn session_view(session: &SessionView) -> SessionScreen {
     SessionScreen {
         session_id: session.id.0.to_string(),
         subagent: session
             .subagent
             .as_ref()
             .map(|header| header.call.0.to_string()),
-        create: ui
-            .recreate
-            .filter(|recreate| recreate.session == session.id)
-            .map(recreate_prompt),
     }
 }
 

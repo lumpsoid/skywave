@@ -13,6 +13,7 @@ import 'package:skywave_gui/session/session_page.dart';
 import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/shell_view.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
+import 'package:skywave_gui/sessions/create_dialog.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../finders.dart';
@@ -309,8 +310,9 @@ void main() {
     sent.clear();
     await tester.tap(find.byKey(const Key('recreate')));
     await tester.tap(find.byKey(const Key('dismiss-create')));
-    expect(sent, [const GuiIntentRecreateOpen()]);
+    expect(sent, isEmpty);
     expect(session.asked, [
+      const SessionIntentStartRecreate(sessionId: 's1'),
       const SessionIntentDiscard(sessionId: 's1', commandId: 'c9'),
     ]);
   });
@@ -318,30 +320,44 @@ void main() {
   testWidgets('the recreate prompt sends its intents and picks no '
       'conversation', (tester) async {
     tall(tester);
-    final sent = <GuiIntent>[];
+    final session = FakeSession(
+      recreate: const CreatePrompt(
+        input: '/srv/typo',
+        inputRev: 7,
+        conversation: '',
+        worktree: '',
+      ),
+    );
     await pumpSession(
       tester,
-      screen: screenWith(
-        create: const CreatePrompt(
-          input: '/srv/typo',
-          inputRev: 7,
-          conversation: '',
-          worktree: '',
-        ),
-      ),
-      timeline: holding(const []),
-      sent: sent,
+      screen: screenWith(),
+      session: session,
+      sent: <GuiIntent>[],
     );
-    sent.clear();
     await tester.enterText(find.byKey(const Key('create-workdir')), '/srv/x');
     await tester.tap(find.text('Create'));
-    expect(sent, [
-      const GuiIntentRecreate(
+    expect(session.asked, [
+      const SessionIntentRecreate(
+        sessionId: 's1',
         intent: CreatePromptIntentWorkdirTyped(rev: 7, workdir: '/srv/x'),
       ),
-      const GuiIntentRecreate(intent: CreatePromptIntentAccept()),
+      const SessionIntentRecreate(
+        sessionId: 's1',
+        intent: CreatePromptIntentAccept(),
+      ),
     ]);
     expect(find.byKey(const Key('create-pick-conversation')), findsNothing);
+
+    // A recreate that could not be saved says so in the prompt.
+    session.fail('No session was started in /srv/x: try again.');
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(CreateDialog),
+        matching: find.text('No session was started in /srv/x: try again.'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a queued creation offers Dismiss but not Recreate', (

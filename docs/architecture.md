@@ -1839,9 +1839,10 @@ no longer decodes rather than failing.
   server's answers. The prompt's fields are the user's: an edit names the `rev`
   its field was filled at, and one of an older fill changes nothing. A blank
   workdir is refused under its field. The prompt that recreates a refused
-  session is on that session's page and still `Head`'s
-  (`GuiIntent::Recreate`), with the same Dart dialog. The `plain` layout is the
-  hub's too (`ScreenView::SessionList`).
+  session is the session page's (`SessionIntent::StartRecreate`, `Recreate`;
+  `SessionShown`'s `recreate`), with the same Dart dialog and no completion;
+  the two prompts share their fields (`prompt_fields.rs`). The `plain` layout
+  is still the hub's (`ScreenView::SessionList`).
 - **Pairing page.** The attempt is the replica's (`Core::pairing`): it goes on
   when the page closes. In the TUI the page is a core route (`Screen::Pairing`,
   `Action::Pair`). In the GUI (D72) it is a page on the hub's worker:

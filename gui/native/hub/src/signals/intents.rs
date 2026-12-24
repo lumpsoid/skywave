@@ -1,8 +1,6 @@
 use rinf::{DartSignal, SignalPiece};
 use serde::Deserialize;
 
-use super::session_list::CreatePromptIntent;
-
 /// Everything the GUI tells the hub after boot, in one type: rinf orders
 /// signals only within a type, and the order matters (the app going off
 /// screen before it comes back).
@@ -27,11 +25,6 @@ pub enum GuiIntent {
         at: Option<String>,
         query: String,
     },
-    /// Open the new-session prompt filled from the refused create of the
-    /// session on screen.
-    RecreateOpen,
-    /// What the user did in that prompt.
-    Recreate { intent: CreatePromptIntent },
     /// The app went off screen (hidden or paused). Reported, not decided:
     /// the hub knows what that means on this platform.
     AppBackgrounded,

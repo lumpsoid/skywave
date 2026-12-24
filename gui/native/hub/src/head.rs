@@ -1,23 +1,21 @@
 //! The head: core's latest snapshot plus what the GUI head keeps itself
-//! (present's policies, the open prompt, what was sent to Dart), driven the way the TUI drives them. Snapshots, intents, dispatch
+//! (present's policies, what was sent to Dart), driven the way the TUI drives them. Snapshots, intents, dispatch
 //! results and wake-ups go in; signals for Dart and actions for the
 //! dispatcher come out, in order. No rinf and no clock here: the loop in
 //! `run` sends what comes out, and time comes in as a [`Clock`].
 
-use std::collections::HashMap;
 use std::time::Instant;
 
 use skywave_pages::preferences::{NotificationSwitches, Preferences};
 use skywave_present::policy::{AlertWatcher, IdleWatcher, ReadMarker, ShellAlertWatcher};
-use skywave_replica::{Action, Outgoing, Screen, SessionId, SessionView, ViewState};
+use skywave_replica::{Action, Screen, SessionId, SessionView, ViewState};
 
 use crate::dispatcher::{Dispatched, Tag};
 #[cfg(test)]
 use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
-use crate::screen::{RecreateUi, Ui};
-use crate::signals::{CreatePromptIntent, GuiIntent, NotifyKind, PlatformEffect, ScreenUpdate};
+use crate::signals::{GuiIntent, NotifyKind, PlatformEffect, ScreenUpdate};
 
 use crate::{intents, screen};
 
@@ -53,15 +51,6 @@ pub enum Out {
     Suspend,
     /// Start them again (`Core::resume`).
     Resume,
-}
-
-/// What a dispatched action was for, so its result reaches its owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Purpose {
-    /// The prompt that recreates this refused session.
-    Recreate(SessionId),
-    /// Anything else; only a failure matters.
-    Plain,
 }
 
 /// The open session's head-side state.
@@ -133,10 +122,6 @@ pub struct Head {
     /// Each session's system notification ids.
     notifications: NotificationIds,
     next_tag: Tag,
-    pending: HashMap<Tag, Purpose>,
-    /// Bumped for every value the hub writes into a Dart field.
-    revs: u32,
-    recreate: Option<RecreateUi>,
     session: Option<SessionHead>,
     sent: Sent,
     /// Who holds the link: whether the core runs.
@@ -234,14 +219,6 @@ impl Head {
                 kind: NotifyKind::Idle,
             }));
         }
-        // A prompt goes with its screen.
-        if let Some(recreate) = &self.recreate {
-            let fits =
-                matches!(&view.screen, Screen::Session(session) if session.id == recreate.session);
-            if !fits {
-                self.recreate = None;
-            }
-        }
         self.view = Some(view);
         self.follow_session();
         self.after(clock, &mut out);
@@ -261,17 +238,6 @@ impl Head {
     /// The result of a dispatched action.
     pub fn on_dispatched(&mut self, done: Dispatched, clock: Clock) -> Vec<Out> {
         let mut out = Vec::new();
-        let purpose = self.pending.remove(&done.tag).unwrap_or(Purpose::Plain);
-        match purpose {
-            Purpose::Recreate(session) => {
-                if done.result.is_ok()
-                    && self.recreate.as_ref().is_some_and(|r| r.session == session)
-                {
-                    self.recreate = None;
-                }
-            }
-            Purpose::Plain => {}
-        }
         if let Err(err) = done.result {
             out.push(Out::Effect(PlatformEffect::Error {
                 text: err.to_string(),
@@ -321,7 +287,7 @@ impl Head {
             }
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
-                self.dispatch_user(action, Purpose::Plain, clock, out);
+                self.dispatch_user(action, clock, out);
             }
             GuiIntent::FollowingChanged { following } => {
                 if let Some(session) = &mut self.session {
@@ -330,29 +296,8 @@ impl Head {
             }
             GuiIntent::OpenHit { session_id, .. } => {
                 let session = intents::id("session", &session_id)?;
-                self.dispatch_user(Action::OpenSession(session), Purpose::Plain, clock, out);
+                self.dispatch_user(Action::OpenSession(session), clock, out);
             }
-            GuiIntent::RecreateOpen => {
-                let refused = match self.view.as_ref().map(|v| &v.screen) {
-                    Some(Screen::Session(session)) => session
-                        .creating
-                        .as_ref()
-                        .filter(|pending| matches!(pending.outgoing, Outgoing::Failed(_)))
-                        .cloned(),
-                    _ => None,
-                };
-                if let Some(pending) = refused {
-                    self.revs += 1;
-                    self.recreate = Some(RecreateUi {
-                        session: pending.session_id,
-                        rev: self.revs,
-                        workdir: pending.workdir,
-                        conversation: pending.conversation.unwrap_or_default(),
-                        worktree: pending.worktree.unwrap_or_default(),
-                    });
-                }
-            }
-            GuiIntent::Recreate { intent } => self.recreate(intent, clock, out),
             GuiIntent::AppBackgrounded => self.moved(Moved::Backgrounded, clock, out),
             GuiIntent::AppForegrounded => self.moved(Moved::Foregrounded, clock, out),
             GuiIntent::BackgroundService { running } => {
@@ -367,17 +312,11 @@ impl Head {
 
     /// Dispatches a user's `action`: leaving the session marks what was seen
     /// read first. The session page saves its own draft.
-    fn dispatch_user(
-        &mut self,
-        action: Action,
-        purpose: Purpose,
-        clock: Clock,
-        out: &mut Vec<Out>,
-    ) -> Tag {
+    fn dispatch_user(&mut self, action: Action, clock: Clock, out: &mut Vec<Out>) -> Tag {
         if ReadMarker::marks_before(&action) {
             self.mark_read(clock, true, out);
         }
-        self.dispatch(action, purpose, out)
+        self.dispatch(action, out)
     }
 
     /// The app left or came back to the screen: what that does to the core
@@ -396,16 +335,15 @@ impl Head {
                 Call::Suspend => out.push(Out::Suspend),
                 Call::Resume => out.push(Out::Resume),
                 Call::Dispatch(action) => {
-                    self.dispatch(action, Purpose::Plain, out);
+                    self.dispatch(action, out);
                 }
             }
         }
     }
 
-    fn dispatch(&mut self, action: Action, purpose: Purpose, out: &mut Vec<Out>) -> Tag {
+    fn dispatch(&mut self, action: Action, out: &mut Vec<Out>) -> Tag {
         self.next_tag += 1;
         let tag = self.next_tag;
-        self.pending.insert(tag, purpose);
         out.push(Out::Dispatch(tag, action));
         tag
     }
@@ -420,7 +358,7 @@ impl Head {
                 .marker
                 .mark(clock.now, view.last_seq, session.following(view), force)
         {
-            self.dispatch(action, Purpose::Plain, out);
+            self.dispatch(action, out);
         }
     }
 
@@ -436,10 +374,7 @@ impl Head {
         let Some(view) = &self.view else {
             return;
         };
-        let ui = Ui {
-            recreate: self.recreate.as_ref(),
-        };
-        let shown = screen::update(view, ui);
+        let shown = screen::update(view);
         if self.sent.screen.as_ref() != Some(&shown) {
             self.sent.screen = Some(shown.clone());
             out.push(Out::Screen(shown));
@@ -456,46 +391,6 @@ impl Head {
             }
             Some(_) => {}
             None => self.session = None,
-        }
-    }
-
-    /// What the user did in the prompt that recreates a refused session. It
-    /// completes nothing, so it has no row to move to or enter. An edit of an
-    /// older fill changes nothing.
-    fn recreate(&mut self, intent: CreatePromptIntent, clock: Clock, out: &mut Vec<Out>) {
-        let Some(recreate) = &mut self.recreate else {
-            return;
-        };
-        let line = |text: String| text.chars().filter(|c| !c.is_control()).collect();
-        match intent {
-            CreatePromptIntent::WorkdirTyped { rev, workdir } if rev == recreate.rev => {
-                recreate.workdir = line(workdir);
-            }
-            CreatePromptIntent::ConversationTyped { rev, conversation } if rev == recreate.rev => {
-                recreate.conversation = line(conversation);
-            }
-            CreatePromptIntent::WorktreeTyped { rev, worktree } if rev == recreate.rev => {
-                recreate.worktree = line(worktree);
-            }
-            CreatePromptIntent::WorkdirTyped { .. }
-            | CreatePromptIntent::ConversationTyped { .. }
-            | CreatePromptIntent::WorktreeTyped { .. }
-            | CreatePromptIntent::Complete
-            | CreatePromptIntent::Move { .. }
-            | CreatePromptIntent::Enter { .. } => {}
-            CreatePromptIntent::Accept => {
-                // Blank or unacceptable paths are refused by the core or the
-                // server, not here.
-                let session_id = recreate.session;
-                let action = Action::RecreateSession {
-                    session_id,
-                    workdir: recreate.workdir.clone(),
-                    conversation: Some(recreate.conversation.clone()),
-                    worktree: Some(recreate.worktree.clone()),
-                };
-                self.dispatch_user(action, Purpose::Recreate(session_id), clock, out);
-            }
-            CreatePromptIntent::Cancel => self.recreate = None,
         }
     }
 }

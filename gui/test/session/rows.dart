@@ -330,9 +330,9 @@ BackgroundWorkView workWith({
 
 /// Rust's side of the session page's channel: it answers each `Open` with
 /// [frame], [shown], [contexts], [now], [ask], [attachments], [composer],
-/// [work], [agent], [safetyCheck], [rows], [search], [shell], [appScreen] and
-/// [rowEffect] once the frame that sent it is over, and records what the page
-/// [sent].
+/// [work], [agent], [safetyCheck], [rows], [search], [shell], [appScreen],
+/// [rowEffect] and [recreate] once the frame that sent it is over, and records
+/// what the page [sent].
 class FakeSession {
   FakeSession({
     SessionFrameView? frame,
@@ -350,6 +350,7 @@ class FakeSession {
     this.shell = const [],
     this.appScreen,
     this.rowEffect,
+    this.recreate,
   }) : frame = frame ?? frameWith(),
        shown = shown ?? tabsWith(),
        contexts = contexts ?? contextsWith(),
@@ -382,6 +383,9 @@ class FakeSession {
 
   /// Set, then [show], to ask something of Dart once.
   RowEffectView? rowEffect;
+
+  /// The prompt that recreates the refused session, while it is open.
+  CreatePrompt? recreate;
 
   /// False for a Rust that has not answered `Open` yet; [show] still does.
   bool answers = true;
@@ -474,6 +478,7 @@ class FakeSession {
     shell: shell,
     appScreen: appScreen,
     rowEffect: rowEffect,
+    recreate: recreate,
   );
 }
 
@@ -524,8 +529,8 @@ SessionApprovalView approvalWith({
 
 /// A session screen; in the view of the subagent of the call [subagent], if
 /// given.
-SessionScreen screenWith({CreatePrompt? create, String? subagent}) =>
-    SessionScreen(sessionId: 's1', subagent: subagent, create: create);
+SessionScreen screenWith({String? subagent}) =>
+    SessionScreen(sessionId: 's1', subagent: subagent);
 
 /// The session's own view on [view], with Shell and Screen offered as the
 /// server's; Shell too while it is on, as Rust does.

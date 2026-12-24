@@ -515,8 +515,11 @@ class TimelineViewState extends State<TimelineView> {
                             onSubagent: widget.onSubagent,
                             onCrop: widget.onCrop,
                             onRead: () => widget.onRead(row.key),
-                            onRecreate: () =>
-                                widget.send(const GuiIntentRecreateOpen()),
+                            onRecreate: () => widget.sendSession(
+                              SessionIntentStartRecreate(
+                                sessionId: widget.sessionId,
+                              ),
+                            ),
                             note: note != null && note.key == row.key
                                 ? note.text
                                 : null,

@@ -1,8 +1,6 @@
 use rinf::{RustSignal, SignalPiece};
 use serde::Serialize;
 
-use super::session_list::CreatePrompt;
-
 /// The screen to show, with everything on it but the timeline (its own
 /// signal) and the banner. Sent whole whenever it changes; Dart replaces
 /// it, and the navigator follows `screen` (D18).
@@ -14,10 +12,6 @@ pub struct ScreenUpdate {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, SignalPiece)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one screen at a time, sent whole; boxing gains nothing"
-)]
 pub enum ScreenView {
     /// Never paired: Dart shows the pairing page, which has its own channel.
     Unpaired,
@@ -37,8 +31,6 @@ pub struct SessionScreen {
     /// session's; `None` on the session's own. Only which page it is: what it
     /// says comes by `SessionShown`.
     pub subagent: Option<String>,
-    /// The create prompt, while recreating this refused session.
-    pub create: Option<CreatePrompt>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]

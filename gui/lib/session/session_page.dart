@@ -1005,11 +1005,17 @@ class _SessionPageState extends State<SessionPage> {
               onCancel: () => setState(() => _renaming = null),
             ),
           ),
-        if (screen.create case final create?)
+        if (shown?.recreate case final recreate?)
           Positioned.fill(
             child: CreateDialog(
-              prompt: create,
-              send: (intent) => widget.send(GuiIntentRecreate(intent: intent)),
+              prompt: recreate,
+              failure: _failure,
+              send: (intent) => _send(
+                SessionIntentRecreate(
+                  sessionId: shown!.sessionId,
+                  intent: intent,
+                ),
+              ),
             ),
           ),
       ],

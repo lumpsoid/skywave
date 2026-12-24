@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use chrono::{TimeZone, Utc};
-use skywave_proto::{CommandId, CommandKind, Event, EventBatch, EventKind};
+use skywave_proto::{CommandId, Event, EventBatch, EventKind};
 use skywave_replica::{Core, DeviceId, PairedCredentials, RunWhen, Seam, Seq};
 
 use std::time::Duration;
 
 use super::*;
 use crate::lifecycle::{Holder, Target};
-use crate::signals::{ActionIntent, CreatePrompt, CreatePromptIntent, ScreenView};
+use crate::signals::{ActionIntent, ScreenView};
 
 /// The head over a detached, paired core, with one session open.
 /// Dispatches go to the core one by one, in order, as the dispatcher
@@ -525,40 +525,6 @@ impl Rig {
     }
 }
 
-/// A rig on the page of a session the server refused to create, with the
-/// prompt to recreate it.
-fn recreating() -> (Rig, SessionId, CreatePrompt) {
-    let mut rig = Rig::new();
-    rig.creates("abc-123");
-    // The command never reached the server.
-    let (command, created) = rig
-        .seam
-        .pending_outbox()
-        .unwrap()
-        .into_iter()
-        .find_map(|entry| match entry.command.kind {
-            CommandKind::CreateSession { session_id, .. } => Some((entry.command.id, session_id)),
-            _ => None,
-        })
-        .expect("the create is queued");
-    rig.seam.command_undeliverable(command).unwrap();
-    rig.view();
-    rig.intent(GuiIntent::RecreateOpen);
-    let prompt = shown_recreate(&rig).expect("the prompt opens on the refused session's page");
-    (rig, created, prompt)
-}
-
-fn shown_recreate(rig: &Rig) -> Option<CreatePrompt> {
-    match sent_screen(rig) {
-        ScreenView::Session { session } => session.create,
-        other => panic!("not a session's page: {other:?}"),
-    }
-}
-
-fn recreate(rig: &mut Rig, intent: CreatePromptIntent) {
-    rig.intent(GuiIntent::Recreate { intent });
-}
-
 #[test]
 fn a_creating_session_opens_at_once() {
     let mut rig = Rig::new();
@@ -567,77 +533,6 @@ fn a_creating_session_opens_at_once() {
         matches!(sent_screen(&rig), ScreenView::Session { .. }),
         "the new session's page opens at once"
     );
-}
-
-#[test]
-fn recreate_opens_the_prompt_filled_and_sends_recreate_session() {
-    let (mut rig, created, prompt) = recreating();
-    assert_eq!(prompt.input, "/srv/app");
-    assert_eq!(prompt.conversation, "abc-123");
-
-    let rev = prompt.input_rev;
-    let worktree = "  feat/x\u{7}".into();
-    recreate(
-        &mut rig,
-        CreatePromptIntent::WorktreeTyped { rev, worktree },
-    );
-    recreate(&mut rig, CreatePromptIntent::Accept);
-    assert_eq!(
-        rig.actions.last(),
-        Some(&Action::RecreateSession {
-            session_id: created,
-            workdir: "/srv/app".into(),
-            conversation: Some("abc-123".into()),
-            worktree: Some("  feat/x".into()),
-        })
-    );
-    rig.results();
-    rig.view();
-    assert_eq!(shown_recreate(&rig), None, "the prompt closes once taken");
-    let queued: Vec<SessionId> = rig
-        .seam
-        .pending_outbox()
-        .unwrap()
-        .into_iter()
-        .filter_map(|entry| match entry.command.kind {
-            CommandKind::CreateSession { session_id, .. } => Some(session_id),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(queued, [created]);
-}
-
-#[test]
-fn an_edit_of_an_older_fill_leaves_the_recreate_prompt() {
-    let (mut rig, _, first) = recreating();
-    recreate(&mut rig, CreatePromptIntent::Cancel);
-    assert_eq!(shown_recreate(&rig), None);
-    rig.intent(GuiIntent::RecreateOpen);
-    let late = CreatePromptIntent::WorkdirTyped {
-        rev: first.input_rev,
-        workdir: "/late".into(),
-    };
-    recreate(&mut rig, late);
-    let prompt = shown_recreate(&rig).unwrap();
-    assert_eq!(prompt.input, "/srv/app");
-    assert!(prompt.input_rev > first.input_rev);
-}
-
-#[test]
-fn a_recreate_prompt_goes_with_its_page() {
-    let (mut rig, created, _) = recreating();
-    rig.core
-        .dispatch(Action::Navigate(skywave_replica::Route::SessionList))
-        .unwrap();
-    rig.view();
-    rig.intent(GuiIntent::Act {
-        action: ActionIntent::OpenSession {
-            session_id: created.0.to_string(),
-        },
-    });
-    rig.results();
-    rig.view();
-    assert_eq!(shown_recreate(&rig), None);
 }
 
 /// A call `call` of `kind` titled `title`, made by the subagent `parent`
