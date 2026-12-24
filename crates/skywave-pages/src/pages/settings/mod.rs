@@ -18,7 +18,7 @@ use skywave_replica::{
 
 pub use login::{LoginPanel, LoginState};
 
-use crate::preferences::{Preferences, PreferencesError};
+use crate::preferences::{Preferences, PreferencesError, ServiceAsk};
 
 /// What the settings page shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +100,15 @@ pub struct SettingsModules<'a> {
 }
 
 type Answer = Result<Option<SettingsScreen>, SettingsPageError>;
+
+/// What switching Stay connected answers: the screen, and what to ask of
+/// the background service so that it follows the stored choice.
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StayConnectedAnswer {
+    pub screen: SettingsScreen,
+    pub service: Option<ServiceAsk>,
+}
 
 /// The settings page.
 #[derive(Debug)]
@@ -239,18 +248,22 @@ impl SettingsPage {
     }
 
     /// Switches Stay connected, stored before this returns; where it is not
-    /// offered nothing changes. `None` while closed.
+    /// offered nothing changes. Once stored, the answer asks the background
+    /// service to follow; a refused write asks nothing. `None` while closed.
     pub fn set_stay_connected(
         &mut self,
         on: bool,
         modules: SettingsModules<'_>,
         now: i64,
-    ) -> Answer {
+    ) -> Result<Option<StayConnectedAnswer>, SettingsPageError> {
         if !self.is_open() {
             return Ok(None);
         }
         modules.preferences.set_stay_connected(on)?;
-        Ok(self.answer(modules.core, modules.preferences, now))
+        let service = modules.preferences.service_to_follow();
+        Ok(self
+            .answer(modules.core, modules.preferences, now)
+            .map(|screen| StayConnectedAnswer { screen, service }))
     }
 
     /// Asks the server to start logging its agent in. Nothing while the
@@ -488,6 +501,17 @@ mod tests {
             self.try_call(op).unwrap().unwrap()
         }
 
+        fn switch_stay_connected(
+            &mut self,
+            on: bool,
+        ) -> Result<Option<StayConnectedAnswer>, SettingsPageError> {
+            let modules = SettingsModules {
+                core: &mut self.core,
+                preferences: &mut self.preferences,
+            };
+            self.page.set_stay_connected(on, modules, NOW)
+        }
+
         /// Trusts `ls`, as a session page would.
         fn trust_ls(&mut self) {
             let rule = Action::SetSafetyRule {
@@ -619,9 +643,19 @@ mod tests {
         f.core.db().refuse_writes().unwrap();
         let refused = f.try_call(|page, modules| page.set_safety_check(true, modules, NOW));
         assert_eq!(refused, Err(SettingsPageError::NotSaved));
-        let refused = f.try_call(|page, modules| page.set_stay_connected(true, modules, NOW));
+        let refused = f.switch_stay_connected(true);
         assert_eq!(refused, Err(PreferencesError::NotSaved.into()));
         assert_eq!(f.preferences.stay_connected(), Some(false));
+    }
+
+    #[test]
+    fn switching_stay_connected_asks_the_service_to_follow() {
+        let mut f = Fixture::new();
+        let on = f.switch_stay_connected(true).unwrap().unwrap();
+        assert_eq!(on.screen.stay_connected, Some(true));
+        assert_eq!(on.service, Some(ServiceAsk::Run));
+        let off = f.switch_stay_connected(false).unwrap().unwrap();
+        assert_eq!(off.service, Some(ServiceAsk::Stop));
     }
 
     #[test]

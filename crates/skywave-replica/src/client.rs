@@ -24,7 +24,7 @@ use crate::seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
 use crate::session_search::{SearchStep, SessionSearch};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
-use crate::store::{Db, DeviceScan, DeviceScanStep, Store, StoreError};
+use crate::store::{Db, DeviceScan, DeviceScanStep, Reclaim, Store, StoreError};
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
     ListKind, PairingView, Screen, Seq, SessionAskView, SessionComposerView, SessionContextsView,
@@ -577,6 +577,19 @@ impl Core {
         lock(&self.shared.state)
             .store
             .device_scan_step(&self.shared.data_dir, scan)
+    }
+
+    /// Gives a few of this device's database's free pages back to the disk for
+    /// the reclaim `req`, then asks the owner for the next step, or after the
+    /// last one for the report `req` waits on. The next step is queued on the
+    /// owner, so what else it has to do goes in between.
+    pub fn reclaim_step(&self, req: u64) -> Result<(), StoreError> {
+        let next = match lock(&self.shared.state).store.reclaim_step()? {
+            Reclaim::More => OwnerRequest::ReclaimDeviceStorage { req },
+            Reclaim::Done => OwnerRequest::DeviceStorage { req },
+        };
+        self.shared.ask(next.into());
+        Ok(())
     }
 
     /// Closes the store, so the same data dir can be opened again at once,

@@ -35,7 +35,7 @@ use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
-use crate::store::{Applied, DeviceScanStep, LogCheck, Reclaim, StoreError};
+use crate::store::{Applied, DeviceScanStep, LogCheck, StoreError};
 use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
 use crate::view::{
@@ -194,7 +194,7 @@ pub enum OwnerRequest {
     /// the same way, so what else the owner has to do goes in between.
     DeviceStorage { req: u64 },
     /// Give a few of this device's database's free pages back to the disk,
-    /// and so on until none is left ([`Seam::reclaim_step`]), then read this
+    /// and so on until none is left ([`Core::reclaim_step`]), then read this
     /// device's storage again, a step at a time like `DeviceStorage`.
     ReclaimDeviceStorage { req: u64 },
 }
@@ -858,19 +858,6 @@ impl Seam {
                 Ok(())
             })
             .unwrap_or_else(|never| match never {});
-    }
-
-    /// Gives a few of this device's database's free pages back to the disk for
-    /// the reclaim `req`, then asks the owner for the next step, or after the
-    /// last one for the report `req` waits on. The next step is queued on the
-    /// owner, so what else it has to do goes in between.
-    pub fn reclaim_step(&self, req: u64) -> Result<(), StoreError> {
-        let next = match self.with_state(|state| state.store.reclaim_step())? {
-            Reclaim::More => OwnerRequest::ReclaimDeviceStorage { req },
-            Reclaim::Done => OwnerRequest::DeviceStorage { req },
-        };
-        self.core.shared.ask(next.into());
-        Ok(())
     }
 
     /// The answer to [`Request::ReclaimStorage`] `req`. Kept in memory only;

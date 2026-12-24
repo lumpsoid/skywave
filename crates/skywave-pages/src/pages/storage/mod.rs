@@ -355,9 +355,23 @@ impl StoragePage {
         self.device_read(req, result, core)
     }
 
+    /// Takes one step of this device's reclaim `req`, the page open or not:
+    /// once asked for, a reclaim goes on, and its last step asks for the
+    /// report. A step that fails stops it, and the screen says why. `None`
+    /// while closed, and while it goes on.
+    pub fn reclaim_step(&mut self, req: u64, core: &Core) -> Option<StorageScreen> {
+        match core.reclaim_step(req) {
+            Ok(()) => None,
+            Err(error) => {
+                tracing::warn!(%error, "cannot reclaim this device's storage");
+                self.device_reclaim_failed(req, error.to_string(), core)
+            }
+        }
+    }
+
     /// This device's reclaim `req` stopped halfway: the screen says why. An
     /// older one changes nothing. `None` while closed.
-    pub fn device_reclaim_failed(
+    fn device_reclaim_failed(
         &mut self,
         req: u64,
         error: String,

@@ -117,13 +117,7 @@ pub(crate) fn device_step(shared: &Shared, page: &mut StoragePage, req: u64) -> 
 /// Takes one step of this device's reclaim `req`, the page open or not: once
 /// asked for, a reclaim goes on. The page is told if the step fails.
 pub(crate) fn reclaim_step(shared: &Shared, page: &mut StoragePage, req: u64) -> Vec<Out> {
-    match shared.core.seam().reclaim_step(req) {
-        Ok(()) => Vec::new(),
-        Err(error) => {
-            tracing::warn!(%error, "cannot reclaim this device's storage");
-            outs(page.device_reclaim_failed(req, error.to_string(), &shared.core))
-        }
-    }
+    outs(page.reclaim_step(req, &shared.core))
 }
 
 /// The storage screen after the replica changed, for a follow; `None` while

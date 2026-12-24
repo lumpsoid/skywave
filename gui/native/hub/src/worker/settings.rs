@@ -3,7 +3,7 @@
 
 use skywave_pages::pages::settings::{
     LoginPanel, LoginState, ModeChoice, SettingsModules, SettingsPage, SettingsPageError,
-    SettingsScreen, TrustedCommand,
+    SettingsScreen, StayConnectedAnswer, TrustedCommand,
 };
 use skywave_replica::{BlobPolicy, LoginCode};
 
@@ -36,8 +36,8 @@ impl PageIntent for SettingsIntent {
 }
 
 /// Answers one settings intent with the page's screen, or its failure.
-/// Nothing while the page is closed. Stay connected, once stored, asks for
-/// the background service to follow.
+/// Nothing while the page is closed. Stay connected, once stored, also
+/// sends what the page asks of the background service.
 pub(crate) fn handle(
     shared: &mut Shared,
     page: &mut SettingsPage,
@@ -70,12 +70,14 @@ pub(crate) fn handle(
                 clock.run(|now| page.dismiss_change(command, modules(shared), now))
             }),
         SettingsIntent::SetStayConnected { on } => {
-            let screen = clock.run(|now| page.set_stay_connected(on, modules(shared), now));
-            let stored = matches!(screen, Ok(Some(_)));
+            let switched = clock.run(|now| page.set_stay_connected(on, modules(shared), now));
+            let (screen, service) = match switched {
+                Ok(Some(StayConnectedAnswer { screen, service })) => (Ok(Some(screen)), service),
+                Ok(None) => (Ok(None), None),
+                Err(message) => (Err(message), None),
+            };
             let mut outs: Vec<Out> = answer(screen).into_iter().collect();
-            if stored {
-                outs.extend(stay_connected::follow(shared));
-            }
+            outs.extend(service.map(stay_connected::service));
             return outs;
         }
         SettingsIntent::StartLogin => clock.run(|now| page.start_login(modules(shared), now)),

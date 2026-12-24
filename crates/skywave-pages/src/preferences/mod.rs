@@ -47,6 +47,14 @@ pub enum NotificationSwitch {
     Shell,
 }
 
+/// What to ask of the background service that Stay connected runs (D21).
+/// Only Kotlin's report that it runs holds the link, never this ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAsk {
+    Run,
+    Stop,
+}
+
 /// Why a preference was not changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PreferencesError {
@@ -119,6 +127,25 @@ impl Preferences {
     pub fn stay_connected(&self) -> Option<bool> {
         self.background_service
             .then_some(self.chosen.stay_connected)
+    }
+
+    /// What to ask of the background service when the app boots or comes
+    /// back on screen: to run while Stay connected is on, as the system may
+    /// have stopped it; nothing otherwise.
+    pub fn service_on_wake(&self) -> Option<ServiceAsk> {
+        (self.stay_connected() == Some(true)).then_some(ServiceAsk::Run)
+    }
+
+    /// What to ask of the background service so that it follows the stored
+    /// choice: to run or to stop; nothing where it is not offered.
+    pub fn service_to_follow(&self) -> Option<ServiceAsk> {
+        self.stay_connected().map(|on| {
+            if on {
+                ServiceAsk::Run
+            } else {
+                ServiceAsk::Stop
+            }
+        })
     }
 
     /// Lays the session list out plain, or by project. Stored before this
@@ -234,6 +261,22 @@ mod tests {
         assert_eq!(preferences.stay_connected(), Some(false));
         assert!(!preferences.plain_list());
         assert_eq!(preferences.notifications(), NotificationSwitches::ON);
+    }
+
+    #[test]
+    fn the_service_is_asked_to_run_on_waking_only_while_stay_connected_is_on() {
+        let device = Device::new();
+        let mut preferences = device.open();
+        assert_eq!(preferences.service_on_wake(), None);
+        assert_eq!(preferences.service_to_follow(), Some(ServiceAsk::Stop));
+        preferences.set_stay_connected(true).unwrap();
+        assert_eq!(preferences.service_on_wake(), Some(ServiceAsk::Run));
+        assert_eq!(preferences.service_to_follow(), Some(ServiceAsk::Run));
+
+        // The database may have been written by a device that offered it.
+        let elsewhere = Preferences::open(device.db.clone(), device.dir.path(), false);
+        assert_eq!(elsewhere.service_on_wake(), None);
+        assert_eq!(elsewhere.service_to_follow(), None);
     }
 
     #[test]

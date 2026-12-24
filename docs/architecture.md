@@ -1781,8 +1781,9 @@ no longer decodes rather than failing.
   `PRAGMA incremental_vacuum`), the WAL truncated after the last; then this
   device's report is read again and replaces `StorageView::device`. Each step
   is one `OwnerRequest::ReclaimDeviceStorage` to the replica's owner, which
-  queues the next on itself the same way, so what else it has to do goes in
-  between.
+  queues the next on itself the same way (`Core::reclaim_step`), so what else
+  it has to do goes in between. On the GUI the owner is the worker, which
+  hands each step to the storage page, open or not (`StoragePage::reclaim_step`).
   A full `VACUUM` would hold the one connection, and so every page, for
   seconds. A database needs `auto_vacuum = INCREMENTAL` for this: a new one is
   created with it, and one of an older build is rewritten by one `VACUUM` when
@@ -2608,8 +2609,10 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   screen while the service held the link only retries, to cut short a
   backoff wait. With Stay connected on (Android only), the hub's worker
   asks Dart to start the service on the toggle, on coming back on screen and
-  after each successful boot, right after `Booted`,
-  and only Kotlin's `running` report sets the service holder; switched
+  after each successful boot, right after `Booted`: the preferences decide
+  each ask (`Preferences::service_on_wake`, and on the toggle the settings
+  page's `StayConnectedAnswer`), and the hub sends it;
+  only Kotlin's `running` report sets the service holder; switched
   off, the service holds until its `stopped` report. Desktop never
   suspends. Every platform saves the
   open session's unsaved draft and marks it read at once on leaving, and

@@ -172,10 +172,12 @@ impl SyncInbox {
         }
     }
 
-    /// Takes one step of the reclaim `req` ([`Seam::reclaim_step`]). If that
+    /// Takes one step of the reclaim `req` ([`Core::reclaim_step`]). If that
     /// fails, so does `req`.
+    ///
+    /// [`Core::reclaim_step`]: crate::Core::reclaim_step
     fn reclaim_device_space(&self, req: u64) {
-        if let Err(error) = self.seam.reclaim_step(req) {
+        if let Err(error) = self.seam.core.reclaim_step(req) {
             tracing::warn!(%error, "cannot reclaim this device's storage");
             self.seam.device_reclaim_failed(req, error.to_string());
         }
