@@ -2027,7 +2027,6 @@ name = "skywave-pages"
 version = "0.6.0"
 dependencies = [
  "chrono",
- "rusqlite",
  "serde",
  "serde_json",
  "skywave-present",

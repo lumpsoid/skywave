@@ -2657,8 +2657,10 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   tap launched it.
 - **Preferences** (`skywave_pages::preferences`): Stay connected, the
   notification switches (D64) and the session list's layout are this device's
-  own. The worker owns them; they are `preferences.*` rows of the replica's
-  `settings` table, which every reset keeps. The file an older build kept them
+  own. The worker owns them; they are stored under the `preferences`
+  namespace of the replica's settings (`Db::settings`, `Db::put_settings`:
+  rows of its `settings` table that it never reads and every reset keeps),
+  so the pages never name the replica's schema. The file an older build kept them
   in, `<app support>/skywave-gui.json`, is moved in at the first boot and
   removed. The alerts read the notification switches from them.
 - **Notifications** (D64, D72). The `alerts` concept

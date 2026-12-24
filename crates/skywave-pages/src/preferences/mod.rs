@@ -394,11 +394,7 @@ mod tests {
         device.open().set_plain_list(true).unwrap();
         device
             .db
-            .lock()
-            .execute(
-                "UPDATE settings SET value = 'maybe' WHERE key = 'preferences.notify_all'",
-                [],
-            )
+            .put_settings("preferences", &[("notify_all", "maybe")])
             .unwrap();
         let preferences = device.open();
         assert!(preferences.plain_list());

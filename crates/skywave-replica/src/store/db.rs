@@ -5,10 +5,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 use super::StoreError;
 use super::migrations::{Stamp, migrate};
+use super::schema::{KEY, SETTINGS, VALUE};
 
 /// File name of the database inside the core's data directory.
 pub const DB_FILE: &str = "core.db";
@@ -58,12 +59,52 @@ impl Db {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The values stored under `namespace` with [`Db::put_settings`], each
+    /// by its key without the namespace. The replica never reads them, and
+    /// every reset of it keeps them: they are this device's own.
+    pub fn settings(&self, namespace: &str) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!("SELECT {KEY}, {VALUE} FROM {SETTINGS}"))?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (key, value) = row?;
+            if let Some(key) = in_namespace(namespace, &key) {
+                found.push((key.to_owned(), value));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Stores each `(key, value)` of `values` under `namespace`, replacing
+    /// what was stored there, in one transaction: all of them or none.
+    pub fn put_settings(&self, namespace: &str, values: &[(&str, &str)]) -> Result<(), StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        for (key, value) in values {
+            tx.execute(
+                &format!(
+                    "INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES (?1, ?2)
+                     ON CONFLICT ({KEY}) DO UPDATE SET {VALUE} = excluded.{VALUE}"
+                ),
+                params![format!("{namespace}.{key}"), value],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
     /// Makes every later write fail, so a test can prove what a refused write
     /// leaves behind.
     #[cfg(any(test, feature = "fakes"))]
     pub fn refuse_writes(&self) -> Result<(), StoreError> {
         Ok(self.lock().pragma_update(None, "query_only", true)?)
     }
+}
+
+/// `key` without `namespace` and the dot after it; `None` for a key outside
+/// it.
+fn in_namespace<'a>(namespace: &str, key: &'a str) -> Option<&'a str> {
+    key.strip_prefix(namespace)?.strip_prefix('.')
 }
 
 /// Opens the database in `data_dir`, creating both if needed, unmigrated.
@@ -135,6 +176,37 @@ mod tests {
                 .is_err()
         );
         assert_eq!(cursor(&db), 0);
+    }
+
+    #[test]
+    fn settings_stay_in_their_namespace() {
+        let db = Db::open_in_memory().unwrap();
+        db.put_settings("prefs", &[("a", "1"), ("b", "2")]).unwrap();
+        db.put_settings("prefsx", &[("a", "3")]).unwrap();
+        db.put_settings("prefs", &[("a", "4")]).unwrap();
+
+        let mut prefs = db.settings("prefs").unwrap();
+        prefs.sort();
+        assert_eq!(
+            prefs,
+            [
+                ("a".to_owned(), "4".to_owned()),
+                ("b".to_owned(), "2".to_owned())
+            ]
+        );
+        assert_eq!(
+            db.settings("prefsx").unwrap(),
+            [("a".to_owned(), "3".to_owned())]
+        );
+        assert!(db.settings("other").unwrap().is_empty());
+    }
+
+    #[test]
+    fn refused_settings_store_none() {
+        let db = Db::open_in_memory().unwrap();
+        db.refuse_writes().unwrap();
+        assert!(db.put_settings("prefs", &[("a", "1")]).is_err());
+        assert!(db.settings("prefs").unwrap().is_empty());
     }
 
     #[test]
