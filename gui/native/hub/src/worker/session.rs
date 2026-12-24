@@ -22,7 +22,6 @@ use super::forward::PageIntent;
 use super::session_info::info_field;
 use super::{Out, Shared};
 use crate::intents;
-use crate::screen::{effort_view, mode_view};
 use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
     ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextMoveView,
@@ -201,16 +200,14 @@ fn screen(
             page.set_following(session(&session_id)?, subagent, following);
             return Ok(None);
         }
-        SessionIntent::SetMode { session_id, mode } => page.set_mode(
-            session(&session_id)?,
-            intents::permission_mode(mode),
-            modules,
-        ),
+        SessionIntent::SetMode { session_id, mode } => {
+            page.set_mode(session(&session_id)?, mode.into(), modules)
+        }
         SessionIntent::SetModel { session_id, model } => {
             page.set_model(session(&session_id)?, &model, modules)
         }
         SessionIntent::SetEffort { session_id, effort } => {
-            page.set_effort(session(&session_id)?, intents::effort(effort), modules)
+            page.set_effort(session(&session_id)?, effort.into(), modules)
         }
         SessionIntent::SetSafetyCheck { session_id, on } => {
             page.set_safety_check(session(&session_id)?, on, modules)
@@ -296,7 +293,7 @@ fn screen(
         } => page.resolve(
             session(&session_id)?,
             asked(&approval_id)?,
-            intents::decision(decision),
+            decision.into(),
             intents::rule(rule)?,
             modules,
         ),
@@ -1089,7 +1086,7 @@ fn agent_view(agent: AgentSettings) -> AgentSettingsView {
             .modes
             .into_iter()
             .map(|option| ModeOption {
-                mode: mode_view(option.mode),
+                mode: option.mode.into(),
                 label: option.label.to_owned(),
                 detail: option.detail.to_owned(),
                 unasked: option.unasked,
@@ -1113,7 +1110,7 @@ fn agent_view(agent: AgentSettings) -> AgentSettingsView {
             .efforts
             .into_iter()
             .map(|option| EffortOption {
-                effort: effort_view(option.effort),
+                effort: option.effort.into(),
                 label: option.label.to_owned(),
                 current: option.current,
                 pending: option.pending,

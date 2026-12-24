@@ -9,8 +9,7 @@ use skywave_replica::{BlobPolicy, LoginCode};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared, stay_connected};
-use crate::intents::{self, permission_mode};
-use crate::screen::mode_view;
+use crate::intents;
 use crate::signals::{
     BlobPolicyView, DefaultModeView, LoginFlowState, LoginPanelView, PastedCode, SettingsIntent,
     SettingsShown, TrustedCommandView,
@@ -55,7 +54,7 @@ pub(crate) fn handle(
             Ok(None)
         }
         SettingsIntent::SetDefaultMode { mode } => {
-            clock.run(|now| page.set_default_mode(mode.map(permission_mode), modules(shared), now))
+            clock.run(|now| page.set_default_mode(mode.map(Into::into), modules(shared), now))
         }
         SettingsIntent::SetSafetyCheck { on } => {
             clock.run(|now| page.set_safety_check(on, modules(shared), now))
@@ -122,7 +121,7 @@ fn answer(screen: Result<Option<SettingsScreen>, String>) -> Option<Out> {
 fn shown(screen: SettingsScreen) -> SettingsShown {
     SettingsShown::Settings {
         modes: screen.modes.into_iter().map(mode_choice).collect(),
-        default_mode: screen.default_mode.map(mode_view),
+        default_mode: screen.default_mode.map(Into::into),
         default_mode_label: screen.default_mode_label,
         safety_check: screen.safety_check,
         rules: screen.rules.into_iter().map(trusted).collect(),
@@ -142,7 +141,7 @@ fn shown(screen: SettingsScreen) -> SettingsShown {
 
 fn mode_choice(choice: ModeChoice) -> DefaultModeView {
     DefaultModeView {
-        mode: mode_view(choice.mode),
+        mode: choice.mode.into(),
         label: choice.label.to_owned(),
         detail: choice.detail.to_owned(),
         needs_confirmation: choice.needs_confirmation,

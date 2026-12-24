@@ -58,7 +58,7 @@ fn screen(
             rule,
         } => page.resolve(
             intents::id("approval", &approval_id)?,
-            intents::decision(decision),
+            decision.into(),
             intents::rule(rule)?,
             modules,
         ),

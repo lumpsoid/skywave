@@ -3,42 +3,10 @@
 
 use std::str::FromStr;
 
-use skywave_replica::{Decision, Effort, PermissionMode};
-
-use crate::signals::{DecisionView, EffortView, PermissionModeView};
-
-pub(crate) fn decision(decision: DecisionView) -> Decision {
-    match decision {
-        DecisionView::Approve => Decision::Approve,
-        DecisionView::Deny => Decision::Deny,
-    }
-}
-
 /// The index of an offered rule, as an answer names it.
 pub(crate) fn rule(rule: Option<u32>) -> Result<Option<u8>, String> {
     rule.map(|rule| u8::try_from(rule).map_err(|_| format!("no rule {rule}")))
         .transpose()
-}
-
-pub(crate) fn permission_mode(mode: PermissionModeView) -> PermissionMode {
-    match mode {
-        PermissionModeView::Ask => PermissionMode::Ask,
-        PermissionModeView::AcceptEdits => PermissionMode::AcceptEdits,
-        PermissionModeView::Plan => PermissionMode::Plan,
-        PermissionModeView::Auto => PermissionMode::Auto,
-        PermissionModeView::DontAsk => PermissionMode::DontAsk,
-        PermissionModeView::Bypass => PermissionMode::Bypass,
-    }
-}
-
-pub(crate) fn effort(effort: EffortView) -> Effort {
-    match effort {
-        EffortView::Low => Effort::Low,
-        EffortView::Medium => Effort::Medium,
-        EffortView::High => Effort::High,
-        EffortView::XHigh => Effort::XHigh,
-        EffortView::Max => Effort::Max,
-    }
 }
 
 /// An id of the kind `what`, parsed by its own type.

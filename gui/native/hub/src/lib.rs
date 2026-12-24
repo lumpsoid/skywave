@@ -5,8 +5,8 @@
 //!
 //! - [`signals`]: the Dart contract, and so the crate's one public module:
 //!   rinf exports its types to Dart.
-//! - `screen`, `intents`, `views`, `crop`: lossless conversions the pages'
-//!   mappings share.
+//! - `intents`, `views`, `crop`: lossless conversions the pages' mappings
+//!   share.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
 //!   `boot`: opening the core and closing it.
 //! - `worker`: the thread that owns every page, one request at a time.
@@ -19,7 +19,6 @@ mod lifecycle;
 mod logging;
 mod panics;
 mod run;
-mod screen;
 pub mod signals;
 mod views;
 mod worker;

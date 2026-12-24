@@ -1,16 +1,18 @@
 //! The signal twins of what several pages' screens show alike: a command's
 //! way to the server, a blob's download and what may be done to it, an
 //! approval prompt ([`skywave_pages::pieces`]), a section's format, a line's
-//! style and a timeline item's key.
+//! style and a timeline item's key. The agent's settings and an approval's
+//! answer convert by a `From` each way, so a new variant on either side
+//! fails to compile until its twin has it.
 
 use skywave_pages::pieces;
 use skywave_present::sections::{ItemKey, LineStyle as PresentLineStyle};
-use skywave_replica::BodyFormat;
+use skywave_replica::{BodyFormat, Decision, Effort, PermissionMode};
 
 use crate::signals::{
     AlwaysAllowView, AlwaysRule, ApprovalPromptView, BlobFacts, BlobStateKind, BlobTargetView,
-    GivenAnswerView, LineStyle, OutgoingState, OutgoingView, SectionFormat, SectionLine,
-    SectionView,
+    DecisionView, EffortView, GivenAnswerView, LineStyle, OutgoingState, OutgoingView,
+    PermissionModeView, SectionFormat, SectionLine, SectionView,
 };
 
 /// An item's key as the contract carries it: `s:<seq>` or `p:<command id>`.
@@ -162,6 +164,74 @@ impl From<pieces::GivenAnswer> for GivenAnswerView {
         Self {
             label: answer.label,
             outgoing: answer.outgoing.into(),
+        }
+    }
+}
+
+impl From<Decision> for DecisionView {
+    fn from(decision: Decision) -> Self {
+        match decision {
+            Decision::Approve => Self::Approve,
+            Decision::Deny => Self::Deny,
+        }
+    }
+}
+
+impl From<DecisionView> for Decision {
+    fn from(decision: DecisionView) -> Self {
+        match decision {
+            DecisionView::Approve => Self::Approve,
+            DecisionView::Deny => Self::Deny,
+        }
+    }
+}
+
+impl From<PermissionMode> for PermissionModeView {
+    fn from(mode: PermissionMode) -> Self {
+        match mode {
+            PermissionMode::Ask => Self::Ask,
+            PermissionMode::AcceptEdits => Self::AcceptEdits,
+            PermissionMode::Plan => Self::Plan,
+            PermissionMode::Auto => Self::Auto,
+            PermissionMode::DontAsk => Self::DontAsk,
+            PermissionMode::Bypass => Self::Bypass,
+        }
+    }
+}
+
+impl From<PermissionModeView> for PermissionMode {
+    fn from(mode: PermissionModeView) -> Self {
+        match mode {
+            PermissionModeView::Ask => Self::Ask,
+            PermissionModeView::AcceptEdits => Self::AcceptEdits,
+            PermissionModeView::Plan => Self::Plan,
+            PermissionModeView::Auto => Self::Auto,
+            PermissionModeView::DontAsk => Self::DontAsk,
+            PermissionModeView::Bypass => Self::Bypass,
+        }
+    }
+}
+
+impl From<Effort> for EffortView {
+    fn from(effort: Effort) -> Self {
+        match effort {
+            Effort::Low => Self::Low,
+            Effort::Medium => Self::Medium,
+            Effort::High => Self::High,
+            Effort::XHigh => Self::XHigh,
+            Effort::Max => Self::Max,
+        }
+    }
+}
+
+impl From<EffortView> for Effort {
+    fn from(effort: EffortView) -> Self {
+        match effort {
+            EffortView::Low => Self::Low,
+            EffortView::Medium => Self::Medium,
+            EffortView::High => Self::High,
+            EffortView::XHigh => Self::XHigh,
+            EffortView::Max => Self::Max,
         }
     }
 }
