@@ -3,7 +3,7 @@
 //! server's text, so each goes through [`clean_line`]; a `path` an intent sends
 //! back stays as the server named it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -132,12 +132,42 @@ pub struct DownloadRow {
     /// The file's name, which the head opens and saves it under.
     pub name: String,
     pub label: String,
-    /// It can be tried again.
-    pub failed: bool,
     pub blob: Option<BlobFacts>,
+    pub stage: DownloadStage,
+}
+
+/// Where a download stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadStage {
+    /// Not asked yet, or a blob not downloaded: its facts say whether it can
+    /// be.
+    Waiting,
+    /// Asked, or downloading: it can be cancelled.
+    Running,
+    /// It can be tried again.
+    Failed,
+    /// On this device, at this path.
+    Here(PathBuf),
+}
+
+impl DownloadStage {
+    /// The download can be cancelled: it is asked for or under way.
+    pub fn can_cancel(&self) -> bool {
+        matches!(self, DownloadStage::Running)
+    }
+
+    /// The download failed, and can be tried again.
+    pub fn failed(&self) -> bool {
+        matches!(self, DownloadStage::Failed)
+    }
+
     /// The file, once on this device.
-    pub file: Option<PathBuf>,
-    pub can_cancel: bool,
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            DownloadStage::Here(path) => Some(path),
+            DownloadStage::Waiting | DownloadStage::Running | DownloadStage::Failed => None,
+        }
+    }
 }
 
 /// A device file pushed into the workdir.
@@ -477,30 +507,28 @@ fn download_row(download: &WorkdirDownload) -> DownloadRow {
             .unwrap_or_default()
             .to_owned(),
         label: String::new(),
-        failed: false,
         blob: None,
-        file: None,
-        can_cancel: false,
+        stage: DownloadStage::Waiting,
     };
     let label = match (&download.fetch, &download.result, &download.blob) {
         (WorkdirFetch::Loading, _, _) => {
-            row.can_cancel = true;
+            row.stage = DownloadStage::Running;
             "Asking the server\u{2026}".to_owned()
         }
         (WorkdirFetch::Failed(reason), _, _) => {
-            row.failed = true;
+            row.stage = DownloadStage::Failed;
             format!("Download failed: {reason}")
         }
         (WorkdirFetch::Idle, None, _) => "Not asked yet.".to_owned(),
         (WorkdirFetch::Idle, Some(_), Some(blob)) => {
-            match &blob.state {
-                BlobState::Available { path } => row.file = Some(path.clone()),
-                BlobState::Failed { .. } => row.failed = true,
+            row.stage = match &blob.state {
+                BlobState::Available { path } => DownloadStage::Here(path.clone()),
+                BlobState::Failed { .. } => DownloadStage::Failed,
                 BlobState::Requested { .. } | BlobState::Downloading { .. } => {
-                    row.can_cancel = true;
+                    DownloadStage::Running
                 }
-                BlobState::NotDownloaded { .. } => {}
-            }
+                BlobState::NotDownloaded { .. } => DownloadStage::Waiting,
+            };
             row.blob = Some(BlobFacts::of(blob));
             let state = download_state(&blob.state);
             match change_note(blob) {
@@ -509,7 +537,7 @@ fn download_row(download: &WorkdirDownload) -> DownloadRow {
             }
         }
         (WorkdirFetch::Idle, Some(result), None) => {
-            row.failed = true;
+            row.stage = DownloadStage::Failed;
             match result {
                 FileResult::File {
                     content: FileBody::TooLarge,
@@ -807,18 +835,20 @@ mod tests {
         let rows: Vec<_> = shown(&view)
             .downloads
             .into_iter()
-            .map(|row| (row.label, row.failed, row.can_cancel, row.file))
+            .map(|row| (row.label, row.stage))
             .collect();
-        let row =
-            |label: &str, failed, can_cancel, file| (label.to_owned(), failed, can_cancel, file);
+        let row = |label: &str, stage| (label.to_owned(), stage);
         assert_eq!(
             rows,
             [
-                row("Asking the server…", false, true, None),
-                row("Download failed: timed out", true, false, None),
-                row("Too large to download: 200.0 MiB", true, false, None),
-                row("downloading · 1.0 KiB of 4.0 KiB (25%)", false, true, None),
-                row("downloaded", false, false, Some(here)),
+                row("Asking the server…", DownloadStage::Running),
+                row("Download failed: timed out", DownloadStage::Failed),
+                row("Too large to download: 200.0 MiB", DownloadStage::Failed),
+                row(
+                    "downloading · 1.0 KiB of 4.0 KiB (25%)",
+                    DownloadStage::Running
+                ),
+                row("downloaded", DownloadStage::Here(here)),
             ]
         );
     }

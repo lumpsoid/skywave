@@ -302,10 +302,10 @@ fn download_row(row: DownloadRow) -> WorkdirDownloadRow {
         path: row.path,
         name: row.name,
         label: row.label,
-        failed: row.failed,
+        failed: row.stage.failed(),
         blob: row.blob.map(Into::into),
-        local_path: row.file.map(|file| file.display().to_string()),
-        can_cancel: row.can_cancel,
+        local_path: row.stage.file().map(|file| file.display().to_string()),
+        can_cancel: row.stage.can_cancel(),
     }
 }
 

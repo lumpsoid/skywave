@@ -343,7 +343,7 @@ fn a_cancel_and_a_close_drop_the_file_waiting_to_open() {
     open_page(&mut f);
     let shown = f.on(|page, m| page.cancel_download("site/page.html".into(), m, NOW));
     assert_eq!(shown.opened, None, "not even the old copy");
-    assert!(shown.downloads[0].failed);
+    assert!(shown.downloads[0].stage.failed());
 
     f.asked();
     open_page(&mut f);

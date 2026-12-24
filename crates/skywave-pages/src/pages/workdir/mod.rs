@@ -19,8 +19,8 @@ use skywave_replica::{
 };
 
 pub use screen::{
-    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Fetch, PaneBody, PushRow, PushStage,
-    WorkdirScreen,
+    ChangeRow, CommitRow, Content, DownloadRow, DownloadStage, EntryRow, Fetch, PaneBody, PushRow,
+    PushStage, WorkdirScreen,
 };
 pub use text::{Line, Text};
 
