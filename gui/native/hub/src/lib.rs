@@ -4,7 +4,6 @@
 //! the way the TUI drives it. Entry point of the Rust side of the app.
 //!
 //! - [`signals`]: the Dart contract.
-//! - `head`: snapshots, intents and results in; signals and actions out.
 //! - `screen`, `intents`, `views`: the mapping, one feature each.
 //! - `notify`: system notification ids, one per session.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
@@ -18,7 +17,6 @@ mod boot;
 mod crop;
 mod delivery;
 pub mod dispatcher;
-mod head;
 mod intents;
 mod lifecycle;
 mod logging;

@@ -36,7 +36,9 @@ const _revoked = RepairNoticeView(
 );
 
 void main() {
-  testWidgets('the navigator follows ScreenUpdate', (tester) async {
+  testWidgets('the navigator starts on the page the boot names', (
+    tester,
+  ) async {
     final sessions = StreamController<SessionsShown>.broadcast(sync: true);
     addTearDown(sessions.close);
     final holders = fakeHolders();
@@ -75,12 +77,12 @@ void main() {
     expect(find.byType(StartupPage), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
-    holders.screen.apply(unpairedScreen());
+    holders.routes.start(StartPageView.pairing);
     await tester.pumpAndSettle();
     expect(find.byType(PairingPage), findsOneWidget);
     expect(find.byType(BackButton), findsNothing);
 
-    holders.screen.apply(listScreen());
+    holders.routes.paired();
     await tester.pumpAndSettle();
     expect(find.byType(PairingPage), findsNothing);
     expect(find.byType(SessionListPage), findsOneWidget);
@@ -99,7 +101,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No sessions yet. Start one.'), findsOneWidget);
 
-    // A session is Dart's to open; Rust stays on the list under it.
+    // A session opens over the list.
     holders.routes.openSession('s1');
     await tester.pumpAndSettle();
     expect(find.byType(SessionPage), findsOneWidget);
@@ -150,7 +152,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(listScreen());
+    holders.routes.start(StartPageView.sessionList);
     double screenTop() =>
         MediaQuery.paddingOf(tester.element(find.byType(SessionListPage))).top;
 
@@ -167,9 +169,22 @@ void main() {
     expect(screenTop(), 0, reason: 'the banner took it');
   });
 
-  testWidgets('system back is Back only where Rust says it goes somewhere', (
-    tester,
-  ) async {
+  testWidgets('system back closes the page on top, and on the bottom page '
+      'leaves the app', (tester) async {
+    final left = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        left.add(call.method);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
     final holders = fakeHolders();
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
@@ -181,23 +196,21 @@ void main() {
         ),
       ),
     );
-    // The replica still on a session it opened by itself (a create): the
-    // list, from which Back goes somewhere.
-    holders.screen.apply(
-      const ScreenUpdate(screen: ScreenView.sessionList, canGoBack: true),
-    );
+    holders.routes.start(StartPageView.sessionList);
     holders.routes.openSession('s1');
     await tester.pumpAndSettle();
 
-    sent.clear();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(SessionPage), findsNothing);
-    expect(sent, isEmpty, reason: 'a session\'s page is Dart\'s to close');
+    expect(find.byType(SessionListPage), findsOneWidget);
+    expect(left, isNot(contains('SystemNavigator.pop')));
 
     await tester.binding.handlePopRoute();
     await tester.pump();
-    expect(sent, [const GuiIntentAct(action: ActionIntentBack())]);
+    expect(left, contains('SystemNavigator.pop'));
+    expect(find.byType(SessionListPage), findsOneWidget);
+    expect(sent, isEmpty);
   });
 
   testWidgets('the re-pair notice covers the screen', (tester) async {
@@ -236,7 +249,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(listScreen());
+    holders.routes.start(StartPageView.sessionList);
     links.add(link(LinkState.repairNeeded, repair: _revoked));
     await tester.pumpAndSettle();
     expect(find.byType(RepairPage), findsOneWidget);
@@ -265,7 +278,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(listScreen());
+    holders.routes.start(StartPageView.sessionList);
     holders.routes.openSession('s1');
     await tester.pumpAndSettle();
     final main = tester.state(find.byType(SessionPage));
@@ -327,7 +340,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(listScreen());
+    holders.routes.start(StartPageView.sessionList);
     holders.routes.openSession('s1');
     await tester.pumpAndSettle();
     session.shown = shownSubagent(subagentHeader('call-1'));
@@ -367,7 +380,7 @@ void main() {
     );
     AgentSettingsView running(String label) =>
         askAgent.copyWith(pillLabel: label);
-    holders.screen.apply(listScreen());
+    holders.routes.start(StartPageView.sessionList);
     holders.routes.openSession('s1');
     await tester.pumpAndSettle();
     expect(find.text('ask · Sonnet · medium'), findsOneWidget);
@@ -411,8 +424,8 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(listScreen());
-    holders.routes.open(const SettingsRoute(), from: holders.routes.live!);
+    holders.routes.start(StartPageView.sessionList);
+    holders.routes.open(const SettingsRoute(), from: const SessionListRoute());
     holders.routes.open(const SearchRoute(), from: const SettingsRoute());
     await tester.pumpAndSettle();
 
@@ -436,8 +449,8 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(listScreen());
-    holders.routes.open(const SettingsRoute(), from: holders.routes.live!);
+    holders.routes.start(StartPageView.sessionList);
+    holders.routes.open(const SettingsRoute(), from: const SessionListRoute());
     holders.routes.open(const SearchRoute(), from: const SettingsRoute());
     await tester.pumpAndSettle();
 
@@ -466,7 +479,7 @@ void main() {
         ),
       ),
     );
-    holders.screen.apply(listScreen());
+    holders.routes.start(StartPageView.sessionList);
     await tester.pumpAndSettle();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -526,7 +539,7 @@ void main() {
           ),
         ),
       );
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       if (session != null) holders.routes.openSession(session);
       links.add(
         link(
@@ -543,11 +556,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ApprovalsPage), findsOneWidget);
       expect(asked.single, isA<ApprovalsIntentOpen>());
-      expect(
-        sent.whereType<GuiIntentAct>(),
-        isEmpty,
-        reason: 'Rust is not told to go there',
-      );
+      expect(sent, isEmpty, reason: 'Rust is not told to go there');
       shown.add(
         const ApprovalsShownList(
           items: [
@@ -579,7 +588,7 @@ void main() {
       expect(find.byType(ApprovalsPage), findsNothing);
       expect(find.byType(SessionPage), findsOneWidget);
       expect(asked.last, isA<ApprovalsIntentClose>());
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(sent, isEmpty);
     });
 
     testWidgets('gives way to the session under it, opened from it', (
@@ -593,7 +602,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ApprovalsPage), findsNothing);
       expect(tester.state(find.byType(SessionPage)), same(session));
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(sent, isEmpty);
     });
 
     testWidgets('stays under another session opened from it, and back returns '
@@ -608,7 +617,7 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(sent, isEmpty);
       expect(find.byType(SessionPage), findsNothing);
       expect(tester.state(find.byType(ApprovalsPage)), same(page));
       expect(find.text('docs'), findsOneWidget);
@@ -623,7 +632,7 @@ void main() {
     late List<GuiIntent> sent;
     late List<PairingIntent> asked;
 
-    Future<void> pump(WidgetTester tester, ScreenUpdate screen) async {
+    Future<void> pump(WidgetTester tester, StartPageView start) async {
       holders = fakeHolders();
       links = StreamController.broadcast(sync: true);
       addTearDown(links.close);
@@ -665,13 +674,13 @@ void main() {
           ),
         ),
       );
-      holders.screen.apply(screen);
+      holders.routes.start(start);
       await tester.pumpAndSettle();
     }
 
     /// The re-pair notice over the list, and Re-pair tapped on it.
     Future<void> openFromNotice(WidgetTester tester) async {
-      await pump(tester, listScreen());
+      await pump(tester, StartPageView.sessionList);
       links.add(link(LinkState.repairNeeded, repair: _revoked));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Re-pair'));
@@ -691,6 +700,17 @@ void main() {
       expect(find.byType(RepairPage), findsOneWidget);
       expect(asked.last, isA<PairingIntentClose>());
       expect(sent, isEmpty);
+    });
+
+    testWidgets('a device never paired starts on it, without back, and the '
+        'list takes its place once paired', (tester) async {
+      await pump(tester, StartPageView.pairing);
+      expect(find.byType(PairingPage), findsOneWidget);
+      expect(find.byType(BackButton), findsNothing);
+      shown.add(const PairingShownPaired());
+      await tester.pumpAndSettle();
+      expect(find.byType(PairingPage), findsNothing);
+      expect(find.byType(SessionListPage), findsOneWidget);
     });
 
     testWidgets('goes once the device paired', (tester) async {
@@ -760,7 +780,7 @@ void main() {
           ),
         ),
       );
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       await tester.pumpAndSettle();
       expect(asked.single, isA<SessionsIntentOpen>());
       asked.clear();
@@ -811,7 +831,7 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), isEmpty, reason: 'Dart\'s page');
+      expect(sent, isEmpty, reason: 'Dart\'s page');
       expect(find.byType(SessionPage), findsNothing);
       expect(tester.state(find.byType(SessionListPage)), same(page));
       expect(find.text('fix the login'), findsOneWidget);
@@ -900,7 +920,7 @@ void main() {
           ),
         ),
       );
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
@@ -960,7 +980,7 @@ void main() {
       await openNotifications(tester);
       // As after a switch changes, and as the list is after a sync.
       shown.add(settingsShown(notificationsLabel: 'Some off'));
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       await tester.pumpAndSettle();
       expect(find.byType(NotificationsPage), findsOneWidget);
 
@@ -1087,7 +1107,7 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), isEmpty, reason: 'Dart\'s page');
+      expect(sent, isEmpty, reason: 'Dart\'s page');
       expect(find.byType(SessionPage), findsNothing);
       expect(tester.state(find.byType(StoragePage)), same(page));
       expect(find.text('fix the build'), findsOneWidget);
@@ -1178,7 +1198,7 @@ void main() {
       sent = [];
       asked = [];
       await tester.pumpWidget(app());
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       await tester.pumpAndSettle();
       expect(find.byType(WorktreesPage), findsNothing);
       await tester.tap(find.byTooltip('Worktrees'));
@@ -1199,7 +1219,7 @@ void main() {
       await open(tester);
       expect(find.byType(SessionListPage, skipOffstage: false), findsOneWidget);
       // The list sent again keeps the page open.
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       await tester.pumpAndSettle();
       expect(find.byType(WorktreesPage), findsOneWidget);
       expect(asked, hasLength(1));
@@ -1264,7 +1284,7 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAct>(), isEmpty, reason: 'Dart\'s page');
+      expect(sent, isEmpty, reason: 'Dart\'s page');
       expect(find.byType(SessionPage), findsNothing);
       expect(tester.state(find.byType(WorktreesPage)), same(page));
       expect(find.text('fix-login'), findsOneWidget);
@@ -1358,7 +1378,7 @@ void main() {
           ),
         ),
       );
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       holders.routes.openSession('s1');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('session-title')));
@@ -1388,7 +1408,7 @@ void main() {
       await tester.pumpAndSettle();
       expectClosedOnTheSession();
       expect(tester.state(find.byType(SessionPage)), same(page));
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(sent, isEmpty);
     });
 
     testWidgets('covers the session page under it, which opens again once '
@@ -1427,7 +1447,7 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expectClosedOnTheSession();
-      expect(sent.whereType<GuiIntentAct>(), isEmpty);
+      expect(sent, isEmpty);
     });
 
     testWidgets('gives way to another session opened meanwhile', (

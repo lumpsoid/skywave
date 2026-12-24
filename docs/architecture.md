@@ -1844,7 +1844,7 @@ no longer decodes rather than failing.
   session is the session page's (`SessionIntent::StartRecreate`, `Recreate`;
   `SessionShown`'s `recreate`), with the same Dart dialog and no completion;
   the two prompts share their fields (`prompt_fields.rs`). The `plain` layout
-  is still the hub's (`ScreenView::SessionList`).
+  is the page's too (`SessionsIntent::SetPlain`).
 - **Pairing page.** The attempt is the replica's (`Core::pairing`): it goes on
   when the page closes. In the TUI the page is a core route (`Screen::Pairing`,
   `Action::Pair`). In the GUI (D72) it is a page on the hub's worker:
@@ -2171,8 +2171,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   `LinkRepair`, which changes only with the notice: a ping rebuilds no page. "Browse local data"
   (`DismissRepair`) hides the notice until the link stops anew. The worker sends it again when sync, or an action of the head
   (`Request::ReplicaChanged`), changed what it shows.
-- **Signals** of the pages still on the head are per feature: `ScreenUpdate`
-  replaces whole; `PlatformEffect` is a command Dart carries out and forgets
+- **Signals** of no page: `Booted` names the page the app starts on (C6);
+  `PlatformEffect` is a command Dart carries out and forgets
   (the Android stay-connected service). No failure goes there: each shows on its page (C10). The timeline, its search, the reader, the Shell tab's runs, a run's whole
   output and the app screen draw from the session page's `SessionShown` (`rows`, `search`, `shell`, `app_screen`, `row_effect`, carried out
   once per `number`) and send `SessionIntent`s; a
@@ -2255,8 +2255,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   channel, `SessionIntent` and `SessionShown`
   (`skywave_pages::pages::session::SessionPage`, mapped in
   `worker/session.rs`), as do the header, the view tabs, the session panel
-  with the contexts, and the Now strip; `ScreenUpdate` carries no session
-  screen any more. `SessionShown` carries the Chat tab's rows too (`rows`,
+  with the contexts, and the Now strip. `SessionShown` carries the Chat tab's rows too (`rows`,
   whole on each change, no diff), with `ExpandItem`, `CollapseItem` and
   `UnfoldSteps` on `SessionIntent`, and a row's core actions (`DownloadItem`,
   `DownloadBlob`, `DeleteBlob`, `Discard`, `ResendReplacing`,
@@ -2471,9 +2470,10 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   which reports it and ends (nothing queued after it is applied); the hub
   fails the same way. A panic part way through opening the core closes
   what was built before the slot is released, so Restart does not find the
-  data dir in use. `HubFailed` carries an epoch, and Dart answers it at
-  once with `HubFailedSeen` on the intent channel: the hub drops every
-  intent queued before that marker, as meant for the head that failed.
+  data dir in use. `HubFailed` carries an epoch, which each page's `Open`
+  carries back: a page channel drops what was queued before it, as meant for
+  the hub that failed. Dart still answers `HubFailed` with `HubFailedSeen`,
+  which the hub only logs (it goes with `GuiIntent`, corehead-25).
   A panic beside the core (any task of the sync engine,
   `skywave-deliver` outside a callback) reaches the hub through the callback
   it started them with, and the hub fails the same way. A failure off screen
@@ -2504,7 +2504,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   caught on its thread and fails the hub like the dispatch thread's. Each
   moved page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`
-  epoch: that replaces `HubFailedSeen`, which fences `GuiIntent` only. In
+  epoch. In
   Dart, `BootHolder.epoch` holds that epoch, and `PageChannels`
   (`gui/lib/home/`) holds one `PageChannel` per moved page. A page's `Open`
   and `Close` also carry its `visit`, a number per opening: Flutter keeps a
@@ -2512,29 +2512,26 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   before the old one's `Close`, which then changes nothing.
 - **Navigation** (D72): Dart's `RouteStack` (`gui/lib/home/route_stack.dart`)
   holds the app's pages, and `ScreenNavigator` draws them. Dart opens and
-  closes the pages that have left `ScreenView`, a session's among them. Only
-  pairing for a device never paired and the session list are still navigated
-  by Rust: each `ScreenUpdate` is one `CoreRoute` of the stack (the core's
-  session place shows as the list). A screen already in the stack is returned
-  to, with the pages Dart opened on it; one Rust can't go back from, not in
-  the stack, starts a new stack; any other goes over the session list or the
-  page Dart opened there, or replaces another screen of Rust's on top. A
-  session is `SessionRoute(sessionId)`, opened by `RouteStack.openSession`
+  closes every page, a session's among them; the core's place is the TUI's,
+  and the GUI never sends it `Back`. The bottom page is the one `Booted` names
+  (`skywave_pages::pages::start`, `RouteStack.start`): `SessionListRoute` on a
+  paired device, `PairingRoute` without back on one never paired. A running
+  core never loses its pairing (a revoked device re-pairs over the list), so
+  only the next boot can change it; a boot that finds the stack on the list
+  keeps it as it is. A session is `SessionRoute(sessionId)`, opened by `RouteStack.openSession`
   from the lists, a notification tap, the approvals and the next-approval
   key, storage, worktrees, a search hit, a moved context and a session a page
   names in its screen (`opened`: a create, New session here). A session never
   lies over another one: opening one drops another session's pages (its info,
   workdir, crop and subagent pages). Asked for a session whose page is in the
-  stack, the pages over it close; otherwise it opens on top. Rust's first
-  screen, the list, goes under a session opened before it (a notification
-  tapped at start). The session list so stays open for the app's life.
+  stack, the pages over it close; otherwise it opens on top. The list goes
+  under a session opened before the boot (a notification tapped at start). The session list so stays open for the app's life.
   Which list it shows (active, archived, all) is a tab, `RouteStack.sessions`;
   the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as
   the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, unless the page
   has somewhere to go back to inside (`RouteStack.setBackInside`: the workdir page, from a file to
-  its directory), and is `Back` on a screen of Rust's.
-  A page under the top one stays built, and one of Rust's sends nothing
-  meanwhile. A session under a page of Dart's stays the core's open one, but is
+  its directory), and leaves the app on the bottom page.
+  A page under the top one stays built. A session under a page of Dart's stays the core's open one, but is
   not in view: the session page sends `Cover` once covered and `Open` once back on top, and its
   controller tells the core (`Action::CoverSession`), so meanwhile its approvals count as
   elsewhere, a long shell run there alerts, and nothing is marked read. The page's `Open` puts
@@ -2547,15 +2544,16 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   and crop pages too. A creating session is held, so an `Open` never comes before its
   session. `Head` marks
   what was in view read when a snapshot first shows the session out of view. The re-pair notice covers the whole stack, unless the pairing page
-  is on top; back from that brings the notice again. A device never paired is
-  on Rust's `ScreenView::Unpaired`, which holds nothing: Dart draws the pairing
-  page for it, without back. Once the device paired, Rust goes to the session
-  list, and the page is dropped wherever it is in the stack, in either order. A
+  is on top; back from that brings the notice again, and back on the notice
+  is back on the bottom page. Once the device paired, the pairing page goes
+  wherever it is in the stack, and on a device that had never paired the
+  session list takes its place (`RouteStack.paired`). A
   page of Dart's is in the stack once: opened again, it moves to the top.
   The stack lives as long as the engine, so a new Android Activity or a restarted hub finds the
   app where it was; a new process starts on the session list.
 - **Boot:** Dart sends its application support directory and device name;
-  the hub opens the core in `<dir>/skywave`. The GUI is its own device with
+  the hub opens the core in `<dir>/skywave`, and the worker answers `Booted`
+  with the page to start on. The GUI is its own device with
   its own data (D25). A hot restart reruns Rust's `main` and reopens the
   core behind `CORE_SLOT` (D27).
 - **Lifecycle:** Dart reports `Backgrounded`/`Foregrounded`, and

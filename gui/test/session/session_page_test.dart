@@ -3264,7 +3264,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('now-usage')));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentAct>(), isEmpty);
+    expect(sent, isEmpty);
     await openPanel(tester);
     // One figure a row, its label beside it.
     final usage = find.byKey(const Key('panel-usage'));
@@ -3277,7 +3277,7 @@ void main() {
     }
     await tapInPanel(tester, 'All details');
     expect(details, 1);
-    expect(sent.whereType<GuiIntentAct>(), isEmpty);
+    expect(sent, isEmpty);
     expect(find.byType(BottomSheet), findsNothing, reason: 'it closed');
   });
 

@@ -30,6 +30,7 @@ mod session;
 mod session_info;
 mod sessions;
 mod settings;
+mod start;
 mod stay_connected;
 mod storage;
 mod thread;
@@ -66,12 +67,13 @@ use skywave_pages::preferences::Preferences;
 use skywave_replica::{Action, Core, Db, PageAnswer, SyncInbox, SyncReport};
 
 use crate::signals::{
-    AlertShown, ApprovalsIntent, ApprovalsShown, CropIntent, CropShown, LinkIntent, LinkShown,
-    NotificationsIntent, NotificationsShown, PairingIntent, PairingShown, PlatformEffect,
-    SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent,
-    SessionInfoShown, SessionIntent, SessionShown, SessionsIntent, SessionsShown, SettingsIntent,
-    SettingsShown, StorageIntent, StorageShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown,
-    UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent, WorktreesShown,
+    AlertShown, ApprovalsIntent, ApprovalsShown, Booted, CropIntent, CropShown, LinkIntent,
+    LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
+    PlatformEffect, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
+    SessionInfoIntent, SessionInfoShown, SessionIntent, SessionShown, SessionsIntent,
+    SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, UsageIntent,
+    UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent,
+    WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, sync_reports};
@@ -80,7 +82,7 @@ pub(crate) use thread::{WorkerThread, sync_reports};
 /// intents.
 #[derive(Debug)]
 pub(crate) enum Request {
-    /// Dart was just told `Booted`.
+    /// The core is open: tell Dart `Booted`, with the page to start on.
     Booted,
     /// The app came on screen, or left it.
     OnScreen(bool),
@@ -128,6 +130,8 @@ pub(crate) enum Request {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
     Alert(AlertShown),
+    /// Of no page: the core is open.
+    Booted(Booted),
     Approvals(ApprovalsShown),
     Crop(CropShown),
     Link(LinkShown),
@@ -157,6 +161,7 @@ impl Out {
     pub(crate) fn send(self) {
         match self {
             Out::Alert(shown) => shown.send_signal_to_dart(),
+            Out::Booted(booted) => booted.send_signal_to_dart(),
             Out::Approvals(shown) => shown.send_signal_to_dart(),
             Out::Crop(shown) => shown.send_signal_to_dart(),
             Out::Link(shown) => shown.send_signal_to_dart(),
@@ -284,7 +289,11 @@ impl Worker {
                 session::away(shared, &mut pages.session, now);
                 Vec::new()
             }
-            Request::Booted => stay_connected::ask(shared),
+            Request::Booted => {
+                let mut outs = vec![start::booted(&shared.core)];
+                outs.extend(stay_connected::ask(shared));
+                outs
+            }
             Request::RetryNow => {
                 if let Err(error) = shared.core.dispatch(Action::RetryNow) {
                     tracing::warn!(%error, "cannot retry the link");

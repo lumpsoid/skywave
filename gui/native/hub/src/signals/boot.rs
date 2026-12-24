@@ -1,4 +1,4 @@
-use rinf::{DartSignal, RustSignal};
+use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 /// Sent by Dart at app start and to retry a failed boot. `dir` is the app's
@@ -16,9 +16,21 @@ pub struct Boot {
 }
 
 /// The core is open and the hub task runs. Answers every [`Boot`] from then
-/// on, without opening the core again.
-#[derive(Serialize, RustSignal)]
-pub struct Booted;
+/// on, without opening the core again. `start` is the page at the bottom of
+/// Dart's stack: the core's rule, as it stands at this boot.
+#[derive(Debug, Clone, PartialEq, Serialize, RustSignal)]
+pub struct Booted {
+    pub start: StartPageView,
+}
+
+/// The page the app starts on (`skywave_pages::pages::start::StartPage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum StartPageView {
+    /// The device never paired: the pairing page, without back. Once it
+    /// paired, Dart puts the session list in its place.
+    Pairing,
+    SessionList,
+}
 
 /// The core could not be opened. Dart shows `message` instead of the startup
 /// page and may send [`Boot`] again to retry. `unreadable`: the local data is

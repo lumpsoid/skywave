@@ -14,8 +14,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The app: the startup page until Rust has booted, its failure with a Retry (a
 /// Restart after the hub crashed), or the app itself. Holders are created in `main` and passed down from here.
-/// Each time Rust answers `Booted`, [AppReady] asks it to send everything
-/// again, so a rebuilt widget tree starts whole.
+/// Each time Rust answers `Booted`, the page it names goes at the bottom of
+/// the stack (`RouteStack.start`).
 class SkywaveApp extends StatefulWidget {
   const SkywaveApp({
     required this.boot,
@@ -86,9 +86,11 @@ class _SkywaveAppState extends State<SkywaveApp> {
     widget.onReattach?.call();
   }
 
-  /// Booted: ask Rust for the whole state.
+  /// Booted: the page it starts on goes at the bottom of the stack.
   void _ready() {
-    if (widget.boot.status is BootReady) widget.send(const GuiIntentAppReady());
+    if (widget.boot.status case BootReady(:final start)) {
+      widget.holders.routes.start(start);
+    }
   }
 
   /// Stops Rust, which closes the core; blocks until it has.

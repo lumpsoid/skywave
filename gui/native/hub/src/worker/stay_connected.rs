@@ -46,6 +46,13 @@ mod tests {
         worker
     }
 
+    /// Answers a boot with what is not `Booted`.
+    fn booted(worker: &mut Worker) -> Vec<Out> {
+        let mut outs = worker.answer(Request::Booted);
+        outs.retain(|out| !matches!(out, Out::Booted(_)));
+        outs
+    }
+
     /// Switches it on Settings, and answers with what is not the page's.
     fn switch(worker: &mut Worker, on: bool) -> Vec<Out> {
         let intent = SettingsIntent::SetStayConnected { on };
@@ -60,7 +67,7 @@ mod tests {
         assert_eq!(switch(&mut android(&replica), true), [service(true)]);
         // The next worker finds it stored.
         let mut worker = android(&replica);
-        assert_eq!(worker.answer(Request::Booted), [service(true)]);
+        assert_eq!(booted(&mut worker), [service(true)]);
         assert_eq!(switch(&mut worker, false), [service(false)]);
     }
 
@@ -68,14 +75,14 @@ mod tests {
     fn while_on_a_boot_and_coming_on_screen_ask_for_the_service_again() {
         let replica = Replica::new();
         let mut worker = android(&replica);
-        assert_eq!(worker.answer(Request::Booted), []);
+        assert_eq!(booted(&mut worker), []);
         switch(&mut worker, true);
-        assert_eq!(worker.answer(Request::Booted), [service(true)]);
+        assert_eq!(booted(&mut worker), [service(true)]);
         assert_eq!(worker.answer(Request::OnScreen(false)), []);
         assert_eq!(worker.answer(Request::OnScreen(true)), [service(true)]);
 
         switch(&mut worker, false);
-        assert_eq!(worker.answer(Request::Booted), []);
+        assert_eq!(booted(&mut worker), []);
         assert_eq!(worker.answer(Request::OnScreen(true)), []);
     }
 
@@ -85,7 +92,7 @@ mod tests {
         let mut worker = android(&replica);
         replica.core.db().refuse_writes().unwrap();
         assert_eq!(switch(&mut worker, true), []);
-        assert_eq!(worker.answer(Request::Booted), []);
+        assert_eq!(booted(&mut worker), []);
     }
 
     /// The database may have been written by a device that offered it.
@@ -94,7 +101,7 @@ mod tests {
         let replica = Replica::new();
         switch(&mut android(&replica), true);
         let mut worker = opened(replica.worker(Clock::WALL));
-        assert_eq!(worker.answer(Request::Booted), []);
+        assert_eq!(booted(&mut worker), []);
         assert_eq!(worker.answer(Request::OnScreen(true)), []);
         assert_eq!(switch(&mut worker, true), []);
     }

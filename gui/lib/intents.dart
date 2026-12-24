@@ -6,9 +6,3 @@ typedef SendIntent = void Function(GuiIntent intent);
 
 /// The real [SendIntent].
 void sendToRust(GuiIntent intent) => intent.sendSignalToRust();
-
-/// Shorthands for the intents widgets send most.
-extension SendIntentShorthands on SendIntent {
-  /// A plain core action.
-  void act(ActionIntent action) => this(GuiIntentAct(action: action));
-}

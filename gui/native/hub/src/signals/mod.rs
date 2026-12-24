@@ -8,9 +8,9 @@
 //!   the one signal of no page.
 //! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
 //!   `ApprovalsShown` out).
-//! - [`boot`]: `Boot` in, `Booted`/`BootFailed` out, `HubFailed` on a
-//!   panic.
-//! - [`intents`]: every GUI intent after boot, as one ordered `GuiIntent`.
+//! - [`boot`]: `Boot` in, `Booted` (with the start page)/`BootFailed` out,
+//!   `HubFailed` on a panic.
+//! - [`intents`]: `GuiIntent`, Dart's answer to `HubFailed`.
 //! - [`lifecycle`]: the app's moves and the background service's reports
 //!   (`LifecycleIntent`), the one channel in of no page.
 //! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
@@ -20,7 +20,7 @@
 //!   (`NotificationsIntent` in, `NotificationsShown` out).
 //! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
 //!   `PairingShown` out).
-//! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
+//! - [`screen`]: a session's agent state, as the session list shows it.
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
 //! - [`session`]: the session page's own channel (`SessionIntent` in,
@@ -80,13 +80,13 @@ pub use alerts::{AlertShown, NotifyKind};
 pub use approvals::{
     ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
 };
-pub use boot::{Boot, BootFailed, Booted, HubFailed};
+pub use boot::{Boot, BootFailed, Booted, HubFailed, StartPageView};
 pub use crop::{
     BlobTargetView, CropContent, CropIntent, CropLine, CropPresetView, CropScreen, CropShown,
     CropWindow, LineSpanView,
 };
 pub use effects::PlatformEffect;
-pub use intents::{ActionIntent, DecisionView, GuiIntent};
+pub use intents::{DecisionView, GuiIntent};
 pub use lifecycle::LifecycleIntent;
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
@@ -96,7 +96,7 @@ pub use pairing::{
     PairedWithView, PairingAttemptView, PairingFieldView, PairingFilledView, PairingIntent,
     PairingProblemsView, PairingShown,
 };
-pub use screen::{AgentState, ScreenUpdate, ScreenView};
+pub use screen::AgentState;
 pub use search::{LineHit, SearchHit, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};

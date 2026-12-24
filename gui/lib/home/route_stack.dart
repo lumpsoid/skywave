@@ -2,17 +2,16 @@ import 'package:flutter/foundation.dart';
 import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// The app's pages, bottom first; the last one is on screen. Dart opens and
-/// closes the pages that moved to a channel of their own, a session's too.
-/// Between pairing and the session list Rust still navigates, and [show]
-/// follows it. Lives as long as the engine,
+/// The app's pages, bottom first; the last one is on screen. The bottom one
+/// is the page Rust's boot starts on ([start]): the session list, or pairing
+/// on a device never paired, which back never closes. Lives as long as the
+/// engine,
 /// so a new widget tree (another Android Activity, a restart after the hub
 /// failed) opens where the last one was.
 class RouteStack extends ChangeNotifier {
   List<AppRoute> _routes = const [];
 
-  /// The pages Dart opened on which back goes somewhere first, and what it
-  /// does there.
+  /// The pages on which back goes somewhere first, and what it does there.
   final _backInside = <AppRoute, VoidCallback>{};
 
   /// Which sessions the session list shows: its tab, kept while away from it.
@@ -24,49 +23,44 @@ class RouteStack extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Empty until Rust sent its first screen, but for a session opened before
-  /// it; the first of Rust's is a [CoreRoute].
+  /// Empty until Rust booted, but for a session opened before it.
   List<AppRoute> get routes => _routes;
 
-  /// The screen Rust is on: the topmost of its own. Null before the first.
-  CoreRoute? get live => _routes.whereType<CoreRoute>().lastOrNull;
+  /// Whether the page Rust's boot starts on is in place, at the bottom.
+  bool get started =>
+      _routes.firstOrNull is SessionListRoute ||
+      _routes.firstOrNull is PairingRoute;
 
-  /// Rust sent [update].
+  /// Rust booted, starting on [page].
   ///
-  /// - A place already in the stack: Rust is back on it, or updated it. What
-  ///   Rust showed over it goes; the pages Dart opened on it stay.
-  /// - Rust's first screen, the session list, goes under the pages Dart
-  ///   opened before it (a notification's session).
-  /// - A screen Rust can't go back from, found nowhere in the stack, is a new
-  ///   start: nothing stays under it.
-  /// - Any other screen goes over the session list, or over a page Dart
-  ///   opened, so that back returns there. Any other screen of Rust's on top
-  ///   it replaces.
-  void show(ScreenUpdate update) {
-    final next = CoreRoute(update);
-    final at = _routes.lastIndexWhere(
-      (route) => route is CoreRoute && route.place == next.place,
-    );
-    if (at >= 0) {
-      _routes = [
-        ..._routes.take(at),
-        next,
-        ..._routes.skip(at + 1).takeWhile((route) => route is! CoreRoute),
-      ];
-    } else if (live == null && next.isList) {
-      _routes = [next, ..._routes];
-    } else if (!update.canGoBack) {
-      _routes = [next];
-    } else {
-      final replaced = switch (_routes.lastOrNull) {
-        final CoreRoute top => !top.isList,
-        _ => false,
-      };
-      _routes = [
-        ..._routes.take(replaced ? _routes.length - 1 : _routes.length),
-        next,
-      ];
+  /// - Pairing: the device never paired, and nothing else can show.
+  /// - The session list: a stack that has it already is kept as it is, so a
+  ///   rebuilt widget tree opens where the last one was. Otherwise it goes
+  ///   under the pages Dart opened before (a notification's session), in
+  ///   place of a pairing page the device has since gone past.
+  void start(StartPageView page) {
+    switch (page) {
+      case StartPageView.pairing:
+        _routes = const [PairingRoute()];
+      case StartPageView.sessionList:
+        if (_routes.firstOrNull is SessionListRoute) return;
+        _routes = [
+          const SessionListRoute(),
+          ..._routes.skipWhile((route) => route is PairingRoute),
+        ];
     }
+    notifyListeners();
+  }
+
+  /// The device paired: the pairing page goes, wherever it is. On a device
+  /// that had never paired it was the bottom page, and the session list takes
+  /// its place.
+  void paired() {
+    _routes = [
+      if (_routes.firstOrNull is! SessionListRoute) const SessionListRoute(),
+      for (final open in _routes)
+        if (open is! PairingRoute) open,
+    ];
     notifyListeners();
   }
 
@@ -126,12 +120,7 @@ class RouteStack extends ChangeNotifier {
   /// exit animation. Open already further down, it moves here: its one
   /// controller serves one page.
   void open(AppRoute route, {required AppRoute from}) {
-    final top = _routes.lastOrNull;
-    final asked = switch ((top, from)) {
-      (final CoreRoute top, final CoreRoute from) => top.place == from.place,
-      _ => top == from,
-    };
-    if (!asked) return;
+    if (_routes.lastOrNull != from) return;
     _backInside.remove(route);
     _routes = [..._routes.where((open) => open != route), route];
     notifyListeners();
@@ -149,16 +138,19 @@ class RouteStack extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Takes [route], a page Dart opened that has done its work, out of the
-  /// stack wherever it is: Rust may have gone over it meanwhile.
+  /// Takes [route], a page that has done its work, out of the stack wherever
+  /// it is: another may have opened over it meanwhile. The bottom page stays.
   void drop(AppRoute route) {
-    if (route is CoreRoute || !_routes.contains(route)) return;
-    _routes = [..._routes.where((open) => open != route)];
+    if (!_routes.skip(1).contains(route)) return;
+    _routes = [
+      _routes.first,
+      ..._routes.skip(1).where((open) => open != route),
+    ];
     notifyListeners();
   }
 
-  /// While [active], [back] is what back does on [route], a page Dart opened,
-  /// in place of closing it. Only the [back] given last is taken out again: a
+  /// While [active], [back] is what back does on [route], in place of
+  /// closing it. Only the [back] given last is taken out again: a
   /// page in its exit animation leaves the one that took its place alone.
   void setBackInside(
     AppRoute route,
@@ -172,7 +164,7 @@ class RouteStack extends ChangeNotifier {
     }
   }
 
-  /// Goes back on [route], a page Dart opened: inside it, or out of it.
+  /// Goes back on [route]: inside it, or out of it.
   void back(AppRoute route) {
     if (_backInside[route] case final inside?
         when _routes.lastOrNull == route) {
@@ -182,9 +174,9 @@ class RouteStack extends ChangeNotifier {
     }
   }
 
-  /// Closes [route], a page Dart opened, if it is on top.
+  /// Closes [route] if it is on top, unless it is the bottom page.
   void close(AppRoute route) {
-    if (route is CoreRoute || _routes.lastOrNull != route) return;
+    if (_routes.length < 2 || _routes.last != route) return;
     _routes = _routes.sublist(0, _routes.length - 1);
     notifyListeners();
   }

@@ -3,8 +3,6 @@ import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-import '../fakes.dart';
-
 const worktrees = WorktreesRoute();
 const pairing = PairingRoute();
 const info = SessionInfoRoute('s1');
@@ -12,28 +10,27 @@ const approvals = ApprovalsRoute();
 const search = SearchRoute(sessionId: 's1');
 const s1 = SessionRoute('s1');
 const s2 = SessionRoute('s2');
-const list = ScreenView.sessionList;
+const list = SessionListRoute();
 
 void main() {
   late RouteStack stack;
 
   setUp(() => stack = RouteStack());
 
-  /// Each entry as its screen, or the page Dart opened.
-  List<Object> shown() => [
-    for (final route in stack.routes)
-      if (route is CoreRoute) route.update.screen else route,
-  ];
+  List<AppRoute> shown() => stack.routes;
+
+  /// A paired device booted.
+  void startOnList() => stack.start(StartPageView.sessionList);
 
   /// Opens the worktrees page over the active list.
   void openWorktrees() {
-    stack.show(listScreen());
-    stack.open(worktrees, from: stack.live!);
+    startOnList();
+    stack.open(worktrees, from: list);
     expect(shown(), [list, worktrees]);
   }
 
   test("a session gone takes its pages, and no other's", () {
-    stack.show(listScreen());
+    startOnList();
     stack.openSession('s1');
     stack.open(info, from: s1);
     stack.open(search, from: info);
@@ -49,16 +46,31 @@ void main() {
     expect(told, 1);
   });
 
-  test('is empty before the first screen', () {
+  test('is empty and not started before the boot', () {
     expect(stack.routes, isEmpty);
-    expect(stack.live, isNull);
+    expect(stack.started, isFalse);
   });
 
-  test("the list Rust goes to once paired is a new start", () {
-    stack.show(unpairedScreen());
-    expect(shown(), [ScreenView.unpaired]);
-    stack.show(listScreen());
+  test('a device never paired starts on pairing, and the list takes its '
+      'place once paired', () {
+    stack.start(StartPageView.pairing);
+    expect(shown(), [pairing]);
+    expect(stack.started, isTrue);
+    stack.paired();
     expect(shown(), [list]);
+  });
+
+  test('a boot that finds the device paired since puts the list in place of '
+      'pairing', () {
+    stack.start(StartPageView.pairing);
+    startOnList();
+    expect(shown(), [list]);
+  });
+
+  test('back on the bottom page closes nothing', () {
+    stack.start(StartPageView.pairing);
+    stack.back(pairing);
+    expect(shown(), [pairing]);
   });
 
   test('the tab starts on active and tells of each change once', () {
@@ -77,7 +89,7 @@ void main() {
   });
 
   test('the tab is kept while a session is over the list', () {
-    stack.show(listScreen());
+    startOnList();
     stack.sessions = ListKindView.archived;
     stack.openSession('s1');
     stack.close(s1);
@@ -85,18 +97,19 @@ void main() {
     expect(stack.sessions, ListKindView.archived);
   });
 
-  test('a screen sent again updates its entry, under open pages too', () {
+  test('a boot again keeps the stack as it is', () {
     openWorktrees();
     stack.openSession('s1');
-    final again = listScreen();
-    stack.show(again);
+    var told = 0;
+    stack.addListener(() => told++);
+    startOnList();
     expect(shown(), [list, worktrees, s1]);
-    expect(stack.live!.update, same(again));
+    expect(told, 0);
   });
 
   test('a page opens only from the page on top', () {
     openWorktrees();
-    final drawn = stack.live!;
+    const drawn = list;
     // A second tap on the list's button.
     stack.open(worktrees, from: drawn);
     expect(shown(), [list, worktrees]);
@@ -108,31 +121,24 @@ void main() {
     expect(shown(), [list, s1]);
   });
 
-  test('the list updated between frames still opens its page', () {
-    stack.show(listScreen());
-    final drawn = stack.live!;
-    stack.show(listScreen());
-    stack.open(worktrees, from: drawn);
-    expect(shown(), [list, worktrees]);
-  });
-
-  test("closes only the page on top, never a screen of Rust's", () {
+  test('closes only the page on top, never the bottom one', () {
     openWorktrees();
     stack.openSession('s1');
     stack.close(worktrees);
-    stack.close(stack.live!);
+    stack.close(list);
     expect(shown(), [list, worktrees, s1]);
 
     stack.close(s1);
     stack.close(worktrees);
     stack.close(worktrees);
+    stack.close(list);
     expect(shown(), [list]);
   });
 
-  test("drops nothing that is not open, and no screen of Rust's", () {
+  test('drops nothing that is not open, nor the bottom page', () {
     openWorktrees();
     stack.drop(pairing);
-    stack.drop(stack.live!);
+    stack.drop(list);
     expect(shown(), [list, worktrees]);
   });
 
@@ -145,36 +151,27 @@ void main() {
       expect(shown(), [list, worktrees]);
     });
 
-    test('opened before the first screen goes over the list', () {
+    test('opened before the boot goes over the list', () {
       // A notification tapped as the app starts.
       stack.openSession('s1');
-      stack.show(listScreen());
+      expect(stack.started, isFalse);
+      startOnList();
       expect(shown(), [list, s1]);
-      expect(stack.live!.isList, isTrue);
     });
 
-    test('opened before pairing goes with the new start', () {
+    test('opened before a boot on pairing goes', () {
       stack.openSession('s1');
-      stack.show(unpairedScreen());
-      expect(shown(), [ScreenView.unpaired]);
+      stack.start(StartPageView.pairing);
+      expect(shown(), [pairing]);
     });
 
-    test('goes with what Dart opened when Rust starts anew', () {
-      stack.show(listScreen());
-      stack.openSession('s1');
-      stack.open(info, from: s1);
-      stack.show(unpairedScreen());
-      expect(shown(), [ScreenView.unpaired]);
-    });
-
-    test('stays over a pairing page that is dropped once paired', () {
+    test('stays over a pairing page that goes once paired', () {
       // As a notification tap leaves it.
-      stack.show(listScreen());
-      stack.open(pairing, from: stack.live!);
+      startOnList();
+      stack.open(pairing, from: list);
       stack.openSession('s1');
       expect(shown(), [list, pairing, s1]);
-      stack.show(listScreen());
-      stack.drop(pairing);
+      stack.paired();
       expect(shown(), [list, s1]);
     });
   });
@@ -183,7 +180,7 @@ void main() {
     var told = 0;
 
     setUp(() {
-      stack.show(listScreen());
+      startOnList();
       stack.openSession('s1');
       stack.open(info, from: s1);
       expect(shown(), [list, s1, info]);
@@ -225,15 +222,15 @@ void main() {
       expect(shown(), [list, pairing, s2]);
     });
 
-    test("stays while Rust's list is updated", () {
-      stack.show(listScreen());
+    test('stays through a boot again', () {
+      startOnList();
       expect(shown(), [list, s1, info]);
     });
   });
 
   group('the search over a session', () {
     setUp(() {
-      stack.show(listScreen());
+      startOnList();
       stack.openSession('s1');
       stack.open(search, from: s1);
     });
@@ -265,7 +262,7 @@ void main() {
 
     setUp(() {
       inside = 0;
-      stack.show(listScreen());
+      startOnList();
       stack.openSession('s1');
       stack.open(workdir, from: s1);
     });
@@ -311,7 +308,7 @@ void main() {
   group('a crop page', () {
     test('over a session goes with it when another is opened', () {
       const crop = CropRoute('b1', 'make', sessionId: 's1');
-      stack.show(listScreen());
+      startOnList();
       stack.openSession('s1');
       stack.open(crop, from: s1);
       expect(shown(), [list, s1, crop]);
@@ -322,8 +319,8 @@ void main() {
     test('over storage stays when a session is opened', () {
       const storage = StorageRoute();
       const crop = CropRoute('b1', 'make');
-      stack.show(listScreen());
-      stack.open(storage, from: stack.live!);
+      startOnList();
+      stack.open(storage, from: list);
       stack.open(crop, from: storage);
       stack.openSession('s2');
       expect(shown(), [list, storage, crop, s2]);
@@ -331,8 +328,8 @@ void main() {
   });
 
   test('a page opened again further up moves there', () {
-    stack.show(listScreen());
-    stack.open(pairing, from: stack.live!);
+    startOnList();
+    stack.open(pairing, from: list);
     stack.openSession('s1');
     stack.open(pairing, from: s1);
     expect(shown(), [list, s1, pairing]);

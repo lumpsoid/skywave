@@ -1,20 +1,20 @@
 //! The hub task: boots the core on `Boot`, then runs one `select!` loop
-//! that owns the core, the [`Head`], the dispatcher's results and the
-//! Dart receivers, until `main` tells it to stop. One task, so everything
-//! it owns changes one step at a time, without locks. It decides nothing:
-//! each arm hands its input to the head, or the app's moves to [`Awake`],
-//! and carries out what comes back.
+//! that owns the core, the dispatcher's results and the Dart receivers,
+//! until `main` tells it to stop. One task, so everything it owns changes
+//! one step at a time, without locks. It decides nothing: the app's moves
+//! go to [`Awake`], and it carries out what comes back.
 //!
-//! The pages that left the head run beside it, on the `worker` thread; the
-//! loop only tells that thread what the lifecycle decided.
+//! The pages run beside it, on the `worker` thread; the loop only tells that
+//! thread what the lifecycle decided, and that the replica changed.
 //!
 //! A panic in the task (an index out of range, an overflow: clippy denies
 //! only the explicit kinds), in opening the core, on the dispatch thread, on
 //! the worker's, in the sync engine or on the delivery thread is caught
 //! where it happens: the core is closed, Dart gets `HubFailed`,
 //! and the task waits for the next `Boot` to open the core again with a
-//! fresh head. Intents Dart sent before it saw `HubFailed` never reach that
-//! head ([`Gate`]). Off screen with the background service holding the
+//! fresh worker. Intents Dart sent before it saw `HubFailed` never reach
+//! that worker: each page channel waits for an `Open` of the new epoch
+//! ([`Gate`]). Off screen with the background service holding the
 //! link, nobody would see the Restart page, so the hub reopens the core
 //! itself, once ([`Recovery`]).
 
@@ -32,15 +32,13 @@ use tokio::time::sleep;
 
 use crate::boot::{self, Running};
 use crate::dispatcher::Report;
-use crate::head::{Head, Out};
 use crate::lifecycle::{Awake, Call, Holder, Moved};
 use crate::panics::panic_message;
 use crate::signals::{
-    AlertShown, ApprovalsIntent, Boot, Booted, CropIntent, GuiIntent, HubFailed, LifecycleIntent,
-    LinkIntent, NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, ScreenUpdate,
-    ScreenView, SearchIntent, ServerAddressesIntent, SessionInfoIntent, SessionIntent,
-    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
-    WorktreesIntent,
+    AlertShown, ApprovalsIntent, Boot, CropIntent, GuiIntent, HubFailed, LifecycleIntent,
+    LinkIntent, NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, SearchIntent,
+    ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
+    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::forward::forward;
@@ -315,42 +313,22 @@ fn give_up() {
     .send_signal_to_dart();
 }
 
-/// Which intents reach the head. Dart sends intents and `Boot` on separate
-/// channels, so only the intents themselves can say which head they were
-/// for: after `HubFailed`, Dart answers with `HubFailedSeen` of its epoch,
-/// and every intent queued before that marker is dropped.
+/// The hub's failures in this process. Each page's channel drops what Dart
+/// sent before it saw the last one: its intents until an `Open` of this
+/// epoch.
 #[derive(Debug, Default)]
 struct Gate {
     /// Failures so far in this process; the last one's is the epoch.
     epoch: u32,
-    /// The last failure's marker has not arrived yet.
-    closed: bool,
 }
 
 impl Gate {
-    /// The hub failed with `message`: what Dart is told, under a new epoch,
-    /// and intents are dropped until Dart answers it.
+    /// The hub failed with `message`: what Dart is told, under a new epoch.
     fn failed(&mut self, message: String) -> HubFailed {
         self.epoch = self.epoch.wrapping_add(1);
-        self.closed = true;
         HubFailed {
             message,
             epoch: self.epoch,
-        }
-    }
-
-    /// Whether `intent` goes to the head. A marker never does; the last
-    /// failure's opens the gate (an older one, overtaken by a second
-    /// failure, does not).
-    fn admit(&mut self, intent: &GuiIntent) -> bool {
-        match intent {
-            GuiIntent::HubFailedSeen { epoch } => {
-                if *epoch == self.epoch {
-                    self.closed = false;
-                }
-                false
-            }
-            _ => !self.closed,
         }
     }
 }
@@ -412,9 +390,9 @@ async fn open_on_boot(
     }
 }
 
-/// Tells Dart that the core is open, and the worker that Dart was told.
+/// Has the worker tell Dart that the core is open, with the page to start
+/// on.
 fn booted(hub: &Running) {
-    Booted.send_signal_to_dart();
     hub.worker.send(Request::Booted);
 }
 
@@ -476,53 +454,42 @@ async fn run(
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Result<(), String> {
-    let mut head = Head::default();
     // A restarted hub starts with the holders the failed one had.
     let mut awake = recovery.holders;
     recovery.stepped(awake);
     // The worker starts on screen; a restarted hub may start away.
     let mut on_screen = true;
     tell_worker(hub, &mut on_screen, &awake);
-    let mut shown = None;
     loop {
-        let outs = tokio::select! {
+        tokio::select! {
             () = stop.fired() => break,
             // Dart lost its state (a retry racing the answer): the core is
             // open already, so it is not opened again.
-            Some(_) = ins.boot.recv() => {
-                booted(hub);
-                continue;
-            }
+            Some(_) = ins.boot.recv() => booted(hub),
             Some(pack) = ins.lifecycle.recv() => {
                 let calls = lifecycle_calls(&mut awake, pack.message);
                 make_calls(calls, hub);
-                Vec::new()
             }
+            // Nothing acts on it: page channels are fenced by their `Open`.
             Some(pack) = ins.intents.recv() => {
-                if !gate.admit(&pack.message) {
-                    tracing::debug!(
-                        intent = ?pack.message,
-                        "intent for a failed hub dropped"
-                    );
-                    continue;
-                }
-                head.on_intent(pack.message)
+                tracing::debug!(intent = ?pack.message, epoch = gate.epoch, "intent");
             }
-            Some(mut view) = hub.views.recv() => {
+            Some(_) = hub.views.recv() => {
                 // Snapshots are whole: only the newest waiting one matters.
-                while let Ok(newer) = hub.views.try_recv() {
-                    view = newer;
-                }
-                // The link page and the list show what the head's own
-                // actions change.
+                while hub.views.try_recv().is_ok() {}
+                // The replica changed: the alerts and the pages that follow
+                // a change look again.
                 hub.worker.send(Request::ReplicaChanged);
-                head.on_view(view)
             }
             // The channel closes only when the dispatch thread ends, which
             // while the hub runs means it panicked: then no action is
             // applied any more, so the hub fails rather than carry on.
             report = hub.results.recv() => match report {
-                Some(Report::Done(done)) => head.on_dispatched(done),
+                Some(Report::Done(done)) => {
+                    if let Err(error) = done.result {
+                        tracing::warn!(%error, "dispatch failed");
+                    }
+                }
                 Some(Report::Panicked { message, .. }) => return Err(message),
                 None => return Err("the dispatch thread ended".to_owned()),
             },
@@ -536,7 +503,6 @@ async fn run(
         };
         #[cfg(test)]
         tests::panic_if_asked();
-        perform(outs, hub, &mut shown);
         recovery.stepped(awake);
         tell_worker(hub, &mut on_screen, &awake);
     }
@@ -597,34 +563,6 @@ async fn catching<T>(work: impl Future<Output = T>) -> Result<T, String> {
         },
     )
     .await
-}
-
-/// Carries out a head step's outputs in order: signals to Dart, actions to
-/// the dispatcher.
-fn perform(outs: Vec<Out>, hub: &Running, shown: &mut Option<&'static str>) {
-    for out in outs {
-        match out {
-            Out::Screen(update) => {
-                let kind = screen_kind(&update);
-                if *shown != Some(kind) {
-                    tracing::info!(screen = kind, "screen update");
-                    *shown = Some(kind);
-                }
-                update.send_signal_to_dart();
-            }
-            Out::Dispatch(tag, action) => {
-                tracing::debug!(tag, ?action, "dispatch");
-                hub.dispatcher.send(tag, action);
-            }
-        }
-    }
-}
-
-fn screen_kind(update: &ScreenUpdate) -> &'static str {
-    match update.screen {
-        ScreenView::Unpaired => "unpaired",
-        ScreenView::SessionList => "session list",
-    }
 }
 
 #[cfg(test)]
@@ -1046,12 +984,6 @@ mod tests {
         }
     }
 
-    fn back() -> GuiIntent {
-        GuiIntent::Act {
-            action: crate::signals::ActionIntent::Back,
-        }
-    }
-
     /// Each report reaches its holder; what that calls is `Awake`'s.
     #[test]
     fn a_lifecycle_report_moves_its_holder() {
@@ -1077,23 +1009,11 @@ mod tests {
     }
 
     #[test]
-    fn intents_sent_before_dart_saw_the_failure_are_dropped() {
+    fn each_failure_counts_a_new_epoch() {
         let mut gate = Gate::default();
-        // Before any failure everything goes through, markers excepted.
-        assert!(gate.admit(&GuiIntent::AppReady));
-        assert!(!gate.admit(&GuiIntent::HubFailedSeen { epoch: 0 }));
-
         assert_eq!(gate.failed("first".into()).epoch, 1);
-        assert!(!gate.admit(&back()));
-        // A second failure before Dart answered the first: the first's
-        // marker does not open the gate.
         assert_eq!(gate.failed("second".into()).epoch, 2);
-        assert!(!gate.admit(&GuiIntent::HubFailedSeen { epoch: 1 }));
-        assert!(!gate.admit(&back()));
-        // The last one's does, and what follows it is for the new head.
-        assert!(!gate.admit(&GuiIntent::HubFailedSeen { epoch: 2 }));
-        assert!(gate.admit(&GuiIntent::AppReady));
-        assert!(gate.admit(&back()));
+        assert_eq!(gate.epoch, 2);
     }
 
     #[tokio::test(flavor = "current_thread")]

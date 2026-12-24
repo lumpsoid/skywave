@@ -16,9 +16,12 @@ final class BootPending extends BootStatus {
   const BootPending();
 }
 
-/// Rust opened the core and runs the hub task.
+/// Rust opened the core and runs the hub task; [start] is the page at the
+/// bottom of the app's stack.
 final class BootReady extends BootStatus {
-  const BootReady();
+  const BootReady(this.start);
+
+  final StartPageView start;
 }
 
 /// Rust could not open the core, or its hub stopped; [message] says why.
@@ -57,7 +60,9 @@ class BootHolder extends ChangeNotifier {
 
   /// Subscribes to Rust's answers, then sends the first [Boot].
   Future<void> connect() async {
-    _booted = Booted.rustSignalStream.listen((_) => booted());
+    _booted = Booted.rustSignalStream.listen(
+      (pack) => booted(pack.message.start),
+    );
     _failed = BootFailed.rustSignalStream.listen(
       (pack) => fail(pack.message.message, unreadable: pack.message.unreadable),
     );
@@ -84,8 +89,8 @@ class BootHolder extends ChangeNotifier {
     }
   }
 
-  /// Rust answered [Booted].
-  void booted() => _set(const BootReady());
+  /// Rust answered [Booted], starting on [start].
+  void booted(StartPageView start) => _set(BootReady(start));
 
   /// Shows [message] instead of the startup page.
   void fail(String message, {bool unreadable = false}) =>

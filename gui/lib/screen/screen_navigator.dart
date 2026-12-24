@@ -30,10 +30,10 @@ import 'package:skywave_gui/worktrees/worktrees_page.dart';
 /// The booted app: the link page's banner over a navigator with the pages of
 /// [RouteStack]. A session is a route of Dart's, and a subagent's view a
 /// route of its own, over its session's.
-/// System back goes back on a page Dart opened, which closes it unless the page
-/// has somewhere to go back to inside, and on the session list goes to its
-/// active tab first; on a screen of Rust's it is `Back` while Rust says it
-/// goes somewhere, and otherwise leaves the app.
+/// System back goes back on the page on top, which closes it unless the page
+/// has somewhere to go back to inside. On the bottom page (the session list,
+/// or pairing on a device never paired) it leaves the app, but on the list
+/// goes to its active tab first.
 class ScreenNavigator extends StatelessWidget {
   const ScreenNavigator({
     required this.holders,
@@ -61,25 +61,23 @@ class ScreenNavigator extends StatelessWidget {
         listenable: Listenable.merge([holders.routes, repair.notice]),
         builder: (context, _) {
           final routes = holders.routes.routes;
-          final live = holders.routes.live;
-          if (live == null) return const StartupPage();
+          if (!holders.routes.started) return const StartupPage();
           // The notice covers every page but pairing; they come back after it.
+          // Back on it is back on the bottom page.
           final notice = routes.last is PairingRoute
               ? null
               : repair.notice.value;
-          final top = notice != null ? live : routes.last;
+          final top = notice != null ? routes.first : routes.last;
+          final bottom = top == routes.first;
           final otherTab =
-              top is CoreRoute &&
-              top.isList &&
+              top is SessionListRoute &&
               holders.routes.sessions != ListKindView.active;
           return PopScope(
-            canPop: top is CoreRoute && !top.update.canGoBack && !otherTab,
+            canPop: bottom && !otherTab,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop) return;
               if (otherTab) {
                 holders.routes.sessions = ListKindView.active;
-              } else if (top is CoreRoute) {
-                send.act(const ActionIntentBack());
               } else {
                 holders.routes.back(top);
               }
@@ -136,11 +134,24 @@ class ScreenNavigator extends StatelessWidget {
   }) {
     void close() => holders.routes.close(route);
     switch (route) {
-      case CoreRoute(:final update):
+      case SessionListRoute():
         return [
           MaterialPage(
-            key: ValueKey((at, update.screen)),
-            child: _page(link, route, top: top),
+            key: ValueKey((at, SessionListRoute)),
+            child: SessionListPage(
+              link: link,
+              channel: channels.sessions,
+              list: holders.routes.sessions,
+              onList: (list) => holders.routes.sessions = list,
+              onTop: top,
+              onOpenSession: _openSession,
+              onSearch: () =>
+                  holders.routes.open(const SearchRoute(), from: route),
+              onSettings: () =>
+                  holders.routes.open(const SettingsRoute(), from: route),
+              onWorktrees: () =>
+                  holders.routes.open(const WorktreesRoute(), from: route),
+            ),
           ),
         ];
       case SessionRoute(:final sessionId):
@@ -218,8 +229,9 @@ class ScreenNavigator extends StatelessWidget {
             child: PairingPage(
               link: link,
               channel: channels.pairing,
-              onBack: close,
-              onPaired: () => holders.routes.drop(route),
+              // The bottom page of a device never paired has no back.
+              onBack: at == 0 ? null : close,
+              onPaired: holders.routes.paired,
               scan: platformScanQr,
             ),
           ),
@@ -354,33 +366,6 @@ class ScreenNavigator extends StatelessWidget {
         ];
     }
   }
-
-  /// The page for a screen of Rust's. One under the [top] page is kept for
-  /// its state.
-  Widget _page(AppBarLink link, CoreRoute route, {required bool top}) =>
-      switch (route.update.screen) {
-        ScreenView.unpaired => PairingPage(
-          link: link,
-          channel: channels.pairing,
-          onBack: null,
-          // Rust goes to the session list by itself.
-          onPaired: () {},
-          scan: platformScanQr,
-        ),
-        ScreenView.sessionList => SessionListPage(
-          link: link,
-          channel: channels.sessions,
-          list: holders.routes.sessions,
-          onList: (list) => holders.routes.sessions = list,
-          onTop: top,
-          onOpenSession: _openSession,
-          onSearch: () => holders.routes.open(const SearchRoute(), from: route),
-          onSettings: () =>
-              holders.routes.open(const SettingsRoute(), from: route),
-          onWorktrees: () =>
-              holders.routes.open(const WorktreesRoute(), from: route),
-        ),
-      };
 
   /// What a page under the top one sends: nothing, as it is kept only for
   /// its state.

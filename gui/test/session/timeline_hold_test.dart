@@ -449,7 +449,7 @@ void main() {
       final session = FakeSession(rows: sixty());
       final holders = fakeHolders();
       final sent = <GuiIntent>[];
-      holders.screen.apply(listScreen());
+      holders.routes.start(StartPageView.sessionList);
       holders.routes.openSession('s1');
       await tester.pumpWidget(
         MaterialApp(

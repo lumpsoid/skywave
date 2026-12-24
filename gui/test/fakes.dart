@@ -143,12 +143,6 @@ TimelineRow message(String key, String text, {required bool pending}) =>
       canResendReplacing: false,
     );
 
-ScreenUpdate unpairedScreen() =>
-    const ScreenUpdate(screen: ScreenView.unpaired, canGoBack: false);
-
-ScreenUpdate listScreen() =>
-    const ScreenUpdate(screen: ScreenView.sessionList, canGoBack: false);
-
 /// What the settings page shows, unpaired and with nothing changed but what
 /// is given.
 SettingsShownSettings settingsShown({

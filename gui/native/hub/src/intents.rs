@@ -1,21 +1,10 @@
-//! Plain intents as core [`Action`]s: ids parsed from the strings Dart
+//! What intents carry, as the core takes it: ids parsed from the strings Dart
 //! sends. A malformed id is an error for Dart to show, never a panic.
 
-use skywave_replica::{Action, Decision, Effort, PermissionMode};
+use skywave_replica::{Decision, Effort, PermissionMode};
 use uuid::Uuid;
 
-use crate::signals::{ActionIntent, DecisionView, EffortView, PermissionModeView};
-
-/// `intent` as a core action, or why it is not one.
-pub fn action(intent: ActionIntent) -> Result<Action, String> {
-    Ok(match intent {
-        ActionIntent::Discard { command_id } => Action::Discard(id("command", &command_id)?),
-        ActionIntent::EditQueued { command_id } => Action::EditQueued(id("command", &command_id)?),
-        ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
-        ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
-        ActionIntent::Back => Action::Back,
-    })
-}
+use crate::signals::{DecisionView, EffortView, PermissionModeView};
 
 pub(crate) fn decision(decision: DecisionView) -> Decision {
     match decision {
@@ -68,16 +57,9 @@ mod tests {
     #[test]
     fn ids_parse_and_malformed_ones_are_errors() {
         let blob = BlobId::new();
+        assert_eq!(id::<BlobId>("blob", &blob.0.to_string()), Ok(blob));
         assert_eq!(
-            action(ActionIntent::DownloadBlob {
-                blob_id: blob.0.to_string(),
-            }),
-            Ok(Action::DownloadBlob(blob))
-        );
-        assert_eq!(
-            action(ActionIntent::DownloadBlob {
-                blob_id: "nope".into(),
-            }),
+            id::<BlobId>("blob", "nope"),
             Err("not a blob id: \"nope\"".to_owned())
         );
         assert_eq!(rule(Some(2)), Ok(Some(2)));

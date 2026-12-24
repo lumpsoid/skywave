@@ -1,24 +1,7 @@
-import 'package:skywave_gui/src/bindings/bindings.dart';
-
 /// One entry of the `RouteStack`. A page that shows one item carries its id,
 /// never its data, and defines equality by it.
 sealed class AppRoute {
   const AppRoute();
-}
-
-/// A screen Rust still navigates to: pairing for a device never paired, and
-/// the session list (D72). Holds what Rust last sent for it.
-final class CoreRoute extends AppRoute {
-  const CoreRoute(this.update);
-
-  final ScreenUpdate update;
-
-  /// What tells this screen from another one of Rust's. The same place sent
-  /// again is an update of the same page.
-  ScreenView get place => update.screen;
-
-  /// The session list, which stays under what Rust opens over it.
-  bool get isList => update.screen == ScreenView.sessionList;
 }
 
 /// Every waiting approval, over the page its bell was tapped on. It is of no
@@ -53,8 +36,8 @@ final class NotificationsRoute extends AppRoute {
   const NotificationsRoute();
 }
 
-/// The pairing page of a paired device, over the page it was opened from. A
-/// device never paired shows it as Rust's `ScreenViewUnpaired` instead.
+/// The pairing page: over the page it was opened from, or, on a device never
+/// paired, the bottom of the stack, without back.
 final class PairingRoute extends AppRoute {
   const PairingRoute();
 }
@@ -107,6 +90,11 @@ final class SessionRoute extends AppRoute {
 
   @override
   int get hashCode => Object.hash(SessionRoute, sessionId);
+}
+
+/// The session list: the bottom of a paired device's stack.
+final class SessionListRoute extends AppRoute {
+  const SessionListRoute();
 }
 
 /// Settings, over the session list.

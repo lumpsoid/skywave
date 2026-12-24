@@ -221,7 +221,7 @@ Android only (the settings screen gets no switch elsewhere).
   that report.
 - The service (`StayConnectedService`, `specialUse`) is `START_NOT_STICKY`
   and started only from the foreground: on the toggle, on
-  `AppForegrounded` and on `AppReady` (since D72, right after `Booted`).
+  `AppForegrounded` and on each boot (since D72, with `Booted`).
   Starting a running service re-reports
   `running`, which a fresh head (after a hub failure) needs.
 - The Flutter engine is app-owned (`FlutterEngineCache`), so the hub keeps
@@ -334,8 +334,9 @@ old runtime is still shutting down. The hub closes the core on
 runtime's open wait until the old core has closed.
 **Why:** D17 allows one core per process; two engines on one data dir
 would race. Reopening costs a cold start from the replica, which is the
-normal path anyway. Within one runtime, `AppReady` asks the hub to resend
-everything, so a rebuilt widget tree starts whole.
+normal path anyway. Within one runtime, a rebuilt widget tree starts whole:
+each page's `Open` asks for its screen, and Dart's `RouteStack` outlives the
+tree (since D72; `AppReady` resent everything before).
 
 ## D28. Flutter is the only Android head; the Kotlin head is removed
 `android/` (Kotlin, Compose) and `skywave-core-ffi` (its UniFFI bindings)

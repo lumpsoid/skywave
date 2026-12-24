@@ -4,6 +4,7 @@ import 'package:skywave_gui/app.dart';
 import 'package:skywave_gui/boot/boot_failure_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
+import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -19,9 +20,16 @@ void main() {
     var notified = 0;
     holder
       ..addListener(() => notified++)
-      ..booted();
+      ..booted(StartPageView.sessionList);
 
-    expect(holder.status, isA<BootReady>());
+    expect(
+      holder.status,
+      isA<BootReady>().having(
+        (ready) => ready.start,
+        'start',
+        StartPageView.sessionList,
+      ),
+    );
     expect(notified, 1);
   });
 
@@ -80,15 +88,15 @@ void main() {
   test('Booted after a failure clears it', () {
     final holder = BootHolder()
       ..fail('Cannot open the data: locked')
-      ..booted();
+      ..booted(StartPageView.sessionList);
 
     expect(holder.status, isA<BootReady>());
   });
 
   test('a second Booted keeps it ready', () {
     final holder = BootHolder()
-      ..booted()
-      ..booted();
+      ..booted(StartPageView.sessionList)
+      ..booted(StartPageView.sessionList);
 
     expect(holder.status, isA<BootReady>());
   });
@@ -101,9 +109,9 @@ void main() {
     expect(holder.epoch.value, 0);
 
     holder
-      ..booted()
+      ..booted(StartPageView.sessionList)
       ..crashed('first', epoch: 1)
-      ..booted()
+      ..booted(StartPageView.sessionList)
       ..crashed('second', epoch: 2);
     expect(seen, [1, 2]);
   });
@@ -112,11 +120,12 @@ void main() {
     tester,
   ) async {
     final holder = BootHolder();
+    final holders = fakeHolders();
     final sent = <GuiIntent>[];
     await tester.pumpWidget(
       SkywaveApp(
         boot: holder,
-        holders: fakeHolders(),
+        holders: holders,
         channels: silentChannels(),
         send: sent.add,
         reportLifecycle: (_) {},
@@ -136,11 +145,12 @@ void main() {
     expect(find.text('Retry'), findsOneWidget);
     expect(find.text('Reset local data'), findsOneWidget);
 
-    holder.booted();
+    holder.booted(StartPageView.pairing);
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsOneWidget);
-    // Booted asks Rust for the whole state.
-    expect(sent, [const GuiIntentAppReady()]);
+    // The page Booted names is the bottom of the stack.
+    expect(holders.routes.routes, [const PairingRoute()]);
+    expect(sent, isEmpty);
   });
 
   testWidgets('a hub crash shows the failure with Restart, which boots', (
@@ -157,7 +167,7 @@ void main() {
         reportLifecycle: (_) {},
       ),
     );
-    holder.booted();
+    holder.booted(StartPageView.sessionList);
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsOneWidget);
 
