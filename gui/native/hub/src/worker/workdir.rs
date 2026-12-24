@@ -346,11 +346,11 @@ mod tests {
         BlobRef, ChangeSet, ChangedFile, ChangesResult, DiffBody, Event, EventBatch, EventKind,
         FileBody, FileResult, WriteFileResult,
     };
-    use skywave_replica::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
     use skywave_replica::{
         BlobId, BlobQueueChange, BlobStatus, ContextId, LinkReport, PageAnswer, PairedLink,
         Request as CoreRequest, Seq, SessionId, SyncReport, TransportError,
     };
+    use skywave_replica::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
     use super::super::{ClockError, Request, WallClock, Worker};

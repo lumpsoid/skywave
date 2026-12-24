@@ -2,10 +2,10 @@ use skywave_proto::{
     BlobRef, ChangeSet, ChangedFile, ChangesResult, ContextId, DiffBody, DirEntry, EntryKind,
     Event, EventBatch, EventKind, FileBody, FileChange, FileResult, ListResult, WriteFileResult,
 };
-use skywave_replica::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
     DeviceId, PairedCredentials, PairedLink, Request, Seam, Seq, TransportError,
 };
+use skywave_replica::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
 use super::*;
 

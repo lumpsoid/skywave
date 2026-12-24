@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use skywave_present::format::bytes;
 use skywave_present::text::clean_line;
 use skywave_proto::limits::{ATTACHMENTS_MAX, ATTACHMENTS_MAX_TOTAL_BYTES};
-use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{Action, ContentHash, DraftAttachments, SessionId};
+use skywave_replica::{AttachSource, Attached};
 
 /// The attachments of the message being written; none in shell mode, whose
 /// commands carry none.

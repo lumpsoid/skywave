@@ -18,7 +18,6 @@ use skywave_proto::{
     ToolDisplay, ToolKind, ToolResult,
 };
 use skywave_replica::engine::search::{HitKind, ItemHit, SEARCH_HITS_MAX, SessionsFound};
-use skywave_replica::model::{AttachedFile, AttachedImage};
 use skywave_replica::{
     Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
     ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
@@ -28,6 +27,7 @@ use skywave_replica::{
     ServerAddress, SessionView, SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState,
     ShellView, Store, StoreError, TimelineItem,
 };
+use skywave_replica::{AttachedFile, AttachedImage};
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
 
@@ -666,7 +666,7 @@ fn draft_files_survive_a_restart_and_an_edit() {
     // The head copies the picked file into the attachments first.
     let source = dir.path().join("notes.txt");
     std::fs::write(&source, b"some notes").unwrap();
-    let (sha256, size) = skywave_replica::attachment::store_file(dir.path(), &source).unwrap();
+    let (sha256, size) = skywave_replica::store_attachment_file(dir.path(), &source).unwrap();
     let file = AttachedFile {
         sha256,
         name: "notes.txt".into(),

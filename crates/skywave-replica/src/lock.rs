@@ -7,7 +7,7 @@ use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 
 /// File in the core's data directory that an open core holds locked.
-pub const LOCK_FILE: &str = "core.lock";
+pub(crate) const LOCK_FILE: &str = "core.lock";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LockError {

@@ -378,6 +378,13 @@ pub enum TransportError {
 }
 
 impl TransportError {
+    /// Why a side request (a workdir read, a listing) fails at once while
+    /// the link is down, unpaired, suspended or rejected: in the engine and,
+    /// for a workdir read the model does not send, in the model.
+    pub fn not_connected() -> TransportError {
+        TransportError::Unreachable("not connected".into())
+    }
+
     /// Worth retrying with backoff (D7): the link, not the device, failed.
     /// 5xx statuses count; other statuses and decode errors do not.
     pub fn is_retryable(&self) -> bool {

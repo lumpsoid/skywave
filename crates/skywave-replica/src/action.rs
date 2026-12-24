@@ -222,7 +222,7 @@ pub enum Action {
         sha256: ContentHash,
     },
     /// Add a non-image file to the session's agent draft, after the files it
-    /// holds. The head copies it first (`attachment::store_file`); the sender
+    /// holds. The head copies it first (`store_attachment_file`); the sender
     /// writes it into the workdir root as `file.name` before posting. A
     /// no-op for an unknown session, for a name the draft already holds, and
     /// for a name that is not a single plain path component.

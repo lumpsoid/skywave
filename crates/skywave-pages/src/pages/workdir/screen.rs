@@ -16,8 +16,8 @@ use skywave_present::workdir::{
     list_truncated, list_wording, log_capped, log_label, log_wording, sorted_entries, taken_label,
 };
 use skywave_proto::{LogResult, WriteFileResult};
+use skywave_replica::PushOutcome;
 use skywave_replica::engine::upload::UploadRefusal;
-use skywave_replica::workdir::PushOutcome;
 use skywave_replica::{
     BlobId, BlobState, BlobView, ChangedFile, ChangesResult, ContentHash, EntryKind, FileBody,
     FileChange, FileResult, LinkTarget, ListResult, PushState, SessionId, WorkdirBody,

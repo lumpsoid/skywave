@@ -8,7 +8,7 @@ use super::SessionUsage;
 /// Longest [`SessionSummary::first_prompt`] kept, in chars. The store's
 /// backfill migration cuts at the same length, and the server cuts a shell
 /// run's `command_line` to it.
-pub const FIRST_PROMPT_MAX_CHARS: usize = skywave_proto::limits::FIRST_PROMPT_MAX_CHARS;
+pub(crate) const FIRST_PROMPT_MAX_CHARS: usize = skywave_proto::limits::FIRST_PROMPT_MAX_CHARS;
 
 /// What the session list needs to know about one session.
 #[derive(Debug, Clone, PartialEq)]

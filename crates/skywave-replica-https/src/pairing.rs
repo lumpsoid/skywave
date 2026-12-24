@@ -12,7 +12,7 @@ use bytes::Bytes;
 use hyper::{Method, StatusCode, header};
 use rcgen::{CertificateParams, DistinguishedName, KeyPair};
 use skywave_proto::{PairRequest, PairResponse, path};
-use skywave_replica::identity::cert_fingerprint;
+use skywave_replica::cert_fingerprint;
 use skywave_replica::{PairError, PairUri, Paired, PairedCredentials, TransportError};
 
 use crate::tls;

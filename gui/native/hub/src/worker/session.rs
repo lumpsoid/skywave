@@ -12,7 +12,7 @@ use skywave_pages::pages::session::{
 };
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
-use skywave_replica::attachment::{AttachSource, Attached};
+use skywave_replica::{AttachSource, Attached};
 use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SessionId, SnippetId, TaskId};
 
 pub(super) mod rows;
@@ -1141,12 +1141,12 @@ mod tests {
         RuleSuggestion, ScreenImage, ScreenOutcome, ScreenShot, SessionState, ToolCall,
         ToolDisplay, ToolKind, ToolResult,
     };
-    use skywave_replica::model::{AttachedFile, AttachedImage};
     use skywave_replica::{
         Action, ApprovalId, BackgroundTask, ContentHash, ContextId, Decision, ImageType,
         LinkReport, PageAnswer, PairedLink, Question, QuestionAnswer, QuestionOption,
         Request as CoreRequest, ScreenAction, ScreenKey, SessionId, SyncReport, TaskKind,
     };
+    use skywave_replica::{AttachedFile, AttachedImage};
 
     use skywave_pages::pages::session::SessionPageError;
 

@@ -165,19 +165,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use skywave_proto::ContentHash;
+use skywave_replica::BlobId;
+use skywave_replica::Identity;
 use skywave_replica::engine::downloads::{
     AfterFailure, BackingOff, BlobFacts, BlobQueueChange, FetchError, First, LetGo, Queue, Queued,
     Slot, Tries, body_start, check_fits, resume_from,
 };
-use skywave_replica::identity::Identity;
-use skywave_replica::model::{
-    BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, PendingCrop, ServerAddress,
-};
-use skywave_replica::transport::{Connector, ExpectedRun, Transport, TransportError};
-use skywave_replica::view::BlobId;
 use skywave_replica::{
     BlobAnswer, BlobAsk, LinkServer, OpenedBlob, SyncReport, blob_dir, part_path, remove_blob_files,
 };
+use skywave_replica::{
+    BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, PendingCrop, ServerAddress,
+};
+use skywave_replica::{Connector, ExpectedRun, Transport, TransportError};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Notify, OnceCell, oneshot};
 
@@ -1006,12 +1006,10 @@ mod tests {
 
     use super::*;
     use skywave_replica::LinkEndpoints;
-    use skywave_replica::identity::PairedCredentials;
-    use skywave_replica::transport::{BlobBody, BlobDownload, BoxFuture};
-    use skywave_replica::view::{
-        BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem,
-    };
+    use skywave_replica::PairedCredentials;
     use skywave_replica::{Action, Backoff, Core, CoreError, Request, Seam, SyncInbox};
+    use skywave_replica::{BlobBody, BlobDownload, BoxFuture};
+    use skywave_replica::{BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem};
 
     use crate::Jitter;
     use crate::fakes::FakeConnector;
@@ -2193,8 +2191,8 @@ mod tests {
     async fn a_blob_purged_and_registered_again_while_held_downloads_afresh() {
         use skywave_proto::{ChangesResult, FileBody, FileResult};
 
-        use skywave_replica::view::{WorkdirBody, WorkdirPane};
-        use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
+        use skywave_replica::{WorkdirAnswer, WorkdirAsk};
+        use skywave_replica::{WorkdirBody, WorkdirPane};
 
         let bytes = content(5000);
         let mut f = Fixture::new(5000, bytes.clone(), 5000);

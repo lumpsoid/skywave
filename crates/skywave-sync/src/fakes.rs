@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use skywave_replica::identity::Identity;
-use skywave_replica::model::ServerAddress;
-use skywave_replica::pairing::{PairError, PairUri, Paired};
-use skywave_replica::transport::{Connector, ExpectedRun, Transport, TransportError};
+use skywave_replica::Identity;
+use skywave_replica::ServerAddress;
+use skywave_replica::{Connector, ExpectedRun, Transport, TransportError};
 use skywave_replica::{LinkEndpoints, LinkOnly};
+use skywave_replica::{PairError, PairUri, Paired};
 
 type Connect<T> = Box<dyn Fn() -> Result<Arc<T>, TransportError> + Send + Sync>;
 

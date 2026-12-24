@@ -29,13 +29,13 @@ use skywave_proto::{
     SessionState as LogState, ShellEnd, ToolCall, ToolDisplay, ToolKind, ToolResult, TurnUsage,
     limits,
 };
-use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
     Action, ApprovalId, Ask, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core,
     Decision, Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, OwnerRequest, PairUri,
     PairedCredentials, PairedLink, Request, Route, RunWhen, Screen, Seam, Seq, SessionId,
     TimelineItem, WorkdirPane,
 };
+use skywave_replica::{WorkdirAnswer, WorkdirAsk};
 use skywave_tui::app::{Anchor, DRAFT_SAVE_AFTER, Field, PromptKind, READ_MARK_EVERY};
 use skywave_tui::clipboard::{self, Clip};
 use skywave_tui::ui;

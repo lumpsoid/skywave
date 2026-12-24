@@ -16221,7 +16221,7 @@ mod tests {
         // The engine answers so while the link is down.
         let req = list_conversations(&mut f).unwrap();
         f.model
-            .conversations_listed(req, Err(crate::workdir::not_connected()));
+            .conversations_listed(req, Err(crate::transport::TransportError::not_connected()));
         assert_eq!(picker(&f).status, offline);
         let req = list_conversations(&mut f).unwrap();
         f.model
@@ -18887,7 +18887,7 @@ mod tests {
         }
 
         fn not_connected() -> String {
-            crate::workdir::not_connected().to_string()
+            crate::transport::TransportError::not_connected().to_string()
         }
 
         #[test]

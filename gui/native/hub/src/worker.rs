@@ -540,8 +540,8 @@ pub(crate) mod tests {
     use skywave_replica::{
         Action, BlobAnswer, BlobAsk, BlobQueueChange, BlobStatus, ConnectionId, ContextId, Core,
         DeviceId, LinkOrder, LinkReport, OutboxStatus, PROTOCOL_VERSION, PageAnswer, PairError,
-        Paired, PairedCredentials, PairedLink, PushState, Request as CoreRequest, SendOutcome, Seq,
-        SessionId, TranscriptionState, TransportError, WorkdirPane, workdir::PushOutcome,
+        Paired, PairedCredentials, PairedLink, PushOutcome, PushState, Request as CoreRequest,
+        SendOutcome, Seq, SessionId, TranscriptionState, TransportError, WorkdirPane,
     };
 
     use super::probe::{EchoIntent, EchoShown, ProbeIntent, ProbeShown};

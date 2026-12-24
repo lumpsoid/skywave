@@ -128,7 +128,7 @@ use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
     Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, WriteFileRequest,
 };
-use skywave_replica::attachment::{attach, attachment_path};
+use skywave_replica::Identity;
 use skywave_replica::engine::backoff::Backoff;
 use skywave_replica::engine::link::{Ended, LinkError, Next, Reconnect, synced};
 use skywave_replica::engine::outbox::{AfterFailure, Resends};
@@ -136,20 +136,18 @@ use skywave_replica::engine::staging::{DraftStaging, DraftStep, Posting, Staged}
 use skywave_replica::engine::upload::{
     AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
 };
-use skywave_replica::identity::Identity;
-use skywave_replica::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
-use skywave_replica::transport::{
-    Connector, ExpectedRun, StagedUpload, Transport, TransportError, UploadFile,
-};
-use skywave_replica::view::{CommandId, LinkRejection, PairedLink};
-use skywave_replica::workdir::{
-    PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
-};
+use skywave_replica::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
 use skywave_replica::{
     CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, EngineStart, LOGIN_TIMEOUT, LineIndex,
     LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT,
     SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
 };
+use skywave_replica::{CommandId, LinkRejection, PairedLink};
+use skywave_replica::{
+    Connector, ExpectedRun, StagedUpload, Transport, TransportError, UploadFile,
+};
+use skywave_replica::{PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk};
+use skywave_replica::{attach, attachment_path};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -483,7 +481,7 @@ impl<C: Connector + 'static> Engine<C> {
                     reports.send(SyncReport::Answer { req, answer });
                 };
                 let Some(transport) = self.side_transport() else {
-                    answer(path, Err(not_connected()));
+                    answer(path, Err(TransportError::not_connected()));
                     return;
                 };
                 let (cancel, cancelled) = oneshot::channel();
@@ -529,7 +527,7 @@ impl<C: Connector + 'static> Engine<C> {
             Request::DiscardRecording(path) => {
                 self.tasks.spawn("a recording's removal", async move {
                     let _ = tokio::task::spawn_blocking(move || {
-                        skywave_replica::transcription::discard(&path)
+                        skywave_replica::discard_recording(&path)
                     })
                     .await;
                 });
@@ -572,7 +570,7 @@ impl<C: Connector + 'static> Engine<C> {
         F: Future<Output = Result<T, TransportError>> + Send,
     {
         let Some(transport) = self.side_transport() else {
-            let answer = answer(Err(not_connected()));
+            let answer = answer(Err(TransportError::not_connected()));
             self.reports.send(SyncReport::Answer { req, answer });
             return;
         };
@@ -1602,15 +1600,15 @@ mod tests {
         LoginFinish, LoginFinishResult, LoginStartResult, StorageReport, UsageLimitsResult,
         WorkdirQuery, WorktreeList,
     };
-    use skywave_replica::attachment::attachment_dir;
+    use skywave_replica::BlobDownload;
+    use skywave_replica::PairedCredentials;
+    use skywave_replica::attachment_dir;
     use skywave_replica::engine::link::WALL_CHECK;
     use skywave_replica::engine::outbox::MAX_SERVER_ERRORS;
     use skywave_replica::engine::upload::UploadRefusal;
-    use skywave_replica::identity::PairedCredentials;
-    use skywave_replica::model::{AttachedImage, OutboxEntry, OutboxStatus};
-    use skywave_replica::transport::BlobDownload;
-    use skywave_replica::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
+    use skywave_replica::{AttachedImage, OutboxEntry, OutboxStatus};
     use skywave_replica::{Core, OwnerRequest, Seam, SyncInbox};
+    use skywave_replica::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
     use skywave_replica::{LinkEndpoints, LinkOnly, NoTransport, Offline};
 
     use crate::fakes::FakeConnector;
@@ -2631,8 +2629,8 @@ mod tests {
     /// is as `want` says, and returns it.
     async fn login_flow(
         core: &Core,
-        want: impl Fn(&skywave_replica::view::LoginFlowView) -> bool,
-    ) -> skywave_replica::view::LoginFlowView {
+        want: impl Fn(&skywave_replica::LoginFlowView) -> bool,
+    ) -> skywave_replica::LoginFlowView {
         loop {
             let flow = match core.screen() {
                 Screen::Settings(settings) => settings.login.flow,
@@ -2668,7 +2666,7 @@ mod tests {
         let engine = tokio::spawn(engine.run());
 
         requests.send(Request::Worktrees { req: 7 }).unwrap();
-        let answer = PageAnswer::Worktrees(Err(not_connected()));
+        let answer = PageAnswer::Worktrees(Err(TransportError::not_connected()));
         assert_eq!(
             reports.recv().await,
             Some(SyncReport::Answer { req: 7, answer })
@@ -2709,7 +2707,7 @@ mod tests {
             Some(SyncReport::Answer { req: 10, answer })
         );
 
-        use skywave_replica::attachment::{AttachSource, Attached};
+        use skywave_replica::{AttachSource, Attached};
         let notes = dir.path().join("notes.txt");
         std::fs::write(&notes, "to read").unwrap();
         let prepare = Request::PrepareAttachment {
@@ -2738,7 +2736,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_login_finish_without_an_answer_is_resent_unchanged() {
         use skywave_replica::Action;
-        use skywave_replica::view::{LoginFlowView, LoginNoAnswer, LoginOutcome};
+        use skywave_replica::{LoginFlowView, LoginNoAnswer, LoginOutcome};
 
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
@@ -5115,9 +5113,9 @@ mod tests {
             .timeline
             .iter()
             .filter_map(|item| match item {
-                skywave_replica::view::TimelineItem::Logged {
+                skywave_replica::TimelineItem::Logged {
                     entry:
-                        skywave_replica::view::Entry::UserMessage {
+                        skywave_replica::Entry::UserMessage {
                             command_id,
                             outgoing,
                             ..

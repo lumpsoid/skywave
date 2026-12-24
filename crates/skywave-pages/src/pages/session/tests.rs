@@ -1819,7 +1819,7 @@ fn from_disk(name: &str) -> AttachSource {
 }
 
 fn image(tag: u8, size: u64) -> Attached {
-    Attached::Image(skywave_replica::model::AttachedImage {
+    Attached::Image(skywave_replica::AttachedImage {
         sha256: ContentHash::of(&[tag]),
         media_type: skywave_replica::ImageType::Png,
         size,
@@ -1829,7 +1829,7 @@ fn image(tag: u8, size: u64) -> Attached {
 }
 
 fn file(name: &str) -> Attached {
-    Attached::File(skywave_replica::model::AttachedFile {
+    Attached::File(skywave_replica::AttachedFile {
         sha256: ContentHash::of(name.as_bytes()),
         name: name.into(),
         size: 2048,

@@ -47,13 +47,17 @@ pub enum TranscriptionState {
 
 /// Where the recordings waiting for their transcript are kept under
 /// `data_dir`.
-pub fn recording_dir(data_dir: &Path) -> PathBuf {
+pub(crate) fn recording_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("recordings")
 }
 
 /// A new file for a head to record into, under [`recording_dir`] (created
 /// if need be), named with `extension` (`m4a`, say).
-pub fn new_recording(data_dir: &Path, extension: &str) -> io::Result<PathBuf> {
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no head records through it yet: followup 8d43f4")
+)]
+pub(crate) fn new_recording(data_dir: &Path, extension: &str) -> io::Result<PathBuf> {
     let dir = recording_dir(data_dir);
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join(format!("{}.{extension}", Uuid::new_v4())))
@@ -72,12 +76,12 @@ pub(crate) fn sweep(data_dir: &Path) {
         }
     };
     for entry in entries.flatten() {
-        discard(&entry.path());
+        discard_recording(&entry.path());
     }
 }
 
 /// Removes the recording at `path`; one already gone is no error.
-pub fn discard(path: &Path) {
+pub fn discard_recording(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}

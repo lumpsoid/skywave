@@ -21,15 +21,15 @@ use skywave_proto::{
     SessionId, SessionOrigin, SessionState, TaskId, TaskKind, ToolResult, TurnUsage, UsageLimit,
     UsageLimitsResult, Worktree,
 };
-use skywave_replica::attachment::{attachment_dir, attachment_path, store_file};
-use skywave_replica::model::{AttachedFile, AttachedImage, OutboxFile};
-use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
     Action, AttachmentRefusal, BlobFate, BlobPolicy, BlobStatus, ComposerMode, ContextFill, Core,
     CoreError, DeviceScan, DeviceScanStep, DeviceStorage, Draft, LockError, OutboxStatus,
     PairedCredentials, PendingCrop, ReadMark, Reclaim, RunWhen, SafetyRule, Screen, ServerAddress,
     ServerFacts, Settings, Snippet, SnippetId, Store, StoreError,
 };
+use skywave_replica::{AttachedFile, AttachedImage, OutboxFile};
+use skywave_replica::{WorkdirAnswer, WorkdirAsk};
+use skywave_replica::{attachment_dir, attachment_path, store_attachment_file};
 
 fn event(session_id: SessionId, minute: u32, kind: EventKind) -> Event {
     Event {
@@ -3899,7 +3899,7 @@ fn opening_the_store_keeps_file_copies_still_needed() {
     let source = tmp.path().join("source");
     for seed in ["a", "b", "c", "d"] {
         std::fs::write(&source, seed).unwrap();
-        store_file(&dir, &source).unwrap();
+        store_attachment_file(&dir, &source).unwrap();
     }
     // (a) in a draft; (b) in an unsettled message; (c) in a withdrawn one;
     // (d) in an accepted one.

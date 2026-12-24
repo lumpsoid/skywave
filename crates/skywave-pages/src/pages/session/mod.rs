@@ -29,12 +29,12 @@ use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::policy::{question_unanswered, shell_stop};
 use skywave_present::sections::ItemKey;
 use skywave_present::text::clean_line;
-use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{
     Action, AgentView, ApprovalId, BlobId, CallId, CommandId, ComposerMode, ContentHash, ContextId,
     Core, Decision, Effort, PermissionMode, QuestionPrompt, Request, ScreenAction, ScreenKey, Seq,
     SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
+use skywave_replica::{AttachSource, Attached};
 
 use crate::pieces::{ApprovalAsk, LinkNotOpened};
 use crate::prompt_fields::PromptFields;

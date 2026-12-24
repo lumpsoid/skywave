@@ -47,12 +47,12 @@ use skywave_proto::{
     TranscribeRequest, TranscribeResult, UPLOAD_OFFSET_HEADER, UploadResult, UsageLimitsResult,
     WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult, path,
 };
-use skywave_replica::transcription::TRANSCRIBE_TIMEOUT;
-use skywave_replica::workdir::{WORKDIR_TIMEOUT, WORKDIR_WRITE_TIMEOUT};
+use skywave_replica::TRANSCRIBE_TIMEOUT;
 use skywave_replica::{
     BlobBody, BlobDownload, BoxFuture, ExpectedRun, Identity, RECLAIM_TIMEOUT, ServerAddress,
     StagedUpload, Transport, TransportError, UploadFile, WORKTREES_TIMEOUT,
 };
+use skywave_replica::{WORKDIR_TIMEOUT, WORKDIR_WRITE_TIMEOUT};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};

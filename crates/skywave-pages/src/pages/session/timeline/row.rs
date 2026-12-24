@@ -22,14 +22,14 @@ use skywave_present::sections::{
     line_style, more_note, sections, selectable, unseen_blob,
 };
 use skywave_present::text::{clean_line, clean_text};
-use skywave_replica::attachment::attachment_path;
-use skywave_replica::model::{AttachedImage, OutboxFile};
+use skywave_replica::attachment_path;
 use skywave_replica::{
     Answer, ApprovalStatus, AttachmentRefusal, BlobId, BlobState, BodyFormat, CallId, Decision,
     DeviceRef, Entry, FailReason, FullView, ImportedEntry, MessageImage, Outgoing, PendingChange,
     PendingSession, QUESTION_TOOL, RuleSuggestion, SafetyJudgment, Seq, SessionId, TimelineItem,
     ToolKind, ToolOutcome, ToolView, read_head,
 };
+use skywave_replica::{AttachedImage, OutboxFile};
 
 use crate::pieces::{BlobFacts, BlobTargetView, OutgoingState, OutgoingView};
 
@@ -1065,7 +1065,7 @@ fn span(span: md::Span) -> MarkdownSpan {
 pub(in crate::pages::session) mod tests {
     use chrono::{TimeZone, Utc};
     use skywave_present::sections::CONTENT_LOST;
-    use skywave_replica::model::AttachedFile;
+    use skywave_replica::AttachedFile;
     use skywave_replica::{
         AgentSetting, CommandId, ContentHash, ContextId, DeviceId, FullView, ImageType, Pause,
         PermissionMode, SessionId,
