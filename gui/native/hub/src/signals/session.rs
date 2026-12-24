@@ -8,7 +8,7 @@ use super::intents::DecisionView;
 use super::screen::AgentState;
 use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
-use super::session_list::NoteView;
+use super::session_list::{CreatePrompt, CreatePromptIntent, NoteView};
 use super::timeline::{BlobFacts, OutgoingView, SectionView, TimelineRow};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
@@ -67,6 +67,17 @@ pub enum SessionIntent {
     /// Start a session in the same workdir; Rust opens it.
     CreateLike {
         session_id: String,
+    },
+    /// Open the prompt that recreates the session, whose create was refused
+    /// (the `Creating` row's Recreate).
+    StartRecreate {
+        session_id: String,
+    },
+    /// What the user did in that prompt. Nothing completes its workdir, so
+    /// `Complete`, `Move` and `Enter` change nothing.
+    Recreate {
+        session_id: String,
+        intent: CreatePromptIntent,
     },
     /// Stop the agent; a message starts it again.
     StopAgent {
@@ -522,6 +533,9 @@ pub enum SessionShown {
         /// What the user's last `Copy`, `OpenFull`, `ShowCall` or
         /// `CopyShellOutput` came to, until their next intent on the page.
         row_effect: Option<Box<RowEffectView>>,
+        /// The prompt that recreates the session, while it is open: the server
+        /// refused its create. It has no `popup`.
+        recreate: Option<Box<CreatePrompt>>,
     },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.

@@ -104,7 +104,8 @@ pub(crate) struct Followers {
 /// - The session page shows its session's name and whether it is archived, which
 ///   the session list and the storage page change. Changed on the page, they
 ///   move the list, and what the list's own change of them moves. A session
-///   made there joins the list and the queue.
+///   made there joins the list and the queue, and so does a refused one
+///   recreated there; its prompt shows on the session page alone.
 /// - The session list marks a session whose next message carries something: what
 ///   is taken off there moves it, and what is attached once it is prepared.
 /// - The session list also marks a session with a draft. A draft is saved once
@@ -306,11 +307,13 @@ pub(crate) fn followers(request: &Request) -> Followers {
                 ..Followers::default()
             }
         }
-        Request::Session(SessionIntent::CreateLike { .. }) => Followers {
-            link: true,
-            sessions: true,
-            ..Followers::default()
-        },
+        Request::Session(SessionIntent::CreateLike { .. } | SessionIntent::Recreate { .. }) => {
+            Followers {
+                link: true,
+                sessions: true,
+                ..Followers::default()
+            }
+        }
         Request::Session(
             SessionIntent::StopAgent { .. }
             | SessionIntent::StopTask { .. }
@@ -467,6 +470,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::CycleCondition { .. }
             | SessionIntent::SaveAsSnippet { .. }
             | SessionIntent::SaveSnippet { .. }
+            | SessionIntent::StartRecreate { .. }
             | SessionIntent::ExpandItem { .. }
             | SessionIntent::CollapseItem { .. }
             | SessionIntent::UnfoldSteps { .. }

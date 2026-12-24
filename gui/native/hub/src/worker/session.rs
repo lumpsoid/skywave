@@ -6,8 +6,9 @@ use std::time::Instant;
 use skywave_pages::pages::session::{
     AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen,
     ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, GivenAnswer,
-    HistorySearch, Now, NowState, Preview, QuestionAsk, QuestionPart, SafetyCheck, SessionModules,
-    SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget, ViewKind,
+    HistorySearch, Now, NowState, Preview, PromptField, QuestionAsk, QuestionPart, Recreate,
+    SafetyCheck, SessionModules, SessionPage, SessionScreen, Shown, StopTarget as PageStopTarget,
+    ViewKind,
 };
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
@@ -26,12 +27,13 @@ use crate::screen::{effort_view, mode_view};
 use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
     ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow,
-    ContextsView, CopyWhat, EffortOption, GivenAnswerView, HistoryRowView, HistorySearchView,
-    LoopRow, ModeOption, ModelOption, NoteView, NowBackground, NowOffline, NowStep, NowStop,
-    NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView, QuestionPartView, SafetyCheckView,
-    SectionLine, SectionView, SessionApprovalView, SessionFrameView, SessionHit, SessionIntent,
-    SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
-    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
+    ContextsView, CopyWhat, CreatePrompt, CreatePromptIntent, EffortOption, GivenAnswerView,
+    HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
+    NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView,
+    QuestionPartView, SafetyCheckView, SectionLine, SectionView, SessionApprovalView,
+    SessionFrameView, SessionHit, SessionIntent, SessionQuestionView, SessionShown,
+    SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings, StopTarget,
+    SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
 use crate::views::{blob_facts, format_view, line_style_view, outgoing_view};
 
@@ -47,6 +49,8 @@ impl PageIntent for SessionIntent {
             | SessionIntent::Rename { .. }
             | SessionIntent::SetArchived { .. }
             | SessionIntent::CreateLike { .. }
+            | SessionIntent::StartRecreate { .. }
+            | SessionIntent::Recreate { .. }
             | SessionIntent::StopAgent { .. }
             | SessionIntent::StopTask { .. }
             | SessionIntent::NewContext { .. }
@@ -192,6 +196,32 @@ fn screen(
         } => page.set_archived(session(&session_id)?, archived, modules),
         SessionIntent::CreateLike { session_id } => {
             page.create_like(session(&session_id)?, now, modules)
+        }
+        SessionIntent::StartRecreate { session_id } => {
+            page.start_recreate(session(&session_id)?, modules)
+        }
+        SessionIntent::Recreate { session_id, intent } => {
+            let session = session(&session_id)?;
+            match intent {
+                CreatePromptIntent::WorkdirTyped { rev, workdir } => {
+                    page.edit_recreate(session, PromptField::Workdir, rev, &workdir, modules)
+                }
+                CreatePromptIntent::ConversationTyped { rev, conversation } => page.edit_recreate(
+                    session,
+                    PromptField::Conversation,
+                    rev,
+                    &conversation,
+                    modules,
+                ),
+                CreatePromptIntent::WorktreeTyped { rev, worktree } => {
+                    page.edit_recreate(session, PromptField::Worktree, rev, &worktree, modules)
+                }
+                CreatePromptIntent::Accept => page.accept_recreate(session, modules),
+                CreatePromptIntent::Cancel => page.cancel_recreate(session, modules),
+                CreatePromptIntent::Complete
+                | CreatePromptIntent::Move { .. }
+                | CreatePromptIntent::Enter { .. } => return Ok(None),
+            }
         }
         SessionIntent::StopAgent { session_id } => page.stop_agent(session(&session_id)?, modules),
         SessionIntent::StopTask {
@@ -574,6 +604,22 @@ fn shown(screen: SessionScreen) -> SessionShown {
         shell: screen.shell.into_iter().map(Into::into).collect(),
         app_screen: screen.app_screen.map(|app| Box::new(app.into())),
         row_effect: screen.row_effect.map(|effect| Box::new(effect.into())),
+        recreate: screen
+            .recreate
+            .map(|prompt| Box::new(recreate_prompt(prompt))),
+    }
+}
+
+/// The prompt that recreates a refused session, as the session list's prompt
+/// is sent. Nothing completes its workdir.
+fn recreate_prompt(prompt: Recreate) -> CreatePrompt {
+    CreatePrompt {
+        input: prompt.workdir,
+        input_rev: prompt.rev,
+        workdir_problem: prompt.workdir_problem,
+        popup: None,
+        conversation: prompt.conversation,
+        worktree: prompt.worktree,
     }
 }
 
@@ -1113,6 +1159,80 @@ mod tests {
     fn queued(synced: &Synced) -> Vec<CommandKind> {
         let pending = synced.replica.core.seam().pending_outbox().unwrap();
         pending.into_iter().map(|e| e.command.kind).collect()
+    }
+
+    /// The prompt that recreates a refused session, of a page that is the
+    /// first of `outs`.
+    fn recreate(outs: &[Out]) -> Option<&CreatePrompt> {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { recreate, .. })) => recreate.as_deref(),
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    #[test]
+    fn a_refused_create_is_recreated_from_the_page() {
+        let (mut synced, _) = synced();
+        let core = &synced.replica.core;
+        core.dispatch(Action::CreateSession {
+            workdir: "/srv/app".into(),
+            conversation: None,
+            worktree: None,
+        })
+        .unwrap();
+        let pending = core.seam().pending_outbox().unwrap();
+        let (command, created) = pending
+            .iter()
+            .find_map(|entry| match &entry.command.kind {
+                CommandKind::CreateSession { session_id, .. } => {
+                    Some((entry.command.id, *session_id))
+                }
+                _ => None,
+            })
+            .unwrap();
+        core.seam().command_undeliverable(command).unwrap();
+        synced
+            .worker
+            .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
+        answer(&mut synced, open(created));
+        let session_id = created.0.to_string();
+
+        let start = SessionIntent::StartRecreate {
+            session_id: session_id.clone(),
+        };
+        let outs = answer(&mut synced, start);
+        let prompt = recreate(&outs).expect("the prompt opens").clone();
+        assert_eq!((&*prompt.input, prompt.popup), ("/srv/app", None));
+
+        let typed = |workdir: &str| SessionIntent::Recreate {
+            session_id: session_id.clone(),
+            intent: CreatePromptIntent::WorkdirTyped {
+                rev: prompt.input_rev,
+                workdir: workdir.into(),
+            },
+        };
+        let outs = answer(&mut synced, typed("/srv/api"));
+        assert_eq!(recreate(&outs).unwrap().input, "/srv/api");
+        let complete = SessionIntent::Recreate {
+            session_id: session_id.clone(),
+            intent: CreatePromptIntent::Complete,
+        };
+        assert_eq!(answer(&mut synced, complete), [], "nothing completes it");
+
+        let accept = SessionIntent::Recreate {
+            session_id,
+            intent: CreatePromptIntent::Accept,
+        };
+        let outs = answer(&mut synced, accept);
+        assert_eq!(recreate(&outs), None, "the prompt closes once taken");
+        assert!(
+            outs.iter().any(|out| matches!(out, Out::Link(_))),
+            "the create joins the link page's queue: {outs:?}"
+        );
+        assert!(matches!(
+            &queued(&synced)[..],
+            [CommandKind::CreateSession { workdir, .. }] if workdir == "/srv/api"
+        ));
     }
 
     #[test]
