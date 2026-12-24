@@ -5,7 +5,9 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::blobs::searched_text;
-use crate::engine::search::{BlobText, Gathering, Query, SearchTarget, SessionsFound, find};
+use crate::engine::search::{
+    BlobText, Gathering, Query, SearchTarget, SessionsFound, find_in_timeline,
+};
 use crate::store::StoreError;
 use crate::view::{BlobId, SessionId, TimelineItem};
 
@@ -62,7 +64,7 @@ impl SessionSearch {
             match timeline(target.id) {
                 Ok(timeline) => {
                     let mut texts: HashMap<BlobId, BlobText> = HashMap::new();
-                    let found = find(&timeline, &self.query, &mut |blob| {
+                    let found = find_in_timeline(&timeline, &self.query, &mut |blob| {
                         let text = searched_text(blob)?;
                         texts.insert(blob.id, text.clone());
                         Some(text)

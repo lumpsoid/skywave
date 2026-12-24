@@ -1,7 +1,7 @@
 //! When the link to the server connects again after a connection ended, and
 //! when it stops for good (D7).
 //!
-//! The sync engine reports how each connection ended ([`Ended`]) and carries
+//! The sync engine reports how each connection ended ([`LinkEnded`]) and carries
 //! out what [`Reconnect::after`] answers: wait, then connect again, or stop.
 //!
 //! The bookkeeping resets on definitive signals only, when a connection
@@ -61,7 +61,7 @@ impl LinkError {
 
 /// How a connection ended and how far it got.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ended {
+pub struct LinkEnded {
     pub error: LinkError,
     /// `hello` succeeded, so the link showed `Online` or `CatchingUp`.
     pub up: bool,
@@ -69,10 +69,10 @@ pub struct Ended {
     pub progressed: bool,
 }
 
-impl From<LinkError> for Ended {
+impl From<LinkError> for LinkEnded {
     /// A connection that ended before `hello` succeeded.
-    fn from(error: LinkError) -> Ended {
-        Ended {
+    fn from(error: LinkError) -> LinkEnded {
+        LinkEnded {
             error,
             up: false,
             progressed: false,
@@ -83,9 +83,9 @@ impl From<LinkError> for Ended {
 /// What the link does after a connection ended.
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Next {
+pub enum LinkNext {
     /// Connect again once the wait is over.
-    Wait(Wait),
+    Wait(LinkWait),
     /// Stop until the user acts: no retry can succeed.
     Stop(LinkRejection),
 }
@@ -102,11 +102,11 @@ impl Reconnect {
     /// `unit` is the random value of the wait ([`Backoff::delay`]).
     pub fn after(
         &mut self,
-        ended: &Ended,
+        ended: &LinkEnded,
         now: DateTime<Utc>,
         backoff: &Backoff,
         unit: f64,
-    ) -> Next {
+    ) -> LinkNext {
         if ended.up {
             self.offline_since = None;
         }
@@ -115,10 +115,10 @@ impl Reconnect {
         }
         let reason = match ended.error.verdict() {
             Ok(reason) => reason,
-            Err(rejection) => return Next::Stop(rejection),
+            Err(rejection) => return LinkNext::Stop(rejection),
         };
         self.attempt = self.attempt.saturating_add(1);
-        Next::Wait(Wait {
+        LinkNext::Wait(LinkWait {
             attempt: self.attempt,
             offline_since: *self.offline_since.get_or_insert(now),
             reason,
@@ -134,7 +134,7 @@ impl Reconnect {
 /// survives wall-clock changes, the wall one keeps counting while the device
 /// sleeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Wait {
+pub struct LinkWait {
     attempt: u32,
     offline_since: DateTime<Utc>,
     reason: LinkFailure,
@@ -142,9 +142,9 @@ pub struct Wait {
     delay: Duration,
 }
 
-impl Wait {
+impl LinkWait {
     /// What the link shows during the wait: the same value every time, until
-    /// [`Wait::retry_now`] moves its deadline.
+    /// [`LinkWait::retry_now`] moves its deadline.
     pub fn link(&self) -> PairedLink {
         PairedLink::Reconnecting {
             attempt: self.attempt,
@@ -173,7 +173,7 @@ impl Wait {
 
 /// What a connected link shows with the log applied through `cursor`, when
 /// the server's head is known to be at least `head`.
-pub fn synced(cursor: Seq, head: Seq, latency_ms: u32) -> PairedLink {
+pub fn synced_link(cursor: Seq, head: Seq, latency_ms: u32) -> PairedLink {
     if cursor < head {
         PairedLink::CatchingUp {
             have: cursor,
@@ -197,12 +197,12 @@ mod tests {
         DateTime::UNIX_EPOCH + TimeDelta::seconds(secs)
     }
 
-    fn unreachable() -> Ended {
+    fn unreachable() -> LinkEnded {
         LinkError::from(TransportError::Unreachable("down".into())).into()
     }
 
-    fn dropped(up: bool, progressed: bool) -> Ended {
-        Ended {
+    fn dropped(up: bool, progressed: bool) -> LinkEnded {
+        LinkEnded {
             error: TransportError::Io("dropped".into()).into(),
             up,
             progressed,
@@ -210,10 +210,10 @@ mod tests {
     }
 
     /// The wait after `ended` at `now`, at the full delay.
-    fn wait(link: &mut Reconnect, ended: &Ended, now: DateTime<Utc>) -> Wait {
+    fn wait(link: &mut Reconnect, ended: &LinkEnded, now: DateTime<Utc>) -> LinkWait {
         match link.after(ended, now, &BACKOFF, 1.0) {
-            Next::Wait(wait) => wait,
-            Next::Stop(rejection) => panic!("stopped: {rejection:?}"),
+            LinkNext::Wait(wait) => wait,
+            LinkNext::Stop(rejection) => panic!("stopped: {rejection:?}"),
         }
     }
 
@@ -252,18 +252,18 @@ mod tests {
     #[test]
     fn a_refused_device_or_a_lost_log_stops_the_link() {
         let stop = |error: LinkError| {
-            Reconnect::default().after(&Ended::from(error), at(0), &BACKOFF, 1.0)
+            Reconnect::default().after(&LinkEnded::from(error), at(0), &BACKOFF, 1.0)
         };
         assert_eq!(
             stop(TransportError::Revoked.into()),
-            Next::Stop(LinkRejection::Revoked)
+            LinkNext::Stop(LinkRejection::Revoked)
         );
         assert_eq!(
             stop(LinkError::HistoryLost {
                 have: Seq(9),
                 server: Seq(4)
             }),
-            Next::Stop(LinkRejection::HistoryLost {
+            LinkNext::Stop(LinkRejection::HistoryLost {
                 have: Seq(9),
                 server: Seq(4)
             })
@@ -272,14 +272,14 @@ mod tests {
 
     #[test]
     fn a_replica_failure_is_retried() {
-        let ended = Ended::from(LinkError::Replica("disk I/O error".into()));
+        let ended = LinkEnded::from(LinkError::Replica("disk I/O error".into()));
         let wait = wait(&mut Reconnect::default(), &ended, at(0));
         assert_eq!(wait.reason, LinkFailure::Storage);
     }
 
     /// A wait of 8 s from `at(0)`.
-    fn eight_seconds() -> Wait {
-        Wait {
+    fn eight_seconds() -> LinkWait {
+        LinkWait {
             attempt: 4,
             offline_since: at(0),
             reason: LinkFailure::TimedOut,
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(wait.sleep(Duration::from_secs(1), at(1)), None);
 
         // A delay already shorter than the floor stays.
-        let mut short = Wait {
+        let mut short = LinkWait {
             delay: Duration::from_millis(300),
             ..eight_seconds()
         };
@@ -337,14 +337,14 @@ mod tests {
     #[test]
     fn a_link_behind_the_head_is_catching_up() {
         assert_eq!(
-            synced(Seq(3), Seq(5), 20),
+            synced_link(Seq(3), Seq(5), 20),
             PairedLink::CatchingUp {
                 have: Seq(3),
                 server: Seq(5)
             }
         );
         assert_eq!(
-            synced(Seq(5), Seq(5), 20),
+            synced_link(Seq(5), Seq(5), 20),
             PairedLink::Online { latency_ms: 20 }
         );
     }

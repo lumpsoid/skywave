@@ -1,13 +1,16 @@
 //! A search through the open session's timeline. What matches is the
-//! core's ([`skywave_replica::engine::search`]); the query, which match is current,
+//! core's ([`find_in_timeline`]); the query, which match is current,
 //! stepping round the ends, and the downloaded blobs read so far are kept
 //! here. Where a match is on screen is the head's.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use skywave_replica::engine::search::{self, BlobLine, BlobText, Found, HEAD_BYTES, Hit};
 use skywave_replica::{BlobId, BlobState, BlobView, Query, Seq, TimelineItem};
+use skywave_replica::{
+    BlobLine, BlobText, SEARCH_HEAD_BYTES, TimelineFound, TimelineHit, entry_blobs,
+    find_in_timeline,
+};
 
 use crate::format::bytes;
 use crate::sections::{ItemKey, find, match_hidden};
@@ -44,7 +47,7 @@ pub struct TimelineSearch {
     pub wrapped: bool,
     /// The matching items, oldest first, and how much blob content went
     /// unsearched.
-    found: Found,
+    found: TimelineFound,
     /// The heads of downloaded blobs read so far, so a search does not
     /// read them again.
     blob_cache: BlobCache,
@@ -56,17 +59,17 @@ impl Default for TimelineSearch {
             query: Query::new(""),
             current: None,
             wrapped: false,
-            found: Found::default(),
+            found: TimelineFound::default(),
             blob_cache: BlobCache::default(),
         }
     }
 }
 
 /// How many bytes of blob text a search keeps between passes: 64 heads of
-/// [`HEAD_BYTES`]. A session with more downloaded content than this has
+/// [`SEARCH_HEAD_BYTES`]. A session with more downloaded content than this has
 /// the rest read again on each pass (each keystroke, each new snapshot);
 /// memory stays bounded whatever the session's length.
-const BLOB_CACHE_BYTES: u64 = 64 * HEAD_BYTES;
+const BLOB_CACHE_BYTES: u64 = 64 * SEARCH_HEAD_BYTES;
 
 /// The heads of the downloaded blobs a search read, within
 /// [`BLOB_CACHE_BYTES`]. When they do not all fit it keeps the ones
@@ -112,7 +115,7 @@ impl BlobCache {
             let TimelineItem::Logged { entry, .. } = item else {
                 continue;
             };
-            for blob in search::blobs(entry) {
+            for blob in entry_blobs(entry) {
                 if matches!(blob.state, BlobState::Available { .. }) {
                     let next = ranks.len();
                     ranks.entry(blob.id).or_insert(next);
@@ -184,12 +187,12 @@ impl TimelineSearch {
     }
 
     /// The matching items, oldest first.
-    pub fn hits(&self) -> &[Hit] {
+    pub fn hits(&self) -> &[TimelineHit] {
         &self.found.hits
     }
 
     /// The match on the item at timeline index `index`, if it matches.
-    pub fn hit(&self, index: usize) -> Option<&Hit> {
+    pub fn hit(&self, index: usize) -> Option<&TimelineHit> {
         let at = self
             .found
             .hits
@@ -215,7 +218,7 @@ impl TimelineSearch {
     ) {
         let ranks = self.blob_cache.rank(timeline);
         let cache = &mut self.blob_cache;
-        self.found = search::find(timeline, &self.query, &mut |blob| {
+        self.found = find_in_timeline(timeline, &self.query, &mut |blob| {
             let rank = ranks.get(&blob.id).copied().unwrap_or(usize::MAX);
             cache.get(blob, rank, &mut read)
         });
@@ -361,7 +364,7 @@ pub fn partial_label(not_downloaded: usize, cut: usize) -> Option<String> {
             "{n} {} searched only in {} first {}",
             outputs(n),
             if n == 1 { "its" } else { "their" },
-            bytes(HEAD_BYTES)
+            bytes(SEARCH_HEAD_BYTES)
         )),
     }
     (!out.is_empty()).then(|| out.join(" · "))
@@ -462,7 +465,7 @@ mod tests {
         let bottom: Vec<BlobId> = big.view.timeline[37..]
             .iter()
             .map(|item| match item {
-                TimelineItem::Logged { entry, .. } => search::blobs(entry)[0].id,
+                TimelineItem::Logged { entry, .. } => entry_blobs(entry)[0].id,
                 TimelineItem::Pending { .. } | TimelineItem::Change { .. } => unreachable!(),
             })
             .collect();

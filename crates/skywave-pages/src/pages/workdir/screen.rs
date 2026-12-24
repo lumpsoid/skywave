@@ -17,7 +17,7 @@ use skywave_present::workdir::{
 };
 use skywave_proto::{LogResult, WriteFileResult};
 use skywave_replica::PushOutcome;
-use skywave_replica::engine::upload::UploadRefusal;
+use skywave_replica::UploadRefusal;
 use skywave_replica::{
     BlobId, BlobState, BlobView, ChangedFile, ChangesResult, ContentHash, EntryKind, FileBody,
     FileChange, FileResult, LinkTarget, ListResult, PushState, SessionId, WorkdirBody,

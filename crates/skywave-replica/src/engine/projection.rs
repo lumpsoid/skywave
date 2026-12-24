@@ -255,7 +255,7 @@ impl SessionSummary {
 /// are, nor a subagent's messages: they show only in its own view. An
 /// approval counts whoever asks, as it blocks the agent. The store's
 /// backfill migration counts the same kinds (its rows had no subagents).
-pub fn is_notable(kind: &EventKind) -> bool {
+pub(crate) fn is_notable(kind: &EventKind) -> bool {
     match kind {
         EventKind::AgentMessage { parent: None, .. }
         | EventKind::ApprovalRequested { .. }

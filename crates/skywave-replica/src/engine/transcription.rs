@@ -1,5 +1,5 @@
 //! What to do next about a recording the server is asked to transcribe
-//! ([`Asking`]).
+//! ([`Transcription`]).
 
 use std::time::Duration;
 
@@ -12,12 +12,12 @@ use crate::transport::TransportError;
 /// How long to wait before asking again for a recording the server is
 /// still transcribing (a 503 after its 20 s wait). Not a failure, but a pause
 /// all the same: a proxy that answers 503 at once must not make this spin.
-pub const STILL_TRANSCRIBING_PAUSE: Duration = Duration::from_secs(1);
+pub(crate) const STILL_TRANSCRIBING_PAUSE: Duration = Duration::from_secs(1);
 
 /// What to do next.
 #[must_use]
 #[derive(Debug, Clone, PartialEq)]
-pub enum Step {
+pub enum TranscribeStep {
     /// Ask for the words.
     Ask,
     /// Upload the recording, unless the server holds it by now.
@@ -33,14 +33,14 @@ pub enum Step {
 /// transcript the server kept without sending the recording again (the server
 /// drops it once transcribed).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Asking {
+pub struct Transcription {
     /// Failures in a row, for their backoff.
     failures: u32,
     /// The recording was staged since the last start.
     staged: bool,
 }
 
-impl Asking {
+impl Transcription {
     /// What the `answer` to an ask means. `NotStaged` stages the recording,
     /// once per start. A 503 is a server still transcribing. `unit` is the
     /// random value of a backoff ([`Backoff::delay`]).
@@ -49,13 +49,13 @@ impl Asking {
         answer: Result<TranscribeResult, TransportError>,
         backoff: &Backoff,
         unit: f64,
-    ) -> Step {
+    ) -> TranscribeStep {
         match answer {
-            Ok(TranscribeResult::NotStaged) if !self.staged => Step::Stage,
-            Ok(result) => Step::Done(Ok(result)),
+            Ok(TranscribeResult::NotStaged) if !self.staged => TranscribeStep::Stage,
+            Ok(result) => TranscribeStep::Done(Ok(result)),
             Err(TransportError::BadStatus(503)) => {
-                *self = Asking::default();
-                Step::StartOver(STILL_TRANSCRIBING_PAUSE)
+                *self = Transcription::default();
+                TranscribeStep::StartOver(STILL_TRANSCRIBING_PAUSE)
             }
             Err(error) => self.failed(error, backoff, unit),
         }
@@ -69,13 +69,13 @@ impl Asking {
         staged: Result<Uploaded, TransportError>,
         backoff: &Backoff,
         unit: f64,
-    ) -> Step {
+    ) -> TranscribeStep {
         match staged {
             Ok(Uploaded::Stored) => {
                 self.staged = true;
-                Step::Ask
+                TranscribeStep::Ask
             }
-            Ok(Uploaded::Refused(refusal)) => Step::Done(Ok(match refusal {
+            Ok(Uploaded::Refused(refusal)) => TranscribeStep::Done(Ok(match refusal {
                 UploadRefusal::TooLarge => TranscribeResult::TooLarge,
                 UploadRefusal::DiskLow => TranscribeResult::Failed {
                     reason: "the server's disk is low".into(),
@@ -91,18 +91,18 @@ impl Asking {
 
     /// An error the link cannot fix (a 4xx, a revoked device) ends it; any
     /// other starts over after a backoff.
-    fn failed(&mut self, error: TransportError, backoff: &Backoff, unit: f64) -> Step {
+    fn failed(&mut self, error: TransportError, backoff: &Backoff, unit: f64) -> TranscribeStep {
         if !error.is_retryable() {
-            return Step::Done(Err(error));
+            return TranscribeStep::Done(Err(error));
         }
         self.start_over(backoff, unit)
     }
 
     /// Starts over after a backoff for one more failure in a row.
-    fn start_over(&mut self, backoff: &Backoff, unit: f64) -> Step {
+    fn start_over(&mut self, backoff: &Backoff, unit: f64) -> TranscribeStep {
         self.staged = false;
         self.failures = self.failures.saturating_add(1);
-        Step::StartOver(backoff.delay(self.failures, unit))
+        TranscribeStep::StartOver(backoff.delay(self.failures, unit))
     }
 }
 
@@ -110,36 +110,51 @@ impl Asking {
 mod tests {
     use super::*;
 
-    fn answered(asking: &mut Asking, answer: Result<TranscribeResult, TransportError>) -> Step {
+    fn answered(
+        asking: &mut Transcription,
+        answer: Result<TranscribeResult, TransportError>,
+    ) -> TranscribeStep {
         asking.answered(answer, &Backoff::default(), 1.0)
     }
 
-    fn staged(asking: &mut Asking, staged: Result<Uploaded, TransportError>) -> Step {
+    fn staged(
+        asking: &mut Transcription,
+        staged: Result<Uploaded, TransportError>,
+    ) -> TranscribeStep {
         asking.staged(staged, &Backoff::default(), 1.0)
     }
 
-    fn backoff(failures: u32) -> Step {
-        Step::StartOver(Backoff::default().delay(failures, 1.0))
+    fn backoff(failures: u32) -> TranscribeStep {
+        TranscribeStep::StartOver(Backoff::default().delay(failures, 1.0))
     }
 
     #[test]
     fn a_recording_the_server_lacks_is_staged_once_then_asked_for_again() {
-        let mut asking = Asking::default();
+        let mut asking = Transcription::default();
         let lacks = || Ok(TranscribeResult::NotStaged);
-        assert_eq!(answered(&mut asking, lacks()), Step::Stage);
-        assert_eq!(staged(&mut asking, Ok(Uploaded::Stored)), Step::Ask);
-        assert_eq!(answered(&mut asking, lacks()), Step::Done(lacks()));
+        assert_eq!(answered(&mut asking, lacks()), TranscribeStep::Stage);
+        assert_eq!(
+            staged(&mut asking, Ok(Uploaded::Stored)),
+            TranscribeStep::Ask
+        );
+        assert_eq!(
+            answered(&mut asking, lacks()),
+            TranscribeStep::Done(lacks())
+        );
     }
 
     #[test]
     fn a_failure_waits_longer_each_time_and_may_stage_again() {
-        let mut asking = Asking::default();
-        assert_eq!(staged(&mut asking, Ok(Uploaded::Stored)), Step::Ask);
+        let mut asking = Transcription::default();
+        assert_eq!(
+            staged(&mut asking, Ok(Uploaded::Stored)),
+            TranscribeStep::Ask
+        );
         let timeout = || Err(TransportError::Timeout);
         assert_eq!(answered(&mut asking, timeout()), backoff(1));
         assert_eq!(
             answered(&mut asking, Ok(TranscribeResult::NotStaged)),
-            Step::Stage
+            TranscribeStep::Stage
         );
         assert_eq!(
             staged(&mut asking, Err(TransportError::Timeout)),
@@ -149,12 +164,12 @@ mod tests {
 
     #[test]
     fn a_server_still_transcribing_is_no_failure() {
-        let mut asking = Asking::default();
+        let mut asking = Transcription::default();
         let timeout = || Err(TransportError::Timeout);
         assert_eq!(answered(&mut asking, timeout()), backoff(1));
         assert_eq!(
             answered(&mut asking, Err(TransportError::BadStatus(503))),
-            Step::StartOver(STILL_TRANSCRIBING_PAUSE)
+            TranscribeStep::StartOver(STILL_TRANSCRIBING_PAUSE)
         );
         assert_eq!(answered(&mut asking, timeout()), backoff(1));
         assert_eq!(
@@ -172,27 +187,27 @@ mod tests {
             })
         };
         assert_eq!(
-            answered(&mut Asking::default(), words()),
-            Step::Done(words())
+            answered(&mut Transcription::default(), words()),
+            TranscribeStep::Done(words())
         );
         let refused = || TransportError::BadStatus(400);
         assert_eq!(
-            answered(&mut Asking::default(), Err(refused())),
-            Step::Done(Err(refused()))
+            answered(&mut Transcription::default(), Err(refused())),
+            TranscribeStep::Done(Err(refused()))
         );
         assert_eq!(
-            staged(&mut Asking::default(), Err(refused())),
-            Step::Done(Err(refused()))
+            staged(&mut Transcription::default(), Err(refused())),
+            TranscribeStep::Done(Err(refused()))
         );
     }
 
     #[test]
     fn an_upload_that_gave_up_starts_over_after_a_backoff() {
-        let mut asking = Asking::default();
+        let mut asking = Transcription::default();
         assert_eq!(staged(&mut asking, Ok(Uploaded::GaveUp)), backoff(1));
         assert_eq!(
             answered(&mut asking, Ok(TranscribeResult::NotStaged)),
-            Step::Stage,
+            TranscribeStep::Stage,
             "staged again"
         );
         assert_eq!(staged(&mut asking, Ok(Uploaded::GaveUp)), backoff(2));
@@ -200,15 +215,20 @@ mod tests {
 
     #[test]
     fn a_refused_upload_ends_it() {
-        let refused = |refusal| staged(&mut Asking::default(), Ok(Uploaded::Refused(refusal)));
+        let refused = |refusal| {
+            staged(
+                &mut Transcription::default(),
+                Ok(Uploaded::Refused(refusal)),
+            )
+        };
         assert_eq!(
             refused(UploadRefusal::TooLarge),
-            Step::Done(Ok(TranscribeResult::TooLarge))
+            TranscribeStep::Done(Ok(TranscribeResult::TooLarge))
         );
         for refusal in [UploadRefusal::DiskLow, UploadRefusal::HashMismatch] {
             assert!(matches!(
                 refused(refusal),
-                Step::Done(Ok(TranscribeResult::Failed { .. }))
+                TranscribeStep::Done(Ok(TranscribeResult::Failed { .. }))
             ));
         }
     }

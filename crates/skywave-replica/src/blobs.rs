@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::engine::search::{BlobText, HEAD_BYTES};
+use crate::engine::search::{BlobText, SEARCH_HEAD_BYTES};
 use crate::model::{BlobRecord, BlobStatus};
 use crate::view::{BlobId, BlobState, BlobView};
 
@@ -36,16 +36,16 @@ pub fn read_head(path: &Path, max: u64) -> std::io::Result<(String, u64)> {
     Ok((String::from_utf8_lossy(&head).into_owned(), size))
 }
 
-/// A downloaded blob's head as a search reads it, at most [`HEAD_BYTES`];
+/// A downloaded blob's head as a search reads it, at most [`SEARCH_HEAD_BYTES`];
 /// `None` if it is not downloaded or its file cannot be read.
 pub fn searched_text(blob: &BlobView) -> Option<BlobText> {
     let BlobState::Available { path } = &blob.state else {
         return None;
     };
-    let (text, size) = read_head(path, HEAD_BYTES).ok()?;
+    let (text, size) = read_head(path, SEARCH_HEAD_BYTES).ok()?;
     Some(BlobText {
         text: text.into(),
-        cut: size > HEAD_BYTES,
+        cut: size > SEARCH_HEAD_BYTES,
     })
 }
 
@@ -216,9 +216,12 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("blob");
-        std::fs::write(&path, "x".repeat(HEAD_BYTES as usize + 1)).unwrap();
+        std::fs::write(&path, "x".repeat(SEARCH_HEAD_BYTES as usize + 1)).unwrap();
         let text = searched_text(&blob(BlobState::Available { path: path.clone() })).unwrap();
-        assert_eq!((text.text.len() as u64, text.cut), (HEAD_BYTES, true));
+        assert_eq!(
+            (text.text.len() as u64, text.cut),
+            (SEARCH_HEAD_BYTES, true)
+        );
         std::fs::write(&path, "short").unwrap();
         let text = searched_text(&blob(BlobState::Available { path })).unwrap();
         assert_eq!((&*text.text, text.cut), ("short", false));

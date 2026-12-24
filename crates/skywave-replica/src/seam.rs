@@ -27,7 +27,7 @@ use skywave_proto::{
 use crate::attachment::{AttachSource, attachment_path};
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files, sweep_blob_files};
 use crate::client::{Asks, Core, CoreError, State, lock};
-use crate::engine::downloads::Queue;
+use crate::engine::downloads::BlobQueue;
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
 use crate::identity::{PairedCredentials, Pairing};
@@ -251,7 +251,7 @@ pub struct EngineStart {
     /// The paired server; `None` before pairing.
     pub server: Option<LinkServer>,
     /// The blobs to download.
-    pub downloads: Queue,
+    pub downloads: BlobQueue,
 }
 
 #[cfg_attr(
@@ -273,11 +273,11 @@ impl Seam {
         let downloads = match read {
             Ok((settings, blobs, crops)) => {
                 sweep_blob_files(&self.data_dir(), &blobs);
-                Queue::restored(settings.blob_policy, &blobs, &crops)
+                BlobQueue::restored(settings.blob_policy, &blobs, &crops)
             }
             Err(error) => {
                 tracing::warn!(%error, "cannot read blobs; none queued");
-                Queue::default()
+                BlobQueue::default()
             }
         };
         EngineStart {

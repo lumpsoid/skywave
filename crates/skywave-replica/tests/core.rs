@@ -17,7 +17,6 @@ use skywave_proto::{
     Decision, DeviceId, Event, EventBatch, EventKind, Full, RejectReason, Seq, SessionId, ToolCall,
     ToolDisplay, ToolKind, ToolResult,
 };
-use skywave_replica::engine::search::{HitKind, ItemHit, SEARCH_HITS_MAX, SessionsFound};
 use skywave_replica::{
     Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
     ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
@@ -28,6 +27,7 @@ use skywave_replica::{
     ShellView, Store, StoreError, TimelineItem,
 };
 use skywave_replica::{AttachedFile, AttachedImage};
+use skywave_replica::{HitKind, ItemHit, SEARCH_HITS_MAX, SessionsFound};
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
 

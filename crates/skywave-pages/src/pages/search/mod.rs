@@ -4,7 +4,8 @@
 //! The page keeps the query, the scope, the search under way and the last
 //! answer. A search reads whole histories, so it runs a session a step
 //! ([`SearchPage::step`]), whenever the page's holder has nothing else to
-//! do. What matches is [`skywave_replica::engine::search`]'s.
+//! do. What matches is the replica's
+//! ([`SessionSearch`](skywave_replica::SessionSearch)).
 
 use std::fmt;
 use std::ops::Range;
@@ -13,8 +14,8 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use skywave_present::format::activity_label;
 use skywave_present::search_hits;
 use skywave_present::text::clean_line;
-use skywave_replica::engine::search::{SessionHit, SessionsFound};
 use skywave_replica::{Core, Query, SearchStep, Seq, SessionId, SessionSearch};
+use skywave_replica::{SessionHit, SessionsFound};
 
 /// What the search page shows.
 #[derive(Debug, Clone, PartialEq, Eq)]

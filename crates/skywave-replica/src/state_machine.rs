@@ -13638,7 +13638,7 @@ mod tests {
         // Searched like the session's own.
         let timeline = f.session_view().timeline;
         let hits = |text: &str| -> Vec<usize> {
-            crate::engine::search::find(
+            crate::engine::search::find_in_timeline(
                 &timeline,
                 &crate::engine::search::Query::new(text),
                 &mut |_| None,
@@ -17666,7 +17666,7 @@ mod tests {
         assert_eq!(f.session_view().context, a, "viewing moves no message");
         assert_eq!(texts(&f), ["b1", "interrupted"], "B's late end is B's");
         let find = |f: &Fixture, q: &str| {
-            crate::engine::search::find(
+            crate::engine::search::find_in_timeline(
                 &f.session_view().timeline,
                 &crate::engine::search::Query::new(q),
                 &mut |_| None,
@@ -17919,7 +17919,7 @@ mod tests {
             "the clear's divider, then the move's"
         );
         let find = |f: &Fixture, q: &str| {
-            crate::engine::search::find(
+            crate::engine::search::find_in_timeline(
                 &f.session_view().timeline,
                 &crate::engine::search::Query::new(q),
                 &mut |_| None,
@@ -18355,7 +18355,7 @@ mod tests {
         let found = |f: &Fixture| -> Vec<String> {
             let view = f.session_view();
             let query = crate::engine::search::Query::new("needle");
-            crate::engine::search::find(&view.timeline, &query, &mut |_| None)
+            crate::engine::search::find_in_timeline(&view.timeline, &query, &mut |_| None)
                 .hits
                 .into_iter()
                 .map(|hit| match &view.timeline[hit.index] {

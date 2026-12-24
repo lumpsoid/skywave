@@ -21,9 +21,11 @@
 //!   plays the engine and the owner against a detached core
 //!   (`Core::open_detached`), the `Store` behind the model, and fake
 //!   servers.
-//! - [`engine`]: the pure rules, such as the fold from events to session
-//!   summaries, when the link connects again, and what a failed send or an
-//!   upload's answer means.
+//! - The pure rules the sync engine runs: when the link connects again
+//!   ([`Reconnect`]), what a failed send ([`Resends`]) or an upload's answer
+//!   ([`Uploaded`]) means, which blob downloads next ([`BlobQueue`]).
+//!   Their names say what they are about (`Blob…`, `Link…`, `Send…`), as the
+//!   root is their one namespace.
 //! - The device's pairing — its credentials behind [`Identity`] and the
 //!   server's addresses — as one stored record ([`Pairing`]).
 //! - The [`Transport`] trait to the server and its typed errors, and the
@@ -33,7 +35,8 @@
 //!   [`BlobPolicy`], apart from event sync.
 //! - Reads of a session's workdir ([`WorkdirAsk`]) and the answers the
 //!   replica keeps ([`WorkdirAnswer`]).
-//! - [`engine::search`]: what a search of the open session's timeline matches.
+//! - What a search of the open session's timeline matches
+//!   ([`find_in_timeline`]) and of every session ([`SessionSearch`]).
 //! - Pairing codes, fingerprints and URIs ([`parse_pair_uri`]), and what an
 //!   attempt to pair came to ([`Paired`], [`PairError`]).
 
@@ -43,7 +46,7 @@ mod blobs;
 mod client;
 mod completion;
 mod conversations;
-pub mod engine;
+mod engine;
 #[cfg(feature = "fakes")]
 mod fakes;
 mod identity;
@@ -76,10 +79,25 @@ pub use client::{Core, CoreError, StillInUse};
 pub use completion::Completer;
 pub use conversations::Conversations;
 pub use engine::backoff::Backoff;
-pub use engine::downloads::{BlobFacts, BlobQueueChange};
-pub use engine::link::WALL_CHECK;
-pub use engine::outbox::MAX_SERVER_ERRORS;
-pub use engine::search::Query;
+pub use engine::downloads::{
+    BlobAfterFailure, BlobBackingOff, BlobFacts, BlobFetchError, BlobLetGo, BlobQueue,
+    BlobQueueChange, BlobSlot, BlobStart, BlobTries, QueuedBlob, blob_body_start, blob_resume_from,
+    check_blob_fits,
+};
+pub use engine::link::{
+    LinkEnded, LinkError, LinkNext, LinkWait, Reconnect, WALL_CHECK, synced_link,
+};
+pub use engine::outbox::{MAX_SERVER_ERRORS, Resends, SendAfterFailure};
+pub use engine::search::{
+    BlobLine, BlobText, HitKind, ItemHit, Query, SEARCH_HEAD_BYTES, SEARCH_HITS_MAX, SessionHit,
+    SessionsFound, TimelineFound, TimelineHit, entry_blobs, find_in_timeline,
+};
+pub use engine::staging::{DraftStaging, DraftStep, MessagePosting, MessageStaged};
+pub use engine::transcription::{TranscribeStep, Transcription};
+pub use engine::upload::{
+    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, UploadRefusal, UploadResume, Uploaded,
+    check_upload_size,
+};
 #[cfg(feature = "fakes")]
 pub use fakes::{LinkEndpoints, LinkOnly, NoTransport, Offline};
 pub use identity::{

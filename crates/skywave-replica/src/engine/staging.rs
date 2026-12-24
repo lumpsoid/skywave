@@ -1,5 +1,5 @@
 //! What staging a message's images and files comes to, and what the outbox
-//! makes of it ([`Staged`]); and which draft images the background stager
+//! makes of it ([`MessageStaged`]); and which draft images the background stager
 //! uploads, and how long it waits after a failure ([`DraftStaging`]).
 
 use std::collections::HashSet;
@@ -17,7 +17,7 @@ use crate::transport::TransportError;
 /// What staging a message's images, then its files, came to.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Staged {
+pub enum MessageStaged {
     /// Go on: every image is staged, or a low disk stopped the uploads; every
     /// file is in the workdir; or the message has none.
     Post,
@@ -39,7 +39,7 @@ pub enum Staged {
 /// What the outbox does with a message once its images and files are staged.
 #[must_use]
 #[derive(Debug, Clone, PartialEq)]
-pub enum Posting {
+pub enum MessagePosting {
     /// Send its request.
     Post,
     /// It is over without a request: report this.
@@ -50,33 +50,33 @@ pub enum Posting {
     StartOver,
 }
 
-impl Staged {
+impl MessageStaged {
     /// Whether staging goes on to the message's next image (`Continue`), or
     /// is over (`Break`), now that one image's staging came to `staging`. A
     /// low disk stops the uploads and lets the message go on: the server then
     /// refuses it with a stored `DiskLow` rejection like any message on a low
     /// disk, where waiting here would hold up the one outbox, interrupts and
     /// approvals included.
-    pub fn after_image(staging: ImageStaging) -> ControlFlow<Staged> {
+    pub fn after_image(staging: ImageStaging) -> ControlFlow<MessageStaged> {
         match staging {
             ImageStaging::Staged => ControlFlow::Continue(()),
-            ImageStaging::DiskLow => ControlFlow::Break(Staged::Post),
-            ImageStaging::Refused(reason) => ControlFlow::Break(Staged::Refused(reason)),
-            ImageStaging::GaveUp => ControlFlow::Break(Staged::StartOver),
+            ImageStaging::DiskLow => ControlFlow::Break(MessageStaged::Post),
+            ImageStaging::Refused(reason) => ControlFlow::Break(MessageStaged::Refused(reason)),
+            ImageStaging::GaveUp => ControlFlow::Break(MessageStaged::StartOver),
         }
     }
 
     /// Whether writing goes on to the message's next file (`Continue`), or
     /// is over (`Break`), now that writing the file at `position` came to
     /// `write`.
-    pub fn after_file(position: usize, write: FileWrite) -> ControlFlow<Staged> {
+    pub fn after_file(position: usize, write: FileWrite) -> ControlFlow<MessageStaged> {
         match write {
             FileWrite::Written => ControlFlow::Continue(()),
             FileWrite::Exists(existing) => {
-                ControlFlow::Break(Staged::Exists { position, existing })
+                ControlFlow::Break(MessageStaged::Exists { position, existing })
             }
-            FileWrite::Refused(reason) => ControlFlow::Break(Staged::Refused(reason)),
-            FileWrite::GaveUp => ControlFlow::Break(Staged::StartOver),
+            FileWrite::Refused(reason) => ControlFlow::Break(MessageStaged::Refused(reason)),
+            FileWrite::GaveUp => ControlFlow::Break(MessageStaged::StartOver),
         }
     }
 
@@ -85,15 +85,19 @@ impl Staged {
     /// request would leave. An image or file that cannot be staged or
     /// written settles it, final and never posted; one taken back is
     /// [`SendOutcome::Unsent`], and the outbox tells it was taken back.
-    pub fn posting(self, taken_back: bool) -> Posting {
+    pub fn posting(self, taken_back: bool) -> MessagePosting {
         match self {
-            Staged::Withdrawn => Posting::Settle(SendOutcome::Unsent),
-            Staged::Post | Staged::StartOver if taken_back => Posting::Settle(SendOutcome::Unsent),
-            Staged::Post => Posting::Post,
-            Staged::StartOver => Posting::StartOver,
-            Staged::Refused(reason) => Posting::Settle(SendOutcome::AttachmentRefused(reason)),
-            Staged::Exists { position, existing } => {
-                Posting::Settle(SendOutcome::FileExists { position, existing })
+            MessageStaged::Withdrawn => MessagePosting::Settle(SendOutcome::Unsent),
+            MessageStaged::Post | MessageStaged::StartOver if taken_back => {
+                MessagePosting::Settle(SendOutcome::Unsent)
+            }
+            MessageStaged::Post => MessagePosting::Post,
+            MessageStaged::StartOver => MessagePosting::StartOver,
+            MessageStaged::Refused(reason) => {
+                MessagePosting::Settle(SendOutcome::AttachmentRefused(reason))
+            }
+            MessageStaged::Exists { position, existing } => {
+                MessagePosting::Settle(SendOutcome::FileExists { position, existing })
             }
         }
     }
@@ -171,84 +175,91 @@ mod tests {
     #[test]
     fn a_low_disk_stops_the_images_but_lets_the_message_go_on() {
         assert_eq!(
-            Staged::after_image(ImageStaging::Staged),
+            MessageStaged::after_image(ImageStaging::Staged),
             ControlFlow::Continue(())
         );
         assert_eq!(
-            Staged::after_image(ImageStaging::DiskLow),
-            ControlFlow::Break(Staged::Post)
+            MessageStaged::after_image(ImageStaging::DiskLow),
+            ControlFlow::Break(MessageStaged::Post)
         );
         let missing = AttachmentRefusal::Missing;
         assert_eq!(
-            Staged::after_image(ImageStaging::Refused(missing)),
-            ControlFlow::Break(Staged::Refused(missing))
+            MessageStaged::after_image(ImageStaging::Refused(missing)),
+            ControlFlow::Break(MessageStaged::Refused(missing))
         );
         assert_eq!(
-            Staged::after_image(ImageStaging::GaveUp),
-            ControlFlow::Break(Staged::StartOver)
+            MessageStaged::after_image(ImageStaging::GaveUp),
+            ControlFlow::Break(MessageStaged::StartOver)
         );
     }
 
     #[test]
     fn a_file_that_cannot_be_written_stops_the_files() {
         assert_eq!(
-            Staged::after_file(0, FileWrite::Written),
+            MessageStaged::after_file(0, FileWrite::Written),
             ControlFlow::Continue(())
         );
         let existing = sha("other");
         assert_eq!(
-            Staged::after_file(2, FileWrite::Exists(existing)),
-            ControlFlow::Break(Staged::Exists {
+            MessageStaged::after_file(2, FileWrite::Exists(existing)),
+            ControlFlow::Break(MessageStaged::Exists {
                 position: 2,
                 existing
             })
         );
         let unwritten = AttachmentRefusal::FileNotWritten;
         assert_eq!(
-            Staged::after_file(0, FileWrite::Refused(unwritten)),
-            ControlFlow::Break(Staged::Refused(unwritten))
+            MessageStaged::after_file(0, FileWrite::Refused(unwritten)),
+            ControlFlow::Break(MessageStaged::Refused(unwritten))
         );
         assert_eq!(
-            Staged::after_file(0, FileWrite::GaveUp),
-            ControlFlow::Break(Staged::StartOver)
+            MessageStaged::after_file(0, FileWrite::GaveUp),
+            ControlFlow::Break(MessageStaged::StartOver)
         );
     }
 
     #[test]
     fn a_message_that_cannot_be_staged_is_settled_without_a_request() {
-        assert_eq!(Staged::Post.posting(false), Posting::Post);
+        assert_eq!(MessageStaged::Post.posting(false), MessagePosting::Post);
         let missing = AttachmentRefusal::Missing;
         assert_eq!(
-            Staged::Refused(missing).posting(false),
-            Posting::Settle(SendOutcome::AttachmentRefused(missing))
+            MessageStaged::Refused(missing).posting(false),
+            MessagePosting::Settle(SendOutcome::AttachmentRefused(missing))
         );
         let existing = sha("other");
         assert_eq!(
-            Staged::Exists {
+            MessageStaged::Exists {
                 position: 1,
                 existing
             }
             .posting(false),
-            Posting::Settle(SendOutcome::FileExists {
+            MessagePosting::Settle(SendOutcome::FileExists {
                 position: 1,
                 existing
             })
         );
-        assert_eq!(Staged::StartOver.posting(false), Posting::StartOver);
+        assert_eq!(
+            MessageStaged::StartOver.posting(false),
+            MessagePosting::StartOver
+        );
     }
 
     #[test]
     fn a_message_taken_back_is_not_posted() {
-        for staged in [Staged::Post, Staged::StartOver, Staged::Withdrawn] {
+        for staged in [
+            MessageStaged::Post,
+            MessageStaged::StartOver,
+            MessageStaged::Withdrawn,
+        ] {
             assert_eq!(
                 staged.posting(true),
-                Posting::Settle(SendOutcome::Unsent),
+                MessagePosting::Settle(SendOutcome::Unsent),
                 "{staged:?}"
             );
         }
         assert_eq!(
-            Staged::Withdrawn.posting(false),
-            Posting::Settle(SendOutcome::Unsent)
+            MessageStaged::Withdrawn.posting(false),
+            MessagePosting::Settle(SendOutcome::Unsent)
         );
     }
 

@@ -23,7 +23,7 @@ use crate::view::{
 };
 
 /// Most of a downloaded blob a search reads: the head of a longer one.
-pub const HEAD_BYTES: u64 = 1024 * 1024;
+pub const SEARCH_HEAD_BYTES: u64 = 1024 * 1024;
 
 /// What is searched for. Smart case: case is ignored unless the query has
 /// an upper-case letter. An empty query matches nothing.
@@ -140,19 +140,19 @@ pub struct BlobLine {
 
 /// A timeline item a query matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Hit {
+pub struct TimelineHit {
     /// The item's timeline index.
     pub index: usize,
     /// The first match in the content of the item's downloaded blobs, in
-    /// [`blobs`] order; `None` if it matches only in what the view holds.
+    /// [`entry_blobs`] order; `None` if it matches only in what the view holds.
     pub blob: Option<BlobLine>,
 }
 
 /// What a search found, and how much content it could not search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Found {
+pub struct TimelineFound {
     /// The matching items, oldest first.
-    pub hits: Vec<Hit>,
+    pub hits: Vec<TimelineHit>,
     /// Blobs behind the timeline that are not downloaded (any state short
     /// of [`BlobState::Available`]), so their content was not searched.
     pub not_downloaded: usize,
@@ -164,19 +164,19 @@ pub struct Found {
 /// downloaded blob's text: it is called only for blobs that are
 /// [`BlobState::Available`], and a blob it gives nothing for (its file
 /// cannot be read) is skipped.
-pub fn find(
+pub fn find_in_timeline(
     timeline: &[TimelineItem],
     query: &Query,
     blob_text: &mut dyn FnMut(&BlobView) -> Option<BlobText>,
-) -> Found {
-    let mut found = Found::default();
+) -> TimelineFound {
+    let mut found = TimelineFound::default();
     if query.is_empty() {
         return found;
     }
     for (index, item) in timeline.iter().enumerate() {
         let mut blob = None;
         if let TimelineItem::Logged { entry, .. } = item {
-            for view in blobs(entry) {
+            for view in entry_blobs(entry) {
                 if !matches!(view.state, BlobState::Available { .. }) {
                     found.not_downloaded += 1;
                     continue;
@@ -193,7 +193,7 @@ pub fn find(
             }
         }
         if blob.is_some() || texts(item).into_iter().any(|text| query.matches(text)) {
-            found.hits.push(Hit { index, blob });
+            found.hits.push(TimelineHit { index, blob });
         }
     }
     found
@@ -204,7 +204,7 @@ pub fn find(
 /// an inline output (the input is then all there is to see), and its
 /// approval's own input when that differs from the call's; a long
 /// message's whole text.
-pub fn blobs(entry: &Entry) -> Vec<&BlobView> {
+pub fn entry_blobs(entry: &Entry) -> Vec<&BlobView> {
     match entry {
         Entry::AgentMessage { full, .. }
         | Entry::Imported {
@@ -425,9 +425,9 @@ pub struct SessionsFound {
 /// `item` as a hit for `query`, given the hit `find` made of it and the
 /// blob texts it read: the first of the item's own texts that matches, else
 /// the blob line. `None` for an item that is not `Logged`.
-pub fn item_hit(
+pub(crate) fn item_hit(
     item: &TimelineItem,
-    hit: &Hit,
+    hit: &TimelineHit,
     query: &Query,
     blobs: &HashMap<BlobId, BlobText>,
 ) -> Option<ItemHit> {
@@ -547,7 +547,7 @@ impl Gathering {
         &mut self,
         target: &SearchTarget,
         timeline: &[TimelineItem],
-        found: &Found,
+        found: &TimelineFound,
         query: &Query,
         texts: &HashMap<BlobId, BlobText>,
     ) {
@@ -601,7 +601,7 @@ mod tests {
 
     /// The matching items' indices, no blob downloaded.
     fn indices(timeline: &[TimelineItem], query: &Query) -> Vec<usize> {
-        find(timeline, query, &mut |_| panic!("nothing is downloaded"))
+        find_in_timeline(timeline, query, &mut |_| panic!("nothing is downloaded"))
             .hits
             .iter()
             .map(|hit| hit.index)
@@ -886,7 +886,7 @@ mod tests {
             indices(&timeline, &Query::new("note for the model")),
             [0, 1]
         );
-        let found = find(&timeline, &Query::new("note"), &mut |_| None);
+        let found = find_in_timeline(&timeline, &Query::new("note"), &mut |_| None);
         assert_eq!((found.not_downloaded, found.cut), (0, 0));
     }
 
@@ -915,7 +915,7 @@ mod tests {
             }),
         ];
         let mut asked = Vec::new();
-        let found = find(&timeline, &Query::new("deep finding"), &mut |view| {
+        let found = find_in_timeline(&timeline, &Query::new("deep finding"), &mut |view| {
             asked.push(view.id);
             Some(BlobText {
                 text: "# Report\n\nthe deep finding\n".into(),
@@ -926,7 +926,7 @@ mod tests {
         assert_eq!(found.not_downloaded, 1);
         assert_eq!(
             found.hits,
-            [Hit {
+            [TimelineHit {
                 index: 0,
                 blob: Some(BlobLine {
                     id: here.id,
@@ -956,7 +956,7 @@ mod tests {
             result(available.clone()),
         ];
         let mut asked = Vec::new();
-        let found = find(&timeline, &Query::new("needle"), &mut |view| {
+        let found = find_in_timeline(&timeline, &Query::new("needle"), &mut |view| {
             asked.push(view.id);
             Some(BlobText {
                 text: "hay\nhay\nthe NEEDLE\n".into(),
@@ -968,7 +968,7 @@ mod tests {
         assert_eq!(found.cut, 0);
         assert_eq!(
             found.hits,
-            [Hit {
+            [TimelineHit {
                 index: 4,
                 blob: Some(BlobLine {
                     id: available.id,
@@ -977,8 +977,8 @@ mod tests {
             }]
         );
         // An empty query reads nothing and counts nothing.
-        let found = find(&timeline, &Query::new(""), &mut |_| panic!("read"));
-        assert_eq!(found, Found::default());
+        let found = find_in_timeline(&timeline, &Query::new(""), &mut |_| panic!("read"));
+        assert_eq!(found, TimelineFound::default());
     }
 
     #[test]
@@ -1011,9 +1011,9 @@ mod tests {
                 cut: view.id == output.id,
             })
         };
-        let found = find(&timeline, &Query::new("Warning"), &mut cut);
+        let found = find_in_timeline(&timeline, &Query::new("Warning"), &mut cut);
         assert!(found.hits.is_empty(), "case matches: {found:?}");
-        let found = find(&timeline, &Query::new("warning"), &mut cut);
+        let found = find_in_timeline(&timeline, &Query::new("warning"), &mut cut);
         assert_eq!(
             found.hits[0].blob,
             Some(BlobLine {
@@ -1023,10 +1023,10 @@ mod tests {
         );
         assert_eq!((found.not_downloaded, found.cut), (0, 1));
         // A match in the view's own text has no blob line.
-        let found = find(&timeline, &Query::new("cargo"), &mut cut);
+        let found = find_in_timeline(&timeline, &Query::new("cargo"), &mut cut);
         assert_eq!(found.hits[0].blob, None);
         // An unreadable blob is skipped.
-        let found = find(&timeline, &Query::new("warning"), &mut |_| None);
+        let found = find_in_timeline(&timeline, &Query::new("warning"), &mut |_| None);
         assert!(found.hits.is_empty());
     }
 
@@ -1058,7 +1058,7 @@ mod tests {
             })
         };
         let timeline = vec![logged(Entry::Tool(Box::new(view.clone())))];
-        let found = find(&timeline, &Query::new("rm -rf /"), &mut read);
+        let found = find_in_timeline(&timeline, &Query::new("rm -rf /"), &mut read);
         assert_eq!(
             found.hits[0].blob,
             Some(BlobLine {
@@ -1068,7 +1068,7 @@ mod tests {
         );
         // The call's own input blob over again is not searched twice.
         view.approval = Some(approval(&input));
-        assert_eq!(blobs(&Entry::Tool(Box::new(view))), vec![&input]);
+        assert_eq!(entry_blobs(&Entry::Tool(Box::new(view))), vec![&input]);
     }
 
     #[test]
@@ -1116,7 +1116,7 @@ mod tests {
         query: &Query,
     ) {
         if gathering.take_session(target, query) {
-            let found = find(timeline, query, &mut |_| None);
+            let found = find_in_timeline(timeline, query, &mut |_| None);
             gathering.take_items(target, timeline, &found, query, &HashMap::new());
         }
     }

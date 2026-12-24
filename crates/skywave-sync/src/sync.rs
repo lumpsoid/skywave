@@ -96,10 +96,12 @@
 //! `retry_at` it showed, and a `RetryNow` after a long sleep retries at once.
 //!
 //! What to do next is decided by pure rules, which the loops here ask and
-//! carry out: [`skywave_replica::engine::link`] when a connection ends,
-//! [`skywave_replica::engine::outbox`] when a send fails, [`skywave_replica::engine::upload`] when
-//! an upload or a workdir write is answered, [`skywave_replica::engine::downloads`]
-//! which blob is next and what a failed try at one means.
+//! carry out, all the replica's: [`Reconnect`](skywave_replica::Reconnect)
+//! when a connection ends, [`Resends`](skywave_replica::Resends) when a send
+//! fails, [`Uploaded`](skywave_replica::Uploaded) and its kin when an upload
+//! or a workdir write is answered, [`BlobQueue`](skywave_replica::BlobQueue)
+//! and [`BlobTries`](skywave_replica::BlobTries) which blob is next and what
+//! a failed try at one means.
 //!
 //! [`SyncEngine::suspend`](crate::SyncEngine::suspend) stops the link and the
 //! downloader (in-flight requests are dropped; an unanswered command is
@@ -128,13 +130,11 @@ use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
     Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, WriteFileRequest,
 };
+use skywave_replica::Backoff;
 use skywave_replica::Identity;
-use skywave_replica::engine::backoff::Backoff;
-use skywave_replica::engine::link::{Ended, LinkError, Next, Reconnect, synced};
-use skywave_replica::engine::outbox::{AfterFailure, Resends};
-use skywave_replica::engine::staging::{DraftStaging, DraftStep, Posting, Staged};
-use skywave_replica::engine::upload::{
-    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
+use skywave_replica::{
+    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, UploadResume, Uploaded,
+    check_upload_size,
 };
 use skywave_replica::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
 use skywave_replica::{
@@ -146,7 +146,10 @@ use skywave_replica::{CommandId, LinkRejection, PairedLink};
 use skywave_replica::{
     Connector, ExpectedRun, StagedUpload, Transport, TransportError, UploadFile,
 };
+use skywave_replica::{DraftStaging, DraftStep, MessagePosting, MessageStaged};
+use skywave_replica::{LinkEnded, LinkError, LinkNext, Reconnect, synced_link};
 use skywave_replica::{PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk};
+use skywave_replica::{Resends, SendAfterFailure};
 use skywave_replica::{attach, attachment_path};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -851,8 +854,8 @@ pub(crate) async fn run_link<C: Connector>(
         let unit = ctx.config.jitter.sample();
         let now = ctx.config.wall_clock.now();
         let mut wait = match reconnect.after(&ended, now, &ctx.config.backoff, unit) {
-            Next::Wait(wait) => wait,
-            Next::Stop(rejection) => {
+            LinkNext::Wait(wait) => wait,
+            LinkNext::Stop(rejection) => {
                 tracing::warn!(%error, "link stopped");
                 reporter.set(&ctx, id, PairedLink::Rejected(rejection));
                 return rejection;
@@ -879,7 +882,7 @@ pub(crate) async fn run_link<C: Connector>(
     }
 }
 
-/// How far a connection got ([`Ended`]).
+/// How far a connection got ([`LinkEnded`]).
 #[derive(Default)]
 struct Reached {
     up: AtomicBool,
@@ -914,7 +917,7 @@ impl<T: Transport> Connection<'_, T> {
         orders: &mut Orders,
         reporter: &mut LinkReporter,
         resends: &mut Resends,
-    ) -> Ended {
+    ) -> LinkEnded {
         let (routes, inlets) = inlets();
         let reached = Reached::default();
         // Biased, so an order already given is heard before a loop acts.
@@ -923,7 +926,7 @@ impl<T: Transport> Connection<'_, T> {
             error = route(self.id, orders, routes) => error,
             Err(error) = self.sync(inlets, reporter, &reached, resends) => error,
         };
-        Ended {
+        LinkEnded {
             error,
             up: reached.up.load(Ordering::Relaxed),
             progressed: reached.progressed.load(Ordering::Relaxed),
@@ -1105,7 +1108,7 @@ async fn pull(
     let wait = ctx.config.wait_secs;
     let mut cursor = after;
     loop {
-        reporter.set(ctx, id, synced(cursor, head, latency_ms));
+        reporter.set(ctx, id, synced_link(cursor, head, latency_ms));
         let batch = transport
             .events(EventsQuery {
                 after: cursor,
@@ -1157,7 +1160,7 @@ async fn send(
 
 /// Uploads the images a `SendMessage` names, in order, so the server holds
 /// them staged when the message is posted. What each image's staging means
-/// for the message is [`Staged::after_image`]'s to say.
+/// for the message is [`MessageStaged::after_image`]'s to say.
 ///
 /// Every hash is checked with a HEAD on every attempt, and the ones not
 /// staged are PUT from the local file. Nothing is remembered between
@@ -1169,26 +1172,26 @@ async fn send(
 /// [`send_command`] to handle, as its request's error would be.
 ///
 /// Whether the user took the message back is looked at before each image's
-/// HEAD, and [`Staged::Withdrawn`] stops everything. A PUT already in flight
+/// HEAD, and [`MessageStaged::Withdrawn`] stops everything. A PUT already in flight
 /// may still finish; nothing after it is sent.
 async fn stage_attachments(
     connection: Connection<'_, impl Transport>,
     command: &Command,
     taken_back: &TakenBack,
-) -> Result<Staged, TransportError> {
+) -> Result<MessageStaged, TransportError> {
     let CommandKind::SendMessage { attachments, .. } = &command.kind else {
-        return Ok(Staged::Post);
+        return Ok(MessageStaged::Post);
     };
     for &sha in attachments {
         if taken_back.has(command.id) {
-            return Ok(Staged::Withdrawn);
+            return Ok(MessageStaged::Withdrawn);
         }
         let staging = stage_one(connection.transport, &connection.ctx.data_dir, sha).await?;
-        if let ControlFlow::Break(staged) = Staged::after_image(staging) {
+        if let ControlFlow::Break(staged) = MessageStaged::after_image(staging) {
             return Ok(staged);
         }
     }
-    Ok(Staged::Post)
+    Ok(MessageStaged::Post)
 }
 
 /// Stages one image: a HEAD, then, unless the server holds it, the local
@@ -1217,7 +1220,7 @@ async fn stage_one(
             return Ok(ImageStaging::Refused(AttachmentRefusal::Missing));
         }
     };
-    if let Err(refusal) = check_size(size, ATTACHMENT_MAX_BYTES) {
+    if let Err(refusal) = check_upload_size(size, ATTACHMENT_MAX_BYTES) {
         tracing::warn!(sha256 = %sha.to_hex(), size, "attachment is over the upload limit");
         return Ok(ImageStaging::Refused(refusal.into()));
     }
@@ -1227,28 +1230,28 @@ async fn stage_one(
 
 /// Writes the files a message carries into the workdir root, in order, so
 /// they are there when it is posted. What each file's write means for the
-/// message is [`Staged::after_file`]'s to say. The user taking the message
+/// message is [`MessageStaged::after_file`]'s to say. The user taking the message
 /// back is checked as [`stage_attachments`] checks it. A transport error is
 /// returned for [`send_command`] to handle.
 async fn write_files(
     connection: Connection<'_, impl Transport>,
     HandedOver { command, files }: &HandedOver,
     taken_back: &TakenBack,
-) -> Result<Staged, TransportError> {
+) -> Result<MessageStaged, TransportError> {
     let CommandKind::SendMessage { session_id, .. } = &command.kind else {
-        return Ok(Staged::Post);
+        return Ok(MessageStaged::Post);
     };
     let Connection { ctx, transport, .. } = connection;
     for (position, file) in files.iter().enumerate() {
         if taken_back.has(command.id) {
-            return Ok(Staged::Withdrawn);
+            return Ok(MessageStaged::Withdrawn);
         }
         let write = write_one(transport, &ctx.data_dir, *session_id, &file.file).await?;
-        if let ControlFlow::Break(staged) = Staged::after_file(position, write) {
+        if let ControlFlow::Break(staged) = MessageStaged::after_file(position, write) {
             return Ok(staged);
         }
     }
-    Ok(Staged::Post)
+    Ok(MessageStaged::Post)
 }
 
 /// A file that counts the bytes read from it, so an upload can send exactly
@@ -1284,7 +1287,7 @@ pub(crate) async fn hash_file(path: &Path) -> std::io::Result<(ContentHash, u64)
 }
 
 /// Uploads `file` as `sha256` from the `held` bytes the server keeps of an
-/// interrupted upload, going on after each answer as [`Resume`] says, until
+/// interrupted upload, going on after each answer as [`UploadResume`] says, until
 /// it ends: stored, refused, or given up ([`Uploaded::GaveUp`]), which the
 /// caller's rule handles.
 pub(crate) async fn upload_resuming(
@@ -1293,7 +1296,7 @@ pub(crate) async fn upload_resuming(
     file: UploadFile,
     held: u64,
 ) -> Result<Uploaded, TransportError> {
-    let mut resume = Resume::new(file.len, held);
+    let mut resume = UploadResume::new(file.len, held);
     loop {
         let answer = transport
             .upload_attachment(sha256, file.clone(), resume.from())
@@ -1321,7 +1324,7 @@ async fn write_one(
     let path = attachment_path(data_dir, file.sha256);
     match tokio::fs::metadata(&path).await {
         Ok(meta) => {
-            if let Err(refusal) = check_size(meta.len(), PUSH_MAX_BYTES) {
+            if let Err(refusal) = check_upload_size(meta.len(), PUSH_MAX_BYTES) {
                 tracing::warn!(name = %file.name, "message file is over the upload limit");
                 return Ok(FileWrite::Refused(refusal.into()));
             }
@@ -1397,7 +1400,7 @@ pub(crate) async fn push_workdir_file(
     let staged = async {
         match tokio::fs::metadata(source).await {
             Ok(meta) => {
-                if let Err(refusal) = check_size(meta.len(), PUSH_MAX_BYTES) {
+                if let Err(refusal) = check_upload_size(meta.len(), PUSH_MAX_BYTES) {
                     tracing::warn!("workdir push file is over the upload limit");
                     return Ok(Err(PushOutcome::UploadRefused(refusal)));
                 }
@@ -1517,7 +1520,7 @@ async fn stage_drafts(
 ///
 /// Before the request, a message's images are staged ([`stage_attachments`]),
 /// then its files are written into the workdir ([`write_files`]); what that
-/// came to decides whether it is posted ([`Staged::posting`]), and the link
+/// came to decides whether it is posted ([`MessageStaged::posting`]), and the link
 /// stays up either way. A transport error while staging is handled as the
 /// same error from the request itself, and the staging runs again on the
 /// resend, as it does after an upload that gave up.
@@ -1531,20 +1534,20 @@ async fn send_command(
     let command = &*handed_over.command;
     let id = command.id;
     let staged = match stage_attachments(connection, command, taken_back).await {
-        Ok(Staged::Post) => write_files(connection, handed_over, taken_back).await,
+        Ok(MessageStaged::Post) => write_files(connection, handed_over, taken_back).await,
         other => other,
     };
     let backoff = &ctx.config.backoff;
     let error = match staged.map(|staged| staged.posting(taken_back.has(id))) {
-        Ok(Posting::Post) => match transport.send_command(command).await {
+        Ok(MessagePosting::Post) => match transport.send_command(command).await {
             Ok(result) => return Ok(SendOutcome::Answered(result)),
             Err(error) => error,
         },
-        Ok(Posting::Settle(outcome)) => {
+        Ok(MessagePosting::Settle(outcome)) => {
             tracing::info!(?id, ?outcome, "not posting the message");
             return Ok(outcome);
         }
-        Ok(Posting::StartOver) => {
+        Ok(MessagePosting::StartOver) => {
             let after = resends.upload_gave_up(id, backoff, ctx.config.jitter.sample());
             tracing::debug!(?id, ?after, "an upload kept restarting; sending again");
             return Ok(resend_after(after, id, taken_back).await);
@@ -1553,20 +1556,20 @@ async fn send_command(
     };
     let unit = ctx.config.jitter.sample();
     match resends.after(id, &error, backoff, unit) {
-        AfterFailure::GiveUp => {
+        SendAfterFailure::GiveUp => {
             tracing::warn!(%error, ?id, "server refused the command; giving up on it");
             Ok(SendOutcome::Undeliverable)
         }
-        AfterFailure::AskLog => {
+        SendAfterFailure::AskLog => {
             tracing::warn!(%error, ?id, "leaving it to the log to settle the command");
             let head = transport.hello(None).await?.head;
             Ok(SendOutcome::ReplyLost { head })
         }
-        AfterFailure::Resend(after) => {
+        SendAfterFailure::Resend(after) => {
             tracing::debug!(%error, ?id, ?after, "command not answered; sending again");
             Ok(resend_after(after, id, taken_back).await)
         }
-        AfterFailure::EndConnection => Err(error.into()),
+        SendAfterFailure::EndConnection => Err(error.into()),
     }
 }
 
@@ -1601,11 +1604,11 @@ mod tests {
         WorkdirQuery, WorktreeList,
     };
     use skywave_replica::BlobDownload;
+    use skywave_replica::MAX_SERVER_ERRORS;
     use skywave_replica::PairedCredentials;
+    use skywave_replica::UploadRefusal;
+    use skywave_replica::WALL_CHECK;
     use skywave_replica::attachment_dir;
-    use skywave_replica::engine::link::WALL_CHECK;
-    use skywave_replica::engine::outbox::MAX_SERVER_ERRORS;
-    use skywave_replica::engine::upload::UploadRefusal;
     use skywave_replica::{AttachedImage, OutboxEntry, OutboxStatus};
     use skywave_replica::{Core, OwnerRequest, Seam, SyncInbox};
     use skywave_replica::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
