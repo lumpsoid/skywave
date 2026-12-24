@@ -116,8 +116,9 @@ impl ServerAddressesPage {
         if field_rev == self.field_rev {
             match parse(typed) {
                 Ok(address) => {
-                    opened.problem = None;
+                    // A refused write leaves the problem shown before.
                     switch_to(address, modules.core)?;
+                    opened.problem = None;
                     self.field_rev += 1;
                 }
                 Err(problem) => opened.problem = Some(problem),
@@ -429,7 +430,9 @@ mod tests {
     #[test]
     fn a_change_that_is_not_saved_fails_and_leaves_the_addresses() {
         let mut f = Fixture::with_others(&["home:7443", "vpn:7443"]);
-        let before = f.call(|page, m| page.forget("vpn:7443", m));
+        f.call(|page, m| page.forget("vpn:7443", m));
+        let before = f.call(|page, m| page.connect(0, "h:p", m));
+        assert!(before.problem.is_some());
         f.refuse_writes();
         let home = || "home:7443".parse().unwrap();
         assert_eq!(
