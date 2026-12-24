@@ -2,15 +2,13 @@
 //! screen to [`ApprovalsShown`].
 
 use skywave_pages::pages::approvals::{
-    ApprovalsModules, ApprovalsPage, ApprovalsScreen, Ask, Item, Prompt,
+    ApprovalsModules, ApprovalsPage, ApprovalsScreen, Ask, Item,
 };
 
 use super::forward::PageIntent;
 use super::{Out, Shared};
 use crate::intents;
-use crate::signals::{
-    ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
-};
+use crate::signals::{ApprovalAsk, ApprovalsIntent, ApprovalsShown, WaitingApprovalView};
 
 impl PageIntent for ApprovalsIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -89,33 +87,12 @@ fn item_view(item: Item) -> WaitingApprovalView {
         approval_id: item.approval.0.to_string(),
         ask: match item.ask {
             Ask::Here(prompt) => ApprovalAsk::Here {
-                prompt: Box::new(prompt_view(*prompt)),
+                prompt: Box::new((*prompt).into()),
             },
             Ask::InSession { note } => ApprovalAsk::InSession {
                 note: note.to_owned(),
             },
         },
-    }
-}
-
-fn prompt_view(prompt: Prompt) -> ApprovalPromptView {
-    let (answer_label, answer) = prompt
-        .answer
-        .map(|answer| (answer.label, answer.outgoing.into()))
-        .unzip();
-    ApprovalPromptView {
-        from: prompt.from,
-        tool: prompt.tool,
-        title: prompt.title,
-        preview: prompt.preview,
-        preview_note: prompt.preview_note,
-        input_label: prompt.input_label,
-        lost: prompt.lost.map(str::to_owned),
-        rules: prompt.rules,
-        always_label: prompt.always_label,
-        commands: prompt.commands,
-        answer_label,
-        answer,
     }
 }
 

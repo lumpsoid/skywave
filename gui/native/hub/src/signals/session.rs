@@ -3,13 +3,13 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::approvals::DecisionView;
+use super::approvals::{ApprovalPromptView, DecisionView, GivenAnswerView};
 use super::crop::BlobTargetView;
 use super::screen::AgentState;
 use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
 use super::session_list::{CreatePrompt, CreatePromptIntent, NoteView};
-use super::timeline::{BlobFacts, OutgoingView, SectionView, TimelineRow};
+use super::timeline::{BlobFacts, TimelineRow};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
 /// page is open and its session is on this device.
@@ -1139,43 +1139,8 @@ pub enum StopTarget {
 /// What the agent waits on the user for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub enum AskView {
-    Approval { approval: Box<SessionApprovalView> },
+    Approval { approval: Box<ApprovalPromptView> },
     Question { question: Box<SessionQuestionView> },
-}
-
-/// A tool call to approve or deny.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct SessionApprovalView {
-    pub approval_id: String,
-    /// `from subagent: Explore`, with `· open it to see the call` where the
-    /// view does not show the call; `None` for the main agent's.
-    pub from: Option<String>,
-    /// The timeline row of the call (to reveal and expand it).
-    pub call_key: Option<String>,
-    pub tool: String,
-    pub title: String,
-    pub detail: Option<String>,
-    /// What the call will do, a few lines of it; its note says what is left
-    /// out.
-    pub preview: Option<SectionView>,
-    /// The whole input's name, when there is no preview: `full input 4.0 KiB`.
-    pub input_label: Option<String>,
-    /// `approval input: differs from the call's · 4.0 KiB`: the call, once
-    /// revealed, shows that input.
-    pub asked_label: Option<String>,
-    /// The server could not keep some of what the user decides on.
-    pub lost: Option<String>,
-    /// This device may answer (again).
-    pub can_answer: bool,
-    /// The lasting rules to approve with, by index; empty unless `can_answer`.
-    pub rules: Vec<String>,
-    /// What approves always: `Always allow <rule> (<scope>)`, or `Always
-    /// allow…` with several to pick from; `None` without `rules`.
-    pub always_label: Option<String>,
-    /// The simple commands of a shell call, each to trust from its first word
-    /// on (D61); empty unless `can_answer`.
-    pub commands: Vec<Vec<String>>,
-    pub answer: Option<GivenAnswerView>,
 }
 
 /// Questions to answer together, or to decline.
@@ -1225,14 +1190,6 @@ pub struct QuestionChoiceView {
 pub struct OwnAnswerView {
     pub text: String,
     pub rev: u32,
-}
-
-/// This device's answer: `you approved · queued 14:02:11`, `you answered: Rye
-/// · sent`, and how it stands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct GivenAnswerView {
-    pub label: String,
-    pub outgoing: OutgoingView,
 }
 
 /// What the agent runs outside a turn, and what stopping it does to that.

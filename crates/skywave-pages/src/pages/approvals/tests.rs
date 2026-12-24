@@ -108,7 +108,7 @@ fn waiting(screen: &ApprovalsScreen) -> Vec<ApprovalId> {
     screen.items.iter().map(|item| item.approval).collect()
 }
 
-fn here(item: &Item) -> &Prompt {
+fn here(item: &Item) -> &ApprovalAsk {
     match &item.ask {
         Ask::Here(prompt) => prompt,
         other => panic!("expected a prompt, got {other:?}"),
@@ -132,8 +132,13 @@ fn it_lists_every_session_s_approvals_oldest_first_and_follows_the_log() {
     let prompt = here(&shown.items[0]);
     assert_eq!(prompt.title, "$ git status");
     assert_eq!(prompt.commands, [["git", "status"]]);
-    assert_eq!(prompt.rules.len(), 1);
-    assert!(prompt.always_label.is_some());
+    // The label and the answers the session page's Now strip offers.
+    assert!(prompt.can_answer);
+    assert_eq!(prompt.rules, ["Bash(git:*) (project)"]);
+    assert_eq!(
+        prompt.always_label.as_deref(),
+        Some("Always allow Bash(git:*) (project)")
+    );
     assert_eq!(prompt.answer, None);
     assert_eq!(f.page.synced(&f.core), None);
 
@@ -141,7 +146,9 @@ fn it_lists_every_session_s_approvals_oldest_first_and_follows_the_log() {
     let shown = f.page.synced(&f.core).unwrap();
     assert_eq!(waiting(&shown), [older, newer]);
     assert_eq!(shown.items[0].session, b);
-    assert_eq!(here(&shown.items[0]).preview, ["make test"]);
+    let preview = here(&shown.items[0]).preview.clone().unwrap();
+    let lines: Vec<&str> = preview.lines.iter().map(|line| &*line.text).collect();
+    assert_eq!(lines, ["make test"]);
 }
 
 #[test]

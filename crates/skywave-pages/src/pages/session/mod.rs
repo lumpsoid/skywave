@@ -36,16 +36,14 @@ use skywave_replica::{
     SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
+use crate::pieces::ApprovalAsk;
 use crate::prompt_fields::PromptFields;
 
 pub use crate::prompt_fields::PromptField;
 use app_screen::ScreenPicks;
 pub use app_screen::{AppScreen, ScreenCaptureView, ScreenDeviceRow, ScreenRequestRow};
-pub use ask::{
-    ApprovalAsk, Ask, GivenAnswer, OwnAnswer, Preview, PreviewLine, QuestionAsk, QuestionChoice,
-    QuestionPart,
-};
-use ask::{Picks, approval, ask, one_tap, tapped};
+pub use ask::{Ask, OwnAnswer, QuestionAsk, QuestionChoice, QuestionPart};
+use ask::{Picks, ask, one_tap, tapped};
 use attachments::{Asked, Preparations, Refusal, attach, has_room};
 pub use attachments::{Attachments, DraftFile, DraftImage};
 use clip::Copied;
@@ -868,7 +866,7 @@ impl SessionPage {
         self.reply(session, modules.core, |view| {
             let offered = match view {
                 SessionAskView::Approval { prompt, item } => {
-                    let ask = approval(&prompt, item.as_ref());
+                    let ask = ApprovalAsk::of(&prompt, item.as_ref());
                     (ask.approval == asked && ask.can_answer).then_some(ask.rules.len())
                 }
                 SessionAskView::Question { prompt, .. } => {
@@ -894,7 +892,7 @@ impl SessionPage {
         self.reply(session, modules.core, |view| match view {
             SessionAskView::Approval { prompt, item } if prompt.id == asked => {
                 // It offers none once answered.
-                let commands = approval(&prompt, item.as_ref()).commands;
+                let commands = ApprovalAsk::of(&prompt, item.as_ref()).commands;
                 trust_and_approve(session, asked, &commands, rules).map(|action| vec![action])
             }
             SessionAskView::Approval { .. } | SessionAskView::Question { .. } => None,

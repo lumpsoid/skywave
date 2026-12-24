@@ -15,20 +15,40 @@ WaitingApprovalView waiting(
   String? previewNote,
   List<String> rules = const [],
   List<List<String>> commands = const [],
-  String? answerLabel,
+  GivenAnswerView? answer,
 }) => WaitingApprovalView(
   sessionId: 's-$id',
   sessionTitle: title,
   approvalId: id,
   ask: ApprovalAskHere(
     prompt: ApprovalPromptView(
+      approvalId: id,
       tool: 'Bash',
       title: r'$ rm -rf build',
-      preview: preview,
-      previewNote: previewNote,
+      preview: preview.isEmpty && previewNote == null
+          ? null
+          : SectionView(
+              format: SectionFormat.text,
+              numbered: false,
+              firstLine: 1,
+              input: false,
+              lines: [
+                for (final text in preview)
+                  SectionLine(text: text, style: LineStyle.plain),
+              ],
+              markdown: const [],
+              note: previewNote,
+              cutShort: false,
+            ),
+      canAnswer: true,
       rules: rules,
+      alwaysLabel: switch (rules) {
+        [] => null,
+        [final rule] => 'Always allow $rule',
+        _ => 'Always allow…',
+      },
       commands: commands,
-      answerLabel: answerLabel,
+      answer: answer,
     ),
   ),
 );
@@ -258,7 +278,15 @@ void main() {
 
   testWidgets('an answer that was refused shows, and the approval still '
       'answers', (tester) async {
-    await pump(tester, [waiting('a1', answerLabel: 'you approved · refused')]);
+    await pump(tester, [
+      waiting(
+        'a1',
+        answer: const GivenAnswerView(
+          label: 'you approved · refused',
+          outgoing: OutgoingView(state: OutgoingState.failed, label: 'refused'),
+        ),
+      ),
+    ]);
     expect(find.text('you approved · refused'), findsOneWidget);
     await tester.tap(onPanel('a1', 'Deny'));
     expect(sent, [resolve('a1', DecisionView.deny)]);

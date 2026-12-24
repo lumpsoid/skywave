@@ -2,20 +2,11 @@
 //! session, oldest first, answered in place (D63). A question is listed, and
 //! answered in its session.
 
-use skywave_present::approval::{
-    always_label, answer_label, full_input_label, resolution, rule_text, trust_and_approve,
-};
-use skywave_present::format::approval_origin;
-use skywave_present::sections::approval_lost;
+use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::text::clean_line;
-use skywave_replica::{
-    Action, ApprovalId, ApprovalPrompt, Asks, Core, Decision, FullView, SessionId, WaitingApproval,
-};
+use skywave_replica::{Action, ApprovalId, Asks, Core, Decision, SessionId, WaitingApproval};
 
-use crate::pieces::OutgoingView;
-
-/// Most lines of what a call will do that a prompt shows.
-const PREVIEW_LINES: usize = 10;
+use crate::pieces::ApprovalAsk;
 
 /// What the page shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,44 +26,10 @@ pub struct Item {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
-    /// Answered here.
-    Here(Box<Prompt>),
+    /// Answered here, as the session page's Now strip would show it.
+    Here(Box<ApprovalAsk>),
     /// Answered in its session, as `note` says.
     InSession { note: &'static str },
-}
-
-/// A tool call to approve or deny.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Prompt {
-    /// `from subagent: Explore · open it to see the call`; `None` for the main
-    /// agent's.
-    pub from: Option<String>,
-    pub tool: String,
-    pub title: String,
-    /// The rest of what the call will do, a few lines of it.
-    pub preview: Vec<String>,
-    /// What `preview` leaves out: `… +12 lines`.
-    pub preview_note: Option<String>,
-    /// The whole input's name, when there is no preview.
-    pub input_label: Option<String>,
-    /// The server could not keep some of what the user decides on.
-    pub lost: Option<&'static str>,
-    /// The lasting rules to approve with, by index.
-    pub rules: Vec<String>,
-    /// What approving always would grant.
-    pub always_label: Option<String>,
-    /// The simple commands of a shell call, each to trust from its first word
-    /// on (D61).
-    pub commands: Vec<Vec<String>>,
-    /// This device's answer, refused in a way that leaves it open to another.
-    pub answer: Option<GivenAnswer>,
-}
-
-/// An answer of this device's, in words and how it stands.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GivenAnswer {
-    pub label: String,
-    pub outgoing: OutgoingView,
 }
 
 /// Why an answer was not given.
@@ -128,8 +85,8 @@ impl ApprovalsPage {
     }
 
     /// Queues the answer to `approval`, stored before this returns; `rule`
-    /// grants that offered rule with an approval. One no longer waiting (a
-    /// second tap, another device's answer), a question approved or a rule not
+    /// grants that offered rule with an approval. One no longer waiting or
+    /// answered here already (a second tap, another device's answer), a question approved or a rule not
     /// offered changes nothing.
     pub fn resolve(
         &mut self,
@@ -178,7 +135,7 @@ impl ApprovalsPage {
         &mut self,
         approval: ApprovalId,
         modules: ApprovalsModules<'_>,
-        action: impl FnOnce(SessionId, &Prompt) -> Option<Action>,
+        action: impl FnOnce(SessionId, &ApprovalAsk) -> Option<Action>,
     ) -> Answer {
         let State::Open { shown, .. } = &mut self.state else {
             return Ok(None);
@@ -186,7 +143,9 @@ impl ApprovalsPage {
         // As it waits now: another device may have answered since.
         let items = look(modules.core).items;
         let waiting = items.iter().find_map(|item| match &item.ask {
-            Ask::Here(prompt) if item.approval == approval => Some((item, prompt)),
+            Ask::Here(prompt) if item.approval == approval && prompt.can_answer => {
+                Some((item, prompt))
+            }
             Ask::Here(_) | Ask::InSession { .. } => None,
         });
         let answer = waiting.and_then(|(item, prompt)| Some((item, action(item.session, prompt)?)));
@@ -215,7 +174,7 @@ fn item(waiting: &WaitingApproval) -> Item {
         session_title: clean_line(&waiting.session_title),
         approval: waiting.id,
         ask: match &waiting.asks {
-            Asks::Approval(asked) => Ask::Here(Box::new(prompt(asked))),
+            Asks::Approval(asked) => Ask::Here(Box::new(ApprovalAsk::of(asked, None))),
             Asks::Question => Ask::InSession {
                 note: "a question · answer it in its session",
             },
@@ -223,48 +182,6 @@ fn item(waiting: &WaitingApproval) -> Item {
                 note: "open its session to see it",
             },
         },
-    }
-}
-
-/// Tools, summaries and rules are the server's text.
-fn prompt(asked: &ApprovalPrompt) -> Prompt {
-    let rest: Vec<&str> = asked.summary.lines().skip(1).collect();
-    let more = rest.len().saturating_sub(PREVIEW_LINES);
-    Prompt {
-        from: asked
-            .from
-            .as_deref()
-            .map(|from| clean_line(&approval_origin(from, false))),
-        tool: clean_line(&asked.tool),
-        title: clean_line(&asked.summary),
-        input_label: match &asked.input {
-            Some(FullView::Blob(blob)) if rest.is_empty() => Some(full_input_label(blob)),
-            Some(
-                FullView::Blob(_) | FullView::Inline(_) | FullView::Lost | FullView::Deleted { .. },
-            )
-            | None => None,
-        },
-        preview: rest
-            .into_iter()
-            .take(PREVIEW_LINES)
-            .map(clean_line)
-            .collect(),
-        preview_note: (more > 0)
-            .then(|| format!("… +{more} {}", if more == 1 { "line" } else { "lines" })),
-        lost: approval_lost(asked, &[]),
-        rules: asked.suggestions.iter().map(rule_text).collect(),
-        always_label: always_label(&asked.suggestions),
-        commands: asked
-            .shell
-            .as_deref()
-            .map(skywave_safety::simple_commands)
-            .unwrap_or_default(),
-        answer: asked.answer.as_ref().and_then(|answer| {
-            Some(GivenAnswer {
-                label: answer_label(asked)?,
-                outgoing: OutgoingView::of(&answer.outgoing),
-            })
-        }),
     }
 }
 

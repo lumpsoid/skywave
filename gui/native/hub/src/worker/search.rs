@@ -8,10 +8,10 @@ use skywave_present::sections::ItemKey;
 use skywave_present::utf16::byte_ranges_to_utf16;
 
 use super::forward::PageIntent;
-use super::session::rows::key_string;
 use super::{Clock, Out, Shared};
 use crate::intents;
 use crate::signals::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown, Utf16Range};
+use crate::views::key_string;
 
 impl PageIntent for SearchIntent {
     fn opened_at(&self) -> Option<u32> {

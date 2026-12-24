@@ -4,11 +4,10 @@
 use std::time::Instant;
 
 use skywave_pages::pages::session::{
-    AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen, ContextMove,
-    ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, GivenAnswer,
-    HistorySearch, Now, NowState, Preview, PromptField, QuestionAsk, QuestionPart, Recreate,
-    SafetyCheck, SessionModules, SessionPage, SessionScreen, SessionShow, Shown,
-    StopTarget as PageStopTarget, ViewKind,
+    AgentSettings, Ask, Attachments, BackgroundWork, ComposerScreen, ContextMove,
+    ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, HistorySearch, Now,
+    NowState, PromptField, QuestionAsk, QuestionPart, Recreate, SafetyCheck, SessionModules,
+    SessionPage, SessionScreen, SessionShow, Shown, StopTarget as PageStopTarget, ViewKind,
 };
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
@@ -18,7 +17,6 @@ use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SessionId, SnippetId
 pub(super) mod rows;
 mod screen;
 
-use self::rows::key_string;
 use super::forward::PageIntent;
 use super::session_info::info_field;
 use super::{Out, Shared};
@@ -28,14 +26,13 @@ use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
     ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextMoveView,
     ContextRow, ContextsView, CopyWhat, CreatePrompt, CreatePromptIntent, EffortOption,
-    GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NoteView,
-    NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage,
-    QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine, SectionView,
-    SessionApprovalView, SessionFrameView, SessionHit, SessionIntent, SessionQuestionView,
-    SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings,
-    StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
+    HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
+    NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView,
+    QuestionPartView, SafetyCheckView, SessionFrameView, SessionHit, SessionIntent,
+    SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView,
+    StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
-use crate::views::{format_view, line_style_view};
+use crate::views::key_string;
 
 impl PageIntent for SessionIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -968,31 +965,11 @@ impl From<NowState> for AgentState {
 fn ask_view(ask: Ask) -> AskView {
     match ask {
         Ask::Approval(approval) => AskView::Approval {
-            approval: Box::new(approval_view(*approval)),
+            approval: Box::new((*approval).into()),
         },
         Ask::Question(question) => AskView::Question {
             question: Box::new(question_view(*question)),
         },
-    }
-}
-
-fn approval_view(ask: ApprovalAsk) -> SessionApprovalView {
-    SessionApprovalView {
-        approval_id: ask.approval.0.to_string(),
-        from: ask.from,
-        call_key: ask.call.map(call_key),
-        tool: ask.tool,
-        title: ask.title,
-        detail: ask.detail,
-        preview: ask.preview.map(preview_view),
-        input_label: ask.input_label,
-        asked_label: ask.asked_label,
-        lost: ask.lost.map(str::to_owned),
-        can_answer: ask.can_answer,
-        rules: ask.rules,
-        always_label: ask.always_label,
-        commands: ask.commands,
-        answer: ask.answer.map(answer_view),
     }
 }
 
@@ -1005,7 +982,7 @@ fn question_view(ask: QuestionAsk) -> SessionQuestionView {
         one_tap: ask.one_tap,
         can_answer: ask.can_answer,
         can_send: ask.can_send,
-        answer: ask.answer.map(answer_view),
+        answer: ask.answer.map(Into::into),
     }
 }
 
@@ -1034,36 +1011,6 @@ fn part_view(part: QuestionPart) -> QuestionPartView {
 /// The timeline row of the call logged at `seq`.
 fn call_key(seq: Seq) -> String {
     key_string(ItemKey::Logged(seq))
-}
-
-fn answer_view(answer: GivenAnswer) -> GivenAnswerView {
-    GivenAnswerView {
-        label: answer.label,
-        outgoing: answer.outgoing.into(),
-    }
-}
-
-/// A preview as the timeline's sections are shown.
-fn preview_view(preview: Preview) -> SectionView {
-    SectionView {
-        format: format_view(preview.format),
-        numbered: preview.numbered,
-        first_line: 1,
-        input: false,
-        label: None,
-        lines: preview
-            .lines
-            .into_iter()
-            .map(|line| SectionLine {
-                text: line.text,
-                style: line_style_view(line.style),
-            })
-            .collect(),
-        markdown: Vec::new(),
-        note: preview.note,
-        blob: preview.blob.map(Into::into),
-        cut_short: false,
-    }
 }
 
 fn work_view(work: BackgroundWork) -> BackgroundWorkView {
@@ -1185,10 +1132,10 @@ mod tests {
     use super::super::tests::{Synced, hello, linked, next_request, without_alerts};
     use super::*;
     use crate::signals::{
-        AppScreenKeyView, ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent,
-        ListKindView, PermissionModeView, RowEffectKind, RowEffectView, RowKind, ScreenPaneView,
-        SearchHit, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind,
-        ShellRunView, TimelineRow, TimelineSearchView,
+        AppScreenKeyView, ApprovalPromptView, ApprovalsIntent, DecisionView, EffortView, LineHit,
+        LinkIntent, ListKindView, PermissionModeView, RowEffectKind, RowEffectView, RowKind,
+        ScreenPaneView, SearchHit, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent,
+        ShellRunKind, ShellRunView, TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -1791,7 +1738,7 @@ mod tests {
         }
     }
 
-    fn approval(outs: &[Out]) -> &SessionApprovalView {
+    fn approval(outs: &[Out]) -> &ApprovalPromptView {
         match ask(outs) {
             AskView::Approval { approval } => approval,
             AskView::Question { .. } => panic!("expected an approval, got {outs:?}"),

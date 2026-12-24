@@ -630,7 +630,7 @@ class _SessionPageState extends State<SessionPage> {
   /// Approves with the one rule offered, or with the one picked from several.
   Future<void> _approveAlways(
     String sessionId,
-    SessionApprovalView approval,
+    ApprovalPromptView approval,
   ) async {
     final rules = approval.rules;
     final rule = rules.length == 1 ? 0 : await pickRule(context, rules);
@@ -639,7 +639,7 @@ class _SessionPageState extends State<SessionPage> {
   }
 
   /// Trusts the prefixes the user keeps, and approves.
-  Future<void> _trust(String sessionId, SessionApprovalView approval) async {
+  Future<void> _trust(String sessionId, ApprovalPromptView approval) async {
     final rules = await askTrustCommand(
       context,
       approval.commands,

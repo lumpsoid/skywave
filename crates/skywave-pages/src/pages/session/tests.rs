@@ -1211,8 +1211,11 @@ fn an_approval_shows_its_call_and_a_few_lines_of_it() {
         skywave_present::sections::LineStyle::Added
     );
     assert_eq!(preview.note.as_deref(), Some("… +2 lines"));
-    let always = ask.always_label.unwrap();
-    assert!(always.starts_with("Always allow Bash(git:*) ("), "{always}");
+    // The label the approvals page shows too.
+    assert_eq!(
+        ask.always_label.as_deref(),
+        Some("Always allow Bash(git:*) (this session)")
+    );
 }
 
 #[test]

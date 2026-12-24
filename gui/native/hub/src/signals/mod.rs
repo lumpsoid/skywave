@@ -7,7 +7,8 @@
 //! - [`alerts`]: the system notifications to post or take down (`AlertShown`),
 //!   the one signal of no page.
 //! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
-//!   `ApprovalsShown` out), and an answer to an approval (`DecisionView`).
+//!   `ApprovalsShown` out), and an approval prompt and its answer, here or on
+//!   the session page (`ApprovalPromptView`, `DecisionView`).
 //! - [`boot`]: `Boot` in, `Booted` (with the start page)/`BootFailed` out,
 //!   `HubFailed` on a panic.
 //! - [`lifecycle`]: the app's moves and the background service's reports
@@ -77,7 +78,7 @@ mod worktrees;
 pub use alerts::{AlertShown, NotifyKind};
 pub use approvals::{
     ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, DecisionView,
-    WaitingApprovalView,
+    GivenAnswerView, WaitingApprovalView,
 };
 pub use boot::{Boot, BootFailed, Booted, HubFailed, StartPageView};
 pub use crop::{
@@ -101,12 +102,12 @@ pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
     AgentSettingsView, AppScreenKeyView, AskView, AttachmentsView, BackgroundWorkView,
     ComposerFile, ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription,
-    ContextMoveView, ContextRow, ContextsView, CopyWhat, EffortOption, EffortView, GivenAnswerView,
-    HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NowBackground, NowOffline,
-    NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView,
+    ContextMoveView, ContextRow, ContextsView, CopyWhat, EffortOption, EffortView, HistoryRowView,
+    HistorySearchView, LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep,
+    NowStop, NowStrip, OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView,
     QuestionPartView, RowEffectKind, RowEffectView, SafetyCheckView, ScreenCaptureView,
-    ScreenDeviceView, ScreenPaneView, ScreenRequestView, SessionApprovalView, SessionFrameView,
-    SessionHit, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
+    ScreenDeviceView, ScreenPaneView, ScreenRequestView, SessionFrameView, SessionHit,
+    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
     ShellRunKind, ShellRunView, ShownView, SnippetView, StopHeadings, StopTarget,
     SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
 };

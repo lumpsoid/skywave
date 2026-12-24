@@ -15,16 +15,14 @@ pub fn rule_text(rule: &RuleSuggestion) -> String {
     format!("{} ({})", clean_line(&rule.label), scope_label(rule.scope))
 }
 
-/// What approving always would grant: `always allow · <rule> (<scope>)`, or
-/// that there are rules to choose from; `None` when no rule is offered.
-pub fn always_label(suggestions: &[RuleSuggestion]) -> Option<String> {
-    match suggestions {
+/// What approving always would grant, worded to be tapped: `Always allow
+/// <rule> (<scope>)`, or `Always allow…` with rules to choose from; `None`
+/// when no rule is offered.
+pub fn always_label(offered: &[RuleSuggestion]) -> Option<String> {
+    match offered {
         [] => None,
-        [rule] => Some(format!("always allow · {}", rule_text(rule))),
-        rules => Some(format!(
-            "always allow · choose one of {} rules",
-            rules.len()
-        )),
+        [rule] => Some(format!("Always allow {}", rule_text(rule))),
+        [_, _, ..] => Some("Always allow…".to_owned()),
     }
 }
 

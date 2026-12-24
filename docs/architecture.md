@@ -2267,13 +2267,17 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   half the height above the composer (its middle scrolls, its head and
   buttons stay): for an approval the call, Show in chat, at most 10
   lines of its preview, Deny and Approve the same size, and "Always allow …"
-  (`SessionApprovalView::always_label`) and Trust… as links under them; for a
+  (`ApprovalPromptView::always_label`) and Trust… as links under them; for a
   question its options as tiles (one single-select question is answered
   by a tap), Other… for the user's own words, and Decline. Show in chat
   reveals the call expanded and highlights its row until that ask is
   gone. Meanwhile the composer reads "Message for after this turn": a
   message waits for the turn's end, and does not answer the ask. The
-  approvals page has a panel of its own (`gui/lib/approvals/approval_panel.dart`).
+  approvals page lays the same prompt out in a panel of its own
+  (`gui/lib/approvals/approval_panel.dart`): one builder,
+  `skywave_pages::pieces::ApprovalAsk::of`, words both, with one "Always
+  allow" label and rules and commands offered only while this device may
+  answer.
 - **Agent settings**: how the agent treats the next message, in a pill
   under the composer's field (`AgentSettingsView::pill_label`, `ask ·
   Sonnet · high`; `pill_short`, model and effort, on a phone), with a

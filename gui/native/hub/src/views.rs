@@ -1,14 +1,26 @@
 //! The signal twins of what several pages' screens show alike: a command's
-//! way to the server, a blob's download and what may be done to it
-//! ([`skywave_pages::pieces`]), a section's format and a line's style.
+//! way to the server, a blob's download and what may be done to it, an
+//! approval prompt ([`skywave_pages::pieces`]), a section's format, a line's
+//! style and a timeline item's key.
 
 use skywave_pages::pieces;
-use skywave_present::sections::LineStyle as PresentLineStyle;
+use skywave_present::sections::{ItemKey, LineStyle as PresentLineStyle};
 use skywave_replica::BodyFormat;
 
 use crate::signals::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, OutgoingState, OutgoingView, SectionFormat,
+    ApprovalPromptView, BlobFacts, BlobStateKind, BlobTargetView, GivenAnswerView, LineStyle,
+    OutgoingState, OutgoingView, SectionFormat, SectionLine, SectionView,
 };
+
+/// An item's key as the contract carries it: `s:<seq>` or `p:<command id>`.
+/// The session page's rows, its approval prompt and the search page's hits
+/// name their item by it.
+pub fn key_string(key: ItemKey) -> String {
+    match key {
+        ItemKey::Logged(seq) => format!("s:{}", seq.0),
+        ItemKey::Pending(id) => format!("p:{}", id.0),
+    }
+}
 
 /// How a section's lines read, for Dart.
 pub fn format_view(format: BodyFormat) -> SectionFormat {
@@ -83,6 +95,62 @@ impl From<pieces::BlobTargetView> for BlobTargetView {
             pending_note: target.pending_note,
             discard_id: target.discard_id.map(|id| id.0.to_string()),
             title: target.title,
+        }
+    }
+}
+
+impl From<pieces::ApprovalAsk> for ApprovalPromptView {
+    fn from(ask: pieces::ApprovalAsk) -> Self {
+        Self {
+            approval_id: ask.approval.0.to_string(),
+            from: ask.from,
+            call_key: ask.call.map(|seq| key_string(ItemKey::Logged(seq))),
+            tool: ask.tool,
+            title: ask.title,
+            detail: ask.detail,
+            preview: ask.preview.map(Into::into),
+            input_label: ask.input_label,
+            asked_label: ask.asked_label,
+            lost: ask.lost.map(str::to_owned),
+            can_answer: ask.can_answer,
+            rules: ask.rules,
+            always_label: ask.always_label,
+            commands: ask.commands,
+            answer: ask.answer.map(Into::into),
+        }
+    }
+}
+
+/// A preview as the timeline's sections are shown.
+impl From<pieces::Preview> for SectionView {
+    fn from(preview: pieces::Preview) -> Self {
+        Self {
+            format: format_view(preview.format),
+            numbered: preview.numbered,
+            first_line: 1,
+            input: false,
+            label: None,
+            lines: preview
+                .lines
+                .into_iter()
+                .map(|line| SectionLine {
+                    text: line.text,
+                    style: line_style_view(line.style),
+                })
+                .collect(),
+            markdown: Vec::new(),
+            note: preview.note,
+            blob: preview.blob.map(Into::into),
+            cut_short: false,
+        }
+    }
+}
+
+impl From<pieces::GivenAnswer> for GivenAnswerView {
+    fn from(answer: pieces::GivenAnswer) -> Self {
+        Self {
+            label: answer.label,
+            outgoing: answer.outgoing.into(),
         }
     }
 }

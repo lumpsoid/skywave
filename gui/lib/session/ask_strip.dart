@@ -24,7 +24,7 @@ class ApprovalAskView extends StatelessWidget {
     super.key,
   });
 
-  final SessionApprovalView approval;
+  final ApprovalPromptView approval;
   final ValueChanged<DecisionView> onResolve;
 
   /// Approves with one of the lasting rules offered.

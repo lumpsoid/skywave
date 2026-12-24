@@ -9,8 +9,9 @@ const _dockWidth = 600.0;
 
 /// An approval a session waits on, on the approvals page: which subagent
 /// asks, if one does, the call and what it will do, this device's answer when
-/// it was refused, then Always allow, Trust…, Deny and Approve. The session
-/// page asks in its Now strip instead (`ApprovalAskView`).
+/// it was refused, then Always allow, Trust…, Deny and Approve while this
+/// device may answer. Rust builds the prompt the session page's Now strip
+/// shows (`ApprovalAskView`), so the two say the same.
 ///
 /// The title and the buttons stay put; only what lies between scrolls
 /// when the panel has less height than it needs.
@@ -128,30 +129,11 @@ class ApprovalPanelView extends StatelessWidget {
               ],
             ),
           ),
-        if (prompt.preview.isNotEmpty)
+        // No call in view here, so no blob behind the preview to fetch.
+        if (prompt.preview case final preview?)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: LineBox(
-              children: [
-                for (final line in prompt.preview)
-                  Text(
-                    line,
-                    style: LineBox.textStyle(context),
-                    softWrap: false,
-                  ),
-              ],
-            ),
-          ),
-        if (prompt.previewNote case final note?)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              note,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: colors.muted,
-                fontStyle: FontStyle.italic,
-              ),
-            ),
+            child: SectionBlock(section: preview),
           ),
         if (prompt.inputLabel case final input?)
           Padding(
@@ -171,64 +153,64 @@ class ApprovalPanelView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (prompt.answerLabel case final answer?)
+          if (prompt.answer case final answer?) ...[
             Row(
               children: [
-                if (prompt.answer case final outgoing?) ...[
-                  StateBadge(
-                    label: outgoing.label,
-                    color: colors.outgoing(outgoing.state),
-                  ),
-                  const SizedBox(width: 8),
-                ],
+                StateBadge(
+                  label: answer.outgoing.label,
+                  color: colors.outgoing(answer.outgoing.state),
+                ),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: Text(answer, style: theme.textTheme.bodyMedium),
+                  child: Text(answer.label, style: theme.textTheme.bodyMedium),
                 ),
               ],
             ),
-          if (prompt.answerLabel != null) const SizedBox(height: 8),
+            const SizedBox(height: 8),
+          ],
           // One line on any width: equal shares, labels scaled down
           // rather than wrapped onto a second row.
-          Row(
-            spacing: 8,
-            children: [
-              if (prompt.rules.isNotEmpty)
-                Expanded(
-                  child: TextButton(
-                    style: _compact,
-                    onPressed: onAlways,
-                    child: _Label(
-                      prompt.rules.length > 1
-                          ? 'Always allow…'
-                          : 'Always allow',
+          if (prompt.canAnswer)
+            Row(
+              spacing: 8,
+              children: [
+                if (prompt.rules.isNotEmpty)
+                  Expanded(
+                    child: TextButton(
+                      style: _compact,
+                      onPressed: onAlways,
+                      child: _Label(
+                        prompt.rules.length > 1
+                            ? 'Always allow…'
+                            : 'Always allow',
+                      ),
                     ),
                   ),
-                ),
-              if (prompt.commands.isNotEmpty)
+                if (prompt.commands.isNotEmpty)
+                  Expanded(
+                    child: TextButton(
+                      key: const Key('approval-trust'),
+                      style: _compact,
+                      onPressed: onTrust,
+                      child: const _Label('Trust…'),
+                    ),
+                  ),
                 Expanded(
-                  child: TextButton(
-                    key: const Key('approval-trust'),
+                  child: OutlinedButton(
                     style: _compact,
-                    onPressed: onTrust,
-                    child: const _Label('Trust…'),
+                    onPressed: onDeny,
+                    child: const _Label('Deny'),
                   ),
                 ),
-              Expanded(
-                child: OutlinedButton(
-                  style: _compact,
-                  onPressed: onDeny,
-                  child: const _Label('Deny'),
+                Expanded(
+                  child: FilledButton(
+                    style: _compact,
+                    onPressed: onApprove,
+                    child: const _Label('Approve'),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: FilledButton(
-                  style: _compact,
-                  onPressed: onApprove,
-                  child: const _Label('Approve'),
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );

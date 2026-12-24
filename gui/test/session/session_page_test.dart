@@ -1578,7 +1578,7 @@ void main() {
       expect(tester.getCenter(find.text('Deny')).dy, row);
     });
 
-    SessionApprovalView withPreview(int count) => approvalWith(
+    ApprovalPromptView withPreview(int count) => approvalWith(
       title: r'$ ./deploy.sh',
       preview: lines([for (var i = 1; i <= count; i++) 'line $i']),
     );
@@ -1790,7 +1790,7 @@ void main() {
     testWidgets('an input the server lost is said up front', (tester) async {
       const lost =
           'the server could not store the full input: you are seeing a summary';
-      SessionApprovalView withLost(String? said) =>
+      ApprovalPromptView withLost(String? said) =>
           approvalWith(title: 'a.txt', lost: said);
       final session = asking(withLost(lost));
       await pumpSession(
@@ -1814,7 +1814,7 @@ void main() {
       tester,
     ) async {
       const asked = "approval input: differs from the call's · 2.0 KiB";
-      SessionApprovalView withAsked(String? said) =>
+      ApprovalPromptView withAsked(String? said) =>
           approvalWith(title: r'$ make', askedLabel: said);
       final session = asking(withAsked(asked));
       await pumpSession(

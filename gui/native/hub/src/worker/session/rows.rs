@@ -13,6 +13,7 @@ use crate::signals::{
     ShellRunKind, ShellRunView, TakeBack, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView,
     ToolState, Utf16Range, count,
 };
+use crate::views::key_string;
 
 /// The key a creating session's first row goes by.
 const CREATING: &str = "creating";
@@ -25,15 +26,6 @@ fn key_view(key: page::RowKey) -> String {
         page::RowKey::Steps(run) => format!("g:{}", run.0),
         page::RowKey::Creating => CREATING.to_owned(),
         page::RowKey::ShellRun(run) => format!("r:{}", run.0),
-    }
-}
-
-/// An item's key as the contract carries it: `s:<seq>` or `p:<command id>`.
-/// The search page's hits name their item by it too.
-pub(in crate::worker) fn key_string(key: ItemKey) -> String {
-    match key {
-        ItemKey::Logged(seq) => format!("s:{}", seq.0),
-        ItemKey::Pending(id) => format!("p:{}", id.0),
     }
 }
 

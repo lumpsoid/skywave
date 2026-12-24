@@ -511,10 +511,10 @@ const _badges = {
 };
 
 /// A page whose agent waits on [approval].
-FakeSession asking(SessionApprovalView approval) =>
+FakeSession asking(ApprovalPromptView approval) =>
     FakeSession(ask: AskViewApproval(approval: approval));
 
-SessionApprovalView approvalWith({
+ApprovalPromptView approvalWith({
   String? from,
   String? callKey,
   String tool = 'Bash',
@@ -526,7 +526,7 @@ SessionApprovalView approvalWith({
   List<String> rules = const [],
   List<List<String>> commands = const [],
   GivenAnswerView? answer,
-}) => SessionApprovalView(
+}) => ApprovalPromptView(
   approvalId: 'a1',
   from: from,
   callKey: callKey,

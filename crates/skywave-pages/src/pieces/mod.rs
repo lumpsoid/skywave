@@ -1,7 +1,13 @@
 //! Screen pieces several pages show, each built here with its words, so no
 //! page and no head works them out again: a blob and where its download
 //! stands ([`BlobFacts`]), what may be done to a blob ([`BlobTargetView`]),
-//! and how a command of this device's stands ([`OutgoingView`]).
+//! how a command of this device's stands ([`OutgoingView`]), and an approval
+//! prompt with the answers it offers ([`ApprovalAsk`]).
+
+mod approval;
+
+pub(crate) use approval::seq;
+pub use approval::{ApprovalAsk, GivenAnswer, Preview, PreviewLine};
 
 use skywave_present::blob_actions::{BlobAction, BlobTarget, delete_confirmation, pending_note};
 use skywave_present::format::{download_state, outgoing_label};
