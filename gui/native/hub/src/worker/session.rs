@@ -2418,6 +2418,15 @@ mod tests {
             subagent: None,
             following,
         };
+        let said = |text: &str| EventKind::AgentMessage {
+            parent: None,
+            text: text.into(),
+            full: None,
+        };
+        // The list changes only once what it counts as news is read.
+        synced
+            .worker
+            .answer(linked(logged(session, 2, said("one"))));
 
         let outs = answer(&mut synced, following(true));
         assert!(
@@ -2426,12 +2435,9 @@ mod tests {
         );
         assert_eq!(synced.worker.next_wake(Instant::now()), None);
 
-        let said = EventKind::AgentMessage {
-            parent: None,
-            text: "news".into(),
-            full: None,
-        };
-        synced.worker.answer(linked(logged(session, 2, said)));
+        synced
+            .worker
+            .answer(linked(logged(session, 3, said("two"))));
         let due = synced
             .worker
             .next_wake(Instant::now())
@@ -2440,13 +2446,10 @@ mod tests {
         assert!(moves_list(&outs), "{outs:?}");
         assert_eq!(synced.worker.next_wake(Instant::now()), None);
 
-        let said = EventKind::AgentMessage {
-            parent: None,
-            text: "unseen".into(),
-            full: None,
-        };
         answer(&mut synced, following(false));
-        synced.worker.answer(linked(logged(session, 3, said)));
+        synced
+            .worker
+            .answer(linked(logged(session, 4, said("unseen"))));
         assert_eq!(
             synced.worker.next_wake(Instant::now()),
             None,
