@@ -212,7 +212,8 @@ class _WorkdirPageState extends State<WorkdirPage> {
     if (!mounted) return;
     final target = await showDialog<String>(
       context: context,
-      builder: (context) => _TargetDialog(proposal: proposal.path),
+      builder: (context) =>
+          _TargetDialog(proposal: proposal.path, problem: proposal.problem),
     );
     if (target == null) return;
     _send(WorkdirIntentPush(source: proposal.source, path: target));
@@ -541,9 +542,12 @@ class _DownloadsPanel extends StatelessWidget {
 /// Edits the path a file is pushed to: pops the trimmed text, or null when
 /// cancelled.
 class _TargetDialog extends StatefulWidget {
-  const _TargetDialog({required this.proposal});
+  const _TargetDialog({required this.proposal, required this.problem});
 
   final String proposal;
+
+  /// Why the path entered before was refused, under the field.
+  final String? problem;
 
   @override
   State<_TargetDialog> createState() => _TargetDialogState();
@@ -568,7 +572,10 @@ class _TargetDialogState extends State<_TargetDialog> {
           key: const Key('push-target-field'),
           controller: _target,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Path in the workdir'),
+          decoration: InputDecoration(
+            labelText: 'Path in the workdir',
+            errorText: widget.problem,
+          ),
         ),
       ),
       actions: [

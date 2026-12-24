@@ -749,13 +749,14 @@ void main() {
     expect(sent, [const WorkdirIntentPushPicked(source: '/home/u/notes.txt')]);
     expect(find.byKey(const Key('push-target-field')), findsNothing);
 
-    WorkdirScreen proposing(int number) => screen(
+    WorkdirScreen proposing(int number, {String? problem}) => screen(
       pane: WorkdirPaneKind.dir,
       path: 'src',
       pushProposal: WorkdirPushProposal(
         number: number,
         source: '/home/u/notes.txt',
-        path: 'src/notes.txt',
+        path: problem == null ? 'src/notes.txt' : '',
+        problem: problem,
       ),
     );
     shown.add(WorkdirShownWorkdir(workdir: proposing(1)));
@@ -791,6 +792,14 @@ void main() {
       sent.last,
       const WorkdirIntentPush(source: '/home/u/notes.txt', path: 'docs/n.txt'),
     );
+
+    // A path Rust refused comes back as a proposal, the field marked.
+    shown.add(
+      WorkdirShownWorkdir(workdir: proposing(3, problem: 'Enter the path.')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('push-target-field')), findsOneWidget);
+    expect(find.text('Enter the path.'), findsOneWidget);
   });
 
   testWidgets('a cancelled pick or dialog pushes nothing; only the dir pane '
@@ -813,6 +822,7 @@ void main() {
             number: 1,
             source: '/home/u/notes.txt',
             path: 'src/notes.txt',
+            problem: null,
           ),
         ),
       ),

@@ -2505,7 +2505,8 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   action picks a device file and sends `WorkdirIntentPushPicked`; the page
   answers with a `push_proposal` (`<last dir shown>/<file name>`, numbered so
   a screen sent again asks nothing), which Dart edits in a target dialog
-  before it sends `WorkdirIntentPush`. The pushes panel shows each
+  before it sends `WorkdirIntentPush`. An empty path sends nothing: the page
+  proposes the file again with the field's `problem`. The pushes panel shows each
   push's one line of progress or outcome, Cancel while it pushes, Retry when it
   failed or was cancelled, and Replace…
   when the path holds another file: asked first, then pushed again with the

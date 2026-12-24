@@ -148,8 +148,12 @@ pub struct WorkdirPushProposal {
     pub number: u32,
     /// The device file picked.
     pub source: String,
-    /// The path in the workdir: the last directory shown and the file's name.
+    /// The path in the workdir: the last directory shown and the file's name,
+    /// or what the user entered when it was refused.
     pub path: String,
+    /// Why the path entered was refused, shown under the field; `None` for a
+    /// file just picked.
+    pub problem: Option<String>,
 }
 
 /// A downloaded file for Dart to open with the system's handler for `name`.

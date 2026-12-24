@@ -357,14 +357,12 @@ fn a_push_shows_where_it_stands_and_needs_a_path() {
     let mut f = Fixture::new();
     f.open();
     let source = PathBuf::from("/home/me/notes.txt");
-    let blank = f.page.push(
-        source.clone(),
-        "  ",
-        None,
-        WorkdirModules { core: &mut f.core },
-        NOW,
-    );
-    assert_eq!(blank, Some(Err(WorkdirPageError::NoTarget)));
+    let blank = f.on(|page, m| page.push(source.clone(), "  ", None, m, NOW));
+    let proposal = blank.push_proposal.unwrap();
+    assert_eq!((proposal.number, proposal.path.as_str()), (1, ""));
+    assert_eq!(proposal.source, source);
+    assert!(proposal.problem.is_some(), "the field says why");
+    assert!(blank.pushes.is_empty(), "nothing sent");
 
     let shown = f.on(|page, m| page.push(source, " docs/notes.txt ", None, m, NOW));
     assert_eq!(shown.pushes[0].path, "docs/notes.txt");

@@ -48,9 +48,16 @@ pub struct PushProposal {
     /// again asks nothing twice.
     pub number: u32,
     pub source: PathBuf,
-    /// The last directory shown and the file's name.
+    /// The last directory shown and the file's name, or what the user
+    /// entered when it was refused.
     pub path: String,
+    /// Why the path entered was refused, shown under the field; `None` for
+    /// a file just picked.
+    pub problem: Option<String>,
 }
+
+/// Under a push's path field left empty.
+const NO_TARGET: &str = "Enter the path in the workdir to write the file to.";
 
 /// Why an intent on the page did nothing, or what the head could not do.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -59,8 +66,6 @@ pub enum WorkdirPageError {
     Gone,
     #[error("That could not be saved on this device. Free some space and try again.")]
     Storage,
-    #[error("The file was not pushed: enter the path in the workdir to write it to.")]
-    NoTarget,
     /// `reason` is the system's, as the head gave it.
     #[error("{file} did not open on this device: {reason}")]
     NotOpened { file: String, reason: String },
@@ -281,6 +286,7 @@ impl WorkdirPage {
                 number: open.pushes_proposed,
                 path: push_target(&open.last_dir, &source),
                 source,
+                problem: None,
             });
             Ok(())
         })
@@ -304,7 +310,8 @@ impl WorkdirPage {
 
     /// Pushes the device file `source` into the workdir at `path`. `replace` is
     /// the hash of the file there that the user agreed to replace. While a push
-    /// to `path` is under way, nothing changes.
+    /// to `path` is under way, nothing changes. An empty `path` sends nothing
+    /// and proposes the file again, the field marked with why.
     pub fn push(
         &mut self,
         source: PathBuf,
@@ -316,7 +323,14 @@ impl WorkdirPage {
         self.act(modules, now, |open, core| {
             let path = path.trim();
             if path.is_empty() {
-                return Err(WorkdirPageError::NoTarget);
+                open.pushes_proposed += 1;
+                open.proposal = Some(PushProposal {
+                    number: open.pushes_proposed,
+                    source,
+                    path: String::new(),
+                    problem: Some(NO_TARGET.to_owned()),
+                });
+                return Ok(());
             }
             save(
                 core,

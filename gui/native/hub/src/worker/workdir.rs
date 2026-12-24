@@ -324,6 +324,7 @@ fn push_proposal(proposal: PushProposal) -> WorkdirPushProposal {
         number: proposal.number,
         source: proposal.source.display().to_string(),
         path: proposal.path,
+        problem: proposal.problem,
     }
 }
 
@@ -584,6 +585,7 @@ mod tests {
             number: 1,
             source: "/home/me/a.txt".into(),
             path: "a.txt".into(),
+            problem: None,
         };
         assert_eq!(proposal, Some(expected));
     }
@@ -679,15 +681,6 @@ mod tests {
     #[test]
     fn why_an_intent_did_nothing_goes_out_as_failed() {
         let (mut synced, _) = opened();
-        let blank = WorkdirIntent::Push {
-            source: "/home/me/a.txt".into(),
-            path: " ".into(),
-            replace: None,
-        };
-        assert_eq!(
-            answer(&mut synced.worker, blank),
-            failed(&WorkdirPageError::NoTarget.to_string())
-        );
         let blob = WorkdirIntent::DownloadBlob {
             blob_id: "b1".into(),
         };
