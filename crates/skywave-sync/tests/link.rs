@@ -80,11 +80,11 @@ async fn device(
     profile: LinkProfile,
 ) -> (Client, LinkProxy) {
     let proxy = proxy(daemon, seed).await;
-    let client = Client::open(EngineConfig {
+    let mut client = Client::open(EngineConfig {
         device_name: Some(name.into()),
         ..config()
     });
-    daemon.pair(&client, &proxy.address()).await;
+    daemon.pair(&mut client, &proxy.address()).await;
     proxy.set_profile(profile);
     (client, proxy)
 }
@@ -171,7 +171,7 @@ async fn commands_survive(n: usize, profile: LinkProfile, limit: Duration) {
     let seed = seed();
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
-    let (client, proxy) = device(&daemon, seed, "lossy", LinkProfile::clean()).await;
+    let (mut client, proxy) = device(&daemon, seed, "lossy", LinkProfile::clean()).await;
     let session = client.create_session(&daemon).await;
     proxy.set_profile(profile);
 
@@ -263,11 +263,11 @@ async fn lossy_link_delivers_every_event_once() {
     let agent = FakeAgent::new(FakeScript::new().turn(turn));
     let daemon = Daemon::start(agent).await;
     let proxy = proxy(&daemon, seed).await;
-    let client = Client::open(EngineConfig {
+    let mut client = Client::open(EngineConfig {
         limit: Some(25),
         ..config()
     });
-    daemon.pair(&client, &proxy.address()).await;
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
     proxy.set_profile(
         LinkProfile::clean()
@@ -353,8 +353,8 @@ async fn two_devices_converge_over_different_links() {
         Step::text("done"),
     ]));
     let daemon = Daemon::start(agent.clone()).await;
-    let (a, proxy_a) = device(&daemon, seed, "device a", lossy()).await;
-    let (b, proxy_b) = device(&daemon, seed ^ 0xB, "device b", slow()).await;
+    let (mut a, proxy_a) = device(&daemon, seed, "device a", lossy()).await;
+    let (mut b, proxy_b) = device(&daemon, seed ^ 0xB, "device b", slow()).await;
 
     // Sessions made on each side; A's appear on B and B's on A.
     a.dispatch(Action::CreateSession {
@@ -365,7 +365,7 @@ async fn two_devices_converge_over_different_links() {
     });
     b.create_session(&daemon).await;
     a.create_session(&daemon).await;
-    for client in [&a, &b] {
+    for client in [&mut a, &mut b] {
         client
             .wait("both devices' sessions", |c, _| c.sessions().len() == 3)
             .await;
@@ -380,7 +380,7 @@ async fn two_devices_converge_over_different_links() {
     let mut sent: HashMap<SessionId, usize> = HashMap::new();
     for i in 0..3 {
         for &session in &all {
-            for (who, client) in [("a", &a), ("b", &b)] {
+            for (who, client) in [("a", &mut a), ("b", &mut b)] {
                 client.dispatch(Action::SendMessage {
                     session_id: session,
                     text: message(who, i, 200 + i * 900),
@@ -397,12 +397,12 @@ async fn two_devices_converge_over_different_links() {
                 .all(|&s| agent_messages(events, s) == 2 + sent[&s] - 1 && idle(events, s))
         })
         .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     report("proxy a", proxy_a.stats());
     report("proxy b", proxy_b.stats());
 
     let events = daemon.events();
-    assert_exactly_once(&daemon, &[&a, &b]);
+    assert_exactly_once(&daemon, &[&mut a, &mut b]);
     assert_same_log(&events, &a.local_events());
     assert_same_log(&events, &b.local_events());
     assert_eq!(a.cursor(), daemon.head());
@@ -414,7 +414,7 @@ async fn two_devices_converge_over_different_links() {
             "the agent got the log's messages, in log order"
         );
     }
-    assert_same_view(&a, &b).await;
+    assert_same_view(&mut a, &mut b).await;
 }
 
 /// An adopting `CreateSession` over a lossy link: its import is logged
@@ -434,8 +434,8 @@ async fn an_adopting_create_over_a_lossy_link_settles_once_and_converges() {
         "conv-1",
         HistoryRead::Read { items: history },
     );
-    let (a, proxy_a) = device(&daemon, seed, "device a", lossy()).await;
-    let (b, proxy_b) = device(&daemon, seed ^ 0xB, "device b", slow()).await;
+    let (mut a, proxy_a) = device(&daemon, seed, "device a", lossy()).await;
+    let (mut b, proxy_b) = device(&daemon, seed ^ 0xB, "device b", slow()).await;
 
     a.dispatch(Action::CreateSession {
         session_id: SessionId::new(),
@@ -448,12 +448,12 @@ async fn an_adopting_create_over_a_lossy_link_settles_once_and_converges() {
             count(events, |k| matches!(k, EventKind::ImportFinished { .. })) == 1
         })
         .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     report("proxy a", proxy_a.stats());
     report("proxy b", proxy_b.stats());
 
     let events = daemon.events();
-    assert_exactly_once(&daemon, &[&a, &b]);
+    assert_exactly_once(&daemon, &[&mut a, &mut b]);
     assert_eq!(
         count(&events, |k| matches!(k, EventKind::ImportFinished { .. })),
         1
@@ -496,7 +496,7 @@ async fn an_adopting_create_over_a_lossy_link_settles_once_and_converges() {
         matches!(entries.last(), Some(Entry::ImportFinished { .. })),
         "{entries:?}"
     );
-    assert_same_view(&a, &b).await;
+    assert_same_view(&mut a, &mut b).await;
 }
 
 // ---- 4. first answer wins ---------------------------------------------------
@@ -517,8 +517,8 @@ async fn first_answer_wins_across_devices() {
         ),
     );
     let daemon = Daemon::start(agent.clone()).await;
-    let (a, proxy_a) = device(&daemon, seed, "device a", lossy()).await;
-    let (b, proxy_b) = device(&daemon, seed ^ 0xB, "device b", slow()).await;
+    let (mut a, proxy_a) = device(&daemon, seed, "device a", lossy()).await;
+    let (mut b, proxy_b) = device(&daemon, seed ^ 0xB, "device b", slow()).await;
 
     let session = a.create_session(&daemon).await;
     a.dispatch(Action::SendMessage {
@@ -526,7 +526,7 @@ async fn first_answer_wins_across_devices() {
         text: "write a.txt".into(),
     });
     let mut approval: Option<ApprovalId> = None;
-    for client in [&a, &b] {
+    for client in [&mut a, &mut b] {
         client
             .wait("the session on both devices", |c, _| {
                 c.sessions().contains(&session)
@@ -550,7 +550,7 @@ async fn first_answer_wins_across_devices() {
         decision: Decision::Deny,
         rule: None,
     });
-    for client in [&a, &b] {
+    for client in [&mut a, &mut b] {
         assert!(
             matches!(
                 client.outbox().last().unwrap().command.kind,
@@ -566,7 +566,7 @@ async fn first_answer_wins_across_devices() {
                 && idle(events, session)
         })
         .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     report("proxy a", proxy_a.stats());
     report("proxy b", proxy_b.stats());
 
@@ -622,7 +622,7 @@ async fn first_answer_wins_across_devices() {
         Outgoing::from(&answer(loser).status),
         Outgoing::Failed(FailReason::Rejected(RejectReason::ApprovalAlreadyResolved))
     );
-    assert_exactly_once(&daemon, &[&a, &b]);
+    assert_exactly_once(&daemon, &[&mut a, &mut b]);
 
     // The agent heard one answer, the winner's, and went on accordingly.
     let answers: Vec<FakeInput> = agent
@@ -664,7 +664,7 @@ async fn first_answer_wins_across_devices() {
             )
         })
     };
-    for client in [&a, &b] {
+    for client in [&mut a, &mut b] {
         let view = client
             .open_session(session, |s| s.pending_approval.is_none() && named(s))
             .await;
@@ -695,7 +695,7 @@ async fn first_answer_wins_across_devices() {
     }
     assert_same_log(&events, &a.local_events());
     assert_same_log(&events, &b.local_events());
-    assert_same_view(&a, &b).await;
+    assert_same_view(&mut a, &mut b).await;
 }
 
 // ---- 5. offline compose -----------------------------------------------------
@@ -710,7 +710,7 @@ async fn offline_compose_drains_over_a_lossy_link() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon, seed).await;
-    let client = Client::open(EngineConfig {
+    let mut client = Client::open(EngineConfig {
         connector: Arc::new(HttpsConnector::new(TransportConfig {
             connect_timeout: ms(800),
             request_timeout: Duration::from_secs(5),
@@ -718,7 +718,7 @@ async fn offline_compose_drains_over_a_lossy_link() {
         })),
         ..config()
     });
-    daemon.pair(&client, &proxy.address()).await;
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
     proxy.set_profile(lossy());
 
@@ -779,7 +779,7 @@ async fn offline_compose_drains_over_a_lossy_link() {
 const SERIAL: &str = "emulator-5554";
 
 /// Queues `action` for `session` on `client`.
-fn screen_action(client: &Client, session: SessionId, action: ScreenAction) {
+fn screen_action(client: &mut Client, session: SessionId, action: ScreenAction) {
     client.dispatch(Action::Screen {
         session_id: session,
         action,
@@ -814,12 +814,12 @@ fn screen_done(events: &[Event], request: CommandId) -> Option<ScreenOutcome> {
 async fn a_tap_queued_offline_is_refused_once_the_screen_moved_on() {
     let seed = seed();
     let daemon = Daemon::start_with_screen(FakeAgent::new(FakeScript::new())).await;
-    let (a, proxy_a) = device(&daemon, seed, "a", lossy()).await;
-    let (b, _proxy_b) = device(&daemon, seed + 1, "b", LinkProfile::clean()).await;
+    let (mut a, proxy_a) = device(&daemon, seed, "a", lossy()).await;
+    let (mut b, _proxy_b) = device(&daemon, seed + 1, "b", LinkProfile::clean()).await;
     let session = a.create_session(&daemon).await;
     a.open_session(session, |_| true).await;
     screen_action(
-        &a,
+        &mut a,
         session,
         ScreenAction::Capture {
             device: SERIAL.into(),
@@ -832,13 +832,13 @@ async fn a_tap_queued_offline_is_refused_once_the_screen_moved_on() {
         })
         .await;
     let c1 = latest_capture(&view, session).unwrap().capture;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     b.open_session(session, |s| s.app_screen.latest(SERIAL).is_some())
         .await;
 
     proxy_a.down();
     screen_action(
-        &a,
+        &mut a,
         session,
         ScreenAction::Tap {
             device: SERIAL.into(),
@@ -852,7 +852,7 @@ async fn a_tap_queued_offline_is_refused_once_the_screen_moved_on() {
     // B's key, aimed at c1 while it is still the latest, moves the screen on.
     daemon.next_screen(&screen_png([200, 40, 40]));
     screen_action(
-        &b,
+        &mut b,
         session,
         ScreenAction::Key {
             device: SERIAL.into(),
@@ -872,7 +872,7 @@ async fn a_tap_queued_offline_is_refused_once_the_screen_moved_on() {
             .any(|e| e.command.id == tap && matches!(e.status, OutboxStatus::Done(_)))
     })
     .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
 
     let events = daemon.events();
     let entry = a
@@ -896,7 +896,7 @@ async fn a_tap_queued_offline_is_refused_once_the_screen_moved_on() {
         )),
         "a refused tap is not logged"
     );
-    assert_exactly_once(&daemon, &[&a, &b]);
+    assert_exactly_once(&daemon, &[&mut a, &mut b]);
     assert_same_log(&events, &a.local_events());
     assert_same_log(&events, &b.local_events());
 }
@@ -908,11 +908,11 @@ async fn a_capture_download_survives_a_dropped_link() {
     let seed = seed();
     let daemon = Daemon::start_with_screen(FakeAgent::new(FakeScript::new())).await;
     let profile = lossy().drop_after_bytes(16 * KIB..=48 * KIB);
-    let (client, proxy) = device(&daemon, seed, "lossy", profile).await;
+    let (mut client, proxy) = device(&daemon, seed, "lossy", profile).await;
     let session = client.create_session(&daemon).await;
     client.open_session(session, |_| true).await;
     screen_action(
-        &client,
+        &mut client,
         session,
         ScreenAction::Capture {
             device: SERIAL.into(),
@@ -984,12 +984,12 @@ async fn a_capture_download_survives_a_dropped_link() {
 async fn two_devices_tapping_at_once_apply_one_tap() {
     let seed = seed();
     let daemon = Daemon::start_with_screen(FakeAgent::new(FakeScript::new())).await;
-    let (a, _proxy_a) = device(&daemon, seed, "a", lossy()).await;
-    let (b, _proxy_b) = device(&daemon, seed + 1, "b", lossy()).await;
+    let (mut a, _proxy_a) = device(&daemon, seed, "a", lossy()).await;
+    let (mut b, _proxy_b) = device(&daemon, seed + 1, "b", lossy()).await;
     let session = a.create_session(&daemon).await;
     a.open_session(session, |_| true).await;
     screen_action(
-        &a,
+        &mut a,
         session,
         ScreenAction::Capture {
             device: SERIAL.into(),
@@ -1002,7 +1002,7 @@ async fn two_devices_tapping_at_once_apply_one_tap() {
         })
         .await;
     let c1 = latest_capture(&view, session).unwrap().capture;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     b.open_session(session, |s| s.app_screen.latest(SERIAL).is_some())
         .await;
 
@@ -1013,9 +1013,9 @@ async fn two_devices_tapping_at_once_apply_one_tap() {
         x: 10,
         y: 10,
     };
-    screen_action(&a, session, tap_at(c1));
+    screen_action(&mut a, session, tap_at(c1));
     let tap_a = a.outbox().last().unwrap().command.id;
-    screen_action(&b, session, tap_at(c1));
+    screen_action(&mut b, session, tap_at(c1));
     let tap_b = b.outbox().last().unwrap().command.id;
 
     poll("both taps answered, and any accepted one run", SOON, || {
@@ -1036,7 +1036,7 @@ async fn two_devices_tapping_at_once_apply_one_tap() {
         })
     })
     .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
 
     let events = daemon.events();
     let mut ran = 0;
@@ -1060,7 +1060,7 @@ async fn two_devices_tapping_at_once_apply_one_tap() {
         }
     }
     assert_eq!(ran, 1, "exactly one tap ran");
-    assert_exactly_once(&daemon, &[&a, &b]);
+    assert_exactly_once(&daemon, &[&mut a, &mut b]);
     assert_same_log(&events, &a.local_events());
     assert_same_log(&events, &b.local_events());
 }
@@ -1093,21 +1093,20 @@ async fn soak_two_devices_random_links() {
         ]),
     );
     let daemon = Daemon::start(agent.clone()).await;
-    let (a, proxy_a) = device(&daemon, seed, "device a", LinkProfile::random(&mut rng)).await;
-    let (b, proxy_b) = device(
+    let (mut a, proxy_a) = device(&daemon, seed, "device a", LinkProfile::random(&mut rng)).await;
+    let (mut b, proxy_b) = device(
         &daemon,
         seed ^ 0xB,
         "device b",
         LinkProfile::random(&mut rng),
     )
     .await;
-    let devices = [(&a, &proxy_a), (&b, &proxy_b)];
     let long = Duration::from_secs(300);
 
     let until = Instant::now() + Duration::from_secs(secs);
     let mut messages = 0usize;
     while Instant::now() < until {
-        for (client, proxy) in devices {
+        for (client, proxy) in [(&mut a, &proxy_a), (&mut b, &proxy_b)] {
             let sessions = client.sessions();
             match rng.below(100) {
                 0..=4 if sessions.len() < 12 => client.dispatch(Action::CreateSession {
@@ -1154,14 +1153,14 @@ async fn soak_two_devices_random_links() {
     }
 
     // Heal and finish: clean links, answer what is still open, wait idle.
-    for (_, proxy) in devices {
+    for proxy in [&proxy_a, &proxy_b] {
         proxy.up();
         proxy.set_profile(LinkProfile::clean());
     }
     let deadline = Instant::now() + long;
     loop {
         assert!(Instant::now() < deadline, "the soak did not settle");
-        daemon.settle(&[&a, &b], long).await;
+        daemon.settle(&[&mut a, &mut b], long).await;
         let events = daemon.events();
         let open = open_approvals(&events);
         let sessions: BTreeSet<SessionId> = events.iter().map(|e| e.session_id).collect();
@@ -1185,13 +1184,13 @@ async fn soak_two_devices_random_links() {
             .wait_log_within(long, "progress", |events| events.len() as u64 > head.0)
             .await;
     }
-    daemon.settle(&[&a, &b], long).await;
+    daemon.settle(&[&mut a, &mut b], long).await;
     report("proxy a", proxy_a.stats());
     report("proxy b", proxy_b.stats());
     eprintln!("{messages} messages, {} events", daemon.head().0);
 
     let events = daemon.events();
-    assert_exactly_once(&daemon, &[&a, &b]);
+    assert_exactly_once(&daemon, &[&mut a, &mut b]);
     assert_same_log(&events, &a.local_events());
     assert_same_log(&events, &b.local_events());
     let requested: Vec<(SessionId, ApprovalId)> = events
@@ -1221,7 +1220,7 @@ async fn soak_two_devices_random_links() {
             logged_messages(&events, session)
         );
     }
-    assert_same_view(&a, &b).await;
+    assert_same_view(&mut a, &mut b).await;
 }
 
 /// Approvals requested and not yet resolved or cancelled.

@@ -72,7 +72,7 @@ fn main() -> ExitCode {
     }
     let config = EngineConfig::new(HttpsConnector::default());
     let (events, beside) = std::sync::mpsc::channel();
-    let client = match Client::open(&data_dir, config, events) {
+    let mut client = match Client::open(&data_dir, config, events) {
         Ok(client) => client,
         Err(err @ OpenError::Core(CoreError::ReplicaUnreadable { .. })) => {
             eprintln!("skywave-tui: opening {}: {err}", data_dir.display());
@@ -87,7 +87,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match skywave_tui::run(client.core(), beside, notify) {
+    match skywave_tui::run(client.core_mut(), beside, notify) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("skywave-tui: {err}");

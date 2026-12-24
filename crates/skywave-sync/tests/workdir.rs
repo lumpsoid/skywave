@@ -104,8 +104,8 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
     git(&dir, &["commit", "-q", "-m", "first"]);
     std::fs::write(dir.join("a.txt"), "two\n").unwrap();
 
-    let client = Client::open(config());
-    daemon.pair(&client, &daemon.addr.to_string()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &daemon.addr.to_string()).await;
     let session = client.create_session(&daemon).await;
 
     // Opening reads the changes.
@@ -175,7 +175,7 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
     // Restarted with no server to reach: the replica alone shows the
     // stored diff and its downloaded blob, and nothing is asked.
     let dir = client.stop();
-    let client = Client::open_in(
+    let mut client = Client::open_in(
         dir,
         EngineConfig {
             connector: Arc::new(Offline),

@@ -127,7 +127,7 @@ impl PageIntent for SessionIntent {
 /// closed, or to another intent on a session not on this device. `away` says
 /// the app is off screen, where a draft is saved at once.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionPage,
     intent: SessionIntent,
     now: Instant,
@@ -141,7 +141,7 @@ pub(crate) fn handle(
 }
 
 fn screen(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionPage,
     intent: SessionIntent,
     now: Instant,
@@ -601,7 +601,7 @@ fn position(at: u32) -> usize {
 /// Hands the page what preparation `req` made, whether or not it is open on the
 /// session it was for; the page if that changed it.
 pub(crate) fn attachment_prepared(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionPage,
     req: u64,
     prepared: Result<Attached, String>,
@@ -614,37 +614,39 @@ pub(crate) fn attachment_prepared(
 
 /// Saves the draft whose typing paused long enough by `now`: the wake-up
 /// [`Worker::next_wake`](super::Worker::next_wake) asked for. The page itself is a follow's to send.
-pub(crate) fn wake(shared: &Shared, page: &mut SessionPage, now: Instant) {
+pub(crate) fn wake(shared: &mut Shared, page: &mut SessionPage, now: Instant) {
     page.save_due(now, modules(shared));
 }
 
 /// Saves the draft and marks what was seen read, both at once: the app leaves
 /// the screen, or the hub stops.
-pub(crate) fn away(shared: &Shared, page: &mut SessionPage, now: Instant) {
+pub(crate) fn away(shared: &mut Shared, page: &mut SessionPage, now: Instant) {
     page.away(now, modules(shared));
 }
 
 /// Marks the session the page shows read if a mark is due by `now`; true once
 /// it is marked.
-pub(crate) fn mark_due(shared: &Shared, page: &mut SessionPage, now: Instant) -> bool {
+pub(crate) fn mark_due(shared: &mut Shared, page: &mut SessionPage, now: Instant) -> bool {
     page.mark_due(now, modules(shared))
 }
 
 /// When the page has something due by itself at or after `now`.
 pub(crate) fn next_wake(shared: &Shared, page: &SessionPage, now: Instant) -> Option<Instant> {
-    page.next_wake(now, modules(shared))
+    page.next_wake(now, &shared.core)
 }
 
 /// The page if the replica's change changed it, or that its session is gone,
 /// for a follow; `None` while closed.
-pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage, now: Instant) -> Option<Out> {
+pub(crate) fn refresh(shared: &mut Shared, page: &mut SessionPage, now: Instant) -> Option<Out> {
     page.synced(now, modules(shared))
         .map(shown)
         .map(Out::Session)
 }
 
-fn modules(shared: &Shared) -> SessionModules<'_> {
-    SessionModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> SessionModules<'_> {
+    SessionModules {
+        core: &mut shared.core,
+    }
 }
 
 fn shown(show: SessionShow) -> SessionShown {
@@ -1258,7 +1260,7 @@ mod tests {
     #[test]
     fn a_refused_create_is_recreated_from_the_page() {
         let (mut synced, _) = synced();
-        let core = &synced.replica.core;
+        let core = &mut synced.replica.core;
         core.dispatch(Action::CreateSession {
             session_id: SessionId::new(),
             workdir: "/srv/app".into(),

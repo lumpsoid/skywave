@@ -27,10 +27,14 @@ impl PageIntent for PairingIntent {
 
 /// Answers one pairing intent with the page's screen, or its failure. Nothing
 /// while the page is closed.
-pub(crate) fn handle(shared: &Shared, page: &mut PairingPage, intent: PairingIntent) -> Vec<Out> {
-    let modules = modules(shared);
+pub(crate) fn handle(
+    shared: &mut Shared,
+    page: &mut PairingPage,
+    intent: PairingIntent,
+) -> Vec<Out> {
+    let core = &shared.core;
     let screen = match intent {
-        PairingIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, modules))),
+        PairingIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, core))),
         PairingIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
@@ -46,10 +50,10 @@ pub(crate) fn handle(shared: &Shared, page: &mut PairingPage, intent: PairingInt
                 code,
                 fingerprint,
             };
-            Ok(page.submit(rev, &typed, modules))
+            Ok(page.submit(rev, &typed, modules(shared)))
         }
-        PairingIntent::Pasted { field, text } => Ok(page.pasted(field.into(), &text, modules)),
-        PairingIntent::Scanned { text } => page.scanned(&text, modules),
+        PairingIntent::Pasted { field, text } => Ok(page.pasted(field.into(), &text, core)),
+        PairingIntent::Scanned { text } => page.scanned(&text, core),
     };
     let shown = match screen {
         Ok(screen) => screen.map(shown),
@@ -63,11 +67,13 @@ pub(crate) fn handle(shared: &Shared, page: &mut PairingPage, intent: PairingInt
 /// The pairing screen after the replica changed, for a follow; `None` while
 /// closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut PairingPage) -> Option<Out> {
-    page.synced(modules(shared)).map(shown).map(Out::Pairing)
+    page.synced(&shared.core).map(shown).map(Out::Pairing)
 }
 
-fn modules(shared: &Shared) -> PairingModules<'_> {
-    PairingModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> PairingModules<'_> {
+    PairingModules {
+        core: &mut shared.core,
+    }
 }
 
 fn shown(screen: PairingScreen) -> PairingShown {

@@ -2134,6 +2134,7 @@ mod tests {
         // carries the very same link value.
         let published = links.lock().unwrap().len();
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::CreateSession {
                 session_id: SessionId::new(),
                 conversation: None,
@@ -2697,7 +2698,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let core = seam.core();
+        let core = seam.core().clone();
         let flow = skywave_proto::LoginFlowId::random();
         let server = Arc::new(LoginServer {
             link: FlakyServer::default(),
@@ -2720,7 +2721,7 @@ mod tests {
         let engine = TestEngine::spawn(&seam, config);
         // What the core asks of the login goes to this engine.
         let dispatch = |action: Action| {
-            core.dispatch(action).unwrap();
+            core.clone().dispatch(action).unwrap();
             let asked: Vec<Request> = std::iter::from_fn(|| seam.next_request()).collect();
             for request in asked {
                 if matches!(
@@ -2734,13 +2735,13 @@ mod tests {
 
         dispatch(Action::Navigate(skywave_replica::Route::Settings));
         dispatch(Action::StartAgentLogin);
-        login_flow(core, |f| matches!(f, LoginFlowView::Open { .. })).await;
+        login_flow(&core, |f| matches!(f, LoginFlowView::Open { .. })).await;
 
         let sent = tokio::time::Instant::now();
         dispatch(Action::FinishAgentLogin {
             code: skywave_replica::LoginCode::new("code#state"),
         });
-        let stalled = login_flow(core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
+        let stalled = login_flow(&core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
         assert!(sent.elapsed() >= LOGIN_TIMEOUT, "gave up at the bound");
         assert!(matches!(
             stalled,
@@ -2751,7 +2752,7 @@ mod tests {
         ));
 
         dispatch(Action::RetryAgentLogin);
-        let refused = login_flow(core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
+        let refused = login_flow(&core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
         assert_eq!(
             refused,
             LoginFlowView::NoAnswer {
@@ -2761,7 +2762,7 @@ mod tests {
         );
 
         dispatch(Action::RetryAgentLogin);
-        login_flow(core, |f| *f == LoginFlowView::Done(LoginOutcome::LoggedIn)).await;
+        login_flow(&core, |f| *f == LoginFlowView::Done(LoginOutcome::LoggedIn)).await;
         let finishes = server.finishes.lock().unwrap().clone();
         let first = skywave_proto::LoginFinish {
             flow,
@@ -2947,6 +2948,7 @@ mod tests {
 
     fn create(seam: &Seam, workdir: &str) {
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::CreateSession {
                 session_id: SessionId::new(),
                 conversation: None,
@@ -2977,6 +2979,7 @@ mod tests {
 
         // Each create opened its session's page: back to the list to read it.
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::Navigate(
                 skywave_replica::Route::SessionList,
             ))
@@ -4068,6 +4071,7 @@ mod tests {
         // The user confirms: the write from now on replaces the file.
         server.write_answer = None;
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::ResendReplacing(command.id))
             .unwrap();
         drain(&seam, &server).await;
@@ -4835,6 +4839,7 @@ mod tests {
         assert_eq!(server.seen.lock().unwrap().len(), 1);
         assert!(seam.pending_outbox().unwrap()[0].tries > 0);
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::Discard(stuck))
             .unwrap();
         owner.serve();
@@ -5012,6 +5017,7 @@ mod tests {
 
     fn send_message(seam: &Seam, session_id: SessionId, text: &str) -> CommandId {
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::SendMessage {
                 session_id,
                 text: text.into(),
@@ -5071,6 +5077,7 @@ mod tests {
         assert!(outbox[0].answered_at.is_some());
 
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::OpenSession(sid))
             .unwrap();
         let Screen::Session(view) = seam.core().screen() else {

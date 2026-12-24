@@ -6,8 +6,9 @@ use skywave_pages::pages::sessions::{
     OutsideConversations, Row, RowState, SessionsModules, SessionsPage, SessionsPageError,
     SessionsScreen,
 };
+use skywave_pages::preferences::Preferences;
 use skywave_proto::{ConversationsResult, DirsResult};
-use skywave_replica::{ListKind, SessionId, TransportError};
+use skywave_replica::{Core, ListKind, SessionId, TransportError};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
@@ -53,66 +54,61 @@ pub(crate) fn handle(
         page.close(visit);
         return Vec::new();
     }
-    if let SessionsIntent::SetPlain { on } = intent {
-        let Shared {
-            core, preferences, ..
-        } = shared;
-        return answer(clock.run(|now| page.set_plain(on, core, preferences, now)))
-            .into_iter()
-            .collect();
-    }
-    let modules = modules(shared);
-    let screen = clock.run(|now| operate(page, intent, modules, now));
+    let screen = clock.run(|now| operate(page, intent, shared, now));
     answer(screen).into_iter().collect()
 }
 
 fn operate(
     page: &mut SessionsPage,
     intent: SessionsIntent,
-    modules: SessionsModules<'_>,
+    shared: &mut Shared,
     now: i64,
 ) -> Result<Option<SessionsScreen>, String> {
     let session = |id: String| intents::id("session", &id);
+    let (core, preferences) = (&shared.core, &shared.preferences);
     let answered = match intent {
         SessionsIntent::Open {
             epoch: _,
             visit,
             list,
-        } => Ok(Some(page.open(visit, list.into(), modules, now))),
-        // `handle` took both.
-        SessionsIntent::Close { .. } | SessionsIntent::SetPlain { .. } => Ok(None),
-        SessionsIntent::Show { list } => Ok(page.show(list.into(), modules, now)),
+        } => Ok(Some(page.open(visit, list.into(), core, preferences, now))),
+        // `handle` took it.
+        SessionsIntent::Close { .. } => Ok(None),
+        SessionsIntent::Show { list } => Ok(page.show(list.into(), core, preferences, now)),
+        SessionsIntent::SetPlain { on } => page.set_plain(on, modules(shared), now),
         SessionsIntent::SetArchived {
             session_id,
             archived,
-        } => page.set_archived(session(session_id)?, archived, modules, now),
+        } => page.set_archived(session(session_id)?, archived, modules(shared), now),
         SessionsIntent::Rename { session_id, name } => {
-            page.rename(session(session_id)?, name, modules, now)
+            page.rename(session(session_id)?, name, modules(shared), now)
         }
         SessionsIntent::Delete { session_id, from } => {
-            page.delete(session(session_id)?, from.into(), modules, now)
+            page.delete(session(session_id)?, from.into(), modules(shared), now)
         }
         SessionsIntent::RemoveWorktree { session_id } => {
-            page.remove_worktree(session(session_id)?, modules, now)
+            page.remove_worktree(session(session_id)?, modules(shared), now)
         }
         SessionsIntent::CreateLike {
             session_id,
             new_session_id,
         } => {
             let new = session(new_session_id)?;
-            page.create_like(session(session_id)?, new, SessionId::new(), modules, now)
+            let fresh = SessionId::new();
+            page.create_like(session(session_id)?, new, fresh, modules(shared), now)
         }
         SessionsIntent::Dismiss { command_id } => {
-            page.dismiss(intents::id("command", &command_id)?, modules, now)
+            page.dismiss(intents::id("command", &command_id)?, modules(shared), now)
         }
-        SessionsIntent::CreateOpen => Ok(page.start_new(modules, now)),
-        SessionsIntent::Create { intent } => prompt(page, intent, modules, now),
-        SessionsIntent::CreateClose => Ok(page.close_new(modules, now)),
-        SessionsIntent::ConversationsOpen => Ok(page.list_conversations(modules, now)),
+        SessionsIntent::CreateOpen => Ok(page.start_new(core, preferences, now)),
+        SessionsIntent::Create { intent } => prompt(page, intent, shared, now),
+        SessionsIntent::CreateClose => Ok(page.close_new(core, preferences, now)),
+        SessionsIntent::ConversationsOpen => Ok(page.list_conversations(core, preferences, now)),
         SessionsIntent::ConversationPick { conversation_id } => {
-            page.continue_conversation(&conversation_id, SessionId::new(), modules, now)
+            let new = SessionId::new();
+            page.continue_conversation(&conversation_id, new, modules(shared), now)
         }
-        SessionsIntent::ConversationsClose => Ok(page.close_conversations(modules, now)),
+        SessionsIntent::ConversationsClose => Ok(page.close_conversations(core, preferences, now)),
     };
     answered.map_err(|error| error.to_string())
 }
@@ -120,24 +116,27 @@ fn operate(
 fn prompt(
     page: &mut SessionsPage,
     intent: CreatePromptIntent,
-    modules: SessionsModules<'_>,
+    shared: &mut Shared,
     now: i64,
 ) -> Result<Option<SessionsScreen>, SessionsPageError> {
+    let (core, preferences) = (&shared.core, &shared.preferences);
     match intent {
         CreatePromptIntent::WorkdirTyped { rev, workdir } => {
-            Ok(page.workdir_typed(rev, &workdir, modules, now))
+            Ok(page.workdir_typed(rev, &workdir, core, preferences, now))
         }
         CreatePromptIntent::ConversationTyped { rev, conversation } => {
-            Ok(page.conversation_typed(rev, &conversation, modules, now))
+            Ok(page.conversation_typed(rev, &conversation, core, preferences, now))
         }
         CreatePromptIntent::WorktreeTyped { rev, worktree } => {
-            Ok(page.worktree_typed(rev, &worktree, modules, now))
+            Ok(page.worktree_typed(rev, &worktree, core, preferences, now))
         }
-        CreatePromptIntent::Complete => Ok(page.complete_workdir(modules, now)),
-        CreatePromptIntent::Move { up } => Ok(page.move_highlight(up, modules, now)),
-        CreatePromptIntent::Enter { path } => Ok(page.enter_directory(&path, modules, now)),
-        CreatePromptIntent::Accept => page.accept(SessionId::new(), modules, now),
-        CreatePromptIntent::Cancel => Ok(page.cancel_new(modules, now)),
+        CreatePromptIntent::Complete => Ok(page.complete_workdir(core, preferences, now)),
+        CreatePromptIntent::Move { up } => Ok(page.move_highlight(up, core, preferences, now)),
+        CreatePromptIntent::Enter { path } => {
+            Ok(page.enter_directory(&path, core, preferences, now))
+        }
+        CreatePromptIntent::Accept => page.accept(SessionId::new(), modules(shared), now),
+        CreatePromptIntent::Cancel => Ok(page.cancel_new(core, preferences, now)),
     }
 }
 
@@ -150,8 +149,8 @@ pub(crate) fn directories_listed(
     result: Result<DirsResult, TransportError>,
     clock: Clock,
 ) -> Vec<Out> {
-    listed(shared, page, clock, |page, modules, now| {
-        page.directories_listed(req, result, modules, now)
+    listed(shared, page, clock, |page, core, preferences, now| {
+        page.directories_listed(req, result, core, preferences, now)
     })
 }
 
@@ -164,8 +163,8 @@ pub(crate) fn conversations_listed(
     result: Result<ConversationsResult, TransportError>,
     clock: Clock,
 ) -> Vec<Out> {
-    listed(shared, page, clock, |page, modules, now| {
-        page.conversations_listed(req, result, modules, now)
+    listed(shared, page, clock, |page, core, preferences, now| {
+        page.conversations_listed(req, result, core, preferences, now)
     })
 }
 
@@ -173,10 +172,10 @@ fn listed(
     shared: &Shared,
     page: &mut SessionsPage,
     clock: Clock,
-    take: impl FnOnce(&mut SessionsPage, SessionsModules<'_>, i64) -> Option<SessionsScreen>,
+    take: impl FnOnce(&mut SessionsPage, &Core, &Preferences, i64) -> Option<SessionsScreen>,
 ) -> Vec<Out> {
-    let modules = modules(shared);
-    let screen = clock.run(|now| Ok::<_, SessionsPageError>(take(page, modules, now)));
+    let screen = clock
+        .run(|now| Ok::<_, SessionsPageError>(take(page, &shared.core, &shared.preferences, now)));
     answer(screen).into_iter().collect()
 }
 
@@ -186,14 +185,14 @@ pub(crate) fn refresh(shared: &Shared, page: &mut SessionsPage, clock: Clock) ->
     if !page.is_open() {
         return None;
     }
-    let modules = modules(shared);
-    answer(clock.run(|now| Ok::<_, SessionsPageError>(page.synced(modules, now))))
+    let (core, preferences) = (&shared.core, &shared.preferences);
+    answer(clock.run(|now| Ok::<_, SessionsPageError>(page.synced(core, preferences, now))))
 }
 
-fn modules(shared: &Shared) -> SessionsModules<'_> {
+fn modules(shared: &mut Shared) -> SessionsModules<'_> {
     SessionsModules {
-        core: &shared.core,
-        preferences: &shared.preferences,
+        core: &mut shared.core,
+        preferences: &mut shared.preferences,
     }
 }
 

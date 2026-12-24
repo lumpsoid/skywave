@@ -1318,7 +1318,7 @@ mod tests {
     #[test]
     fn a_failed_save_keeps_the_old_pairing_whole() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
         let old_address: ServerAddress = "old:7443".parse().unwrap();
@@ -1379,7 +1379,7 @@ mod tests {
             ],
             "the old pairing, bound to the replica as reset"
         );
-        let settings = |core: &Core| {
+        let settings = |core: &mut Core| {
             core.dispatch(Action::Navigate(Route::Settings)).unwrap();
             match core.screen() {
                 Screen::Settings(settings) => (settings.device_id, settings.server_address),
@@ -1387,13 +1387,13 @@ mod tests {
             }
         };
         let shown = (Some(old.device_id), Some(old_address));
-        assert_eq!(settings(&core), shown);
+        assert_eq!(settings(&mut core), shown);
 
         drop((core, seam));
         std::fs::remove_dir(&blocker).unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         assert_eq!(core.seam().pairing().as_deref(), Some(&expected));
-        assert_eq!(settings(&core), shown);
+        assert_eq!(settings(&mut core), shown);
     }
 
     #[test]

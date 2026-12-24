@@ -4297,7 +4297,7 @@ fn pairing_with_another_server_resets_the_replica_and_the_same_server_keeps_it()
     let log = Log::new();
     let (_tmp, dir) = data_dir();
     let ca = ca_pem();
-    let core = Core::open_detached(&dir).unwrap();
+    let mut core = Core::open_detached(&dir).unwrap();
     let seam = core.seam();
     seam.pairing_succeeded(&addr("old.example:7443"), paired_with(&ca))
         .unwrap();
@@ -5244,7 +5244,7 @@ fn an_agent_login_stores_its_outcome_and_never_its_url_or_code() {
     let url = format!("https://claude.example/oauth/authorize?code=true&state={STATE}");
     let code = format!("authcode5be2c4#{STATE}");
     let (_tmp, dir) = data_dir();
-    let core = Core::open_detached(&dir).unwrap();
+    let mut core = Core::open_detached(&dir).unwrap();
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
     seam.pairing_succeeded(&addr("srv.example:7443"), paired_with(&ca_pem()))
@@ -5338,7 +5338,7 @@ fn pairing_with_another_server_forgets_the_agent_login() {
     use skywave_replica::{Action, LoginCode, LoginFlowView, Request, Route};
 
     let (_tmp, dir) = data_dir();
-    let core = Core::open_detached(&dir).unwrap();
+    let mut core = Core::open_detached(&dir).unwrap();
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
     seam.pairing_succeeded(&addr("old.example:7443"), paired_with(&ca_pem()))

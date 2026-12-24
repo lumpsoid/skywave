@@ -94,7 +94,7 @@ impl Harness {
     fn idle_save(&mut self) {
         skywave_tui::save_draft(
             &mut self.app,
-            &self.core,
+            &mut self.core,
             Instant::now() + DRAFT_SAVE_AFTER,
             false,
         );
@@ -151,7 +151,7 @@ impl Harness {
     fn sync(&mut self) {
         loop {
             skywave_tui::refresh(&mut self.app, &self.core, &mut self.changes);
-            skywave_tui::fetch_expanded(&mut self.app, &self.core);
+            skywave_tui::fetch_expanded(&mut self.app, &mut self.core);
             if self.core.changes() == self.changes {
                 return;
             }
@@ -165,7 +165,7 @@ impl Harness {
 
     /// A key press, handled as the event loop does.
     fn key_with(&mut self, key: KeyEvent) -> Option<Action> {
-        let action = skywave_tui::handle_key(&mut self.app, &self.core, key);
+        let action = skywave_tui::handle_key(&mut self.app, &mut self.core, key);
         self.sync();
         action
     }
@@ -4101,7 +4101,7 @@ fn drafts_survive_leaving_the_session() {
 /// `after` the harness's start.
 fn look(h: &mut Harness, after: Duration) -> String {
     let screen = h.screen();
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0 + after, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0 + after, false);
     h.sync();
     screen
 }
@@ -4266,7 +4266,7 @@ fn shutting_down_saves_the_draft() {
     assert_eq!(h.core_draft(), None, "nothing saved before the exit");
     assert!(!h.app.ui().quit);
 
-    skywave_tui::shut_down(&mut h.app, &h.core);
+    skywave_tui::shut_down(&mut h.app, &mut h.core);
     h.sync();
     assert_eq!(h.core_draft().map(|d| d.text), Some("cut off".into()));
     let mut h = h.restart();
@@ -4383,7 +4383,7 @@ fn failed_draft_save_is_retried_on_the_idle_cadence() {
     h.type_text("abc");
     h.fail_draft_save(true);
     let t = Instant::now() + DRAFT_SAVE_AFTER;
-    skywave_tui::save_draft(&mut h.app, &h.core, t, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, t, false);
     h.sync();
     assert!(h.app.ui().error.is_some());
     assert_eq!(h.core_draft(), None);
@@ -4396,13 +4396,13 @@ fn failed_draft_save_is_retried_on_the_idle_cadence() {
 
     // Failing again pushes the next try one more cadence out.
     let t2 = t + DRAFT_SAVE_AFTER;
-    skywave_tui::save_draft(&mut h.app, &h.core, t2, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, t2, false);
     assert_eq!(h.app.draft_due_in(t2), Some(DRAFT_SAVE_AFTER));
 
     // Once saving works, the retry saves and the draft is clean.
     h.fail_draft_save(false);
     let t3 = t2 + DRAFT_SAVE_AFTER;
-    skywave_tui::save_draft(&mut h.app, &h.core, t3, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, t3, false);
     h.sync();
     assert_eq!(
         h.core_draft(),
@@ -4439,7 +4439,7 @@ fn edit_during_a_draft_save_is_not_lost() {
     assert!(h.app.draft_due_in(Instant::now()).unwrap() <= DRAFT_SAVE_AFTER);
 
     h.fail_draft_save(false);
-    skywave_tui::save_draft(&mut h.app, &h.core, later, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, later, false);
     h.sync();
     assert_eq!(h.core_draft().map(|d| d.text), Some("abcd".into()));
     assert_eq!(h.app.draft_due_in(later), None);
@@ -5957,12 +5957,12 @@ fn v_keeps_following_when_the_call_fits_at_the_bottom() {
     assert_eq!(h.key(KeyCode::Char('v')), None);
     // As the main loop does: a read mark before the expanded frame is
     // drawn decides nothing yet.
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0, false);
     let screen = h.screen();
     assert_contains(&screen, ">       ± Edit src/lib.rs");
     assert_contains(&screen, "│ +added 3");
     assert!(!screen.contains("scrolled back"), "{screen}");
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0, false);
     assert_eq!(scroll(&h), None);
     assert_eq!(selected(&h), Some(ItemKey::Logged(seq)));
 
@@ -5989,7 +5989,7 @@ fn v_pins_the_call_when_it_is_off_screen() {
     let screen = h.screen();
     assert_contains(screen.lines().nth(3).unwrap(), "> 12:01 ± Edit src/lib.rs");
     assert_contains(&screen, "scrolled back, End follows");
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0, false);
     assert_eq!(
         scroll(&h).map(|anchor| (anchor.key, anchor.offset)),
         Some((ItemKey::Logged(seq), 0))

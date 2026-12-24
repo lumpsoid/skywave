@@ -42,19 +42,19 @@ impl PageIntent for WorkdirIntent {
 /// Answers one workdir intent with the page's screen, or why it did nothing.
 /// Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut WorkdirPage,
     intent: WorkdirIntent,
     clock: Clock,
 ) -> Vec<Out> {
-    let modules = modules(shared);
     let screen = match intent {
         WorkdirIntent::Open {
             epoch: _,
             visit,
             session_id,
-        } => intents::id("session", &session_id)
-            .and_then(|session| clock.run(|now| page.open(visit, session, modules, now).map(Some))),
+        } => intents::id("session", &session_id).and_then(|session| {
+            clock.run(|now| page.open(visit, session, modules(shared), now).map(Some))
+        }),
         WorkdirIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
@@ -64,35 +64,38 @@ pub(crate) fn handle(
             path,
             untracked,
         } => clock.run(|now| {
-            page.show(core_pane(pane, path, untracked), modules, now)
+            page.show(core_pane(pane, path, untracked), modules(shared), now)
                 .transpose()
         }),
-        WorkdirIntent::ShowFiles => clock.run(|now| page.show_files(modules, now).transpose()),
-        WorkdirIntent::Back => clock.run(|now| page.back(modules, now).transpose()),
-        WorkdirIntent::Refresh => clock.run(|now| page.refresh(modules, now).transpose()),
+        WorkdirIntent::ShowFiles => {
+            clock.run(|now| page.show_files(modules(shared), now).transpose())
+        }
+        WorkdirIntent::Back => clock.run(|now| page.back(modules(shared), now).transpose()),
+        WorkdirIntent::Refresh => clock.run(|now| page.refresh(modules(shared), now).transpose()),
         WorkdirIntent::Download { path } => {
-            clock.run(|now| page.download(path, modules, now).transpose())
+            clock.run(|now| page.download(path, modules(shared), now).transpose())
         }
         WorkdirIntent::OpenFile { path } => {
-            clock.run(|now| page.open_file(path, modules, now).transpose())
+            clock.run(|now| page.open_file(path, modules(shared), now).transpose())
         }
         WorkdirIntent::CancelDownload { path } => {
-            clock.run(|now| page.cancel_download(path, modules, now).transpose())
+            clock.run(|now| page.cancel_download(path, modules(shared), now).transpose())
         }
-        WorkdirIntent::DownloadBlob { blob_id } => intents::id("blob", &blob_id)
-            .and_then(|blob| clock.run(|now| page.download_blob(blob, modules, now).transpose())),
+        WorkdirIntent::DownloadBlob { blob_id } => intents::id("blob", &blob_id).and_then(|blob| {
+            clock.run(|now| page.download_blob(blob, modules(shared), now).transpose())
+        }),
         WorkdirIntent::Push {
             source,
             path,
             replace,
         } => file_hash(replace).and_then(|replace| {
             clock.run(|now| {
-                page.push(PathBuf::from(source), &path, replace, modules, now)
+                page.push(PathBuf::from(source), &path, replace, modules(shared), now)
                     .transpose()
             })
         }),
         WorkdirIntent::CancelPush { path } => {
-            clock.run(|now| page.cancel_push(path, modules, now).transpose())
+            clock.run(|now| page.cancel_push(path, modules(shared), now).transpose())
         }
     };
     answer(screen).into_iter().collect()
@@ -100,7 +103,7 @@ pub(crate) fn handle(
 
 /// The page if the replica's change, or the time passed, changed it. `None`
 /// while closed.
-pub(crate) fn refresh(shared: &Shared, page: &mut WorkdirPage, clock: Clock) -> Option<Out> {
+pub(crate) fn refresh(shared: &mut Shared, page: &mut WorkdirPage, clock: Clock) -> Option<Out> {
     if !page.is_open() {
         return None;
     }
@@ -109,8 +112,10 @@ pub(crate) fn refresh(shared: &Shared, page: &mut WorkdirPage, clock: Clock) -> 
     }))
 }
 
-fn modules(shared: &Shared) -> WorkdirModules<'_> {
-    WorkdirModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> WorkdirModules<'_> {
+    WorkdirModules {
+        core: &mut shared.core,
+    }
 }
 
 fn file_hash(sha256: Option<String>) -> Result<Option<ContentHash>, String> {

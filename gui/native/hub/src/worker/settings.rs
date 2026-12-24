@@ -44,33 +44,33 @@ pub(crate) fn handle(
     intent: SettingsIntent,
     clock: Clock,
 ) -> Vec<Out> {
-    let lent = modules(shared);
     let screen = match intent {
-        SettingsIntent::Open { epoch: _, visit } => {
-            clock.run(|now| Ok::<_, SettingsPageError>(Some(page.open(visit, lent, now))))
-        }
+        SettingsIntent::Open { epoch: _, visit } => clock.run(|now| {
+            let opened = page.open(visit, &shared.core, &shared.preferences, now);
+            Ok::<_, SettingsPageError>(Some(opened))
+        }),
         SettingsIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
         SettingsIntent::SetDefaultMode { mode } => {
-            clock.run(|now| page.set_default_mode(mode.map(permission_mode), lent, now))
+            clock.run(|now| page.set_default_mode(mode.map(permission_mode), modules(shared), now))
         }
         SettingsIntent::SetSafetyCheck { on } => {
-            clock.run(|now| page.set_safety_check(on, lent, now))
+            clock.run(|now| page.set_safety_check(on, modules(shared), now))
         }
         SettingsIntent::SetBlobPolicy { policy } => {
-            clock.run(|now| page.set_blob_policy(policy.into(), lent, now))
+            clock.run(|now| page.set_blob_policy(policy.into(), modules(shared), now))
         }
         SettingsIntent::StopTrusting { words } => {
-            clock.run(|now| page.stop_trusting(&words, lent, now))
+            clock.run(|now| page.stop_trusting(&words, modules(shared), now))
         }
         SettingsIntent::DismissChange { command_id } => intents::id("command", &command_id)
-            .and_then(|command| clock.run(|now| page.dismiss_change(command, lent, now))),
+            .and_then(|command| {
+                clock.run(|now| page.dismiss_change(command, modules(shared), now))
+            }),
         SettingsIntent::SetStayConnected { on } => {
-            let preferences = &mut shared.preferences;
-            let screen =
-                clock.run(|now| page.set_stay_connected(on, &shared.core, preferences, now));
+            let screen = clock.run(|now| page.set_stay_connected(on, modules(shared), now));
             let stored = matches!(screen, Ok(Some(_)));
             let mut outs: Vec<Out> = answer(screen).into_iter().collect();
             if stored {
@@ -78,12 +78,12 @@ pub(crate) fn handle(
             }
             return outs;
         }
-        SettingsIntent::StartLogin => clock.run(|now| page.start_login(lent, now)),
+        SettingsIntent::StartLogin => clock.run(|now| page.start_login(modules(shared), now)),
         SettingsIntent::FinishLogin {
             code: PastedCode { text },
-        } => clock.run(|now| page.finish_login(LoginCode::new(text), lent, now)),
-        SettingsIntent::RetryLogin => clock.run(|now| page.retry_login(lent, now)),
-        SettingsIntent::DismissLogin => clock.run(|now| page.dismiss_login(lent, now)),
+        } => clock.run(|now| page.finish_login(LoginCode::new(text), modules(shared), now)),
+        SettingsIntent::RetryLogin => clock.run(|now| page.retry_login(modules(shared), now)),
+        SettingsIntent::DismissLogin => clock.run(|now| page.dismiss_login(modules(shared), now)),
     };
     answer(screen).into_iter().collect()
 }
@@ -94,13 +94,14 @@ pub(crate) fn refresh(shared: &Shared, page: &mut SettingsPage, clock: Clock) ->
     if !page.is_open() {
         return None;
     }
-    answer(clock.run(|now| Ok::<_, SettingsPageError>(page.synced(modules(shared), now))))
+    let (core, preferences) = (&shared.core, &shared.preferences);
+    answer(clock.run(|now| Ok::<_, SettingsPageError>(page.synced(core, preferences, now))))
 }
 
-fn modules(shared: &Shared) -> SettingsModules<'_> {
+fn modules(shared: &mut Shared) -> SettingsModules<'_> {
     SettingsModules {
-        core: &shared.core,
-        preferences: &shared.preferences,
+        core: &mut shared.core,
+        preferences: &mut shared.preferences,
     }
 }
 

@@ -39,7 +39,11 @@ impl PageIntent for StorageIntent {
 
 /// Answers one storage intent with the page's screen, or its failure. Nothing
 /// while the page is closed.
-pub(crate) fn handle(shared: &Shared, page: &mut StoragePage, intent: StorageIntent) -> Vec<Out> {
+pub(crate) fn handle(
+    shared: &mut Shared,
+    page: &mut StoragePage,
+    intent: StorageIntent,
+) -> Vec<Out> {
     match screen(shared, page, intent) {
         Ok(screen) => outs(screen),
         Err(message) => vec![Out::Storage(StorageShown::Failed { message })],
@@ -47,37 +51,39 @@ pub(crate) fn handle(shared: &Shared, page: &mut StoragePage, intent: StorageInt
 }
 
 fn screen(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut StoragePage,
     intent: StorageIntent,
 ) -> Result<Option<StorageScreen>, String> {
-    let modules = modules(shared);
+    let core = &shared.core;
     let answer = match intent {
-        StorageIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, modules))),
+        StorageIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, core))),
         StorageIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
-        StorageIntent::Refresh => Ok(page.refresh(modules)),
-        StorageIntent::ReclaimServer => Ok(page.reclaim_server(modules)),
-        StorageIntent::ReclaimDevice => Ok(page.reclaim_device(modules)),
-        StorageIntent::PickGrouping { grouping } => {
-            Ok(page.pick_grouping(grouping.into(), modules))
-        }
+        StorageIntent::Refresh => Ok(page.refresh(core)),
+        StorageIntent::ReclaimServer => Ok(page.reclaim_server(core)),
+        StorageIntent::ReclaimDevice => Ok(page.reclaim_device(core)),
+        StorageIntent::PickGrouping { grouping } => Ok(page.pick_grouping(grouping.into(), core)),
         StorageIntent::Tick { session_id, ticked } => {
-            Ok(page.tick(intents::id("session", &session_id)?, ticked, modules))
+            Ok(page.tick(intents::id("session", &session_id)?, ticked, core))
         }
-        StorageIntent::ClearTicks => Ok(page.clear_ticks(modules)),
-        StorageIntent::Archive { session_ids } => page.archive(&sessions(&session_ids)?, modules),
-        StorageIntent::Remove { session_ids } => page.remove(&sessions(&session_ids)?, modules),
+        StorageIntent::ClearTicks => Ok(page.clear_ticks(core)),
+        StorageIntent::Archive { session_ids } => {
+            page.archive(&sessions(&session_ids)?, modules(shared))
+        }
+        StorageIntent::Remove { session_ids } => {
+            page.remove(&sessions(&session_ids)?, modules(shared))
+        }
         StorageIntent::DeleteEverywhere { session_ids } => {
-            page.delete_everywhere(&sessions(&session_ids)?, modules)
+            page.delete_everywhere(&sessions(&session_ids)?, modules(shared))
         }
         StorageIntent::DeleteBlob { blob_id } => {
-            page.delete_blob(intents::id("blob", &blob_id)?, modules)
+            page.delete_blob(intents::id("blob", &blob_id)?, modules(shared))
         }
         StorageIntent::Discard { command_id } => {
-            page.discard(intents::id("command", &command_id)?, modules)
+            page.discard(intents::id("command", &command_id)?, modules(shared))
         }
     };
     answer.map_err(|error: StoragePageError| error.to_string())
@@ -90,7 +96,7 @@ pub(crate) fn reported(
     req: u64,
     result: Result<StorageReport, TransportError>,
 ) -> Vec<Out> {
-    outs(page.reported(req, result, modules(shared)))
+    outs(page.reported(req, result, &shared.core))
 }
 
 /// Hands the page the server's report after its reclaim `req`.
@@ -100,13 +106,13 @@ pub(crate) fn reclaimed(
     req: u64,
     result: Result<StorageReport, TransportError>,
 ) -> Vec<Out> {
-    outs(page.reclaimed(req, result, modules(shared)))
+    outs(page.reclaimed(req, result, &shared.core))
 }
 
 /// Takes the next step of reading this device's report for the page's
 /// request `req`.
 pub(crate) fn device_step(shared: &Shared, page: &mut StoragePage, req: u64) -> Vec<Out> {
-    outs(page.device_step(req, modules(shared)))
+    outs(page.device_step(req, &shared.core))
 }
 
 /// Takes one step of this device's reclaim `req`, the page open or not: once
@@ -116,7 +122,7 @@ pub(crate) fn reclaim_step(shared: &Shared, page: &mut StoragePage, req: u64) ->
         Ok(()) => Vec::new(),
         Err(error) => {
             tracing::warn!(%error, "cannot reclaim this device's storage");
-            outs(page.device_reclaim_failed(req, error.to_string(), modules(shared)))
+            outs(page.device_reclaim_failed(req, error.to_string(), &shared.core))
         }
     }
 }
@@ -124,11 +130,13 @@ pub(crate) fn reclaim_step(shared: &Shared, page: &mut StoragePage, req: u64) ->
 /// The storage screen after the replica changed, for a follow; `None` while
 /// closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut StoragePage) -> Option<Out> {
-    page.synced(modules(shared)).map(shown).map(Out::Storage)
+    page.synced(&shared.core).map(shown).map(Out::Storage)
 }
 
-fn modules(shared: &Shared) -> StorageModules<'_> {
-    StorageModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> StorageModules<'_> {
+    StorageModules {
+        core: &mut shared.core,
+    }
 }
 
 fn outs(screen: Option<StorageScreen>) -> Vec<Out> {

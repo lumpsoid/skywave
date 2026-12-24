@@ -530,8 +530,8 @@ pub(crate) mod tests {
     use skywave_replica::{
         Action, BlobAnswer, BlobAsk, BlobQueueChange, BlobStatus, ConnectionId, ContextId, Core,
         DeviceId, LinkOrder, LinkReport, OutboxStatus, PROTOCOL_VERSION, PageAnswer, PairError,
-        Paired, PairedCredentials, PairedLink, PushState, Request as CoreRequest, Route, Screen,
-        SendOutcome, Seq, SessionId, TranscriptionState, TransportError, workdir::PushOutcome,
+        Paired, PairedCredentials, PairedLink, PushState, Request as CoreRequest, SendOutcome, Seq,
+        SessionId, TranscriptionState, TransportError, WorkdirPane, workdir::PushOutcome,
     };
 
     use super::probe::{EchoIntent, EchoShown, ProbeIntent, ProbeShown};
@@ -826,8 +826,8 @@ pub(crate) mod tests {
     fn a_page_answer_is_written_by_the_worker() {
         let mut synced = Synced::new();
         synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
-        let core = synced.replica.core.clone();
-        core.dispatch(Action::Navigate(Route::UsageLimits)).unwrap();
+        let mut core = synced.replica.core.clone();
+        core.open_usage_limits();
         let asked = synced
             .requests
             .try_iter()
@@ -835,13 +835,13 @@ pub(crate) mod tests {
                 CoreRequest::UsageLimits { req } => Some(req),
                 _ => None,
             });
-        let waiting = core.screen();
+        let waiting = core.usage_limits();
         let report = SyncReport::Answer {
             req: asked.unwrap(),
             answer: PageAnswer::UsageLimits(Err(TransportError::BadStatus(503))),
         };
         assert_eq!(synced.worker.answer(Request::Sync(report)), []);
-        assert!(core.screen() != waiting, "the page shows the answer");
+        assert!(core.usage_limits() != waiting, "the page shows the answer");
     }
 
     fn answer(req: u64, answer: PageAnswer) -> Request {
@@ -911,7 +911,7 @@ pub(crate) mod tests {
             from: Seq(1),
             events: vec![created],
         }));
-        let core = synced.replica.core.clone();
+        let mut core = synced.replica.core.clone();
         core.dispatch(Action::OpenSession(session_id)).unwrap();
         synced.requests.try_iter().for_each(drop);
 
@@ -943,19 +943,16 @@ pub(crate) mod tests {
         synced
             .worker
             .answer(answer(transcribe.unwrap(), transcribed));
-        let Screen::Session(view) = core.screen() else {
-            panic!("expected the session");
-        };
+        let composer = core.session_composer(session_id).unwrap();
         assert_eq!(
-            view.transcription,
+            composer.transcription,
             Some(TranscriptionState::Ready("the words".into()))
         );
 
         // A push shows on the workdir page.
-        core.dispatch(Action::OpenWorkdir { session_id }).unwrap();
-        let push_state = || match core.screen() {
-            Screen::Workdir(view) => view.pushes[0].state.clone(),
-            other => panic!("expected the workdir, got {other:?}"),
+        let push_state = || {
+            let view = core.workdir(session_id, &WorkdirPane::Changes, "");
+            view.unwrap().pushes[0].state.clone()
         };
         let pushed = PageAnswer::Pushed {
             session: session_id,

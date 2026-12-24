@@ -284,7 +284,7 @@ impl Daemon {
 
     /// Pairs `client` through its engine: the head's `Pair` action, with
     /// what `skywaved pair` would print, connecting to `address`.
-    pub async fn pair(&self, client: &Client, address: &str) {
+    pub async fn pair(&self, client: &mut Client, address: &str) {
         let code = pairing::issue_code(self.storage.db.conn(), Utc::now(), pairing::DEFAULT_TTL)
             .unwrap()
             .code;
@@ -476,7 +476,7 @@ impl Client {
         dir
     }
 
-    pub fn dispatch(&self, action: Action) {
+    pub fn dispatch(&mut self, action: Action) {
         self.core.dispatch(action).unwrap();
     }
 
@@ -543,7 +543,7 @@ impl Client {
 
     /// Creates a session and waits until the replica has it and the
     /// command has its result.
-    pub async fn create_session(&self, daemon: &Daemon) -> SessionId {
+    pub async fn create_session(&mut self, daemon: &Daemon) -> SessionId {
         self.dispatch(Action::CreateSession {
             session_id: SessionId::new(),
             conversation: None,
@@ -585,18 +585,18 @@ impl Client {
     }
 
     /// The session list as the head renders it.
-    pub async fn session_list(&self) -> Vec<SessionRow> {
+    pub async fn session_list(&mut self) -> Vec<SessionRow> {
         self.list(skywave_replica::Route::SessionList, ListKind::Active)
             .await
     }
 
     /// The archived sessions as the head renders them.
-    pub async fn archived_list(&self) -> Vec<SessionRow> {
+    pub async fn archived_list(&mut self) -> Vec<SessionRow> {
         self.list(skywave_replica::Route::ArchivedSessions, ListKind::Archived)
             .await
     }
 
-    async fn list(&self, route: skywave_replica::Route, kind: ListKind) -> Vec<SessionRow> {
+    async fn list(&mut self, route: skywave_replica::Route, kind: ListKind) -> Vec<SessionRow> {
         self.dispatch(Action::Navigate(route));
         let view = self
             .wait(
@@ -612,7 +612,7 @@ impl Client {
 
     /// Opens `id` and returns the first snapshot that satisfies `done`.
     pub async fn open_session(
-        &self,
+        &mut self,
         id: SessionId,
         done: impl Fn(&SessionView) -> bool,
     ) -> SessionView {
@@ -1118,7 +1118,7 @@ pub fn shared_timeline(timeline: &[TimelineItem]) -> Vec<TimelineItem> {
 
 /// Two devices show the same session list and, session by session, the
 /// same timeline.
-pub async fn assert_same_view(a: &Client, b: &Client) {
+pub async fn assert_same_view(a: &mut Client, b: &mut Client) {
     let (list_a, list_b) = (a.session_list().await, b.session_list().await);
     assert_eq!(list_a, list_b, "session lists");
     for row in &list_a {

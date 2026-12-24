@@ -202,7 +202,7 @@ impl Core {
     /// Applies a user action. Everything the action changes is written to
     /// the local store before any request reaches the network side; when
     /// this returns `Ok`, the action survives a crash.
-    pub fn dispatch(&self, action: Action) -> Result<(), CoreError> {
+    pub fn dispatch(&mut self, action: Action) -> Result<(), CoreError> {
         let data_dir = &self.shared.data_dir;
         self.shared.update(|state, requests| {
             let effects = state.model.dispatch(action);
@@ -437,7 +437,7 @@ impl Core {
     /// Asks for the usage limits if none are stored and no read is on its way.
     /// Offline nothing is asked, and [`usage_limits`](Core::usage_limits) says
     /// so.
-    pub fn open_usage_limits(&self) {
+    pub fn open_usage_limits(&mut self) {
         self.ask(Model::open_usage_limits);
     }
 
@@ -446,7 +446,7 @@ impl Core {
     /// asked, and [`usage_limits`](Core::usage_limits) says so. For a head
     /// with a page of its own: unlike
     /// [`Action::RefreshUsageLimits`], it asks from any screen.
-    pub fn refresh_usage_limits(&self) {
+    pub fn refresh_usage_limits(&mut self) {
         self.ask(Model::refresh_usage_limits);
     }
 
@@ -469,18 +469,18 @@ impl Core {
     /// Asks for what `pane` shows, as [`Action::ShowWorkdir`] does: its read if
     /// it has no stored answer and none on its way (offline that fails at
     /// once), and its content if that is a blob not downloaded.
-    pub fn read_workdir(&self, id: SessionId, pane: &WorkdirPane) {
+    pub fn read_workdir(&mut self, id: SessionId, pane: &WorkdirPane) {
         self.ask(|model| model.read_workdir(id, pane));
     }
 
     /// Reads again what `pane` shows, as [`Action::RefreshWorkdir`] does.
-    pub fn reread_workdir(&self, id: SessionId, pane: &WorkdirPane) {
+    pub fn reread_workdir(&mut self, id: SessionId, pane: &WorkdirPane) {
         self.ask(|model| model.reread_workdir(id, pane));
     }
 
     /// Asks for the content of `pane` once its read is answered, unless that
     /// is here, asked for, failed or stopped by the user.
-    pub fn want_workdir_content(&self, id: SessionId, pane: &WorkdirPane) {
+    pub fn want_workdir_content(&mut self, id: SessionId, pane: &WorkdirPane) {
         self.ask(|model| model.want_workdir_content(id, pane));
     }
 
@@ -506,12 +506,12 @@ impl Core {
     /// [`SyncReport::Pairing`](crate::SyncReport::Pairing) is taken. For a
     /// head with a pairing page of its own: unlike [`Action::Pair`], it moves
     /// no screen.
-    pub fn pair(&self, to: PairUri) {
+    pub fn pair(&mut self, to: PairUri) {
         self.ask(|model| model.begin_pairing(to));
     }
 
     /// Changes the model alone, and asks the engine for what that returns.
-    fn ask<R: IntoIterator<Item = Request>>(&self, change: impl FnOnce(&mut Model) -> R) {
+    fn ask<R: IntoIterator<Item = Request>>(&mut self, change: impl FnOnce(&mut Model) -> R) {
         self.shared
             .update::<(), Infallible>(|state, requests| {
                 requests.extend(change(&mut state.model));
@@ -960,14 +960,14 @@ mod tests {
         dir.join(format!("{DB_FILE}-wal")).exists()
     }
 
-    fn navigate(core: &Core) {
+    fn navigate(core: &mut Core) {
         core.dispatch(Action::Navigate(Route::Settings)).unwrap();
     }
 
     #[test]
     fn every_db_handed_out_is_the_cores_one_connection() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         // A temporary table is seen only by the connection that made it.
         core.db()
             .lock()
@@ -984,7 +984,7 @@ mod tests {
     #[test]
     fn every_change_is_counted_and_no_read() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         let opened = core.changes();
         let _ = (
             core.screen(),
@@ -993,11 +993,11 @@ mod tests {
             core.link_facts(),
         );
         assert_eq!(core.changes(), opened, "a read changes nothing");
-        navigate(&core);
+        navigate(&mut core);
         let navigated = core.changes();
         assert!(navigated > opened);
         // Through another handle, as sync's writes go.
-        let other = core.clone();
+        let mut other = core.clone();
         other
             .dispatch(Action::Navigate(Route::UsageLimits))
             .unwrap();
@@ -1007,8 +1007,8 @@ mod tests {
     #[test]
     fn close_closes_the_store() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
-        navigate(&core);
+        let mut core = Core::open_detached(dir.path()).unwrap();
+        navigate(&mut core);
         let shared = Arc::downgrade(&core.shared);
         assert_eq!(core.close(), Ok(()));
         assert!(shared.upgrade().is_none());
@@ -1019,11 +1019,11 @@ mod tests {
     fn close_leaves_the_store_to_a_live_clone() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open_detached(dir.path()).unwrap();
-        let clone = core.clone();
+        let mut clone = core.clone();
         let shared = Arc::downgrade(&core.shared);
         assert_eq!(core.close(), Err(StillInUse));
         // The clone still works on the local store; the last one closes it.
-        navigate(&clone);
+        navigate(&mut clone);
         assert!(matches!(clone.screen(), Screen::Pairing(_)));
         drop(clone);
         assert!(shared.upgrade().is_none());
@@ -1074,7 +1074,7 @@ mod tests {
     #[test]
     fn a_policy_asks_with_the_stored_blobs_only_when_eager() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, _, blob) = with_a_blob(dir.path());
+        let (mut core, _, blob) = with_a_blob(dir.path());
         let requests = core.seam().take_requests().unwrap();
         requests.try_iter().for_each(drop);
 

@@ -1331,6 +1331,7 @@ mod tests {
         /// The blob as the open session shows it.
         fn shown(&self) -> BlobState {
             self.core
+                .clone()
                 .dispatch(Action::OpenSession(self.session_id))
                 .unwrap();
             match self.core.screen() {
@@ -1701,7 +1702,7 @@ mod tests {
             queue.is_paused() && queue.held().is_empty()
         }
 
-        fn settings(&self) -> skywave_replica::SettingsView {
+        fn settings(&mut self) -> skywave_replica::SettingsView {
             self.core
                 .dispatch(Action::Navigate(skywave_replica::Route::Settings))
                 .unwrap();
@@ -1778,7 +1779,7 @@ mod tests {
     /// Asking for a download resumes them all, the blob from what it kept.
     #[tokio::test]
     async fn a_full_disk_keeps_the_download_and_pauses_every_download() {
-        let f = Fixture::new(5000, content(5000), 5000);
+        let mut f = Fixture::new(5000, content(5000), 5000);
         fill_disk(f.blob.id, 2500);
         f.queue
             .set_policy(BlobPolicy::Eager, &f.seam.blobs().unwrap());
@@ -1850,7 +1851,7 @@ mod tests {
         assert_eq!(f.status(), kept);
         assert_eq!(*f.server.froms.lock().unwrap(), [0, 2000]);
 
-        let f = f.restarted();
+        let mut f = f.restarted();
         assert!(!lock(&f.queue.queue).is_paused());
         assert!(!f.settings().blobs_disk_full);
         assert_eq!(waiting(&f.queue), [(f.blob.id, true)]);
@@ -1915,7 +1916,7 @@ mod tests {
     #[tokio::test]
     async fn content_that_keeps_hashing_wrong_fails_after_a_second_try() {
         let promised = ContentHash::of(b"other content");
-        let f = Fixture::hashed(5000, promised, content(5000), 5000);
+        let mut f = Fixture::hashed(5000, promised, content(5000), 5000);
         f.queue.want(f.blob.id);
         let downloader = tokio::spawn(run_downloader(f.ctx()));
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -1956,7 +1957,7 @@ mod tests {
     #[tokio::test]
     async fn a_server_size_other_than_the_events_is_refused() {
         // The server claims more than the event did.
-        let f = Fixture::new(5000, content(6000), 6000);
+        let mut f = Fixture::new(5000, content(6000), 6000);
         f.queue.want(f.blob.id);
         f.run_until(|_| f.server.calls.load(Ordering::SeqCst) >= 1)
             .await;
@@ -1997,7 +1998,7 @@ mod tests {
     /// to; a blob that never failed is queued as ever.
     #[tokio::test]
     async fn a_failed_blob_stays_failed_over_a_restart() {
-        let f = failed_fixture().await;
+        let mut f = failed_fixture().await;
         let [never_tried] = f.held_blobs(3, 1, Hold::Offline)[..] else {
             unreachable!()
         };
@@ -2025,7 +2026,7 @@ mod tests {
     /// fetched once more, and fails again for the same reason.
     #[tokio::test]
     async fn asking_for_a_failed_blob_after_a_restart_tries_it_again() {
-        let f = failed_fixture().await.restarted();
+        let mut f = failed_fixture().await.restarted();
         assert!(waiting(&f.queue).is_empty(), "nothing queued it");
         assert_eq!(
             f.shown(),
@@ -2137,7 +2138,7 @@ mod tests {
             })
             .unwrap();
         // The session is deleted here while the server starts sending.
-        let (core, session_id) = (f.core.clone(), f.session_id);
+        let (mut core, session_id) = (f.core.clone(), f.session_id);
         *f.server.on_blob.lock().unwrap() = Some(Box::new(move || {
             core.dispatch(Action::DeleteSessionLocally { session_id })
                 .unwrap();
@@ -2178,7 +2179,7 @@ mod tests {
         use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 
         let bytes = content(5000);
-        let f = Fixture::new(5000, bytes.clone(), 5000);
+        let mut f = Fixture::new(5000, bytes.clone(), 5000);
         let blob = BlobRef {
             id: ProtoBlobId::new(),
             size: 5000,
@@ -2231,7 +2232,7 @@ mod tests {
         assert_eq!(serve(FileBody::Blob(blob.clone())), [blob.id]);
         f.queue.want(blob.id);
 
-        let (core, queue, again) = (f.core.clone(), f.queue.clone(), blob.clone());
+        let (mut core, queue, again) = (f.core.clone(), f.queue.clone(), blob.clone());
         let seam = f.seam.clone();
         *f.server.mid_body.lock().unwrap() = Some(Box::new(move || {
             // What the running download holds.
@@ -2747,7 +2748,7 @@ mod tests {
     /// `Eager`); a restart under `OnDemand` leaves it, `Eager` queues it.
     #[tokio::test]
     async fn a_waiting_started_download_dropped_on_demand_is_stopped() {
-        let f = Fixture::new(5000, content(5000), 5000);
+        let mut f = Fixture::new(5000, content(5000), 5000);
         let started = BlobStatus::Downloading {
             got: 1000,
             path: f.part(),
@@ -2824,7 +2825,7 @@ mod tests {
     #[tokio::test]
     async fn a_download_resumed_under_eager_stops_on_demand() {
         for policy in [BlobPolicy::Eager, BlobPolicy::OnDemand] {
-            let f = Fixture::new(5000, content(5000), 5000);
+            let mut f = Fixture::new(5000, content(5000), 5000);
             f.core.dispatch(Action::SetBlobPolicy(policy)).unwrap();
             let started = BlobStatus::Downloading {
                 got: 1000,

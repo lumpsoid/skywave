@@ -29,23 +29,22 @@ impl PageIntent for LinkIntent {
 /// Answers one link intent with the page's screen, or its failure. Nothing
 /// while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut LinkPage,
     intent: LinkIntent,
     clock: Clock,
 ) -> Vec<Out> {
-    let modules = modules(shared);
     if let LinkIntent::Close { visit } = intent {
         page.close(visit);
         return Vec::new();
     }
     let screen = clock.run(|now| match intent {
-        LinkIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, modules, now))),
+        LinkIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, &shared.core, now))),
         LinkIntent::Close { .. } => Ok(None),
-        LinkIntent::Retry => page.retry(modules, now),
-        LinkIntent::ResetReplica => page.reset_replica(modules, now),
-        LinkIntent::DismissLogin { warning } => Ok(page.dismiss_login(warning, modules, now)),
-        LinkIntent::DismissRepair { title } => Ok(page.dismiss_repair(&title, modules, now)),
+        LinkIntent::Retry => page.retry(modules(shared), now),
+        LinkIntent::ResetReplica => page.reset_replica(modules(shared), now),
+        LinkIntent::DismissLogin { warning } => Ok(page.dismiss_login(warning, &shared.core, now)),
+        LinkIntent::DismissRepair { title } => Ok(page.dismiss_repair(&title, &shared.core, now)),
     });
     answer(screen).into_iter().collect()
 }
@@ -56,12 +55,14 @@ pub(crate) fn refresh(shared: &Shared, page: &mut LinkPage, clock: Clock) -> Opt
     if !page.is_open() {
         return None;
     }
-    let modules = modules(shared);
-    answer(clock.run(|now| Ok::<_, LinkPageError>(page.synced(modules, now))))
+    let core = &shared.core;
+    answer(clock.run(|now| Ok::<_, LinkPageError>(page.synced(core, now))))
 }
 
-fn modules(shared: &Shared) -> LinkModules<'_> {
-    LinkModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> LinkModules<'_> {
+    LinkModules {
+        core: &mut shared.core,
+    }
 }
 
 fn answer(screen: Result<Option<LinkScreen>, String>) -> Option<Out> {

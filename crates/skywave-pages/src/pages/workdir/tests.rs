@@ -67,7 +67,9 @@ impl Fixture {
         &mut self,
         op: impl FnOnce(&mut WorkdirPage, WorkdirModules<'_>) -> Option<Answer>,
     ) -> WorkdirScreen {
-        let modules = WorkdirModules { core: &self.core };
+        let modules = WorkdirModules {
+            core: &mut self.core,
+        };
         op(&mut self.page, modules).unwrap().unwrap()
     }
 
@@ -77,7 +79,9 @@ impl Fixture {
     }
 
     fn synced(&mut self) -> Option<Answer> {
-        let modules = WorkdirModules { core: &self.core };
+        let modules = WorkdirModules {
+            core: &mut self.core,
+        };
         self.page.synced(modules, NOW)
     }
 
@@ -334,7 +338,7 @@ fn a_push_shows_where_it_stands_and_needs_a_path() {
         source.clone(),
         "  ",
         None,
-        WorkdirModules { core: &f.core },
+        WorkdirModules { core: &mut f.core },
         NOW,
     );
     assert_eq!(blank, Some(Err(WorkdirPageError::NoTarget)));
@@ -363,7 +367,7 @@ fn a_push_shows_where_it_stands_and_needs_a_path() {
 #[test]
 fn a_session_not_here_and_a_closed_page() {
     let mut f = Fixture::new();
-    let modules = WorkdirModules { core: &f.core };
+    let modules = WorkdirModules { core: &mut f.core };
     let gone = f.page.open(1, SessionId::new(), modules, NOW);
     assert_eq!(gone, Err(WorkdirPageError::Gone));
     f.open();
@@ -371,7 +375,7 @@ fn a_session_not_here_and_a_closed_page() {
     assert!(f.page.is_open(), "the close of another visit");
     f.page.close(1);
     assert_eq!(f.synced(), None);
-    let modules = WorkdirModules { core: &f.core };
+    let modules = WorkdirModules { core: &mut f.core };
     assert_eq!(f.page.refresh(modules, NOW), None);
 }
 

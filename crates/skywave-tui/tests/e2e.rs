@@ -213,7 +213,7 @@ impl Tui {
     /// A key press; its action goes to the core, as the event loop does.
     fn key_event(&mut self, key: KeyEvent) {
         self.refresh();
-        skywave_tui::handle_key(&mut self.app, self.client.core(), key);
+        skywave_tui::handle_key(&mut self.app, self.client.core_mut(), key);
         self.refresh();
     }
 

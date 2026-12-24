@@ -81,10 +81,9 @@ pub enum ApprovalsPageError {
     NotSaved { session: String },
 }
 
-/// The shared modules an approvals operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules an approvals operation writes, lent for one call.
 pub struct ApprovalsModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The approvals page.
@@ -110,8 +109,8 @@ pub type Answer = Result<Option<ApprovalsScreen>, ApprovalsPageError>;
 
 impl ApprovalsPage {
     /// Opens the page for `visit`.
-    pub fn open(&mut self, visit: u32, modules: ApprovalsModules<'_>) -> ApprovalsScreen {
-        let shown = look(modules);
+    pub fn open(&mut self, visit: u32, core: &Core) -> ApprovalsScreen {
+        let shown = look(core);
         self.state = State::Open {
             visit,
             shown: shown.clone(),
@@ -161,11 +160,11 @@ impl ApprovalsPage {
 
     /// The screen after the replica changed; `None` while closed, and when it
     /// is the one already shown.
-    pub fn synced(&mut self, modules: ApprovalsModules<'_>) -> Option<ApprovalsScreen> {
+    pub fn synced(&mut self, core: &Core) -> Option<ApprovalsScreen> {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        let next = look(modules);
+        let next = look(core);
         (*shown != next).then(|| {
             shown.clone_from(&next);
             next
@@ -184,7 +183,7 @@ impl ApprovalsPage {
             return Ok(None);
         };
         // As it waits now: another device may have answered since.
-        let items = look(modules).items;
+        let items = look(modules.core).items;
         let waiting = items.iter().find_map(|item| match &item.ask {
             Ask::Here(prompt) if item.approval == approval => Some((item, prompt)),
             Ask::Here(_) | Ask::InSession { .. } => None,
@@ -198,14 +197,14 @@ impl ApprovalsPage {
                 }
             })?;
         }
-        *shown = look(modules);
+        *shown = look(modules.core);
         Ok(Some(shown.clone()))
     }
 }
 
-fn look(modules: ApprovalsModules<'_>) -> ApprovalsScreen {
+fn look(core: &Core) -> ApprovalsScreen {
     ApprovalsScreen {
-        items: modules.core.approvals().items.iter().map(item).collect(),
+        items: core.approvals().items.iter().map(item).collect(),
     }
 }
 

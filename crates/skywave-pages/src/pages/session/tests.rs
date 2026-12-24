@@ -149,7 +149,12 @@ impl Fixture {
     }
 
     fn call<T>(&mut self, op: impl FnOnce(&mut SessionPage, SessionModules<'_>) -> T) -> T {
-        op(&mut self.page, SessionModules { core: &self.core })
+        op(
+            &mut self.page,
+            SessionModules {
+                core: &mut self.core,
+            },
+        )
     }
 
     fn open(&mut self) -> SessionScreen {
@@ -548,51 +553,49 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     assert_eq!(f.queued(), []);
 }
 
-/// Whether the replica shows its open session covered by a page of Dart's.
-fn covered(core: &Core) -> bool {
-    match core.screen() {
-        skywave_replica::Screen::Session(view) => view.covered,
-        other => panic!("not on a session: {other:?}"),
-    }
-}
-
-/// Whether the replica shows a session, of any page.
-fn on_a_session(core: &Core) -> bool {
-    matches!(core.screen(), skywave_replica::Screen::Session(_))
+/// Whether the replica has the session in view: open, and no page of Dart's
+/// over it. Its pending approval (logged by the test) then waits nowhere
+/// else.
+fn in_view(core: &Core) -> bool {
+    core.link_facts().elsewhere.is_none()
 }
 
 #[test]
 fn an_open_puts_the_replica_on_the_session_and_a_close_takes_it_off() {
     let mut f = Fixture::new();
     let session = f.session;
-    assert!(!on_a_session(&f.core));
+    f.asks_to_run(None, "ls");
+    assert!(!in_view(&f.core));
     f.open();
-    assert!(!covered(&f.core));
+    assert!(in_view(&f.core));
 
     f.call(|page, modules| page.close(1, Instant::now(), modules));
-    assert!(!on_a_session(&f.core));
+    assert!(!in_view(&f.core));
     f.call(|page, modules| page.open(2, session, Instant::now(), modules));
-    assert!(!covered(&f.core));
+    assert!(in_view(&f.core));
 }
 
 #[test]
 fn a_cover_puts_the_session_out_of_view_until_the_next_open_or_its_close() {
     let mut f = Fixture::new();
     let session = f.session;
+    f.asks_to_run(None, "ls");
     f.on_screen();
     f.call(|page, modules| page.cover(1, Instant::now(), modules));
-    assert!(covered(&f.core));
+    assert!(!in_view(&f.core));
 
     f.call(|page, modules| page.open(2, session, Instant::now(), modules));
-    assert!(!covered(&f.core));
+    assert!(in_view(&f.core));
     f.call(|page, modules| page.cover(1, Instant::now(), modules));
     f.call(|page, modules| page.close(1, Instant::now(), modules));
-    assert!(!covered(&f.core), "late");
+    assert!(in_view(&f.core), "late");
 
-    // Gone while covered: its visit's close takes the replica off.
+    // Gone while covered: its visit's close takes the replica off, so
+    // taking the cover away still leaves the session out of view.
     f.call(|page, modules| page.cover(2, Instant::now(), modules));
     f.call(|page, modules| page.close(2, Instant::now(), modules));
-    assert!(!on_a_session(&f.core));
+    f.core.dispatch(Action::CoverSession(None)).unwrap();
+    assert!(!in_view(&f.core));
 }
 
 #[test]
@@ -2044,16 +2047,22 @@ fn a_draft_is_saved_once_typing_pauses_or_at_once_while_away() {
     f.type_in(rev, "draft", false, now);
     assert_eq!(f.saved_draft(), None, "not while typing");
     let due = f
-        .call(|page, modules| page.next_wake(now, modules))
+        .call(|page, modules| page.next_wake(now, modules.core))
         .unwrap();
     assert_eq!(due, now + skywave_present::policy::DRAFT_SAVE_AFTER);
     f.call(|page, modules| page.save_due(due, modules));
     assert_eq!(f.saved_draft().as_deref(), Some("draft"));
-    assert_eq!(f.call(|page, modules| page.next_wake(now, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(now, modules.core)),
+        None
+    );
 
     f.type_in(rev, "draft, away", true, now);
     assert_eq!(f.saved_draft().as_deref(), Some("draft, away"));
-    assert_eq!(f.call(|page, modules| page.next_wake(now, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(now, modules.core)),
+        None
+    );
 }
 
 #[test]
@@ -2240,21 +2249,21 @@ fn a_mode_switch_saves_what_was_typed_under_the_old_mode_and_shows_the_other() {
     f.type_in(rev, "half a message", false, Instant::now());
     let shell = f.show_view(ViewKind::Shell).unwrap().unwrap().composer;
     assert_eq!((shell.mode, shell.text.as_str()), (ComposerMode::Shell, ""));
-    let drafts = |f: &Fixture| match f.core.screen() {
-        skywave_replica::Screen::Session(view) => (
-            view.draft.map(|draft| draft.text),
-            view.shell_draft.map(|draft| draft.text),
-        ),
-        other => panic!("not on the session: {other:?}"),
+    // The replica's draft of the mode shown.
+    let draft = |f: &Fixture| {
+        let composer = f.core.session_composer(f.session).unwrap();
+        composer.draft.map(|draft| draft.text)
     };
-    assert_eq!(drafts(&f).0.as_deref(), Some("half a message"));
     f.type_in(shell.rev, "make", false, Instant::now());
     let chat = f.show_view(ViewKind::Chat).unwrap().unwrap().composer;
     assert_eq!(
         (chat.mode, chat.text.as_str()),
         (ComposerMode::Agent, "half a message")
     );
-    assert_eq!(drafts(&f).1.as_deref(), Some("make"));
+    assert_eq!(draft(&f).as_deref(), Some("half a message"));
+    let shell = f.show_view(ViewKind::Shell).unwrap().unwrap().composer;
+    assert_eq!(shell.text, "make");
+    assert_eq!(draft(&f).as_deref(), Some("make"));
 }
 
 #[test]
@@ -4138,17 +4147,20 @@ fn the_session_is_read_while_its_newest_row_is_on_screen() {
 
     f.following(true);
     assert_eq!(
-        f.call(|page, modules| page.next_wake(t0, modules)),
+        f.call(|page, modules| page.next_wake(t0, modules.core)),
         Some(t0)
     );
     assert!(f.mark_due(t0), "the first mark at once");
     assert_eq!(f.unread(), 0);
-    assert_eq!(f.call(|page, modules| page.next_wake(t0, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(t0, modules.core)),
+        None
+    );
 
     // More comes in: the next mark waits out the throttle.
     f.says("two");
     let every = skywave_present::policy::READ_MARK_EVERY;
-    let due = f.call(|page, modules| page.next_wake(t0, modules));
+    let due = f.call(|page, modules| page.next_wake(t0, modules.core));
     assert_eq!(due, Some(t0 + every));
     assert!(!f.mark_due(t0 + every / 2));
     assert_eq!(f.unread(), 1);
@@ -4159,7 +4171,10 @@ fn the_session_is_read_while_its_newest_row_is_on_screen() {
     f.following(false);
     f.says("three");
     assert!(!f.mark_due(t0 + every * 3));
-    assert_eq!(f.call(|page, modules| page.next_wake(t0, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(t0, modules.core)),
+        None
+    );
     assert_eq!(f.unread(), 1);
 }
 
@@ -4199,7 +4214,10 @@ fn nothing_is_read_from_a_subagents_view_another_tab_or_under_a_cover() {
     f.call(|page, modules| page.cover(3, Instant::now(), modules));
     f.says("under a page of the head's");
     assert!(!f.mark_due(t3), "covered");
-    assert_eq!(f.call(|page, modules| page.next_wake(t3, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(t3, modules.core)),
+        None
+    );
     assert_eq!(f.unread(), 1);
 }
 

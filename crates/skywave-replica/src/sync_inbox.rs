@@ -493,7 +493,7 @@ mod tests {
         }
 
         /// The user queues a command; the inbox is not told.
-        fn queue(&self) -> CommandId {
+        fn queue(&mut self) -> CommandId {
             self.seam
                 .core
                 .dispatch(Action::CreateSession {
@@ -710,7 +710,7 @@ mod tests {
     fn a_command_taken_back_is_let_go_before_the_next_goes_out() {
         let (mut fixture, ids) = Fixture::open(2);
         fixture.orders();
-        let core = &fixture.seam.core;
+        let core = &mut fixture.seam.core;
         core.dispatch(Action::Discard(ids[0])).unwrap();
         fixture.inbox.serve(OwnerRequest::OutboxChanged);
         assert_eq!(fixture.orders(), [LinkOrder::TakeBack(ids[0])]);
@@ -1095,7 +1095,7 @@ mod tests {
         f.store(1, vec![created(session_id, None)]);
         let blob = blob_of(b"abc");
         let named = FileBody::Blob(blob.clone());
-        let core = f.seam.core.clone();
+        let mut core = f.seam.core.clone();
         core.dispatch(Action::OpenWorkdir { session_id }).unwrap();
         let path = "a.txt".into();
         core.dispatch(Action::ShowWorkdir(WorkdirPane::File { path }))
@@ -1173,7 +1173,7 @@ mod tests {
         };
         assert_eq!(f.blob_status(blob.id), kept);
 
-        let core = f.seam.core.clone();
+        let mut core = f.seam.core.clone();
         core.dispatch(Action::Navigate(Route::Settings)).unwrap();
         for full in [true, false] {
             let change = BlobQueueChange::DiskFull(full);
@@ -1195,7 +1195,7 @@ mod tests {
     /// Dispatches `actions`, the last of which makes the page ask what
     /// `asked` picks out: that request's id.
     fn ask(
-        fixture: &Fixture,
+        fixture: &mut Fixture,
         actions: impl IntoIterator<Item = Action>,
         asked: impl Fn(&Request) -> Option<u64>,
     ) -> u64 {
@@ -1237,7 +1237,7 @@ mod tests {
         let events = vec![created(session, None)];
         let from = Seq(1);
         f.seam.apply_events(&EventBatch { from, events }).unwrap();
-        let asked_device = |f: &Fixture, action| {
+        let asked_device = |f: &mut Fixture, action| {
             f.seam.core.dispatch(action).unwrap();
             let asked: Vec<OwnerRequest> = f.owner.try_iter().collect();
             match asked[..] {

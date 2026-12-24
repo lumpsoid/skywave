@@ -8,10 +8,9 @@ use skywave_replica::Core;
 
 use crate::usage_limits::{self, Limits};
 
-/// The shared modules a usage limits operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a usage limits operation writes, lent for one call.
 pub struct UsageLimitsModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The usage limits page.
@@ -71,11 +70,11 @@ impl UsageLimitsPage {
 
     /// The screen after the replica changed or time passed; `None` while
     /// closed, and when it is the one already shown.
-    pub fn synced(&mut self, modules: UsageLimitsModules<'_>, now: i64) -> Option<Limits> {
+    pub fn synced(&mut self, core: &Core, now: i64) -> Option<Limits> {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        let next = Limits::of(modules.core, now);
+        let next = Limits::of(core, now);
         (**shown != next).then(|| {
             **shown = next.clone();
             next
@@ -131,7 +130,12 @@ mod tests {
             &mut self,
             op: impl FnOnce(&mut UsageLimitsPage, UsageLimitsModules<'_>) -> T,
         ) -> T {
-            op(&mut self.page, UsageLimitsModules { core: &self.core })
+            op(
+                &mut self.page,
+                UsageLimitsModules {
+                    core: &mut self.core,
+                },
+            )
         }
 
         fn open(&mut self) -> Limits {
@@ -144,7 +148,7 @@ mod tests {
         }
 
         fn synced(&mut self) -> Option<Limits> {
-            self.call(|page, modules| page.synced(modules, NOW))
+            self.call(|page, modules| page.synced(modules.core, NOW))
         }
 
         /// The ids of the reads asked for since the last call.

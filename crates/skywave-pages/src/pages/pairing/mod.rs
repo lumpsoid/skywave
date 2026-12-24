@@ -95,10 +95,9 @@ pub enum PairingPageError {
     NotScanned(PairError),
 }
 
-/// The shared modules a pairing operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a pairing operation writes, lent for one call.
 pub struct PairingModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The pairing page.
@@ -131,9 +130,8 @@ struct Opened {
 impl PairingPage {
     /// Opens the page for `visit`. Pairing again starts from the address the
     /// device is paired with.
-    pub fn open(&mut self, visit: u32, modules: PairingModules<'_>) -> PairingScreen {
-        let address = modules
-            .core
+    pub fn open(&mut self, visit: u32, core: &Core) -> PairingScreen {
+        let address = core
             .pairing()
             .paired
             .map(|paired| paired.server_address.to_string());
@@ -148,7 +146,7 @@ impl PairingPage {
             waiting: false,
             moved_on: false,
         };
-        let screen = opened.screen(modules.core);
+        let screen = opened.screen(core);
         self.state = State::Open(opened);
         screen
     }
@@ -201,15 +199,15 @@ impl PairingPage {
         &mut self,
         field: PairingField,
         text: &str,
-        modules: PairingModules<'_>,
+        core: &Core,
     ) -> Option<PairingScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        if looks_like_pair_uri(text) && !under_way(modules.core) {
+        if looks_like_pair_uri(text) && !under_way(core) {
             opened.take_link(field, text, &mut self.last_rev);
         }
-        Some(opened.screen(modules.core))
+        Some(opened.screen(core))
     }
 
     /// Fills the form from a scanned QR code, which must be a pairing link.
@@ -217,25 +215,25 @@ impl PairingPage {
     pub fn scanned(
         &mut self,
         text: &str,
-        modules: PairingModules<'_>,
+        core: &Core,
     ) -> Result<Option<PairingScreen>, PairingPageError> {
         let State::Open(opened) = &mut self.state else {
             return Ok(None);
         };
-        if !under_way(modules.core) {
+        if !under_way(core) {
             let link = parse_pair_uri(text).map_err(PairingPageError::NotScanned)?;
             opened.fill(link, &mut self.last_rev);
         }
-        Ok(Some(opened.screen(modules.core)))
+        Ok(Some(opened.screen(core)))
     }
 
     /// The screen after the replica changed. An attempt that paired the device
     /// closes the page. `None` while closed.
-    pub fn synced(&mut self, modules: PairingModules<'_>) -> Option<PairingScreen> {
+    pub fn synced(&mut self, core: &Core) -> Option<PairingScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        let screen = opened.screen(modules.core);
+        let screen = opened.screen(core);
         if screen == PairingScreen::Paired {
             self.state = State::Closed;
         }
@@ -443,25 +441,26 @@ mod tests {
         }
 
         fn open(&mut self) -> PairingForm {
-            form(self.page.open(1, PairingModules { core: &self.core }))
+            form(self.page.open(1, &self.core))
         }
 
         fn submit(&mut self, rev: u32, typed: &Typed) -> PairingForm {
-            let modules = PairingModules { core: &self.core };
+            let modules = PairingModules {
+                core: &mut self.core,
+            };
             form(self.page.submit(rev, typed, modules).unwrap())
         }
 
         fn pasted(&mut self, field: PairingField, text: &str) -> PairingForm {
-            let modules = PairingModules { core: &self.core };
-            form(self.page.pasted(field, text, modules).unwrap())
+            form(self.page.pasted(field, text, &self.core).unwrap())
         }
 
         fn scanned(&mut self, text: &str) -> Result<Option<PairingScreen>, PairingPageError> {
-            self.page.scanned(text, PairingModules { core: &self.core })
+            self.page.scanned(text, &self.core)
         }
 
         fn synced(&mut self) -> Option<PairingScreen> {
-            self.page.synced(PairingModules { core: &self.core })
+            self.page.synced(&self.core)
         }
     }
 
@@ -479,10 +478,9 @@ mod tests {
     }
 
     #[test]
-    fn a_complete_form_pairs_once_and_moves_no_screen() {
+    fn a_complete_form_pairs_once() {
         let mut f = Fixture::paired();
         let rev = f.open().filled.rev;
-        let before = f.core.screen();
         let waiting = Attempt::InProgress {
             label: "Pairing with host:7443…".into(),
         };
@@ -493,7 +491,6 @@ mod tests {
             fingerprint: fingerprint().to_string(),
         };
         assert_eq!(f.seam.next_request(), Some(asked));
-        assert_eq!(f.core.screen(), before);
 
         assert_eq!(f.submit(rev, &complete()).attempt, waiting, "a second tap");
         f.pasted(PairingField::Code, &link());
@@ -631,14 +628,14 @@ mod tests {
     fn closed_it_answers_nothing_and_an_old_close_leaves_it_open() {
         let mut f = Fixture::new();
         let rev = f.open().filled.rev;
-        f.page.open(2, PairingModules { core: &f.core });
+        f.page.open(2, &f.core);
         f.page.close(1);
         assert!(f.synced().is_some());
         f.page.close(2);
 
-        let modules = PairingModules { core: &f.core };
+        let modules = PairingModules { core: &mut f.core };
         assert_eq!(f.page.submit(rev, &complete(), modules), None);
-        assert_eq!(f.page.pasted(PairingField::Code, &link(), modules), None);
+        assert_eq!(f.page.pasted(PairingField::Code, &link(), &f.core), None);
         assert_eq!(f.scanned("nope"), Ok(None));
         assert_eq!(f.seam.next_request(), None);
     }

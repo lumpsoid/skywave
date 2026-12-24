@@ -21,6 +21,7 @@ use skywave_replica::{
     TransportError,
 };
 
+use crate::preferences::Preferences;
 use crate::prompt_fields::{PromptField, PromptFields};
 
 use super::{
@@ -115,15 +116,20 @@ pub(super) struct Prompt {
 impl SessionsPage {
     /// Opens a blank prompt and lists what completes it. Only over the active
     /// list; an open prompt stays as it is.
-    pub fn start_new(&mut self, modules: SessionsModules<'_>, now: i64) -> Option<SessionsScreen> {
+    pub fn start_new(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SessionsScreen> {
         if let State::Open(opened) = &mut self.state
             && opened.list == ListKind::Active
             && opened.prompt.is_none()
         {
-            let prompt = Prompt::open(modules.core, &mut self.counters);
+            let prompt = Prompt::open(core, &mut self.counters);
             opened.prompt = Some(Box::new(prompt));
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Takes the workdir as the user typed it into the field filled at `rev`,
@@ -132,16 +138,17 @@ impl SessionsPage {
         &mut self,
         rev: u32,
         text: &str,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, counters)) = self.prompt()
             && prompt.fields.edit(PromptField::Workdir, rev, text)
         {
             prompt.picker.unhighlight();
-            prompt.complete(modules.core, counters);
+            prompt.complete(core, counters);
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Takes the conversation's id as typed, as
@@ -150,13 +157,14 @@ impl SessionsPage {
         &mut self,
         rev: u32,
         text: &str,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, _)) = self.prompt() {
             prompt.fields.edit(PromptField::Conversation, rev, text);
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Takes the worktree's branch as typed, as
@@ -165,33 +173,35 @@ impl SessionsPage {
         &mut self,
         rev: u32,
         text: &str,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, _)) = self.prompt() {
             prompt.fields.edit(PromptField::Worktree, rev, text);
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Goes into the highlighted directory; without one, fills in what every
     /// directory shown has in common, or lists again.
     pub fn complete_workdir(
         &mut self,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, counters)) = self.prompt() {
-            let completion = modules.core.completion(&prompt.completer);
+            let completion = core.completion(&prompt.completer);
             let (next, _) = prompt
                 .picker
                 .complete(prompt.fields.workdir(), completion.as_ref());
             match next {
-                Some(next) => prompt.fill(next, modules.core, counters),
-                None => prompt.complete(modules.core, counters),
+                Some(next) => prompt.fill(next, core, counters),
+                None => prompt.complete(core, counters),
             }
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Moves the highlight a row up or down: down from none is the first row,
@@ -199,20 +209,21 @@ impl SessionsPage {
     pub fn move_highlight(
         &mut self,
         up: bool,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, _)) = self.prompt() {
             if up {
                 prompt.picker.up();
             } else {
-                let completion = modules.core.completion(&prompt.completer);
+                let completion = core.completion(&prompt.completer);
                 prompt
                     .picker
                     .down(prompt.fields.workdir(), completion.as_ref());
             }
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Goes into the directory `path`. One that is not offered for the
@@ -220,21 +231,22 @@ impl SessionsPage {
     pub fn enter_directory(
         &mut self,
         path: &str,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, counters)) = self.prompt() {
-            let completion = modules.core.completion(&prompt.completer);
+            let completion = core.completion(&prompt.completer);
             let workdir = prompt.fields.workdir();
             let at = choosable(workdir, completion.as_ref())
                 .iter()
                 .position(|candidate| candidate.path == path);
             let entered = at.and_then(|at| prompt.picker.pick(at, workdir, completion.as_ref()));
             if let Some((next, _)) = entered {
-                prompt.fill(next, modules.core, counters);
+                prompt.fill(next, core, counters);
             }
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Goes into the highlighted directory; without one, queues the session
@@ -263,54 +275,66 @@ impl SessionsPage {
                 self.made(new, modules.core);
             }
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Takes the highlight away; without one, closes the prompt.
-    pub fn cancel_new(&mut self, modules: SessionsModules<'_>, now: i64) -> Option<SessionsScreen> {
+    pub fn cancel_new(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SessionsScreen> {
         if let State::Open(opened) = &mut self.state
             && let Some(prompt) = &mut opened.prompt
             && !prompt.picker.unhighlight()
         {
             opened.prompt = None;
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Closes the prompt and the picker over it.
-    pub fn close_new(&mut self, modules: SessionsModules<'_>, now: i64) -> Option<SessionsScreen> {
+    pub fn close_new(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SessionsScreen> {
         if let State::Open(opened) = &mut self.state {
             opened.prompt = None;
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Opens the picker over the prompt and asks for its list; an open one is
     /// asked for again. Offline it says so, and nothing is asked.
     pub fn list_conversations(
         &mut self,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, counters)) = self.prompt() {
-            let online = modules.core.online();
+            let online = core.online();
             if let Some(ask) = prompt.conversations.list(online, &mut counters.req) {
-                modules.core.request(ask);
+                core.request(ask);
             }
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Closes the picker; the prompt stays.
     pub fn close_conversations(
         &mut self,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, _)) = self.prompt() {
             prompt.conversations.end();
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Queues `new`, a session that continues the listed conversation `id` in
@@ -332,7 +356,7 @@ impl SessionsPage {
             opened.prompt = None;
             self.made(new, modules.core);
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Takes the server's answer to the listing `req` of a directory. One the
@@ -341,14 +365,15 @@ impl SessionsPage {
         &mut self,
         req: u64,
         result: Result<DirsResult, TransportError>,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, _)) = self.prompt() {
             prompt.completer.listed(req, result);
-            prompt.settle(modules.core);
+            prompt.settle(core);
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Takes the server's answer to the listing `req` of its agent's
@@ -357,13 +382,14 @@ impl SessionsPage {
         &mut self,
         req: u64,
         result: Result<ConversationsResult, TransportError>,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let Some((prompt, _)) = self.prompt() {
             prompt.conversations.listed(req, result);
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// The open prompt, with what numbers its asks and fills.
@@ -467,7 +493,7 @@ impl Prompt {
 
 /// Queues the session `new`.
 fn create(
-    core: &Core,
+    core: &mut Core,
     new: SessionId,
     workdir: String,
     conversation: Option<String>,
@@ -518,7 +544,7 @@ fn outside_conversations(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{CommandKind, OutsideConversation as Outside};
-    use skywave_replica::{LinkFailure, PairedLink, Request, Screen};
+    use skywave_replica::{LinkFailure, PairedLink, Request};
 
     use super::super::tests::{Fixture, credentials};
     use super::*;
@@ -529,12 +555,13 @@ mod tests {
             &mut self,
             operation: impl FnOnce(
                 &mut SessionsPage,
-                SessionsModules<'_>,
+                &Core,
+                &Preferences,
                 i64,
             ) -> Option<SessionsScreen>,
         ) -> Option<NewSession> {
-            let answer = self.does(|page, modules, now| Ok(operation(page, modules, now)));
-            answer.unwrap().expect("the page is open").new_session
+            let answer = self.reads(operation);
+            answer.expect("the page is open").new_session
         }
 
         /// The prompt, opened over the active list.
@@ -546,7 +573,7 @@ mod tests {
         /// The prompt after its workdir was typed over what it holds.
         fn types(&mut self, workdir: &str) -> NewSession {
             let rev = self.shown().rev;
-            self.prompt(|page, modules, now| page.workdir_typed(rev, workdir, modules, now))
+            self.prompt(|page, core, prefs, now| page.workdir_typed(rev, workdir, core, prefs, now))
                 .unwrap()
         }
 
@@ -585,8 +612,10 @@ mod tests {
                 names: names.iter().map(|&name| name.to_owned()).collect(),
                 truncated: false,
             });
-            self.prompt(|page, modules, now| page.directories_listed(req, result, modules, now))
-                .unwrap()
+            self.prompt(|page, core, prefs, now| {
+                page.directories_listed(req, result, core, prefs, now)
+            })
+            .unwrap()
         }
 
         fn asked_conversations(&self) -> Option<u64> {
@@ -609,8 +638,10 @@ mod tests {
                 conversations,
                 truncated: true,
             });
-            self.prompt(|page, modules, now| page.conversations_listed(req, result, modules, now))?
-                .conversations
+            self.prompt(|page, core, prefs, now| {
+                page.conversations_listed(req, result, core, prefs, now)
+            })?
+            .conversations
         }
     }
 
@@ -625,10 +656,11 @@ mod tests {
 
     fn down(
         page: &mut SessionsPage,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
-        page.move_highlight(false, modules, now)
+        page.move_highlight(false, core, preferences, now)
     }
 
     fn outside(id: &str, session: Option<SessionId>) -> Outside {
@@ -671,9 +703,10 @@ mod tests {
     fn it_goes_with_the_active_list() {
         let mut f = Fixture::new();
         f.prompted();
-        let shown = f.prompt(|page, modules, now| page.show(ListKind::All, modules, now));
+        let shown = f.prompt(|page, core, prefs, now| page.show(ListKind::All, core, prefs, now));
         assert_eq!(shown, None);
-        let shown = f.prompt(|page, modules, now| page.show(ListKind::Active, modules, now));
+        let shown =
+            f.prompt(|page, core, prefs, now| page.show(ListKind::Active, core, prefs, now));
         assert_eq!(shown, None);
     }
 
@@ -682,8 +715,12 @@ mod tests {
         let mut f = Fixture::new();
         let rev = f.prompted().rev;
         f.types("/srv/app");
-        f.prompt(|page, modules, now| page.conversation_typed(rev, " abc-1\n", modules, now));
-        f.prompt(|page, modules, now| page.worktree_typed(rev, " feat/x\u{7}", modules, now));
+        f.prompt(|page, core, prefs, now| {
+            page.conversation_typed(rev, " abc-1\n", core, prefs, now)
+        });
+        f.prompt(|page, core, prefs, now| {
+            page.worktree_typed(rev, " feat/x\u{7}", core, prefs, now)
+        });
         let new = SessionId::new();
         let created = f.accepts_as(new);
         assert_eq!(created.new_session, None, "the prompt closes");
@@ -708,7 +745,6 @@ mod tests {
         assert_eq!((*session_id, workdir.as_str()), (new, "/srv/app"));
         assert_eq!(conversation.as_deref(), Some("abc-1"));
         assert_eq!(worktree.as_deref(), Some("feat/x"));
-        assert!(matches!(f.core.screen(), Screen::Session(_)));
     }
 
     #[test]
@@ -735,8 +771,8 @@ mod tests {
         let workdir = "/srv/app".to_owned();
         assert_eq!(failed, Err(SessionsPageError::NotCreated { workdir }));
         assert_eq!(f.shown().workdir, "/srv/app");
-        let shown = f.does(|page, modules, now| Ok(page.answer(modules, now)));
-        assert_eq!(shown.unwrap().unwrap().opened, None, "nothing to open");
+        let shown = f.reads(SessionsPage::answer);
+        assert_eq!(shown.unwrap().opened, None, "nothing to open");
     }
 
     #[test]
@@ -768,9 +804,11 @@ mod tests {
         f.lists(&["api"]);
         let filled = f.prompt(SessionsPage::complete_workdir).unwrap();
         assert_eq!(filled.workdir, "/srv/api/");
-        let late = f.prompt(|page, modules, now| page.workdir_typed(old, "/srv/a", modules, now));
+        let late =
+            f.prompt(|page, core, prefs, now| page.workdir_typed(old, "/srv/a", core, prefs, now));
         assert_eq!(late.unwrap().workdir, "/srv/api/");
-        let late = f.prompt(|page, modules, now| page.conversation_typed(old, "x", modules, now));
+        let late =
+            f.prompt(|page, core, prefs, now| page.conversation_typed(old, "x", core, prefs, now));
         assert_eq!(late.unwrap().conversation, "");
     }
 
@@ -796,7 +834,7 @@ mod tests {
         assert!(directories.stale && directories.loading);
         assert_eq!(paths(&loading), ["/srv/api", "/srv/web"]);
         let enter = |f: &mut Fixture, path: &str| {
-            f.prompt(|page, modules, now| page.enter_directory(path, modules, now))
+            f.prompt(|page, core, prefs, now| page.enter_directory(path, core, prefs, now))
                 .unwrap()
         };
         assert_eq!(enter(&mut f, "/srv/web"), loading);
@@ -816,8 +854,9 @@ mod tests {
         let result = Ok(DirsResult::Roots {
             roots: vec!["/old".into()],
         });
-        let late =
-            f.prompt(|page, modules, now| page.directories_listed(old, result, modules, now));
+        let late = f.prompt(|page, core, prefs, now| {
+            page.directories_listed(old, result, core, prefs, now)
+        });
         assert_eq!(late, Some(opened));
     }
 

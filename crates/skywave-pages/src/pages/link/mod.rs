@@ -104,9 +104,8 @@ pub enum LinkPageError {
 }
 
 /// The shared modules a link operation uses, lent for one call.
-#[derive(Clone, Copy)]
 pub struct LinkModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The link page.
@@ -135,8 +134,8 @@ enum State {
 
 impl LinkPage {
     /// Opens the page for `visit`.
-    pub fn open(&mut self, visit: u32, modules: LinkModules<'_>, now: i64) -> LinkScreen {
-        let shown = self.look(modules, now);
+    pub fn open(&mut self, visit: u32, core: &Core, now: i64) -> LinkScreen {
+        let shown = self.look(core, now);
         self.state = State::Open {
             visit,
             shown: Box::new(shown.clone()),
@@ -170,7 +169,7 @@ impl LinkPage {
             tracing::warn!(%error, "cannot retry the link");
             LinkPageError::NotRetried
         })?;
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, now))
     }
 
     /// Replaces this device's copy of the log, and what is queued, with the
@@ -191,17 +190,12 @@ impl LinkPage {
                 tracing::warn!(%error, "cannot reset the replica");
                 LinkPageError::NotReset
             })?;
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, now))
     }
 
     /// Hides the login warning worded `warning` until its words change. One
     /// the screen no longer shows changes nothing. `None` while closed.
-    pub fn dismiss_login(
-        &mut self,
-        warning: String,
-        modules: LinkModules<'_>,
-        now: i64,
-    ) -> Option<LinkScreen> {
+    pub fn dismiss_login(&mut self, warning: String, core: &Core, now: i64) -> Option<LinkScreen> {
         let State::Open { shown, .. } = &self.state else {
             return None;
         };
@@ -209,31 +203,26 @@ impl LinkPage {
         if on_screen == Some(&warning) {
             self.dismissed = Some(warning);
         }
-        self.answer(modules, now)
+        self.answer(core, now)
     }
 
     /// Hides the re-pair notice titled `title` until the link stops anew. One
     /// the screen no longer shows changes nothing. `None` while closed.
-    pub fn dismiss_repair(
-        &mut self,
-        title: &str,
-        modules: LinkModules<'_>,
-        now: i64,
-    ) -> Option<LinkScreen> {
+    pub fn dismiss_repair(&mut self, title: &str, core: &Core, now: i64) -> Option<LinkScreen> {
         let State::Open { shown, .. } = &self.state else {
             return None;
         };
         if shown.repair.is_some_and(|notice| notice.title == title) {
             self.repair_dismissed = true;
         }
-        self.answer(modules, now)
+        self.answer(core, now)
     }
 
     /// The screen after the replica changed or time passed; `None` while
     /// closed, and when it is the one already shown: most changes to the
     /// replica are not the link's.
-    pub fn synced(&mut self, modules: LinkModules<'_>, now: i64) -> Option<LinkScreen> {
-        let next = self.look(modules, now);
+    pub fn synced(&mut self, core: &Core, now: i64) -> Option<LinkScreen> {
+        let next = self.look(core, now);
         match &mut self.state {
             State::Open { shown, .. } if **shown != next => {
                 **shown = next.clone();
@@ -244,8 +233,8 @@ impl LinkPage {
     }
 
     /// The screen as it stands, taken as shown; `None` while closed.
-    fn answer(&mut self, modules: LinkModules<'_>, now: i64) -> Option<LinkScreen> {
-        let next = self.look(modules, now);
+    fn answer(&mut self, core: &Core, now: i64) -> Option<LinkScreen> {
+        let next = self.look(core, now);
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
@@ -253,9 +242,9 @@ impl LinkPage {
         Some(next)
     }
 
-    fn look(&mut self, modules: LinkModules<'_>, now: i64) -> LinkScreen {
+    fn look(&mut self, core: &Core, now: i64) -> LinkScreen {
         let mut next = screen(
-            &modules.core.link_facts(),
+            &core.link_facts(),
             self.dismissed.as_deref(),
             DateTime::from_timestamp(now, 0),
         );
@@ -400,25 +389,33 @@ mod tests {
         }
 
         fn open(&mut self) -> LinkScreen {
-            self.page.open(1, LinkModules { core: &self.core }, NOW)
+            self.page.open(1, &self.core, NOW)
         }
 
         fn synced(&mut self) -> Option<LinkScreen> {
-            self.page.synced(LinkModules { core: &self.core }, NOW)
+            self.page.synced(&self.core, NOW)
         }
 
         fn retry(&mut self) -> Result<Option<LinkScreen>, LinkPageError> {
-            self.page.retry(LinkModules { core: &self.core }, NOW)
+            self.page.retry(
+                LinkModules {
+                    core: &mut self.core,
+                },
+                NOW,
+            )
         }
 
         fn reset(&mut self) -> Result<Option<LinkScreen>, LinkPageError> {
-            self.page
-                .reset_replica(LinkModules { core: &self.core }, NOW)
+            self.page.reset_replica(
+                LinkModules {
+                    core: &mut self.core,
+                },
+                NOW,
+            )
         }
 
         fn dismiss_repair(&mut self, title: &str) -> Option<LinkScreen> {
-            self.page
-                .dismiss_repair(title, LinkModules { core: &self.core }, NOW)
+            self.page.dismiss_repair(title, &self.core, NOW)
         }
 
         fn reject(&self, rejection: LinkRejection) {
@@ -608,9 +605,7 @@ mod tests {
         assert_eq!(offline.banner, None);
         assert_eq!(f.synced(), None);
         // Offline for hours: the retry coming due changes no word.
-        let later = f
-            .page
-            .synced(LinkModules { core: &f.core }, NOW + 3 * 3_600);
+        let later = f.page.synced(&f.core, NOW + 3 * 3_600);
         assert_eq!(later, None);
     }
 
@@ -668,8 +663,7 @@ mod tests {
     fn a_dismissal_of_a_warning_not_on_screen_changes_nothing() {
         let mut f = Fixture::new();
         let before = f.open();
-        let modules = LinkModules { core: &f.core };
-        let screen = f.page.dismiss_login("yesterday's".into(), modules, NOW);
+        let screen = f.page.dismiss_login("yesterday's".into(), &f.core, NOW);
         assert_eq!(screen, Some(before));
         assert_eq!(f.page.dismissed, None);
     }
@@ -703,8 +697,7 @@ mod tests {
     fn closed_it_answers_nothing_and_an_old_close_leaves_it_open() {
         let mut f = Fixture::new();
         f.open();
-        let modules = LinkModules { core: &f.core };
-        f.page.open(2, modules, NOW);
+        f.page.open(2, &f.core, NOW);
         f.page.close(1);
         assert!(f.page.is_open());
         f.page.close(2);
@@ -713,8 +706,7 @@ mod tests {
         assert_eq!(f.synced(), None);
         assert_eq!(f.retry(), Ok(None));
         assert_eq!(f.reset(), Ok(None));
-        let modules = LinkModules { core: &f.core };
-        assert_eq!(f.page.dismiss_login("x".into(), modules, NOW), None);
+        assert_eq!(f.page.dismiss_login("x".into(), &f.core, NOW), None);
         assert_eq!(f.dismiss_repair("x"), None);
         assert!(f.seam.next_request().is_none());
     }

@@ -22,22 +22,21 @@ impl PageIntent for UsageLimitsIntent {
 /// Answers one usage limits intent with the page's screen; it fails only on a
 /// clock that can't be read. Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut UsageLimitsPage,
     intent: UsageLimitsIntent,
     clock: Clock,
 ) -> Vec<Out> {
-    let modules = modules(shared);
     let screen = match intent {
         UsageLimitsIntent::Open { epoch: _, visit } => {
-            clock.run(|now| Ok::<_, Infallible>(Some(page.open(visit, modules, now))))
+            clock.run(|now| Ok::<_, Infallible>(Some(page.open(visit, modules(shared), now))))
         }
         UsageLimitsIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
         UsageLimitsIntent::Refresh => {
-            clock.run(|now| Ok::<_, Infallible>(page.refresh(modules, now)))
+            clock.run(|now| Ok::<_, Infallible>(page.refresh(modules(shared), now)))
         }
     };
     answer(screen).into_iter().collect()
@@ -49,11 +48,13 @@ pub(crate) fn refresh(shared: &Shared, page: &mut UsageLimitsPage, clock: Clock)
     if !page.is_open() {
         return None;
     }
-    answer(clock.run(|now| Ok::<_, Infallible>(page.synced(modules(shared), now))))
+    answer(clock.run(|now| Ok::<_, Infallible>(page.synced(&shared.core, now))))
 }
 
-fn modules(shared: &Shared) -> UsageLimitsModules<'_> {
-    UsageLimitsModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> UsageLimitsModules<'_> {
+    UsageLimitsModules {
+        core: &mut shared.core,
+    }
 }
 
 fn answer(screen: Result<Option<Limits>, String>) -> Option<Out> {

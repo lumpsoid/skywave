@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use skywave_present::policy::ReadMarker;
-use skywave_replica::{CallId, SessionId};
+use skywave_replica::{CallId, Core, SessionId};
 
 use super::{SessionModules, SessionPage, SessionScreen, Shown, State, ViewKind};
 
@@ -52,21 +52,16 @@ impl SessionPage {
     /// mark, else at most once per present's `READ_MARK_EVERY` by `now`. True
     /// once a mark is dispatched; a mark the core refuses is logged.
     pub fn mark_due(&mut self, now: Instant, modules: SessionModules<'_>) -> bool {
-        self.mark_read(now, false, modules)
+        self.mark_read(now, false, modules.core)
     }
 
     /// [`SessionPage::mark_due`], unthrottled with `force`: the page leaves the
     /// session, or the app goes away.
-    pub(super) fn mark_read(
-        &mut self,
-        now: Instant,
-        force: bool,
-        modules: SessionModules<'_>,
-    ) -> bool {
+    pub(super) fn mark_read(&mut self, now: Instant, force: bool, core: &mut Core) -> bool {
         let Some((session, on_screen)) = self.read_view() else {
             return false;
         };
-        let Some(last_seq) = modules.core.session_last_seq(session) else {
+        let Some(last_seq) = core.session_last_seq(session) else {
             return false;
         };
         let Some(held) = &mut self.held else {
@@ -75,7 +70,7 @@ impl SessionPage {
         let Some(action) = held.reading.marker.mark(now, last_seq, on_screen, force) else {
             return false;
         };
-        if let Err(error) = modules.core.dispatch(action) {
+        if let Err(error) = core.dispatch(action) {
             tracing::warn!(%error, "the session not marked read");
             return false;
         }
@@ -84,9 +79,9 @@ impl SessionPage {
 
     /// When [`SessionPage::mark_due`] has a mark to make: `now` for a first
     /// one; `None` while there is nothing to mark.
-    pub(super) fn read_wake(&self, now: Instant, modules: SessionModules<'_>) -> Option<Instant> {
+    pub(super) fn read_wake(&self, now: Instant, core: &Core) -> Option<Instant> {
         let (session, on_screen) = self.read_view()?;
-        let last_seq = modules.core.session_last_seq(session)?;
+        let last_seq = core.session_last_seq(session)?;
         self.held
             .as_ref()?
             .reading

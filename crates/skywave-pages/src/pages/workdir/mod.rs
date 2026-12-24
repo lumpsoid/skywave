@@ -50,10 +50,11 @@ pub enum WorkdirPageError {
     NoTarget,
 }
 
-/// The shared modules a workdir operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a workdir operation writes, lent for one call. Every
+/// operation writes, [`WorkdirPage::synced`] too: a look that finds a file's
+/// content missing asks for it.
 pub struct WorkdirModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 type Answer = Result<WorkdirScreen, WorkdirPageError>;
@@ -304,7 +305,7 @@ impl WorkdirPage {
         &mut self,
         modules: WorkdirModules<'_>,
         now: i64,
-        change: impl FnOnce(&mut Opened, &Core) -> Result<(), WorkdirPageError>,
+        change: impl FnOnce(&mut Opened, &mut Core) -> Result<(), WorkdirPageError>,
     ) -> Option<Answer> {
         let State::Open(open) = &mut self.state else {
             return None;
@@ -318,7 +319,7 @@ impl WorkdirPage {
 }
 
 impl Opened {
-    fn show(&mut self, pane: WorkdirPane, core: &Core) {
+    fn show(&mut self, pane: WorkdirPane, core: &mut Core) {
         if pane == self.pane {
             return;
         }
@@ -330,7 +331,7 @@ impl Opened {
         core.read_workdir(self.session, &self.pane);
     }
 
-    fn download(&self, path: String, core: &Core) -> Result<(), WorkdirPageError> {
+    fn download(&self, path: String, core: &mut Core) -> Result<(), WorkdirPageError> {
         save(
             core,
             Action::DownloadWorkdirFile {
@@ -346,13 +347,13 @@ impl Opened {
     }
 
     /// The page as the replica now has it, kept as the last answer.
-    fn answer(&mut self, core: &Core, now: i64) -> Answer {
+    fn answer(&mut self, core: &mut Core, now: i64) -> Answer {
         let answer = self.look(core, now);
         self.shown = Some(answer.clone());
         answer
     }
 
-    fn look(&mut self, core: &Core, now: i64) -> Answer {
+    fn look(&mut self, core: &mut Core, now: i64) -> Answer {
         let mut view = self.view(core)?;
         if self.want_content(&view, core) {
             view = self.view(core)?;
@@ -365,7 +366,7 @@ impl Opened {
 
     /// Asks for the content of the pane shown when its read brought one that
     /// is not here, once.
-    fn want_content(&mut self, view: &WorkdirView, core: &Core) -> bool {
+    fn want_content(&mut self, view: &WorkdirView, core: &mut Core) -> bool {
         let new = screen::shown_blob(view).filter(|blob| {
             matches!(blob.state, BlobState::NotDownloaded { .. }) && self.wanted != Some(blob.id)
         });
@@ -395,7 +396,7 @@ impl Opened {
 }
 
 /// Applies `action` to the replica.
-fn save(core: &Core, action: Action) -> Result<(), WorkdirPageError> {
+fn save(core: &mut Core, action: Action) -> Result<(), WorkdirPageError> {
     core.dispatch(action).map_err(|error| {
         tracing::warn!(%error, "a workdir page's change was not applied");
         WorkdirPageError::Storage

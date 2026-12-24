@@ -18976,7 +18976,7 @@ mod tests {
 
         #[test]
         fn workdir_a_failed_log_keeps_the_stored_log() {
-            let live = Live::new();
+            let mut live = Live::new();
             live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -19770,7 +19770,7 @@ mod tests {
             }
 
             /// Dispatches `action`; the one workdir read it asks for.
-            fn asked(&self, action: Action) -> (u64, WorkdirAsk) {
+            fn asked(&mut self, action: Action) -> (u64, WorkdirAsk) {
                 self.core.dispatch(action).unwrap();
                 match &self.requests()[..] {
                     [Request::Workdir { req, ask }] => (*req, ask.clone()),
@@ -19806,7 +19806,7 @@ mod tests {
         /// storage screen asks again all the same.
         #[test]
         fn a_blob_delete_the_log_settles_refreshes_an_open_storage_screen() {
-            let live = Live::new();
+            let mut live = Live::new();
             live.core
                 .dispatch(Action::Navigate(Route::Storage))
                 .unwrap();
@@ -19867,7 +19867,7 @@ mod tests {
 
         #[test]
         fn workdir_a_transport_error_and_a_failed_keep_the_stored_snapshot() {
-            let live = Live::new();
+            let mut live = Live::new();
             let diff = blob(10);
             let set = changes(vec![changed(
                 "a.rs",
@@ -19910,7 +19910,7 @@ mod tests {
 
         #[test]
         fn workdir_a_stale_answer_reaches_neither_model_nor_store() {
-            let live = Live::new();
+            let mut live = Live::new();
             let (old, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -19945,7 +19945,7 @@ mod tests {
 
         #[test]
         fn workdir_an_available_blob_survives_a_refresh_with_the_same_id() {
-            let live = Live::new();
+            let mut live = Live::new();
             let content = blob(4);
             let answer = file("a.txt", FileBody::Blob(content.clone()));
             let (req, ask) = live.asked(Action::OpenWorkdir {
@@ -19990,7 +19990,7 @@ mod tests {
 
         #[test]
         fn workdir_a_refresh_purges_what_nothing_names_any_more() {
-            let live = Live::new();
+            let mut live = Live::new();
             let (old, new) = (blob(3), blob(4));
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
@@ -20037,7 +20037,7 @@ mod tests {
         /// the current registration's lease still reports.
         #[test]
         fn workdir_refreshes_keep_only_the_leases_of_blobs_still_there() {
-            let live = Live::new();
+            let mut live = Live::new();
             let recurring = blob(3);
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
@@ -20053,7 +20053,8 @@ mod tests {
                 .workdir_answered(req, ask.clone(), Ok(diff(&recurring)))
                 .unwrap();
             let (_, first) = live.seam.leased_blob(recurring.id).unwrap().unwrap();
-            let held = || crate::client::lock(&live.core.shared.state).leases_held();
+            let shared = std::sync::Arc::clone(&live.core.shared);
+            let held = || crate::client::lock(&shared.state).leases_held();
             assert_eq!(held(), 1);
 
             for round in 0..50 {
@@ -20125,7 +20126,7 @@ mod tests {
         /// none.
         #[test]
         fn a_long_messages_blob_shows_and_its_delete_too() {
-            let live = Live::new();
+            let mut live = Live::new();
             let other = DeviceId::new();
             let (agent, imported) = (blob(40_000), blob(30_000));
             let event = |kind| Event {
@@ -20219,7 +20220,7 @@ mod tests {
         /// event's blob through the fate. The store and the model agree.
         #[test]
         fn blob_fates_purge_through_the_seam_and_show_in_the_views() {
-            let live = Live::new();
+            let mut live = Live::new();
             let me = crate::client::lock(&live.core.shared.state)
                 .model
                 .device()
@@ -20353,7 +20354,7 @@ mod tests {
         fn blob_fates_a_held_blob_waits_for_its_local_crop() {
             use crate::model::PendingCrop;
 
-            let live = Live::new();
+            let mut live = Live::new();
             let by = DeviceId::new();
             let (one, two) = (blob(400), blob(800));
             let result = |output: &BlobRef| ToolResult {
@@ -20503,7 +20504,7 @@ mod tests {
         #[test]
         fn workdir_an_answer_for_a_session_gone_writes_no_row() {
             // Deleted from this device while the read was in flight.
-            let live = Live::new();
+            let mut live = Live::new();
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -20543,7 +20544,7 @@ mod tests {
             assert!(live.seam.blob(content.id).unwrap().is_none());
 
             // Re-paired with another server while the read was in flight.
-            let live = Live::new();
+            let mut live = Live::new();
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -20558,7 +20559,7 @@ mod tests {
 
         #[test]
         fn workdir_eager_never_queues_a_workdir_blob_but_opening_its_pane_wants_it() {
-            let live = Live::new();
+            let mut live = Live::new();
             live.core
                 .dispatch(Action::SetBlobPolicy(BlobPolicy::Eager))
                 .unwrap();
@@ -20622,7 +20623,7 @@ mod tests {
             use super::*;
 
             /// A tool output in the live session, opened on its crop page.
-            fn opened(live: &Live, output: &BlobRef) {
+            fn opened(live: &mut Live, output: &BlobRef) {
                 live.seam
                     .apply_events(&EventBatch {
                         from: Seq(2),
@@ -20688,12 +20689,12 @@ mod tests {
             /// off the model, with a stale count dropped.
             #[test]
             fn crop_page_downloads_nothing_then_counts_what_it_downloads() {
-                let live = Live::new();
+                let mut live = Live::new();
                 live.core
                     .dispatch(Action::SetBlobPolicy(BlobPolicy::OnDemand))
                     .unwrap();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 assert!(
                     !live.requests().iter().any(|r| matches!(
                         r,
@@ -20769,9 +20770,9 @@ mod tests {
             /// returns there.
             #[test]
             fn crop_page_is_gone_once_its_blob_is_deleted_elsewhere() {
-                let live = Live::new();
+                let mut live = Live::new();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 // `opened` passes through the session; open from storage.
                 live.core
                     .dispatch(Action::Navigate(Route::Storage))
@@ -20816,9 +20817,9 @@ mod tests {
             /// back returns to that list, never to the blob's session.
             #[test]
             fn crop_page_opened_from_a_list_goes_back_to_it() {
-                let live = Live::new();
+                let mut live = Live::new();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 live.core
                     .dispatch(Action::Navigate(Route::ArchivedSessions))
                     .unwrap();
@@ -20853,9 +20854,9 @@ mod tests {
                         .count()
                 };
 
-                let live = Live::new();
+                let mut live = Live::new();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 live.core
                     .dispatch(Action::CropBlob {
                         blob: BlobId::new(),

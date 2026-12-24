@@ -116,6 +116,11 @@ impl Client {
         &self.core
     }
 
+    /// The core, to change it: what a key press dispatches.
+    pub fn core_mut(&mut self) -> &mut Core {
+        &mut self.core
+    }
+
     /// Runs `work` on a thread `name`, whose panic is sent to `events`.
     fn spawn(
         &mut self,

@@ -25,23 +25,25 @@ impl PageIntent for ServerAddressesIntent {
 /// Answers one server addresses intent with the page's screen, or its failure.
 /// Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut ServerAddressesPage,
     intent: ServerAddressesIntent,
 ) -> Vec<Out> {
-    let modules = modules(shared);
+    let core = &shared.core;
     let screen = match intent {
-        ServerAddressesIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, modules))),
+        ServerAddressesIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, core))),
         ServerAddressesIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
         ServerAddressesIntent::Connect { field_rev, address } => {
-            page.connect(field_rev, &address, modules)
+            page.connect(field_rev, &address, modules(shared))
         }
-        ServerAddressesIntent::Switch { address } => page.switch(&address, modules),
-        ServerAddressesIntent::Forget { address } => page.forget(&address, modules),
-        ServerAddressesIntent::UndoForget { address } => page.undo_forget(&address, modules),
+        ServerAddressesIntent::Switch { address } => page.switch(&address, modules(shared)),
+        ServerAddressesIntent::Forget { address } => page.forget(&address, modules(shared)),
+        ServerAddressesIntent::UndoForget { address } => {
+            page.undo_forget(&address, modules(shared))
+        }
     };
     let shown = match screen {
         Ok(screen) => screen.map(shown),
@@ -54,13 +56,15 @@ pub(crate) fn handle(
 
 /// The addresses after the replica changed, for a follow; `None` while closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut ServerAddressesPage) -> Option<Out> {
-    page.synced(modules(shared))
+    page.synced(&shared.core)
         .map(shown)
         .map(Out::ServerAddresses)
 }
 
-fn modules(shared: &Shared) -> ServerAddressesModules<'_> {
-    ServerAddressesModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> ServerAddressesModules<'_> {
+    ServerAddressesModules {
+        core: &mut shared.core,
+    }
 }
 
 fn shown(screen: ServerAddressesScreen) -> ServerAddressesShown {

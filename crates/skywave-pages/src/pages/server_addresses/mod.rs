@@ -36,10 +36,9 @@ pub enum ServerAddressesPageError {
     NotRestored(ServerAddress),
 }
 
-/// The shared modules a server addresses operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a server addresses operation writes, lent for one call.
 pub struct ServerAddressesModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 type Answer = Result<Option<ServerAddressesScreen>, ServerAddressesPageError>;
@@ -80,12 +79,8 @@ struct Forgotten {
 
 impl ServerAddressesPage {
     /// Opens the page for `visit`, with nothing to undo.
-    pub fn open(
-        &mut self,
-        visit: u32,
-        modules: ServerAddressesModules<'_>,
-    ) -> ServerAddressesScreen {
-        let settings = modules.core.settings();
+    pub fn open(&mut self, visit: u32, core: &Core) -> ServerAddressesScreen {
+        let settings = core.settings();
         let mut opened = Opened {
             visit,
             problem: None,
@@ -128,7 +123,7 @@ impl ServerAddressesPage {
                 Err(problem) => opened.problem = Some(problem),
             }
         }
-        Ok(self.synced(modules))
+        Ok(self.synced(modules.core))
     }
 
     /// Reaches the server at `address`, one of the others, from now on. One
@@ -140,7 +135,7 @@ impl ServerAddressesPage {
         if let Some(Forgotten { address, .. }) = listed(address, modules.core) {
             switch_to(address, modules.core)?;
         }
-        Ok(self.synced(modules))
+        Ok(self.synced(modules.core))
     }
 
     /// Drops `address` from the others, to be put back by
@@ -160,7 +155,7 @@ impl ServerAddressesPage {
             })?;
             opened.forgotten.push(listed);
         }
-        Ok(self.synced(modules))
+        Ok(self.synced(modules.core))
     }
 
     /// Puts `address` back where it was, if it is the one the screen offers;
@@ -184,15 +179,15 @@ impl ServerAddressesPage {
             })?;
             opened.forgotten.pop();
         }
-        Ok(self.synced(modules))
+        Ok(self.synced(modules.core))
     }
 
     /// The screen as the replica stands. `None` while closed.
-    pub fn synced(&mut self, modules: ServerAddressesModules<'_>) -> Option<ServerAddressesScreen> {
+    pub fn synced(&mut self, core: &Core) -> Option<ServerAddressesScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        Some(opened.screen(&modules.core.settings(), self.field_rev))
+        Some(opened.screen(&core.settings(), self.field_rev))
     }
 }
 
@@ -248,7 +243,7 @@ fn listed(address: &str, core: &Core) -> Option<Forgotten> {
 }
 
 /// Nothing changes for the address in use.
-fn switch_to(address: ServerAddress, core: &Core) -> Result<(), ServerAddressesPageError> {
+fn switch_to(address: ServerAddress, core: &mut Core) -> Result<(), ServerAddressesPageError> {
     let switch = Action::SetServerAddress {
         address: address.to_string(),
     };
@@ -288,7 +283,7 @@ mod tests {
         /// `others` are kept, in their order.
         fn with_others(others: &[&str]) -> Fixture {
             let dir = tempfile::tempdir().unwrap();
-            let core = Core::open_detached(dir.path()).unwrap();
+            let mut core = Core::open_detached(dir.path()).unwrap();
             let seam = core.seam();
             let mut path = others.iter().copied().chain(["srv:7443"]);
             let first = path.next().unwrap().parse().unwrap();
@@ -304,7 +299,7 @@ mod tests {
                 seam,
                 page: ServerAddressesPage::default(),
             };
-            let shown = fixture.call(|page, modules| Ok(Some(page.open(1, modules))));
+            let shown = fixture.call(|page, modules| Ok(Some(page.open(1, modules.core))));
             assert_eq!(shown.current, "srv:7443");
             assert_eq!(shown.others, others);
             fixture
@@ -314,7 +309,12 @@ mod tests {
             &mut self,
             op: impl FnOnce(&mut ServerAddressesPage, ServerAddressesModules<'_>) -> Answer,
         ) -> Answer {
-            op(&mut self.page, ServerAddressesModules { core: &self.core })
+            op(
+                &mut self.page,
+                ServerAddressesModules {
+                    core: &mut self.core,
+                },
+            )
         }
 
         fn call(
@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn a_typed_address_is_taken_once_and_empties_the_field() {
         let mut f = Fixture::with_others(&[]);
-        let rev = f.call(|page, m| Ok(page.synced(m))).field_rev;
+        let rev = f.call(|page, m| Ok(page.synced(m.core))).field_rev;
         let shown = f.call(|page, m| page.connect(rev, " VPN ", m));
         assert_eq!(shown.current, "vpn:7443");
         assert_eq!(shown.others, ["srv:7443"]);
@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn a_listed_address_is_switched_to_and_no_other() {
         let mut f = Fixture::with_others(&["home:7443", "vpn:7443"]);
-        let before = f.call(|page, m| Ok(page.synced(m)));
+        let before = f.call(|page, m| Ok(page.synced(m.core)));
         assert_eq!(f.call(|page, m| page.switch("lan:7443", m)), before);
         let shown = f.call(|page, m| page.switch("home:7443", m));
         assert_eq!(shown.current, "home:7443");
@@ -421,7 +421,7 @@ mod tests {
         f.seam
             .pairing_succeeded(&address, credentials("BBBB"))
             .unwrap();
-        let shown = f.call(|page, m| Ok(page.synced(m)));
+        let shown = f.call(|page, m| Ok(page.synced(m.core)));
         assert_eq!(shown.current, "other:7443");
         assert_eq!(shown.forgotten, None);
     }
@@ -446,15 +446,19 @@ mod tests {
                 "vpn".parse().unwrap()
             ))
         );
-        assert_eq!(f.call(|page, m| Ok(page.synced(m))), before);
+        assert_eq!(f.call(|page, m| Ok(page.synced(m.core))), before);
     }
 
     #[test]
     fn closed_it_answers_nothing_and_an_old_close_leaves_it_open() {
         let mut f = Fixture::with_others(&["vpn:7443"]);
-        f.call(|page, m| Ok(Some(page.open(2, m))));
+        f.call(|page, m| Ok(Some(page.open(2, m.core))));
         f.page.close(1);
-        assert!(f.try_call(|page, m| Ok(page.synced(m))).unwrap().is_some());
+        assert!(
+            f.try_call(|page, m| Ok(page.synced(m.core)))
+                .unwrap()
+                .is_some()
+        );
         f.page.close(2);
         for op in [
             ServerAddressesPage::switch,

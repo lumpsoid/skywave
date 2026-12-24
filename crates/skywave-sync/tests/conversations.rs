@@ -50,8 +50,8 @@ async fn a_conversation_picked_and_continued_shows_as_continued() {
             items: adopted_history(1, 10),
         },
     );
-    let client = Client::open(config());
-    daemon.pair(&client, &daemon.addr.to_string()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &daemon.addr.to_string()).await;
 
     client.dispatch(Action::ListConversations);
     let view = client

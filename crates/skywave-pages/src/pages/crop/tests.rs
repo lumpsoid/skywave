@@ -79,14 +79,19 @@ impl Fixture {
     }
 
     fn on<T>(&mut self, op: impl FnOnce(&mut CropPage, CropModules<'_>) -> T) -> T {
-        op(&mut self.page, CropModules { core: &self.core })
+        op(
+            &mut self.page,
+            CropModules {
+                core: &mut self.core,
+            },
+        )
     }
 
     fn open(&mut self) -> Crop {
         let output = self.output;
-        crop(Some(
-            self.on(|page, modules| page.open(1, output, "make", modules)),
-        ))
+        crop(Some(self.on(|page, modules| {
+            page.open(1, output, "make", modules.core)
+        })))
     }
 
     /// The output is on this device.
@@ -120,7 +125,7 @@ impl Fixture {
     /// Hands the page the index it asked for in request `req`.
     fn indexed(&mut self, req: u64) -> Option<CropScreen> {
         let index = self.index();
-        self.on(|page, modules| page.indexed(req, Ok(index), modules))
+        self.on(|page, modules| page.indexed(req, Ok(index), modules.core))
     }
 
     /// The windows asked for since the last call, each with its request's id.
@@ -145,12 +150,12 @@ impl Fixture {
             .index()
             .texts(window.start.into()..window.end.into())
             .unwrap();
-        self.on(|page, modules| page.lines_read(req, Ok(texts), modules))
+        self.on(|page, modules| page.lines_read(req, Ok(texts), modules.core))
     }
 
     /// The page once the lines it asks for by `show_lines` are read.
     fn show_lines(&mut self, from: u32, count: u32) -> Ready {
-        self.on(|page, modules| page.show_lines(from, count, modules));
+        self.on(|page, modules| page.show_lines(from, count, modules.core));
         let (req, window) = self.window();
         ready(self.lines_read(req, window))
     }
@@ -209,11 +214,11 @@ fn an_output_not_here_offers_its_download_and_is_indexed_once_it_came() {
     assert!(f.asked().is_empty());
 
     f.downloaded();
-    let page = crop(f.on(|page, modules| page.synced(modules)));
+    let page = crop(f.on(|page, modules| page.synced(modules.core)));
     assert_eq!(message(&page.content), "Counting its lines…");
     let asked = f.asked();
     assert_eq!(asked.len(), 1);
-    assert_eq!(f.on(|page, modules| page.synced(modules)), None);
+    assert_eq!(f.on(|page, modules| page.synced(modules.core)), None);
     assert!(f.asked().is_empty(), "asked for once");
 
     assert_eq!(f.indexed(asked[0] + 1), None);
@@ -239,9 +244,9 @@ fn an_index_for_a_page_closed_or_on_another_output_since_changes_nothing() {
     f.open();
     let late = f.asked()[0];
     let other = BlobId::new();
-    let opened = f.on(|page, modules| page.open(2, other, "test", modules));
+    let opened = f.on(|page, modules| page.open(2, other, "test", modules.core));
     assert_eq!(f.indexed(late), None);
-    let page = f.on(|page, modules| page.show_lines(0, 3, modules));
+    let page = f.on(|page, modules| page.show_lines(0, 3, modules.core));
     assert_eq!(page, Some(opened));
     assert!(f.windows().is_empty());
 }
@@ -251,10 +256,10 @@ fn an_index_for_a_page_closed_or_on_another_output_since_changes_nothing() {
 #[test]
 fn lines_asked_for_while_others_are_read_come_next() {
     let mut f = Fixture::ready();
-    let shown = ready(f.on(|page, modules| page.show_lines(0, 3, modules)));
+    let shown = ready(f.on(|page, modules| page.show_lines(0, 3, modules.core)));
     assert_eq!(shown.window, None);
-    f.on(|page, modules| page.show_lines(10, 3, modules));
-    f.on(|page, modules| page.show_lines(20, 3, modules));
+    f.on(|page, modules| page.show_lines(10, 3, modules.core));
+    f.on(|page, modules| page.show_lines(20, 3, modules.core));
     let (first, window) = f.window();
     assert_eq!(window, 0..3);
 
@@ -263,7 +268,7 @@ fn lines_asked_for_while_others_are_read_come_next() {
     assert_eq!(shown.window.unwrap().from, 0);
     let (second, window) = f.window();
     assert_eq!(window, 20..23);
-    let shown = ready(f.on(|page, modules| page.toggle(0, 0, modules)));
+    let shown = ready(f.on(|page, modules| page.toggle(0, 0, modules.core)));
     assert!(shown.window.unwrap().lines[0].kept);
     let shown = ready(f.lines_read(second, window));
     assert_eq!(shown.window.unwrap().from, 20);
@@ -277,11 +282,11 @@ fn an_output_that_went_is_indexed_and_read_anew_once_it_is_back() {
     f.seam
         .blob_status(f.output, BlobStatus::NotDownloaded)
         .unwrap();
-    let page = crop(f.on(|page, modules| page.synced(modules)));
+    let page = crop(f.on(|page, modules| page.synced(modules.core)));
     assert!(message(&page.content).starts_with("This output isn't on this device"));
 
     f.downloaded();
-    f.on(|page, modules| page.synced(modules));
+    f.on(|page, modules| page.synced(modules.core));
     let req = f.asked()[0];
     assert_eq!(ready(f.indexed(req)).window, None);
     let (req, window) = f.window();
@@ -294,14 +299,14 @@ fn an_output_that_cannot_be_read_says_why() {
     f.downloaded();
     f.open();
     let req = f.asked()[0];
-    let screen = f.on(|page, modules| page.indexed(req, Err("denied".into()), modules));
+    let screen = f.on(|page, modules| page.indexed(req, Err("denied".into()), modules.core));
     let content = crop(screen).content;
     assert_eq!(message(&content), "Cannot read it here: denied");
 
     let mut f = Fixture::ready();
-    f.on(|page, modules| page.show_lines(0, 3, modules));
+    f.on(|page, modules| page.show_lines(0, 3, modules.core));
     let (req, _) = f.window();
-    let screen = f.on(|page, modules| page.lines_read(req, Err("gone".into()), modules));
+    let screen = f.on(|page, modules| page.lines_read(req, Err("gone".into()), modules.core));
     let content = crop(screen).content;
     assert_eq!(message(&content), "Cannot read it here: gone");
 }
@@ -309,7 +314,7 @@ fn an_output_that_cannot_be_read_says_why() {
 #[test]
 fn the_window_is_cleaned_cut_to_the_lines_there_are_and_marks_the_kept() {
     let mut f = Fixture::ready();
-    f.on(|page, modules| page.set_keep(&[span(40, 10), span(1, 45)], modules));
+    f.on(|page, modules| page.set_keep(&[span(40, 10), span(1, 45)], modules.core));
     let shown = f.show_lines(0, 3);
     assert_eq!(shown.keep, [span(1, 49)]);
     let line = |text: &str, kept| Line {
@@ -335,10 +340,10 @@ fn the_window_is_cleaned_cut_to_the_lines_there_are_and_marks_the_kept() {
 #[test]
 fn toggles_build_on_each_other_and_ignore_lines_not_there() {
     let mut f = Fixture::ready();
-    f.on(|page, modules| page.toggle(9, 3, modules));
-    let shown = ready(f.on(|page, modules| page.toggle(4, 4, modules)));
+    f.on(|page, modules| page.toggle(9, 3, modules.core));
+    let shown = ready(f.on(|page, modules| page.toggle(4, 4, modules.core)));
     assert_eq!(shown.keep, [span(3, 1), span(5, 5)]);
-    let shown = ready(f.on(|page, modules| page.toggle(59, 60, modules)));
+    let shown = ready(f.on(|page, modules| page.toggle(59, 60, modules.core)));
     assert_eq!(shown.keep, [span(3, 1), span(5, 5)]);
 }
 
@@ -346,7 +351,7 @@ fn toggles_build_on_each_other_and_ignore_lines_not_there() {
 fn a_confirmed_crop_is_queued_and_ends_the_page() {
     let mut f = Fixture::ready();
     let output = f.output;
-    let shown = ready(f.on(|page, modules| page.set_keep(&[span(0, 50)], modules)));
+    let shown = ready(f.on(|page, modules| page.set_keep(&[span(0, 50)], modules.core)));
     assert_eq!(shown.confirmation, Some(crop_confirmation(50, 60)));
 
     // Not the selection on screen: nothing is queued.
@@ -364,7 +369,7 @@ fn a_confirmed_crop_is_queued_and_ends_the_page() {
     f.open();
     let req = f.asked()[0];
     f.indexed(req);
-    let page = crop(f.on(|page, modules| page.set_keep(&[span(0, 50)], modules)));
+    let page = crop(f.on(|page, modules| page.set_keep(&[span(0, 50)], modules.core)));
     let note = page.pending.unwrap();
     assert_eq!(note.note, "Crop queued");
     assert!(matches!(page.content, Content::Ready(ready) if ready.confirmation.is_none()));
@@ -377,14 +382,14 @@ fn a_confirmed_crop_is_queued_and_ends_the_page() {
 #[test]
 fn a_crop_that_cannot_be_saved_says_so_and_keeps_the_selection() {
     let mut f = Fixture::ready();
-    f.on(|page, modules| page.set_keep(&[span(0, 50)], modules));
+    f.on(|page, modules| page.set_keep(&[span(0, 50)], modules.core));
     f.core.db().refuse_writes().unwrap();
     let screen = f.on(|page, modules| page.crop(&[span(0, 50)], modules));
     let error = CropPageError::NotCropped {
         title: "make".into(),
     };
     assert_eq!(screen, Err(error));
-    let shown = ready(f.on(|page, modules| page.show_lines(0, 1, modules)));
+    let shown = ready(f.on(|page, modules| page.show_lines(0, 1, modules.core)));
     assert_eq!(shown.keep, [span(0, 50)]);
 }
 
@@ -396,7 +401,7 @@ fn an_output_deleted_elsewhere_leaves_nothing_to_crop() {
         holds: skywave_proto::BlobUse::ShellOutput,
         by: DeviceId::new(),
     });
-    let page = crop(f.on(|page, modules| page.synced(modules)));
+    let page = crop(f.on(|page, modules| page.synced(modules.core)));
     assert!(message(&page.content).starts_with("This output was deleted or cropped since"));
 }
 
@@ -407,6 +412,6 @@ fn only_its_own_close_ends_the_page() {
     f.page.close(2);
     assert!(f.page.is_open());
     f.page.close(1);
-    assert_eq!(f.on(|page, modules| page.toggle(0, 0, modules)), None);
-    assert_eq!(f.on(|page, modules| page.synced(modules)), None);
+    assert_eq!(f.on(|page, modules| page.toggle(0, 0, modules.core)), None);
+    assert_eq!(f.on(|page, modules| page.synced(modules.core)), None);
 }

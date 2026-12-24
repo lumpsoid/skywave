@@ -44,7 +44,7 @@ impl Limits {
 
 /// Asks for the limits again, keeping those last read until the answer.
 /// While they are asked for already, nothing changes.
-pub fn refresh(core: &Core) {
+pub fn refresh(core: &mut Core) {
     match core.usage_limits().status {
         UsageLimitsStatus::Loading => {}
         UsageLimitsStatus::Idle | UsageLimitsStatus::Unavailable(_) => core.refresh_usage_limits(),

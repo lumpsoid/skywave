@@ -3,7 +3,7 @@
 //! session list's prompt for a new session, nothing completes its workdir.
 
 use skywave_present::text::clean_line;
-use skywave_replica::{Action, Outgoing, PendingSession, SessionId};
+use skywave_replica::{Action, Core, Outgoing, PendingSession, SessionId};
 
 use crate::prompt_fields::{PromptField, PromptFields};
 
@@ -33,7 +33,7 @@ impl SessionPage {
     /// create asked for. Changes nothing unless the create was refused; an
     /// open prompt stays as it is (a second tap).
     pub fn start_recreate(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
-        let refused = refused_create(session, modules);
+        let refused = refused_create(session, modules.core);
         if let State::Open {
             session: open,
             recreate,
@@ -51,7 +51,7 @@ impl SessionPage {
                 pending.worktree.as_deref().unwrap_or_default(),
             ));
         }
-        Ok(self.current(modules))
+        Ok(self.current(modules.core))
     }
 
     /// Takes `text` as the user typed it into the prompt's `field`, filled at
@@ -67,7 +67,7 @@ impl SessionPage {
         if let Some(prompt) = self.recreate_on(session) {
             prompt.edit(field, rev, text);
         }
-        Ok(self.current(modules))
+        Ok(self.current(modules.core))
     }
 
     /// Queues the create again with what the prompt holds, stored before this
@@ -90,7 +90,7 @@ impl SessionPage {
             }
             self.close_recreate();
         }
-        Ok(self.current(modules))
+        Ok(self.current(modules.core))
     }
 
     /// Closes the prompt; nothing is sent.
@@ -98,7 +98,7 @@ impl SessionPage {
         if self.recreate_on(session).is_some() {
             self.close_recreate();
         }
-        Ok(self.current(modules))
+        Ok(self.current(modules.core))
     }
 
     /// The open prompt, while the page is open on `session`.
@@ -132,10 +132,8 @@ pub(super) fn recreate_screen(fields: &PromptFields) -> Recreate {
 }
 
 /// `session`'s create, if the server refused it.
-fn refused_create(session: SessionId, modules: SessionModules<'_>) -> Option<PendingSession> {
-    modules
-        .core
-        .session_timeline(session)?
+fn refused_create(session: SessionId, core: &Core) -> Option<PendingSession> {
+    core.session_timeline(session)?
         .creating
         .filter(|pending| matches!(pending.outgoing, Outgoing::Failed(_)))
 }

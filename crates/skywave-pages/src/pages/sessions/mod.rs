@@ -92,11 +92,10 @@ pub enum SessionsPageError {
     Preferences(#[from] PreferencesError),
 }
 
-/// The shared modules a session list operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a session list operation writes, lent for one call.
 pub struct SessionsModules<'a> {
-    pub core: &'a Core,
-    pub preferences: &'a Preferences,
+    pub core: &'a mut Core,
+    pub preferences: &'a mut Preferences,
 }
 
 /// The session list page.
@@ -157,10 +156,11 @@ impl SessionsPage {
         &mut self,
         visit: u32,
         list: ListKind,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> SessionsScreen {
-        let screen = screen(modules, list, None, None, self.next_session, now);
+        let screen = screen(core, preferences, list, None, None, self.next_session, now);
         self.state = State::Open(Opened {
             visit,
             list,
@@ -188,7 +188,8 @@ impl SessionsPage {
     pub fn show(
         &mut self,
         list: ListKind,
-        modules: SessionsModules<'_>,
+        core: &Core,
+        preferences: &Preferences,
         now: i64,
     ) -> Option<SessionsScreen> {
         if let State::Open(opened) = &mut self.state {
@@ -197,22 +198,16 @@ impl SessionsPage {
                 opened.prompt = None;
             }
         }
-        self.answer(modules, now)
+        self.answer(core, preferences, now)
     }
 
     /// Lays every list out plain, or by project, stored on this device before
     /// this returns. `None` while closed, and then nothing changes.
-    pub fn set_plain(
-        &mut self,
-        plain: bool,
-        core: &Core,
-        preferences: &mut Preferences,
-        now: i64,
-    ) -> Answer {
+    pub fn set_plain(&mut self, plain: bool, modules: SessionsModules<'_>, now: i64) -> Answer {
         if self.is_open() {
-            preferences.set_plain_list(plain)?;
+            modules.preferences.set_plain_list(plain)?;
         }
-        Ok(self.answer(SessionsModules { core, preferences }, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Queues archiving `session`, or bringing it back. One that already is
@@ -224,7 +219,7 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Answer {
-        if let Some(row) = self.find(session, modules)
+        if let Some(row) = self.find(session, modules.core)
             && row.archived != archived
         {
             let action = Action::SetSessionArchived {
@@ -240,7 +235,7 @@ impl SessionsPage {
                 }
             })?;
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Queues renaming `session` to `name`; a blank one restores the default
@@ -252,7 +247,7 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Answer {
-        if let Some(row) = self.find(session, modules) {
+        if let Some(row) = self.find(session, modules.core) {
             let action = Action::RenameSession {
                 session_id: session,
                 name: name.clone(),
@@ -262,7 +257,7 @@ impl SessionsPage {
                 name: clean_line(&name),
             })?;
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Deletes `session` from this device, or queues deleting it everywhere.
@@ -275,7 +270,7 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Answer {
-        if let Some(row) = self.find(session, modules) {
+        if let Some(row) = self.find(session, modules.core) {
             let (offered, action) = match from {
                 DeleteFrom::ThisDevice => (
                     row.deletable,
@@ -296,7 +291,7 @@ impl SessionsPage {
                 })?;
             }
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Queues the removal of `session`'s worktree. One its row does not offer
@@ -325,7 +320,7 @@ impl SessionsPage {
                 }
             })?;
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Queues `new`, a new session in `session`'s directory, which the screen
@@ -342,7 +337,7 @@ impl SessionsPage {
         now: i64,
     ) -> Answer {
         if new == self.next_session
-            && let Some(row) = self.find(session, modules)
+            && let Some(row) = self.find(session, modules.core)
             && let Some(workdir) = row.workdir
         {
             let action = Action::CreateSessionLike {
@@ -355,7 +350,7 @@ impl SessionsPage {
             self.next_session = fresh;
             self.made(new, modules.core);
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Takes the refused creation `command` off the list. One the screen does
@@ -377,21 +372,27 @@ impl SessionsPage {
                 }
             })?;
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// The screen after the replica changed or time passed. `None` while
     /// closed, and when it is the one already shown: a working agent changes
     /// the replica all the time, and its row seldom.
-    pub fn synced(&mut self, modules: SessionsModules<'_>, now: i64) -> Option<SessionsScreen> {
+    pub fn synced(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SessionsScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
         if let Some(prompt) = &mut opened.prompt {
-            prompt.synced(modules.core, &mut self.counters);
+            prompt.synced(core, &mut self.counters);
         }
         let screen = screen(
-            modules,
+            core,
+            preferences,
             opened.list,
             opened.prompt.as_deref(),
             opened.opened,
@@ -406,12 +407,18 @@ impl SessionsPage {
     }
 
     /// The screen as it stands, taken as shown; `None` while closed.
-    fn answer(&mut self, modules: SessionsModules<'_>, now: i64) -> Option<SessionsScreen> {
+    fn answer(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SessionsScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
         let screen = screen(
-            modules,
+            core,
+            preferences,
             opened.list,
             opened.prompt.as_deref(),
             opened.opened,
@@ -434,13 +441,11 @@ impl SessionsPage {
 
     /// `session` on whichever list it is now: another device may have moved it
     /// since the tap. `None` while closed.
-    fn find(&self, session: SessionId, modules: SessionsModules<'_>) -> Option<SessionRow> {
+    fn find(&self, session: SessionId, core: &Core) -> Option<SessionRow> {
         if !self.is_open() {
             return None;
         }
-        modules
-            .core
-            .sessions(ListKind::All)
+        core.sessions(ListKind::All)
             .sessions
             .into_iter()
             .find(|row| row.id == session)
@@ -450,7 +455,7 @@ impl SessionsPage {
 /// Applies `action`, which stores what it changes; `failure` names what a
 /// refused write left undone.
 fn save(
-    core: &Core,
+    core: &mut Core,
     action: Action,
     failure: impl FnOnce() -> SessionsPageError,
 ) -> Result<(), SessionsPageError> {
@@ -461,14 +466,14 @@ fn save(
 }
 
 fn screen(
-    modules: SessionsModules<'_>,
+    core: &Core,
+    preferences: &Preferences,
     list: ListKind,
     prompt: Option<&Prompt>,
     opened: Option<SessionId>,
     next_session: SessionId,
     now: i64,
 ) -> SessionsScreen {
-    let SessionsModules { core, preferences } = modules;
     let view = core.sessions(list);
     let removable: HashSet<SessionId> = core
         .worktree_sessions()
@@ -503,7 +508,7 @@ mod tests {
         CommandKind, CommandResult, ContextId, Event, EventBatch, EventKind, ImportOutcome,
         RejectReason, Worktree,
     };
-    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Route, Screen, Seam, Seq};
+    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Seam, Seq};
 
     use super::*;
 
@@ -587,19 +592,20 @@ mod tests {
         }
 
         pub(super) fn open(&mut self, list: ListKind) -> SessionsScreen {
-            let modules = SessionsModules {
-                core: &self.core,
-                preferences: &self.preferences,
-            };
-            self.page.open(1, list, modules, self.now)
+            self.page
+                .open(1, list, &self.core, &self.preferences, self.now)
         }
 
         pub(super) fn synced(&mut self) -> Option<SessionsScreen> {
-            let modules = SessionsModules {
-                core: &self.core,
-                preferences: &self.preferences,
-            };
-            self.page.synced(modules, self.now)
+            self.page.synced(&self.core, &self.preferences, self.now)
+        }
+
+        /// What `operation`, which only reads, answers.
+        pub(super) fn reads<T>(
+            &mut self,
+            operation: impl FnOnce(&mut SessionsPage, &Core, &Preferences, i64) -> T,
+        ) -> T {
+            operation(&mut self.page, &self.core, &self.preferences, self.now)
         }
 
         /// What `operation` of the page answers.
@@ -610,8 +616,8 @@ mod tests {
             operation(
                 &mut self.page,
                 SessionsModules {
-                    core: &self.core,
-                    preferences: &self.preferences,
+                    core: &mut self.core,
+                    preferences: &mut self.preferences,
                 },
                 self.now,
             )
@@ -649,15 +655,16 @@ mod tests {
         assert_eq!(ids(&active), [live]);
         assert!(active.can_create && !active.marks_archived);
 
-        let modules = SessionsModules {
-            core: &f.core,
-            preferences: &f.preferences,
+        let show = |list| {
+            move |page: &mut SessionsPage, core: &Core, prefs: &Preferences, now| {
+                page.show(list, core, prefs, now).unwrap()
+            }
         };
-        let archived = f.page.show(ListKind::Archived, modules, f.now).unwrap();
+        let archived = f.reads(show(ListKind::Archived));
         assert_eq!(ids(&archived), [old]);
         assert!(!archived.can_create && !archived.marks_archived);
 
-        let all = f.page.show(ListKind::All, modules, f.now).unwrap();
+        let all = f.reads(show(ListKind::All));
         assert_eq!(all.rows.len(), 2);
         assert!(!all.can_create && all.marks_archived);
         assert!(all.rows.iter().all(|row| row.archived == (row.id == old)));
@@ -857,10 +864,6 @@ mod tests {
         };
         assert_eq!(first, first_fresh, "the next tap starts another");
         assert_eq!(second, first, "the late tap took none");
-        assert!(matches!(f.core.screen(), Screen::Session(_)));
-        f.core
-            .dispatch(Action::Navigate(Route::SessionList))
-            .unwrap();
         let creating = f.open(ListKind::Active).creating;
         let [waiting] = &creating[..] else {
             panic!("one creation: {creating:?}");
@@ -934,8 +937,7 @@ mod tests {
         let mut f = Fixture::new();
         assert!(!f.open(ListKind::Active).plain);
         let plain = f
-            .page
-            .set_plain(true, &f.core, &mut f.preferences, f.now)
+            .does(|page, m, now| page.set_plain(true, m, now))
             .unwrap()
             .unwrap();
         assert!(plain.plain);
@@ -948,7 +950,7 @@ mod tests {
         f.open(ListKind::Active);
         f.core.db().refuse_writes().unwrap();
         assert_eq!(
-            f.page.set_plain(true, &f.core, &mut f.preferences, f.now),
+            f.does(|page, m, now| page.set_plain(true, m, now)),
             Err(SessionsPageError::Preferences(PreferencesError::NotSaved))
         );
         assert!(!f.preferences.plain_list());
@@ -958,7 +960,7 @@ mod tests {
     fn closed_the_layout_does_not_change() {
         let mut f = Fixture::new();
         assert_eq!(
-            f.page.set_plain(true, &f.core, &mut f.preferences, f.now),
+            f.does(|page, m, now| page.set_plain(true, m, now)),
             Ok(None)
         );
         assert!(!f.preferences.plain_list());

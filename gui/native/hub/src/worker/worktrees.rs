@@ -30,20 +30,22 @@ impl PageIntent for WorktreesIntent {
 /// Answers one worktrees intent with the page's screen, or its failure.
 /// Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut WorktreesPage,
     intent: WorktreesIntent,
 ) -> Vec<Out> {
-    let modules = modules(shared);
     let screen = match intent {
-        WorktreesIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, modules))),
+        WorktreesIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, &shared.core))),
         WorktreesIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
-        WorktreesIntent::Refresh => Ok(page.refresh(modules)),
+        WorktreesIntent::Refresh => Ok(page.refresh(&shared.core)),
         WorktreesIntent::RemoveWorktree { session_id } => intents::id("session", &session_id)
             .and_then(|session| {
+                let modules = WorktreesModules {
+                    core: &mut shared.core,
+                };
                 page.remove(session, modules)
                     .map_err(|error| error.to_string())
             }),
@@ -62,18 +64,14 @@ pub(crate) fn listed(
     req: u64,
     result: Result<WorktreeList, TransportError>,
 ) -> Vec<Out> {
-    let screen = page.listed(req, result, modules(shared));
+    let screen = page.listed(req, result, &shared.core);
     screen.map(shown).map(Out::Worktrees).into_iter().collect()
 }
 
 /// The worktrees screen after the replica changed, for a follow; `None` while
 /// closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut WorktreesPage) -> Option<Out> {
-    page.synced(modules(shared)).map(shown).map(Out::Worktrees)
-}
-
-fn modules(shared: &Shared) -> WorktreesModules<'_> {
-    WorktreesModules { core: &shared.core }
+    page.synced(&shared.core).map(shown).map(Out::Worktrees)
 }
 
 fn shown(screen: WorktreesScreen) -> WorktreesShown {

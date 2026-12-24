@@ -27,7 +27,7 @@ impl PageIntent for ApprovalsIntent {
 /// Answers one approvals intent with the page's screen, or its failure.
 /// Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut ApprovalsPage,
     intent: ApprovalsIntent,
 ) -> Vec<Out> {
@@ -39,13 +39,17 @@ pub(crate) fn handle(
 }
 
 fn screen(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut ApprovalsPage,
     intent: ApprovalsIntent,
 ) -> Result<Option<ApprovalsScreen>, String> {
-    let modules = modules(shared);
+    let modules = ApprovalsModules {
+        core: &mut shared.core,
+    };
     let answer = match intent {
-        ApprovalsIntent::Open { epoch: _, visit } => return Ok(Some(page.open(visit, modules))),
+        ApprovalsIntent::Open { epoch: _, visit } => {
+            return Ok(Some(page.open(visit, modules.core)));
+        }
         ApprovalsIntent::Close { visit } => {
             page.close(visit);
             return Ok(None);
@@ -70,11 +74,7 @@ fn screen(
 /// The list if the replica's change changed it, for a follow; `None` while
 /// closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut ApprovalsPage) -> Option<Out> {
-    page.synced(modules(shared)).map(shown).map(Out::Approvals)
-}
-
-fn modules(shared: &Shared) -> ApprovalsModules<'_> {
-    ApprovalsModules { core: &shared.core }
+    page.synced(&shared.core).map(shown).map(Out::Approvals)
 }
 
 fn shown(screen: ApprovalsScreen) -> ApprovalsShown {

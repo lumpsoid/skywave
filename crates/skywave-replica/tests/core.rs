@@ -70,7 +70,7 @@ fn drain(requests: &Receiver<Request>) -> Vec<Request> {
 
 /// A core over `dir` paired through the seam, with its request channel.
 fn paired_core(dir: &Path) -> (Core, Seam, Receiver<Request>, DeviceId) {
-    let core = Core::open_detached(dir).unwrap();
+    let mut core = Core::open_detached(dir).unwrap();
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
     core.dispatch(Action::Pair {
@@ -106,7 +106,7 @@ fn session_view(screen: &Screen) -> &SessionView {
 #[test]
 fn pairing_runs_through_the_seam_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     assert!(matches!(core.screen(), Screen::Pairing(_)));
     assert_eq!(core.link_facts().link, Link::Unpaired);
 
@@ -171,7 +171,7 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
     assert_eq!(current_address(&seam), addr("srv:7443"));
 }
 
-fn settings_view(core: &Core) -> SettingsView {
+fn settings_view(core: &mut Core) -> SettingsView {
     core.dispatch(Action::Navigate(Route::Settings)).unwrap();
     match core.screen() {
         Screen::Settings(view) => view,
@@ -182,7 +182,7 @@ fn settings_view(core: &Core) -> SettingsView {
 #[test]
 fn a_new_server_address_reconnects_keeps_the_pairing_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, device) = paired_core(dir.path());
+    let (mut core, seam, requests, device) = paired_core(dir.path());
     core.dispatch(Action::CreateSession {
         session_id: SessionId::new(),
         workdir: "/srv/a".into(),
@@ -197,13 +197,13 @@ fn a_new_server_address_reconnects_keeps_the_pairing_and_survives_restart() {
     })
     .unwrap();
     assert_connects(&drain(&requests), &seam);
-    let settings = settings_view(&core);
+    let settings = settings_view(&mut core);
     assert_eq!(settings.server_address, Some(addr("10.0.0.7:7443")));
     assert_eq!(settings.device_id, Some(device));
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
-    let settings = settings_view(&core);
+    let mut core = Core::open_detached(dir.path()).unwrap();
+    let settings = settings_view(&mut core);
     assert_eq!(settings.server_address, Some(addr("10.0.0.7:7443")));
     assert_eq!(settings.device_id, Some(device), "no re-pairing");
     core.dispatch(Action::Navigate(Route::SessionList)).unwrap();
@@ -219,7 +219,7 @@ fn a_new_server_address_reconnects_keeps_the_pairing_and_survives_restart() {
 #[test]
 fn pairing_again_keeps_the_left_address_until_another_server() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, _) = paired_core(dir.path());
+    let (mut core, seam, _requests, _) = paired_core(dir.path());
     core.dispatch(Action::SetServerAddress {
         address: "vpn:7443".into(),
     })
@@ -229,7 +229,7 @@ fn pairing_again_keeps_the_left_address_until_another_server() {
     seam.pairing_succeeded(&addr("lan:7443"), same_ca).unwrap();
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     let seam = core.seam();
     let pairing = seam.pairing().unwrap();
     assert_eq!(pairing.credentials.device_id, device);
@@ -239,7 +239,7 @@ fn pairing_again_keeps_the_left_address_until_another_server() {
         [addr("srv:7443"), addr("vpn:7443")]
     );
     assert_eq!(
-        settings_view(&core).other_addresses,
+        settings_view(&mut core).other_addresses,
         [addr("srv:7443"), addr("vpn:7443")]
     );
 
@@ -249,7 +249,7 @@ fn pairing_again_keeps_the_left_address_until_another_server() {
     };
     seam.pairing_succeeded(&addr("lan:7443"), other_ca).unwrap();
     assert!(seam.pairing().unwrap().addresses.others().is_empty());
-    assert!(settings_view(&core).other_addresses.is_empty());
+    assert!(settings_view(&mut core).other_addresses.is_empty());
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn settings_show_the_pinned_server_fingerprint_also_after_restart() {
     let expected = Fingerprint::of_der(ca.der());
 
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     let seam = core.seam();
     let credentials = PairedCredentials {
         ca_cert_pem: ca.pem(),
@@ -270,11 +270,11 @@ fn settings_show_the_pinned_server_fingerprint_also_after_restart() {
     };
     seam.pairing_succeeded(&addr("srv:7443"), credentials)
         .unwrap();
-    assert_eq!(settings_view(&core).server_fingerprint, Some(expected));
+    assert_eq!(settings_view(&mut core).server_fingerprint, Some(expected));
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
-    let settings = settings_view(&core);
+    let mut core = Core::open_detached(dir.path()).unwrap();
+    let settings = settings_view(&mut core);
     assert_eq!(settings.server_fingerprint, Some(expected));
     assert_eq!(
         settings.server_fingerprint.unwrap().to_string(),
@@ -286,14 +286,14 @@ fn settings_show_the_pinned_server_fingerprint_also_after_restart() {
 #[test]
 fn a_pinned_pem_without_a_certificate_has_no_fingerprint() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, _seam, _requests, _device) = paired_core(dir.path());
-    assert_eq!(settings_view(&core).server_fingerprint, None);
+    let (mut core, _seam, _requests, _device) = paired_core(dir.path());
+    assert_eq!(settings_view(&mut core).server_fingerprint, None);
 }
 
 #[test]
 fn offline_send_is_persisted_first_and_appears_once() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, device) = paired_core(dir.path());
+    let (mut core, seam, requests, device) = paired_core(dir.path());
     let sid = SessionId::new();
     seam.apply_events(&EventBatch {
         from: Seq(1),
@@ -422,7 +422,7 @@ fn offline_send_is_persisted_first_and_appears_once() {
     drop((core, seam));
 
     // Cold start renders the same thing from the replica alone.
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(core.screen(), live);
     assert_eq!(core.link_facts().link, Link::Connecting);
@@ -431,7 +431,7 @@ fn offline_send_is_persisted_first_and_appears_once() {
 #[test]
 fn a_late_answer_leaves_an_undeliverable_command_failed() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, _device) = paired_core(dir.path());
+    let (mut core, seam, _requests, _device) = paired_core(dir.path());
     let sid = SessionId::new();
     seam.apply_events(&EventBatch {
         from: Seq(1),
@@ -474,7 +474,7 @@ fn a_late_answer_leaves_an_undeliverable_command_failed() {
     drop((core, seam));
 
     // The replica alone shows the same.
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(core.screen(), live);
 }
@@ -501,7 +501,7 @@ fn delivery(item: &TimelineItem) -> Delivery {
 #[test]
 fn draft_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, _) = paired_core(dir.path());
+    let (mut core, seam, requests, _) = paired_core(dir.path());
     let sid = SessionId::new();
     seam.apply_events(&EventBatch {
         from: Seq(1),
@@ -533,7 +533,7 @@ fn draft_survives_restart() {
         cursor: 6,
         when: RunWhen::Always,
     });
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     let Screen::SessionList(list) = core.screen() else {
         panic!("expected the session list");
     };
@@ -560,7 +560,7 @@ fn draft_survives_restart() {
     core.dispatch(send).unwrap();
     assert_eq!(session_view(&core.screen()).draft, None);
     drop(core);
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(
         session_view(&core.screen()).draft,
@@ -572,7 +572,7 @@ fn draft_survives_restart() {
 #[test]
 fn draft_images_survive_a_restart_and_an_edit() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _, _) = paired_core(dir.path());
+    let (mut core, seam, _, _) = paired_core(dir.path());
     let sid = SessionId::new();
     seam.apply_events(&EventBatch {
         from: Seq(1),
@@ -602,7 +602,7 @@ fn draft_images_survive_a_restart_and_an_edit() {
     .unwrap();
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(
         session_view(&core.screen()).draft_images,
@@ -632,7 +632,7 @@ fn draft_images_survive_a_restart_and_an_edit() {
     );
     drop(core);
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(session_view(&core.screen()).draft_images, vec![image]);
 }
@@ -640,7 +640,7 @@ fn draft_images_survive_a_restart_and_an_edit() {
 #[test]
 fn draft_files_survive_a_restart_and_an_edit() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _, _) = paired_core(dir.path());
+    let (mut core, seam, _, _) = paired_core(dir.path());
     let sid = SessionId::new();
     seam.apply_events(&EventBatch {
         from: Seq(1),
@@ -673,7 +673,7 @@ fn draft_files_survive_a_restart_and_an_edit() {
     .unwrap();
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(session_view(&core.screen()).draft_files, vec![file.clone()]);
 
@@ -700,7 +700,7 @@ fn draft_files_survive_a_restart_and_an_edit() {
     assert_eq!(session_view(&core.screen()).draft_files, vec![file.clone()]);
     drop(core);
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(session_view(&core.screen()).draft_files, vec![file]);
 }
@@ -708,7 +708,7 @@ fn draft_files_survive_a_restart_and_an_edit() {
 #[test]
 fn pairing_with_another_server_drops_the_old_sessions_from_the_view() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, _) = paired_core(dir.path());
+    let (mut core, seam, requests, _) = paired_core(dir.path());
     let created = |id, minute| {
         event(
             id,
@@ -813,7 +813,7 @@ fn gap_is_refused_and_changes_nothing() {
 #[test]
 fn blob_progress_is_persisted_and_shown() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, _) = paired_core(dir.path());
+    let (mut core, seam, requests, _) = paired_core(dir.path());
     let sid = SessionId::new();
     let blob = BlobRef {
         id: BlobId::new(),
@@ -888,7 +888,7 @@ fn blob_progress_is_persisted_and_shown() {
     );
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(
         output_state(&core),
@@ -904,7 +904,7 @@ fn blob_progress_is_persisted_and_shown() {
 #[test]
 fn an_approval_no_core_alerted_on_alerts_once_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, _) = paired_core(dir.path());
+    let (mut core, seam, _requests, _) = paired_core(dir.path());
     let sid = SessionId::new();
     let (news, answered, resolved) = (ApprovalId::new(), ApprovalId::new(), ApprovalId::new());
     let requested = |minute, id| {
@@ -991,7 +991,7 @@ fn an_approval_no_core_alerted_on_alerts_once_after_a_restart() {
 #[test]
 fn deleted_session_stays_gone_after_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, _) = paired_core(dir.path());
+    let (mut core, seam, requests, _) = paired_core(dir.path());
     let (gone, kept) = (SessionId::new(), SessionId::new());
     let blob = BlobRef {
         id: BlobId::new(),
@@ -1080,7 +1080,7 @@ fn deleted_session_stays_gone_after_restart() {
     assert_eq!(listed(&core), (0, 1));
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     let seam = core.seam();
     assert_eq!(again(&seam, 6).cursor, Seq(6));
     core.dispatch(Action::Navigate(Route::ArchivedSessions))
@@ -1107,7 +1107,7 @@ fn deleted_session_stays_gone_after_restart() {
 #[test]
 fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, me) = paired_core(dir.path());
+    let (mut core, seam, _requests, me) = paired_core(dir.path());
     let sid = SessionId::new();
     let first = ContextId::first_of(sid);
     let later = ContextId::new();
@@ -1140,7 +1140,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
     })
     .unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
-    let sent_to = |text: &str| {
+    let sent_to = |core: &mut Core, text: &str| {
         core.dispatch(Action::SendMessage {
             session_id: sid,
             text: text.into(),
@@ -1156,7 +1156,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
     };
     // The control: before the switch, messages go to the newer context.
     assert_eq!(session_view(&core.screen()).context, later);
-    assert_eq!(sent_to("before"), later);
+    assert_eq!(sent_to(&mut core, "before"), later);
 
     core.dispatch(Action::SwitchContext {
         session_id: sid,
@@ -1179,7 +1179,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
     let view = session_view(&core.screen()).clone();
     assert_eq!(view.context, first);
     assert_eq!(view.switch, Some(Outgoing::Accepted(Seq(4))));
-    assert_eq!(sent_to("in the window"), first);
+    assert_eq!(sent_to(&mut core, "in the window"), first);
 
     // Pulled: the replica says the same, and the switch is settled.
     seam.apply_events(&EventBatch {
@@ -1208,7 +1208,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
     .unwrap();
     let view = session_view(&core.screen()).clone();
     assert_eq!((view.context, view.switch), (first, None));
-    assert_eq!(sent_to("after"), first);
+    assert_eq!(sent_to(&mut core, "after"), first);
 }
 
 /// Moving the current context through the core: the clear and the move go
@@ -1218,7 +1218,7 @@ fn a_message_after_an_acked_switch_not_yet_pulled_goes_to_the_switch_context() {
 #[test]
 fn a_moved_context_opens_its_new_session_once_the_move_is_pulled() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, me) = paired_core(dir.path());
+    let (mut core, seam, _requests, me) = paired_core(dir.path());
     let sid = SessionId::new();
     let start = ContextId::first_of(sid);
     seam.apply_events(&EventBatch {
@@ -1457,7 +1457,7 @@ fn a_claude_subagents_steps_are_logged_under_its_call_and_kept_off_the_main_time
 
     // The client: the log through the core.
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, _) = paired_core(dir.path());
+    let (mut core, seam, _requests, _) = paired_core(dir.path());
     seam.apply_events(&batch).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     let main = messages(&session_view(&core.screen()).timeline);
@@ -1479,7 +1479,7 @@ fn a_claude_subagents_steps_are_logged_under_its_call_and_kept_off_the_main_time
 
 /// A core over `dir` paired, with one session `sid` in its replica, open.
 fn core_with_session(dir: &Path) -> (Core, Seam, Receiver<Request>, SessionId) {
-    let (core, seam, requests, _) = paired_core(dir);
+    let (mut core, seam, requests, _) = paired_core(dir);
     let sid = SessionId::new();
     seam.apply_events(&EventBatch {
         from: Seq(1),
@@ -1524,7 +1524,7 @@ fn run_shell(session_id: SessionId, command: &str, when: RunWhen) -> Action {
 #[test]
 fn a_shell_run_is_queued_as_the_head_wrote_it() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, sid) = core_with_session(dir.path());
+    let (mut core, seam, requests, sid) = core_with_session(dir.path());
     let owner = seam.take_owner_requests().unwrap();
 
     // Blank, or for an unknown session: nothing is queued.
@@ -1570,7 +1570,7 @@ fn a_shell_run_is_queued_as_the_head_wrote_it() {
 #[test]
 fn offline_runs_keep_their_order_and_go_back_into_the_shell_draft() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, sid) = core_with_session(dir.path());
+    let (mut core, seam, _requests, sid) = core_with_session(dir.path());
     let agent_draft = Draft {
         text: "a message".into(),
         cursor: 2,
@@ -1627,7 +1627,7 @@ fn offline_runs_keep_their_order_and_go_back_into_the_shell_draft() {
 
     // On disk too.
     drop((core, seam));
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     let view = core.screen();
     assert_eq!(session_view(&view).shell_draft, Some(shell_draft));
@@ -1637,7 +1637,7 @@ fn offline_runs_keep_their_order_and_go_back_into_the_shell_draft() {
 #[test]
 fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, sid) = core_with_session(dir.path());
+    let (mut core, seam, requests, sid) = core_with_session(dir.path());
     assert_eq!(session_view(&core.screen()).mode, ComposerMode::Agent);
     let save = |mode, text: &str, when| Action::SaveDraft {
         session_id: sid,
@@ -1658,7 +1658,7 @@ fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
     assert_eq!(drain(&requests), vec![], "all of it stays on this device");
     drop((core, seam));
 
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     let view = core.screen();
     let view = session_view(&view);
@@ -1700,7 +1700,7 @@ fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
     })
     .unwrap();
     drop(core);
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     core.dispatch(Action::OpenSession(sid)).unwrap();
     assert_eq!(session_view(&core.screen()).mode, ComposerMode::Agent);
 }
@@ -1708,7 +1708,7 @@ fn drafts_per_mode_and_the_composer_mode_survive_a_restart() {
 #[test]
 fn snippets_of_both_kinds_with_the_same_text_coexist() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, sid) = core_with_session(dir.path());
+    let (mut core, seam, _requests, sid) = core_with_session(dir.path());
     for kind in [
         ComposerMode::Agent,
         ComposerMode::Shell,
@@ -1722,7 +1722,7 @@ fn snippets_of_both_kinds_with_the_same_text_coexist() {
         .unwrap();
     }
     drop((core, seam));
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     let mut kinds = Vec::new();
     for mode in [ComposerMode::Agent, ComposerMode::Shell] {
         core.dispatch(Action::SetComposerMode {
@@ -1809,7 +1809,7 @@ impl ShellLog {
     }
 
     /// Queues a run from this device and returns its id.
-    fn run(&self, command: &str) -> CommandId {
+    fn run(&mut self, command: &str) -> CommandId {
         self.core
             .dispatch(run_shell(self.sid, command, RunWhen::Always))
             .unwrap();
@@ -2335,7 +2335,7 @@ impl ScreenLog {
     }
 
     /// Queues `action` for the session from this device and returns its id.
-    fn send(&self, action: ScreenAction) -> CommandId {
+    fn send(&mut self, action: ScreenAction) -> CommandId {
         self.log
             .core
             .dispatch(Action::Screen {
@@ -2471,8 +2471,8 @@ fn screen_requests_fold_from_the_log_and_this_devices_outbox() {
 
 #[test]
 fn a_capture_waiting_in_the_outbox_takes_the_next_ones() {
-    let log = ScreenLog::new();
-    let pending = || {
+    let mut log = ScreenLog::new();
+    let pending = |log: &ScreenLog| {
         log.log
             .seam
             .pending_outbox()
@@ -2483,27 +2483,31 @@ fn a_capture_waiting_in_the_outbox_takes_the_next_ones() {
     };
 
     let first = log.send(capture_of("emulator-5554"));
-    assert_eq!(pending(), 1);
+    assert_eq!(pending(&log), 1);
     assert_eq!(
         log.send(capture_of("emulator-5554")),
         first,
         "a capture still waiting takes the next one"
     );
-    assert_eq!(pending(), 1);
+    assert_eq!(pending(&log), 1);
 
     let other = log.send(capture_of("emulator-5556"));
     assert_ne!(other, first, "another device is not covered");
-    assert_eq!(pending(), 2);
+    assert_eq!(pending(&log), 2);
 
     let full = log.send(ScreenAction::Capture {
         device: "emulator-5554".into(),
         full: true,
     });
     assert_ne!(full, first, "a partial capture does not cover a full one");
-    assert_eq!(pending(), 3);
+    assert_eq!(pending(&log), 3);
 
     log.send(capture_of("emulator-5554"));
-    assert_eq!(pending(), 3, "a full capture waiting covers a partial one");
+    assert_eq!(
+        pending(&log),
+        3,
+        "a full capture waiting covers a partial one"
+    );
 
     // Only captures coalesce: a tap queues every time.
     let tap = ScreenAction::Tap {
@@ -2514,13 +2518,13 @@ fn a_capture_waiting_in_the_outbox_takes_the_next_ones() {
     };
     log.send(tap.clone());
     log.send(tap);
-    assert_eq!(pending(), 5, "a tap is not coalesced");
+    assert_eq!(pending(&log), 5, "a tap is not coalesced");
 }
 
 #[test]
 fn a_settled_capture_lets_the_next_one_queue() {
-    let log = ScreenLog::new();
-    let pending = || {
+    let mut log = ScreenLog::new();
+    let pending = |log: &ScreenLog| {
         log.log
             .seam
             .pending_outbox()
@@ -2536,11 +2540,11 @@ fn a_settled_capture_lets_the_next_one_queue() {
         .seam
         .command_result(first, &CommandResult::Accepted { seq: Seq(2) })
         .unwrap();
-    assert_eq!(pending(), 0, "a settled capture leaves the outbox");
+    assert_eq!(pending(&log), 0, "a settled capture leaves the outbox");
 
     let next = log.send(capture_of("emulator-5554"));
     assert_ne!(next, first, "a settled capture does not cover the next one");
-    assert_eq!(pending(), 1, "the next capture is queued again");
+    assert_eq!(pending(&log), 1, "the next capture is queued again");
 }
 
 #[test]
@@ -2638,7 +2642,7 @@ fn the_latest_capture_is_each_devices_last_image() {
 
 #[test]
 fn a_stale_refusal_leaves_the_input_discardable() {
-    let log = ScreenLog::new();
+    let mut log = ScreenLog::new();
     let tapped = log.send(ScreenAction::Tap {
         device: "a".into(),
         aim: CommandId::new(),
@@ -2737,7 +2741,7 @@ fn pruned_captures_are_deleted() {
 #[test]
 fn the_open_sessions_latest_capture_is_asked_for() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, requests, sid) = core_with_session(dir.path());
+    let (mut core, seam, requests, sid) = core_with_session(dir.path());
     drain(&requests);
     let other = DeviceId::new();
     let image = fresh_blob(9000);
@@ -2857,7 +2861,7 @@ struct ToReset {
 /// downloaded blob, a draft for that session and a snippet; closed.
 fn replica_to_reset() -> ToReset {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, device) = paired_core(dir.path());
+    let (mut core, seam, _requests, device) = paired_core(dir.path());
     let sid = SessionId::new();
     let blob = BlobRef {
         id: BlobId::new(),
@@ -2989,7 +2993,7 @@ fn a_replica_of_another_protocol_version_is_reset_keeping_what_is_this_devices()
     drop(store);
 
     // It opens paired, and syncs the log again from the start.
-    let core = Core::open_detached(dir).unwrap();
+    let mut core = Core::open_detached(dir).unwrap();
     let seam = core.seam();
     assert_eq!(seam.pairing().unwrap().credentials.device_id, r.device);
     assert_eq!(current_address(&seam), addr("srv:7443"));
@@ -3109,7 +3113,7 @@ fn a_session_with_an_event_that_no_longer_decodes_can_be_deleted() {
         dir,
         "UPDATE events SET event = '{\"bogus\": 1}' WHERE seq = 2",
     );
-    let core = Core::open_detached(dir).unwrap();
+    let mut core = Core::open_detached(dir).unwrap();
     let requests = core.seam().take_requests().unwrap();
     core.dispatch(Action::OpenSession(r.sid)).unwrap_err();
     core.dispatch(Action::Navigate(Route::ArchivedSessions))

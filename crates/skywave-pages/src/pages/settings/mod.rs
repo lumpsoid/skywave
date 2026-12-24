@@ -91,11 +91,10 @@ pub enum SettingsPageError {
     Preferences(#[from] PreferencesError),
 }
 
-/// The shared modules a settings operation reads, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a settings operation writes, lent for one call.
 pub struct SettingsModules<'a> {
-    pub core: &'a Core,
-    pub preferences: &'a Preferences,
+    pub core: &'a mut Core,
+    pub preferences: &'a mut Preferences,
 }
 
 type Answer = Result<Option<SettingsScreen>, SettingsPageError>;
@@ -120,8 +119,14 @@ enum State {
 
 impl SettingsPage {
     /// Opens the page for `visit`.
-    pub fn open(&mut self, visit: u32, modules: SettingsModules<'_>, now: i64) -> SettingsScreen {
-        let shown = look(modules, now);
+    pub fn open(
+        &mut self,
+        visit: u32,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> SettingsScreen {
+        let shown = look(core, preferences, now);
         self.state = State::Open {
             visit,
             shown: Box::new(shown.clone()),
@@ -226,15 +231,14 @@ impl SettingsPage {
     pub fn set_stay_connected(
         &mut self,
         on: bool,
-        core: &Core,
-        preferences: &mut Preferences,
+        modules: SettingsModules<'_>,
         now: i64,
     ) -> Answer {
         if !self.is_open() {
             return Ok(None);
         }
-        preferences.set_stay_connected(on)?;
-        Ok(self.answer(SettingsModules { core, preferences }, now))
+        modules.preferences.set_stay_connected(on)?;
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// Asks the server to start logging its agent in. Nothing while the
@@ -277,11 +281,16 @@ impl SettingsPage {
 
     /// The screen after the replica or a preference changed, or time passed;
     /// `None` while closed, and when it is the one already shown.
-    pub fn synced(&mut self, modules: SettingsModules<'_>, now: i64) -> Option<SettingsScreen> {
+    pub fn synced(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SettingsScreen> {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        let next = look(modules, now);
+        let next = look(core, preferences, now);
         (**shown != next).then(|| {
             **shown = next.clone();
             next
@@ -311,28 +320,33 @@ impl SettingsPage {
         if !self.is_open() {
             return Ok(None);
         }
-        if let Some((action, failure)) = decide(&look(modules, now)) {
+        if let Some((action, failure)) = decide(&look(modules.core, modules.preferences, now)) {
             modules.core.dispatch(action).map_err(|error| {
                 tracing::warn!(%error, "a settings intent failed");
                 failure
             })?;
         }
-        Ok(self.answer(modules, now))
+        Ok(self.answer(modules.core, modules.preferences, now))
     }
 
     /// The screen as it stands, taken as shown; `None` while closed.
-    fn answer(&mut self, modules: SettingsModules<'_>, now: i64) -> Option<SettingsScreen> {
+    fn answer(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SettingsScreen> {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        **shown = look(modules, now);
+        **shown = look(core, preferences, now);
         Some((**shown).clone())
     }
 }
 
-fn look(modules: SettingsModules<'_>, now: i64) -> SettingsScreen {
+fn look(core: &Core, preferences: &Preferences, now: i64) -> SettingsScreen {
     let now = DateTime::from_timestamp(now, 0).unwrap_or_default();
-    screen(&modules.core.settings(), modules.preferences, now)
+    screen(&core.settings(), preferences, now)
 }
 
 fn screen(
@@ -433,7 +447,9 @@ mod tests {
                 seam,
                 page: SettingsPage::default(),
             };
-            fixture.call(|page, modules| Ok(Some(page.open(1, modules, NOW))));
+            fixture.call(|page, modules| {
+                Ok(Some(page.open(1, modules.core, modules.preferences, NOW)))
+            });
             fixture
         }
 
@@ -442,8 +458,8 @@ mod tests {
             op: impl FnOnce(&mut SettingsPage, SettingsModules<'_>) -> Answer,
         ) -> Answer {
             let modules = SettingsModules {
-                core: &self.core,
-                preferences: &self.preferences,
+                core: &mut self.core,
+                preferences: &mut self.preferences,
             };
             op(&mut self.page, modules)
         }
@@ -456,7 +472,7 @@ mod tests {
         }
 
         /// Trusts `ls`, as a session page would.
-        fn trust_ls(&self) {
+        fn trust_ls(&mut self) {
             let rule = Action::SetSafetyRule {
                 session_id: SessionId::new(),
                 words: vec!["ls".into()],
@@ -469,7 +485,8 @@ mod tests {
     #[test]
     fn a_paired_device_shows_its_server_and_the_defaults() {
         let mut f = Fixture::new();
-        let screen = f.call(|page, modules| Ok(Some(page.open(2, modules, NOW))));
+        let screen =
+            f.call(|page, modules| Ok(Some(page.open(2, modules.core, modules.preferences, NOW))));
         assert_eq!(screen.server, "srv:7443");
         assert_eq!(
             screen.server_addresses.as_deref(),
@@ -585,9 +602,7 @@ mod tests {
         f.core.db().refuse_writes().unwrap();
         let refused = f.try_call(|page, modules| page.set_safety_check(true, modules, NOW));
         assert_eq!(refused, Err(SettingsPageError::NotSaved));
-        let refused = f
-            .page
-            .set_stay_connected(true, &f.core, &mut f.preferences, NOW);
+        let refused = f.try_call(|page, modules| page.set_stay_connected(true, modules, NOW));
         assert_eq!(refused, Err(PreferencesError::NotSaved.into()));
         assert_eq!(f.preferences.stay_connected(), Some(false));
     }
@@ -612,7 +627,8 @@ mod tests {
                 url: "https://example.test/login".into(),
             }),
         );
-        let screen = f.call(|page, modules| Ok(Some(page.open(2, modules, NOW))));
+        let screen =
+            f.call(|page, modules| Ok(Some(page.open(2, modules.core, modules.preferences, NOW))));
         assert_eq!(screen.login.unwrap().state, LoginState::Open);
         let code = LoginCode::new("a#b");
         let screen = f.call(|page, modules| page.finish_login(code, modules, NOW));
@@ -637,7 +653,7 @@ mod tests {
     #[test]
     fn only_its_own_close_ends_it_and_closed_it_changes_nothing() {
         let mut f = Fixture::new();
-        f.call(|page, modules| Ok(Some(page.open(2, modules, NOW))));
+        f.call(|page, modules| Ok(Some(page.open(2, modules.core, modules.preferences, NOW))));
         f.page.close(1);
         assert!(f.page.is_open());
         f.page.close(2);
@@ -650,7 +666,7 @@ mod tests {
     fn a_change_elsewhere_is_shown_once() {
         let mut f = Fixture::new();
         let synced = |f: &mut Fixture| {
-            f.try_call(|page, modules| Ok(page.synced(modules, NOW)))
+            f.try_call(|page, modules| Ok(page.synced(modules.core, modules.preferences, NOW)))
                 .unwrap()
         };
         assert_eq!(synced(&mut f), None);

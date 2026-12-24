@@ -82,11 +82,16 @@ impl Fixture {
     }
 
     fn call<T>(&mut self, op: impl FnOnce(&mut ApprovalsPage, ApprovalsModules<'_>) -> T) -> T {
-        op(&mut self.page, ApprovalsModules { core: &self.core })
+        op(
+            &mut self.page,
+            ApprovalsModules {
+                core: &mut self.core,
+            },
+        )
     }
 
     fn open(&mut self) -> ApprovalsScreen {
-        self.call(|page, modules| page.open(1, modules))
+        self.page.open(1, &self.core)
     }
 
     /// What this device queued, in order.
@@ -130,10 +135,10 @@ fn it_lists_every_session_s_approvals_oldest_first_and_follows_the_log() {
     assert_eq!(prompt.rules.len(), 1);
     assert!(prompt.always_label.is_some());
     assert_eq!(prompt.answer, None);
-    assert_eq!(f.call(|page, modules| page.synced(modules)), None);
+    assert_eq!(f.page.synced(&f.core), None);
 
     f.asks(b, older, "make\nmake test");
-    let shown = f.call(|page, modules| page.synced(modules)).unwrap();
+    let shown = f.page.synced(&f.core).unwrap();
     assert_eq!(waiting(&shown), [older, newer]);
     assert_eq!(shown.items[0].session, b);
     assert_eq!(here(&shown.items[0]).preview, ["make test"]);
@@ -265,10 +270,10 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     let session = f.session("/srv/a");
     let id = ApprovalId::new();
     f.open();
-    f.call(|page, modules| page.open(2, modules));
+    f.page.open(2, &f.core);
     f.page.close(1);
     f.asks(session, id, "git status");
-    assert!(f.call(|page, modules| page.synced(modules)).is_some());
+    assert!(f.page.synced(&f.core).is_some());
 
     f.page.close(2);
     let answer = f.call(|page, modules| page.resolve(id, Decision::Deny, None, modules));
