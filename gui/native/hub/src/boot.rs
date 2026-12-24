@@ -17,7 +17,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 
 use crate::signals::{Boot, BootFailed};
-use crate::worker::{Clock, Out, Worker, WorkerThread, owner_requests, sync_reports};
+use crate::worker::{Out, WallClock, Worker, WorkerThread, owner_requests, sync_reports};
 
 /// The core's data dir under the directory Dart sends.
 pub const DATA_DIR: &str = "skywave";
@@ -103,7 +103,7 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     opening.beside.engine = Some(engine);
     let (worker_failed_tx, worker_failed) = oneshot::channel();
     let stored = Preferences::open(core.db(), &app_dir, BACKGROUND_SERVICE);
-    let worker = Worker::new(core.clone(), stored, Clock::WALL);
+    let worker = Worker::new(core.clone(), stored, WallClock::WALL);
     let emit = |out: Out| out.send();
     let worker = WorkerThread::start(worker, queue, requests, emit, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;

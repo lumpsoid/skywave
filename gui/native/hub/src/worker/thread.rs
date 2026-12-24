@@ -160,13 +160,13 @@ mod tests {
 
     use tokio::sync::mpsc::unbounded_channel;
 
-    use super::super::Clock;
+    use super::super::WallClock;
     use super::super::probe::{self, ProbeIntent, ProbeShown};
     use super::super::tests::Replica;
     use super::*;
     use crate::signals::SearchIntent;
 
-    const AT_SEVEN: Clock = Clock(|| Ok(7));
+    const AT_SEVEN: WallClock = WallClock(|| Ok(7));
 
     fn started(
         replica: &Replica,

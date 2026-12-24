@@ -333,7 +333,7 @@ mod tests {
     };
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
-    use super::super::{ClockError, Request, Worker};
+    use super::super::{ClockError, Request, WallClock, Worker};
     use super::*;
     use crate::signals::{BlobStateKind, SessionsIntent};
 
@@ -707,7 +707,7 @@ mod tests {
             answer(&mut synced.worker, open(SessionId::new())),
             failed(&WorkdirPageError::Gone.to_string())
         );
-        let mut worker = Replica::new().worker(Clock(|| Err(ClockError)));
+        let mut worker = Replica::new().worker(WallClock(|| Err(ClockError)));
         assert_eq!(
             answer(&mut worker, open(SessionId::new())),
             failed(&ClockError.to_string())

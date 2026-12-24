@@ -130,7 +130,7 @@ mod tests {
     use skywave_replica::{ContextId, DeviceId, LinkReport, Seq, SessionId};
 
     use super::super::tests::{Replica, Synced, hello, linked};
-    use super::super::{ClockError, Request};
+    use super::super::{ClockError, Request, WallClock};
     use super::*;
     use crate::signals::{SessionsIntent, Utf16Range};
 
@@ -295,7 +295,7 @@ mod tests {
         assert!(synced.worker.due_step().is_none(), "the close dropped it");
         assert_eq!(answer(&mut synced, SearchIntent::SearchEverywhere), []);
 
-        let mut worker = Replica::new().worker(Clock(|| Err(ClockError)));
+        let mut worker = Replica::new().worker(WallClock(|| Err(ClockError)));
         let message = ClockError.to_string();
         assert_eq!(
             worker.answer(Request::Search(open(None, ""))),

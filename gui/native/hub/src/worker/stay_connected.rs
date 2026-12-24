@@ -35,13 +35,13 @@ pub(crate) fn service(ask: ServiceAsk) -> Out {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::super::tests::Replica;
-    use super::super::{Clock, Request, Worker};
+    use super::super::{Request, WallClock, Worker};
     use super::*;
     use crate::signals::SettingsIntent;
 
     /// A worker on a device with the background service, with Settings open.
     fn android(replica: &Replica) -> Worker {
-        opened(replica.worker_with(Clock::WALL, true))
+        opened(replica.worker_with(WallClock::WALL, true))
     }
 
     fn opened(mut worker: Worker) -> Worker {
@@ -110,7 +110,7 @@ mod tests {
     fn where_it_is_not_offered_nothing_asks_for_the_service() {
         let replica = Replica::new();
         switch(&mut android(&replica), true);
-        let mut worker = opened(replica.worker(Clock::WALL));
+        let mut worker = opened(replica.worker(WallClock::WALL));
         assert_eq!(booted(&mut worker), []);
         assert_eq!(worker.answer(Request::OnScreen(true)), []);
         assert_eq!(switch(&mut worker, true), []);

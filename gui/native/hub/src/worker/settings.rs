@@ -213,7 +213,7 @@ mod tests {
     use skywave_replica::{Action, LinkReport, OwnerRequest, PairedLink, SessionId};
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
-    use super::super::{Request, Worker};
+    use super::super::{Request, WallClock, Worker};
     use super::*;
     use crate::signals::{
         NotificationSwitchView, NotificationsIntent, PermissionModeView, PlatformEffect,
@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn stay_connected_once_stored_asks_for_the_service() {
         let replica = Replica::new();
-        let mut worker = replica.worker_with(Clock::WALL, true);
+        let mut worker = replica.worker_with(WallClock::WALL, true);
         let set = |on| SettingsIntent::SetStayConnected { on };
         assert_eq!(answer(&mut worker, set(true)), [], "closed");
         answer(&mut worker, OPEN);

@@ -140,7 +140,7 @@ mod tests {
     use skywave_replica::{ContextId, LinkReport, Seq, SessionId};
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
-    use super::super::{ClockError, Request, Worker};
+    use super::super::{ClockError, Request, WallClock, Worker};
     use super::*;
 
     const OPEN: UsageIntent = UsageIntent::Open { epoch: 0, visit: 1 };
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn a_clock_that_cannot_be_read_goes_out_as_failed() {
-        let mut worker = Replica::new().worker(Clock(|| Err(ClockError)));
+        let mut worker = Replica::new().worker(WallClock(|| Err(ClockError)));
         let message = ClockError.to_string();
         assert_eq!(
             answer(&mut worker, OPEN),
