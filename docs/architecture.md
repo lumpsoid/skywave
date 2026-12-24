@@ -2205,10 +2205,11 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
 - **Signals** of no page: `Booted` names the page the app starts on (C6);
   `PlatformEffect` is a command Dart carries out and forgets
   (the Android stay-connected service). No failure goes there: each shows on its page (C10).
-  A page's own effect that fails (a file that does not open or save) goes
+  A page's own effect that fails (a file that does not open or save, the
+  login page that does not open) goes
   back to its page as an intent carrying the system's reason, sent only on
   a failure (`WorkdirIntent::OpenFailed`/`SaveFailed`,
-  `SessionIntent::OpenFailed`), and the page answers `Failed` with its
+  `SessionIntent::OpenFailed`, `SettingsIntent::LoginNotOpened`), and the page answers `Failed` with its
   sentence. The timeline, its search, the reader, the Shell tab's runs, a run's whole
   output and the app screen draw from the session page's `SessionShown` (`rows`, `search`, `shell`, `app_screen`, `row_effect`, carried out
   once per `number`) and send `SessionIntent`s; a

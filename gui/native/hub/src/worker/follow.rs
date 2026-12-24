@@ -463,7 +463,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SettingsIntent::StartLogin
             | SettingsIntent::FinishLogin { .. }
             | SettingsIntent::RetryLogin
-            | SettingsIntent::DismissLogin,
+            | SettingsIntent::DismissLogin
+            | SettingsIntent::LoginNotOpened { .. },
         )
         | Request::Storage(
             StorageIntent::Open { .. }

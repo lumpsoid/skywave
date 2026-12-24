@@ -91,6 +91,13 @@ pub enum SettingsPageError {
     LoginStuck,
     #[error(transparent)]
     Preferences(#[from] PreferencesError),
+    #[error(
+        "The login page did not open: no app on this device opens it. Copy its address instead."
+    )]
+    NoAppForLogin,
+    /// `reason` is the system's, as the head gave it.
+    #[error("The login page did not open on this device: {reason}. Copy its address instead.")]
+    LoginNotOpened { reason: String },
 }
 
 /// The shared modules a settings operation writes, lent for one call.
@@ -301,6 +308,19 @@ impl SettingsPage {
     pub fn dismiss_login(&mut self, modules: SettingsModules<'_>, now: i64) -> Answer {
         self.step_login(modules, now, |panel| {
             panel.can_dismiss.then_some(Action::DismissAgentLogin)
+        })
+    }
+
+    /// The head could not open the login's page, for the system's `reason`
+    /// (`None`: no app opens it): answers with why. Changes nothing; `None`
+    /// while closed.
+    pub fn login_not_opened(&self, reason: Option<String>) -> Answer {
+        if !self.is_open() {
+            return Ok(None);
+        }
+        Err(match reason {
+            Some(reason) => SettingsPageError::LoginNotOpened { reason },
+            None => SettingsPageError::NoAppForLogin,
         })
     }
 
@@ -711,6 +731,17 @@ mod tests {
         let closed = f.try_call(|page, modules| page.set_safety_check(true, modules, NOW));
         assert_eq!(closed, Ok(None));
         assert!(!f.core.settings().default_safety_check);
+    }
+
+    #[test]
+    fn a_login_page_that_did_not_open_says_why_while_open() {
+        let mut f = Fixture::new();
+        assert_eq!(
+            f.page.login_not_opened(None),
+            Err(SettingsPageError::NoAppForLogin)
+        );
+        f.page.close(1);
+        assert_eq!(f.page.login_not_opened(Some("denied".into())), Ok(None));
     }
 
     #[test]

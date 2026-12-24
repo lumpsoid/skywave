@@ -109,17 +109,21 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.channel.send(intent);
   }
 
-  /// Opens the agent's login page in a browser.
+  /// Opens the agent's login page in a browser. A failure goes to Rust with
+  /// the system's reason (none when it only says no app opens the page), and
+  /// Rust answers with why.
   Future<void> _openLogin(String url) async {
     setState(() => _failure = null);
-    final uri = Uri.tryParse(url);
-    final opened =
-        uri != null &&
-        await launchUrl(
-          uri,
-          mode: LaunchMode.externalApplication,
-        ).catchError((_) => false);
-    if (!opened && mounted) setState(() => _failure = 'Could not open $url');
+    String? reason;
+    try {
+      final uri = Uri.parse(url);
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on FormatException catch (error) {
+      reason = error.message;
+    } on Exception catch (error) {
+      reason = '$error';
+    }
+    if (mounted) _send(SettingsIntentLoginNotOpened(reason: reason));
   }
 
   Future<void> _pickBlobPolicy(BlobPolicyView current) async {

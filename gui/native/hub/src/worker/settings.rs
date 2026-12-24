@@ -30,7 +30,8 @@ impl PageIntent for SettingsIntent {
             | SettingsIntent::StartLogin
             | SettingsIntent::FinishLogin { .. }
             | SettingsIntent::RetryLogin
-            | SettingsIntent::DismissLogin => None,
+            | SettingsIntent::DismissLogin
+            | SettingsIntent::LoginNotOpened { .. } => None,
         }
     }
 }
@@ -86,6 +87,9 @@ pub(crate) fn handle(
         } => clock.run(|now| page.finish_login(LoginCode::new(text), modules(shared), now)),
         SettingsIntent::RetryLogin => clock.run(|now| page.retry_login(modules(shared), now)),
         SettingsIntent::DismissLogin => clock.run(|now| page.dismiss_login(modules(shared), now)),
+        SettingsIntent::LoginNotOpened { reason } => page
+            .login_not_opened(reason)
+            .map_err(|error| error.to_string()),
     };
     answer(screen).into_iter().collect()
 }
@@ -278,6 +282,18 @@ mod tests {
             SettingsIntent::SetSafetyCheck { on: true },
         );
         let message = SettingsPageError::NotSaved.to_string();
+        assert_eq!(settings(outs), SettingsShown::Failed { message });
+    }
+
+    #[test]
+    fn a_login_page_that_did_not_open_goes_out_as_failed() {
+        let mut worker = Synced::new().worker;
+        answer(&mut worker, OPEN);
+        let reason = Some("denied".to_owned());
+        let outs = answer(&mut worker, SettingsIntent::LoginNotOpened { reason });
+        let message =
+            "The login page did not open on this device: denied. Copy its address instead."
+                .to_owned();
         assert_eq!(settings(outs), SettingsShown::Failed { message });
     }
 
