@@ -10,9 +10,7 @@ import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
-import 'package:skywave_gui/workdir/opening.dart';
-import 'package:skywave_gui/workdir/pushing.dart';
-import 'package:skywave_gui/workdir/saving.dart';
+import 'package:skywave_gui/workdir/workdir_files.dart';
 
 typedef WorkdirChannel = PageChannel<WorkdirShown, WorkdirIntent>;
 
@@ -24,7 +22,9 @@ typedef _Send = void Function(WorkdirIntent intent);
 /// on request and keeps the answer, so what was read shows offline; this lays
 /// out what it worded. The diff or file shown is capped; "Open" opens the whole
 /// downloaded file. A file's open action downloads it afresh, and Rust says
-/// when it is here to open with the system's handler for its name.
+/// when it is here to open with the system's handler for its name. A file to
+/// push is picked here; Rust proposes where it lands, and the user edits that
+/// before the push is sent.
 /// The `RouteStack` holds the page over its session while it is open.
 class WorkdirPage extends StatefulWidget {
   const WorkdirPage({
@@ -33,11 +33,15 @@ class WorkdirPage extends StatefulWidget {
     required this.sessionId,
     required this.onBack,
     required this.onBackInside,
+    required this.files,
     super.key,
   });
 
   final WorkdirChannel channel;
   final AppBarLink link;
+
+  /// How files are opened, saved and picked on this device.
+  final WorkdirFiles files;
 
   /// The session shown, the same for the page's life.
   final String sessionId;
@@ -73,6 +77,10 @@ class _WorkdirPageState extends State<WorkdirPage> {
   /// nothing. Rust counts from 1 after each `Open`.
   int _lastOpened = 0;
 
+  /// The number of the last push Rust proposed: a screen sent again asks
+  /// nothing. Rust counts from 1 after each `Open`.
+  int _lastProposed = 0;
+
   @override
   void initState() {
     super.initState();
@@ -92,6 +100,7 @@ class _WorkdirPageState extends State<WorkdirPage> {
 
   void _open() {
     _lastOpened = 0;
+    _lastProposed = 0;
     widget.channel.send(
       WorkdirIntentOpen(
         epoch: widget.channel.epoch.value,
@@ -114,6 +123,11 @@ class _WorkdirPageState extends State<WorkdirPage> {
           _lastOpened = file.number;
           _openFile(file);
         }
+        if (workdir.pushProposal case final proposal?
+            when proposal.number > _lastProposed) {
+          _lastProposed = proposal.number;
+          unawaited(_askTarget(proposal));
+        }
     }
   }
 
@@ -133,7 +147,7 @@ class _WorkdirPageState extends State<WorkdirPage> {
     if (file.staleLabel case final stale?) setState(() => _failure = stale);
     unawaited(
       _try(
-        () => openWorkdirFile(source: file.path, name: file.name),
+        () => widget.files.open(source: file.path, name: file.name),
         failed: 'Could not open ${file.name}',
       ),
     );
@@ -153,28 +167,48 @@ class _WorkdirPageState extends State<WorkdirPage> {
 
   void _openText(String source, String path) {
     setState(() => _failure = null);
-    unawaited(_try(() => openTextFile(source), failed: 'Could not open $path'));
+    unawaited(
+      _try(() => widget.files.openText(source), failed: 'Could not open $path'),
+    );
   }
 
-  void _openDownload(String source, String path) {
+  void _openDownload(WorkdirDownloadRow row, String source) {
     setState(() => _failure = null);
     unawaited(
       _try(
-        () => openWorkdirFile(source: source, name: path.split('/').last),
-        failed: 'Could not open $path',
+        () => widget.files.open(source: source, name: row.name),
+        failed: 'Could not open ${row.path}',
       ),
     );
   }
 
-  void _saveDownload(String source, String path) {
+  void _saveDownload(WorkdirDownloadRow row, String source) {
     setState(() => _failure = null);
     unawaited(
       // The save dialog closing is the acknowledgement: nothing to dismiss.
       _try(
-        () => saveWorkdirFile(source: source, name: path.split('/').last),
-        failed: 'Could not save $path',
+        () => widget.files.save(source: source, name: row.name),
+        failed: 'Could not save ${row.path}',
       ),
     );
+  }
+
+  /// Picks the file to push; Rust answers with where it would land.
+  Future<void> _pick() async {
+    final source = await widget.files.pick();
+    if (source != null) _send(WorkdirIntentPushPicked(source: source));
+  }
+
+  /// Asks where the file Rust proposed lands, then sends the push. Nothing is
+  /// sent when the dialog is cancelled.
+  Future<void> _askTarget(WorkdirPushProposal proposal) async {
+    if (!mounted) return;
+    final target = await showDialog<String>(
+      context: context,
+      builder: (context) => _TargetDialog(proposal: proposal.path),
+    );
+    if (target == null) return;
+    _send(WorkdirIntentPush(source: proposal.source, path: target));
   }
 
   @override
@@ -225,7 +259,7 @@ class _WorkdirPageState extends State<WorkdirPage> {
               key: const ValueKey('workdir-push'),
               tooltip: 'Push a file here',
               icon: const Icon(Icons.upload_file_outlined),
-              onPressed: () => _push(context, screen, _send),
+              onPressed: () => unawaited(_pick()),
             ),
           IconButton(
             tooltip: 'Refresh',
@@ -428,9 +462,9 @@ class _DownloadsPanel extends StatelessWidget {
 
   final List<WorkdirDownloadRow> downloads;
 
-  /// Each takes the file on this device and its path in the workdir.
-  final void Function(String source, String path) onOpen;
-  final void Function(String source, String path) onSave;
+  /// Each takes the row and its file on this device.
+  final void Function(WorkdirDownloadRow row, String source) onOpen;
+  final void Function(WorkdirDownloadRow row, String source) onSave;
   final _Send send;
 
   @override
@@ -470,11 +504,11 @@ class _DownloadsPanel extends StatelessWidget {
         children: [
           TextButton(
             key: ValueKey('download-open-${row.path}'),
-            onPressed: () => onOpen(localPath, row.path),
+            onPressed: () => onOpen(row, localPath),
             child: const Text('Open'),
           ),
           TextButton(
-            onPressed: () => onSave(localPath, row.path),
+            onPressed: () => onSave(row, localPath),
             child: const Text('Save…'),
           ),
         ],
@@ -496,34 +530,6 @@ class _DownloadsPanel extends StatelessWidget {
     return null;
   }
 }
-
-/// Asks for the file to push and the path it lands at, then sends the push.
-/// The path proposed is the shown directory and the file's name; nothing is
-/// sent when the picker or the dialog is cancelled.
-Future<void> _push(
-  BuildContext context,
-  WorkdirScreen screen,
-  _Send send,
-) async {
-  final source = await pickPushFile();
-  if (source == null || !context.mounted) {
-    return;
-  }
-  final name = _fileName(source);
-  final dir = screen.lastDir;
-  final proposal = dir.isEmpty || dir == '.' ? name : '$dir/$name';
-  final target = await showDialog<String>(
-    context: context,
-    builder: (context) => _TargetDialog(proposal: proposal),
-  );
-  if (target == null) {
-    return;
-  }
-  send(WorkdirIntentPush(source: source, path: target));
-}
-
-/// The last segment of a path, split on `/` or `\` so a Windows path works.
-String _fileName(String path) => path.split(RegExp(r'[/\\]')).last;
 
 /// Edits the path a file is pushed to: pops the trimmed text, or null when
 /// cancelled.
@@ -632,10 +638,9 @@ class _PushesPanel extends StatelessWidget {
 
   /// Replaces the file at the row's path only after the user confirms.
   Future<void> _replace(BuildContext context, WorkdirPushRow row) async {
-    final name = _fileName(row.source);
     final yes = await confirmIrreversible(
       context,
-      question: 'Replace ${row.path} in the workdir with $name?',
+      question: 'Replace ${row.path} in the workdir with ${row.name}?',
       action: 'Replace',
     );
     if (yes) {

@@ -22,6 +22,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/storage/storage_page.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
+import 'package:skywave_gui/workdir/opening.dart';
+import 'package:skywave_gui/workdir/workdir_files.dart';
 import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
@@ -327,6 +329,7 @@ class ScreenNavigator extends StatelessWidget {
               onBack: () => routes.back(route),
               onBackInside: (back, {required active}) =>
                   routes.setBackInside(route, back, active: active),
+              files: platformWorkdirFiles,
             ),
           ),
         ];
@@ -376,6 +379,7 @@ class ScreenNavigator extends StatelessWidget {
         CropRoute(target.blobId, target.title, sessionId: sessionId),
         from: route,
       ),
+      openText: platformOpenTextFile,
     );
   }
 }

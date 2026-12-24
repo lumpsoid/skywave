@@ -11,7 +11,7 @@ mod opening;
 mod screen;
 mod text;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use skywave_replica::{
@@ -37,6 +37,19 @@ pub struct OpenFile {
     pub name: String,
     /// Says that the file is the copy downloaded before, and why.
     pub stale: Option<String>,
+}
+
+/// Where a device file the user picked is proposed to land, for the head to
+/// ask about before it sends the push. In the screen until the user's next
+/// intent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushProposal {
+    /// Grows with each file picked while the page is open, so a screen sent
+    /// again asks nothing twice.
+    pub number: u32,
+    pub source: PathBuf,
+    /// The last directory shown and the file's name.
+    pub path: String,
 }
 
 /// Why an intent on the page did nothing.
@@ -89,6 +102,9 @@ struct Opened {
     /// The files opened so far.
     files_opened: u32,
     opened: Option<OpenFile>,
+    /// The files picked to push so far.
+    pushes_proposed: u32,
+    proposal: Option<PushProposal>,
     /// The last answer given.
     shown: Option<Answer>,
 }
@@ -113,6 +129,8 @@ impl WorkdirPage {
             wish: None,
             files_opened: 0,
             opened: None,
+            pushes_proposed: 0,
+            proposal: None,
             shown: None,
         });
         modules.core.read_workdir(session, &opened.pane);
@@ -242,6 +260,26 @@ impl WorkdirPage {
         })
     }
 
+    /// Proposes where the device file `source`, which the user picked, lands:
+    /// the last directory shown and the file's name
+    /// ([`WorkdirScreen::push_proposal`]). Sends nothing.
+    pub fn propose_push(
+        &mut self,
+        source: PathBuf,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, _| {
+            open.pushes_proposed += 1;
+            open.proposal = Some(PushProposal {
+                number: open.pushes_proposed,
+                path: push_target(&open.last_dir, &source),
+                source,
+            });
+            Ok(())
+        })
+    }
+
     /// Pushes the device file `source` into the workdir at `path`. `replace` is
     /// the hash of the file there that the user agreed to replace. While a push
     /// to `path` is under way, nothing changes.
@@ -311,6 +349,7 @@ impl WorkdirPage {
             return None;
         };
         open.opened = None;
+        open.proposal = None;
         if let Err(error) = change(open, modules.core) {
             return Some(Err(error));
         }
@@ -361,7 +400,8 @@ impl Opened {
         self.step_opening(&view);
         let text = self.text.of(&view);
         let now = DateTime::from_timestamp(now, 0).unwrap_or_default();
-        Ok(screen::screen(&view, text, self.opened.clone(), now))
+        let asks = (self.opened.clone(), self.proposal.clone());
+        Ok(screen::screen(&view, text, asks, now))
     }
 
     /// Asks for the content of the pane shown when its read brought one that
@@ -393,6 +433,24 @@ impl Opened {
         }
         self.wish = None;
     }
+}
+
+/// Where a device file at `source` lands in the workdir: the file's name in
+/// `dir`, the workdir itself when `dir` is empty or `.`.
+fn push_target(dir: &str, source: &Path) -> String {
+    let name = file_name(source);
+    if dir.is_empty() || dir == "." {
+        name
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// The last part of the device path `path`, empty if it has none.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Applies `action` to the replica.

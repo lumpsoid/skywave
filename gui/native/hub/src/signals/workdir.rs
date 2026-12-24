@@ -40,6 +40,9 @@ pub enum WorkdirIntent {
     CancelDownload { path: String },
     /// Downloads a blob the page shows, or goes on with it.
     DownloadBlob { blob_id: String },
+    /// The user picked the device file `source` to push: answers with where
+    /// it would land, `WorkdirScreen::push_proposal`. Sends nothing.
+    PushPicked { source: String },
     /// Pushes the device file `source` into the workdir at `path`. `replace` is
     /// the sha256 (64 hex digits) of the file there the user agreed to replace.
     Push {
@@ -53,13 +56,9 @@ pub enum WorkdirIntent {
 
 /// What a session's workdir page shows, or why an intent did nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one screen at a time, sent whole; boxing gains nothing"
-)]
 pub enum WorkdirShown {
     Workdir {
-        workdir: WorkdirScreen,
+        workdir: Box<WorkdirScreen>,
     },
     /// The page keeps what it showed and shows `message` until the next
     /// intent.
@@ -129,6 +128,21 @@ pub struct WorkdirScreen {
     pub pushes: Vec<WorkdirPushRow>,
     /// The file the user's last intent opened, for Dart to open.
     pub opened: Option<WorkdirOpenedFile>,
+    /// Where the file the user's last intent picked would land, for Dart to
+    /// ask about before it sends `Push`.
+    pub push_proposal: Option<WorkdirPushProposal>,
+}
+
+/// Where a picked device file is proposed to land in the workdir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct WorkdirPushProposal {
+    /// Counts up from 1 while the page is open: a screen sent again carries the
+    /// same number, and asks nothing.
+    pub number: u32,
+    /// The device file picked.
+    pub source: String,
+    /// The path in the workdir: the last directory shown and the file's name.
+    pub path: String,
 }
 
 /// A downloaded file for Dart to open with the system's handler for `name`.
@@ -149,6 +163,8 @@ pub struct WorkdirOpenedFile {
 pub struct WorkdirDownloadRow {
     /// The path in the workdir, as asked.
     pub path: String,
+    /// The file's name, which Dart opens and saves it under.
+    pub name: String,
     /// One line on where the download is: asking, failed, too large, or
     /// the blob's own label (with progress while downloading).
     pub label: String,
@@ -172,6 +188,8 @@ pub struct WorkdirPushRow {
     pub path: String,
     /// The device file sent.
     pub source: String,
+    /// The device file's name.
+    pub name: String,
     /// One line on where the push is.
     pub label: String,
     /// A different file is at `path`: its sha256 (64 hex digits), to

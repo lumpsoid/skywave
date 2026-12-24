@@ -140,7 +140,7 @@ pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsS
 pub use workdir::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
-    WorkdirPaneKind, WorkdirPushRow, WorkdirScreen, WorkdirShown,
+    WorkdirPaneKind, WorkdirPushProposal, WorkdirPushRow, WorkdirScreen, WorkdirShown,
 };
 pub use worktrees::{
     WorktreeRepoView, WorktreeSessionView, WorktreeTagView, WorktreeView, WorktreesIntent,

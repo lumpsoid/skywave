@@ -628,6 +628,7 @@ Future<FakeSession> pumpSession(
         onDetails: onDetails ?? () {},
         onWorkdir: onWorkdir ?? () {},
         onCrop: onCrop ?? (_) {},
+        openText: (_) async {},
       ),
     ),
   );

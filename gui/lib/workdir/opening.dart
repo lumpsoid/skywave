@@ -11,15 +11,12 @@ typedef OpenWorkdirFile = Future<void> Function({
   required String name,
 });
 
-/// The opener the workdir page uses. Tests replace it.
-OpenWorkdirFile openWorkdirFile = _openPlatform;
-
 /// A blob is stored without an extension, and the system picks a handler by
 /// the file's name, so the blob is copied under its workdir name first: an
 /// `.html` file then opens in the browser, a `.pdf` in the PDF viewer. The
 /// copy sits in a directory named after the blob, so two files of one name
 /// never overwrite each other, and the system clears the temporary directory.
-Future<void> _openPlatform({
+Future<void> platformOpenWorkdirFile({
   required String source,
   required String name,
 }) async {
@@ -38,11 +35,9 @@ Future<void> _openPlatform({
 /// with the reason when the system cannot open it.
 typedef OpenTextFile = Future<void> Function(String source);
 
-/// How the workdir page opens a whole diff or file. Tests replace it.
-OpenTextFile openTextFile = _openText;
-
-/// A blob has no extension, so Android and iOS are told that it is text.
-Future<void> _openText(String source) async {
+/// The system's text viewer. A blob has no extension, so Android and iOS are
+/// told that it is text.
+Future<void> platformOpenTextFile(String source) async {
   final result = await OpenFilex.open(
     source,
     type: 'text/plain',

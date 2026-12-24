@@ -9,21 +9,31 @@ import 'package:skywave_gui/ui/failure_note.dart';
 import 'package:skywave_gui/workdir/opening.dart';
 import 'package:skywave_gui/workdir/pushing.dart';
 import 'package:skywave_gui/workdir/saving.dart';
+import 'package:skywave_gui/workdir/workdir_files.dart';
 import 'package:skywave_gui/workdir/workdir_page.dart';
 
 import '../fakes.dart';
 
 void main() {
-  final originalSaver = saveWorkdirFile;
-  final originalPicker = pickPushFile;
-  final originalOpener = openWorkdirFile;
-  final originalTextOpener = openTextFile;
-  tearDown(() {
-    saveWorkdirFile = originalSaver;
-    openWorkdirFile = originalOpener;
-    openTextFile = originalTextOpener;
-    pickPushFile = originalPicker;
+  // What the page asks of the system; each test sets the ones it drives.
+  late OpenWorkdirFile opener;
+  late OpenTextFile textOpener;
+  late SaveWorkdirFile saver;
+  late PickPushFile picker;
+  setUp(() {
+    opener = ({required source, required name}) async {};
+    textOpener = (_) async {};
+    saver = ({required source, required name}) async => null;
+    picker = () async => null;
   });
+  final files = WorkdirFiles(
+    open: ({required source, required name}) =>
+        opener(source: source, name: name),
+    openText: (source) => textOpener(source),
+    save: ({required source, required name}) =>
+        saver(source: source, name: name),
+    pick: () => picker(),
+  );
 
   WorkdirScreen screen({
     WorkdirPaneKind pane = WorkdirPaneKind.changes,
@@ -38,6 +48,7 @@ void main() {
     bool canGoUp = false,
     bool canGoBack = false,
     WorkdirOpenedFile? opened,
+    WorkdirPushProposal? pushProposal,
     String sessionId = 's-1',
     List<WorkdirEntryRow> entries = const [],
     WorkdirContent? content,
@@ -60,6 +71,7 @@ void main() {
     canGoUp: canGoUp,
     canGoBack: canGoBack,
     opened: opened,
+    pushProposal: pushProposal,
     entries: entries,
     content: content,
     downloads: downloads,
@@ -96,6 +108,7 @@ void main() {
           sessionId: 's-1',
           onBack: () => backs++,
           onBackInside: (_, {required active}) => inside.add(active),
+          files: files,
         ),
       ),
     );
@@ -149,7 +162,7 @@ void main() {
   testWidgets('a file Rust opens is opened once, and once more after a '
       'restart of the hub', (tester) async {
     final opens = <(String, String)>[];
-    openWorkdirFile = ({required String source, required String name}) async {
+    opener = ({required String source, required String name}) async {
       opens.add((source, name));
     };
     final here = screen(
@@ -366,7 +379,7 @@ void main() {
     expect(removed.style?.color, isNot(added.style?.color));
 
     final texts = <String>[];
-    openTextFile = (source) async => texts.add(source);
+    textOpener = (source) async => texts.add(source);
     await tester.tap(find.text('Open'));
     expect(texts, ['/data/blobs/b']);
     expect(sent, isEmpty);
@@ -594,7 +607,7 @@ void main() {
     tester,
   ) async {
     final saves = <(String, String)>[];
-    saveWorkdirFile = ({required String source, required String name}) async {
+    saver = ({required String source, required String name}) async {
       saves.add((source, name));
       return '/home/u/c.zip';
     };
@@ -604,18 +617,21 @@ void main() {
         downloads: const [
           WorkdirDownloadRow(
             path: 'a.bin',
+            name: 'a.bin',
             label: 'Asking the server…',
             failed: false,
             canCancel: false,
           ),
           WorkdirDownloadRow(
             path: 'b.bin',
+            name: 'b.bin',
             label: 'Download failed: timed out',
             failed: true,
             canCancel: false,
           ),
           WorkdirDownloadRow(
             path: 'out/c.zip',
+            name: 'c.zip',
             label: 'downloaded',
             failed: false,
             canCancel: false,
@@ -648,7 +664,7 @@ void main() {
   });
 
   testWidgets('a failed save says why', (tester) async {
-    saveWorkdirFile = ({required String source, required String name}) async {
+    saver = ({required String source, required String name}) async {
       throw Exception('disk full');
     };
     await pump(
@@ -657,6 +673,7 @@ void main() {
         downloads: const [
           WorkdirDownloadRow(
             path: 'out/c.zip',
+            name: 'c.zip',
             label: 'downloaded',
             failed: false,
             canCancel: false,
@@ -673,10 +690,11 @@ void main() {
     );
   });
 
-  WorkdirScreen downloaded(String path) => screen(
+  WorkdirScreen downloaded(String path, String name) => screen(
     downloads: [
       WorkdirDownloadRow(
         path: path,
+        name: name,
         label: 'downloaded',
         failed: false,
         canCancel: false,
@@ -689,10 +707,10 @@ void main() {
     tester,
   ) async {
     final opens = <(String, String)>[];
-    openWorkdirFile = ({required String source, required String name}) async {
+    opener = ({required String source, required String name}) async {
       opens.add((source, name));
     };
-    await pump(tester, downloaded('site/index.html'));
+    await pump(tester, downloaded('site/index.html', 'index.html'));
     await tester.tap(
       find.byKey(const ValueKey('download-open-site/index.html')),
     );
@@ -702,10 +720,10 @@ void main() {
   });
 
   testWidgets('a failed open says why', (tester) async {
-    openWorkdirFile = ({required String source, required String name}) async {
+    opener = ({required String source, required String name}) async {
       throw Exception('no app for this file');
     };
-    await pump(tester, downloaded('site/index.html'));
+    await pump(tester, downloaded('site/index.html', 'index.html'));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     expect(
@@ -714,15 +732,26 @@ void main() {
     );
   });
 
-  testWidgets('the dir pane pushes a picked file under the shown directory', (
-    tester,
-  ) async {
-    pickPushFile = () async => '/home/u/notes.txt';
-    final sent = await pump(
-      tester,
-      screen(pane: WorkdirPaneKind.dir, path: 'src'),
-    );
+  testWidgets('a picked file goes to Rust, and its proposal is asked once '
+      'before the push', (tester) async {
+    picker = () async => '/home/u/notes.txt';
+    final dir = screen(pane: WorkdirPaneKind.dir, path: 'src');
+    final sent = await pump(tester, dir);
     await tester.tap(find.byKey(const ValueKey('workdir-push')));
+    await tester.pumpAndSettle();
+    expect(sent, [const WorkdirIntentPushPicked(source: '/home/u/notes.txt')]);
+    expect(find.byKey(const Key('push-target-field')), findsNothing);
+
+    WorkdirScreen proposing(int number) => screen(
+      pane: WorkdirPaneKind.dir,
+      path: 'src',
+      pushProposal: WorkdirPushProposal(
+        number: number,
+        source: '/home/u/notes.txt',
+        path: 'src/notes.txt',
+      ),
+    );
+    shown.add(WorkdirShownWorkdir(workdir: proposing(1)));
     await tester.pumpAndSettle();
     expect(
       tester.widget<EditableText>(find.byType(EditableText)).controller.text,
@@ -730,14 +759,20 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('push-target-ok')));
     await tester.pumpAndSettle();
-    expect(sent, [
+    expect(
+      sent.last,
       const WorkdirIntentPush(
         source: '/home/u/notes.txt',
         path: 'src/notes.txt',
       ),
-    ]);
+    );
 
-    await tester.tap(find.byKey(const ValueKey('workdir-push')));
+    // The same proposal sent again asks nothing.
+    shown.add(WorkdirShownWorkdir(workdir: proposing(1)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('push-target-field')), findsNothing);
+
+    shown.add(WorkdirShownWorkdir(workdir: proposing(2)));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('push-target-field')),
@@ -745,7 +780,6 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('push-target-ok')));
     await tester.pumpAndSettle();
-    expect(sent, hasLength(2));
     expect(
       sent.last,
       const WorkdirIntentPush(source: '/home/u/notes.txt', path: 'docs/n.txt'),
@@ -754,7 +788,6 @@ void main() {
 
   testWidgets('a cancelled pick or dialog pushes nothing; only the dir pane '
       'offers Push', (tester) async {
-    pickPushFile = () async => null;
     final sent = await pump(
       tester,
       screen(pane: WorkdirPaneKind.dir, path: 'src'),
@@ -762,11 +795,21 @@ void main() {
     expect(find.byKey(const ValueKey('workdir-push')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('workdir-push')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('push-target-field')), findsNothing);
     expect(sent, isEmpty);
 
-    pickPushFile = () async => '/home/u/notes.txt';
-    await tester.tap(find.byKey(const ValueKey('workdir-push')));
+    shown.add(
+      WorkdirShownWorkdir(
+        workdir: screen(
+          pane: WorkdirPaneKind.dir,
+          path: 'src',
+          pushProposal: const WorkdirPushProposal(
+            number: 1,
+            source: '/home/u/notes.txt',
+            path: 'src/notes.txt',
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('push-target-field')), findsOneWidget);
     await tester.tap(find.byKey(const Key('push-target-cancel')));
@@ -791,6 +834,7 @@ void main() {
           WorkdirPushRow(
             path: 'a.bin',
             source: '/home/u/a.bin',
+            name: 'a.bin',
             label: 'Sending…',
             failed: false,
             canCancel: false,
@@ -798,6 +842,7 @@ void main() {
           WorkdirPushRow(
             path: 'out/c.zip',
             source: '/home/u/c.zip',
+            name: 'c.zip',
             label: 'A file is already there (3 B)',
             existingSha256: sha,
             failed: false,
@@ -806,6 +851,7 @@ void main() {
           WorkdirPushRow(
             path: 'b.bin',
             source: '/home/u/b.bin',
+            name: 'b.bin',
             label: 'Push failed: timed out',
             failed: true,
             canCancel: false,
@@ -864,12 +910,14 @@ void main() {
           downloads: const [
             WorkdirDownloadRow(
               path: 'a.bin',
+              name: 'a.bin',
               label: 'Asking the server…',
               failed: false,
               canCancel: true,
             ),
             WorkdirDownloadRow(
               path: 'b.bin',
+              name: 'b.bin',
               label: 'not downloaded',
               failed: false,
               canCancel: false,
@@ -885,6 +933,7 @@ void main() {
             WorkdirPushRow(
               path: 'c.bin',
               source: '/home/u/c.bin',
+              name: 'c.bin',
               label: 'Sending…',
               failed: false,
               canCancel: true,

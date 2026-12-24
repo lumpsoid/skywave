@@ -528,6 +528,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | WorkdirIntent::OpenFile { .. }
             | WorkdirIntent::CancelDownload { .. }
             | WorkdirIntent::DownloadBlob { .. }
+            | WorkdirIntent::PushPicked { .. }
             | WorkdirIntent::Push { .. }
             | WorkdirIntent::CancelPush { .. },
         )

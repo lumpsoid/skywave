@@ -72,6 +72,7 @@ class SessionPage extends StatefulWidget {
     required this.onDetails,
     required this.onWorkdir,
     required this.onCrop,
+    required this.openText,
     this.hit,
     this.onHitTaken,
     super.key,
@@ -114,6 +115,9 @@ class SessionPage extends StatefulWidget {
 
   /// Opens the crop page on an output.
   final void Function(BlobTargetView target) onCrop;
+
+  /// Opens a file on this device as plain text, for a row's Open.
+  final OpenTextFile openText;
 
   /// The search page hit to open the session at: the page's next `Open`
   /// carries it, then hands it to [onHitTaken].
@@ -294,7 +298,7 @@ class _SessionPageState extends State<SessionPage> {
 
   Future<void> _openFile(String path) async {
     try {
-      await openTextFile(path);
+      await widget.openText(path);
     } on Exception catch (error) {
       if (mounted) {
         setState(() => _failure.value = 'Cannot open the file: $error');

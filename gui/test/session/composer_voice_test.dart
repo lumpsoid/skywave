@@ -99,6 +99,7 @@ void main() {
           onDetails: () {},
           onWorkdir: () {},
           onCrop: (_) {},
+          openText: (_) async {},
         ),
       ),
     );

@@ -365,6 +365,28 @@ fn a_push_shows_where_it_stands_and_needs_a_path() {
 }
 
 #[test]
+fn a_picked_file_is_proposed_into_the_last_directory_shown_once() {
+    let mut f = Fixture::new();
+    f.open();
+    let source = PathBuf::from("/home/me/notes.txt");
+    let pick =
+        |page: &mut WorkdirPage, m: WorkdirModules<'_>| page.propose_push(source.clone(), m, NOW);
+    let shown = f.on(pick);
+    let proposal = shown.push_proposal.unwrap();
+    assert_eq!((proposal.number, proposal.path.as_str()), (1, "notes.txt"));
+    assert_eq!(proposal.source, source);
+
+    f.on(|page, m| page.show(dir("src"), m, NOW));
+    let proposal = f.on(pick).push_proposal.unwrap();
+    assert_eq!(
+        (proposal.number, proposal.path.as_str()),
+        (2, "src/notes.txt")
+    );
+    let shown = f.on(|page, m| page.refresh(m, NOW));
+    assert_eq!(shown.push_proposal, None, "asked once");
+}
+
+#[test]
 fn a_session_not_here_and_a_closed_page() {
     let mut f = Fixture::new();
     let modules = WorkdirModules { core: &mut f.core };

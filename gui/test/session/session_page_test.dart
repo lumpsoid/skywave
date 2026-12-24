@@ -3381,6 +3381,7 @@ void main() {
           onDetails: () {},
           onWorkdir: () {},
           onCrop: (_) {},
+          openText: (_) async {},
         ),
       ),
     );
@@ -3942,6 +3943,7 @@ void main() {
             onDetails: () {},
             onWorkdir: () {},
             onCrop: (_) {},
+            openText: (_) async {},
           ),
         ),
       );
@@ -4143,6 +4145,7 @@ void main() {
                 onDetails: () {},
                 onWorkdir: () {},
                 onCrop: (_) {},
+                openText: (_) async {},
               ),
             ),
           ),
@@ -4281,6 +4284,7 @@ void main() {
               onDetails: () {},
               onWorkdir: () {},
               onCrop: (_) {},
+              openText: (_) async {},
             ),
           ),
         );
@@ -4470,6 +4474,7 @@ void main() {
             onDetails: () {},
             onWorkdir: () {},
             onCrop: (_) {},
+            openText: (_) async {},
           ),
         ),
       );

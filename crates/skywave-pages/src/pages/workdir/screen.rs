@@ -24,7 +24,7 @@ use skywave_replica::{
     WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
 };
 
-use super::{OpenFile, Text};
+use super::{OpenFile, PushProposal, Text, file_name};
 use crate::pieces::BlobFacts;
 
 /// What the page shows of its session's workdir.
@@ -62,6 +62,8 @@ pub struct WorkdirScreen {
     pub pushes: Vec<PushRow>,
     /// The file the user's last intent opened.
     pub opened: Option<OpenFile>,
+    /// Where the file the user's last intent picked would land.
+    pub push_proposal: Option<PushProposal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +119,8 @@ pub struct Content {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadRow {
     pub path: String,
+    /// The file's name, which the head opens and saves it under.
+    pub name: String,
     pub label: String,
     /// It can be tried again.
     pub failed: bool,
@@ -131,6 +135,8 @@ pub struct DownloadRow {
 pub struct PushRow {
     pub path: String,
     pub source: PathBuf,
+    /// The device file's name.
+    pub name: String,
     pub label: String,
     pub stage: PushStage,
 }
@@ -202,7 +208,7 @@ pub(super) fn shows_blob(view: &WorkdirView, blob: BlobId) -> bool {
 pub(super) fn screen(
     view: &WorkdirView,
     text: Option<Result<Arc<Text>, String>>,
-    opened: Option<OpenFile>,
+    (opened, push_proposal): (Option<OpenFile>, Option<PushProposal>),
     now: DateTime<Utc>,
 ) -> WorkdirScreen {
     let mut screen = WorkdirScreen {
@@ -227,6 +233,7 @@ pub(super) fn screen(
         downloads: view.downloads.iter().map(download_row).collect(),
         pushes: view.pushes.iter().map(push_row).collect(),
         opened,
+        push_proposal,
     };
     match &view.body {
         // The fetch label says it is loading.
@@ -389,6 +396,12 @@ fn change_row(file: &ChangedFile) -> ChangeRow {
 fn download_row(download: &WorkdirDownload) -> DownloadRow {
     let mut row = DownloadRow {
         path: download.path.clone(),
+        name: download
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
         label: String::new(),
         failed: false,
         blob: None,
@@ -499,6 +512,7 @@ fn push_row(push: &WorkdirPush) -> PushRow {
     PushRow {
         path: push.path.clone(),
         source: push.source.clone(),
+        name: file_name(&push.source),
         label: clean_line(&label),
         stage,
     }
@@ -540,7 +554,7 @@ mod tests {
 
     /// The screen of `view` an hour after [`taken`].
     fn shown(view: &WorkdirView) -> WorkdirScreen {
-        screen(view, None, None, taken() + Duration::hours(1))
+        screen(view, None, (None, None), taken() + Duration::hours(1))
     }
 
     fn log(commits: Vec<Commit>, more: bool) -> WorkdirBody {
@@ -797,5 +811,23 @@ mod tests {
             });
             assert_eq!((row.label.as_str(), row.stage), (label, stage));
         }
+    }
+
+    #[test]
+    fn a_download_and_a_push_name_their_file() {
+        let download = download_row(&WorkdirDownload {
+            path: "site/index.html".into(),
+            asked: 1,
+            fetch: WorkdirFetch::Loading,
+            result: None,
+            blob: None,
+        });
+        assert_eq!(download.name, "index.html");
+        let push = push_row(&WorkdirPush {
+            path: "docs/n.txt".into(),
+            source: "/home/me/notes.txt".into(),
+            state: PushState::Pushing,
+        });
+        assert_eq!(push.name, "notes.txt");
     }
 }

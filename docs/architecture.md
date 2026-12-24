@@ -2487,9 +2487,13 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   system's default handler (`open_filex`), so the handler follows the
   file's name: an agent's `.html` opens in the browser
   (`gui/lib/workdir/opening.dart`). Only the one file goes; a page's
-  relative CSS, scripts and images do not resolve. The directory pane's push
-  action picks a device file (`pickPushFile`), proposes
-  `<shown dir>/<file name>` in a target dialog, and sends `WorkdirIntentPush`. The pushes panel shows each
+  relative CSS, scripts and images do not resolve. The page takes these
+  effects as one `WorkdirFiles` value (`workdir_files.dart`), the platform's
+  from the navigator and fakes in tests. The directory pane's push
+  action picks a device file and sends `WorkdirIntentPushPicked`; the page
+  answers with a `push_proposal` (`<last dir shown>/<file name>`, numbered so
+  a screen sent again asks nothing), which Dart edits in a target dialog
+  before it sends `WorkdirIntentPush`. The pushes panel shows each
   push's one line of progress or outcome, Cancel while it pushes, Retry when it
   failed or was cancelled, and Replace…
   when the path holds another file: asked first, then pushed again with the

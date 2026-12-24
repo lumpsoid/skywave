@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use skywave_pages::pages::workdir::{
-    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PushRow, Text,
-    WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
+    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PushProposal, PushRow,
+    Text, WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
 };
 use skywave_present::workdir::DiffLine;
 use skywave_replica::{ContentHash, FileChange, WorkdirPane};
@@ -16,7 +16,8 @@ use crate::intents;
 use crate::signals::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
-    WorkdirPaneKind, WorkdirPushRow, WorkdirScreen as WorkdirScreenView, WorkdirShown,
+    WorkdirPaneKind, WorkdirPushProposal, WorkdirPushRow, WorkdirScreen as WorkdirScreenView,
+    WorkdirShown,
 };
 
 impl PageIntent for WorkdirIntent {
@@ -32,6 +33,7 @@ impl PageIntent for WorkdirIntent {
             | WorkdirIntent::OpenFile { .. }
             | WorkdirIntent::CancelDownload { .. }
             | WorkdirIntent::DownloadBlob { .. }
+            | WorkdirIntent::PushPicked { .. }
             | WorkdirIntent::Push { .. }
             | WorkdirIntent::CancelPush { .. } => None,
         }
@@ -82,6 +84,10 @@ pub(crate) fn handle(
         }
         WorkdirIntent::DownloadBlob { blob_id } => intents::id("blob", &blob_id).and_then(|blob| {
             clock.run(|now| page.download_blob(blob, modules(shared), now).transpose())
+        }),
+        WorkdirIntent::PushPicked { source } => clock.run(|now| {
+            page.propose_push(PathBuf::from(source), modules(shared), now)
+                .transpose()
         }),
         WorkdirIntent::Push {
             source,
@@ -147,7 +153,7 @@ fn pane_view(pane: WorkdirPane) -> (WorkdirPaneKind, String) {
 fn answer(screen: Result<Option<WorkdirScreen>, String>) -> Option<Out> {
     let shown = match screen {
         Ok(screen) => WorkdirShown::Workdir {
-            workdir: view(screen?),
+            workdir: Box::new(view(screen?)),
         },
         Err(message) => WorkdirShown::Failed { message },
     };
@@ -181,6 +187,7 @@ fn view(screen: WorkdirScreen) -> WorkdirScreenView {
         downloads: screen.downloads.into_iter().map(download_row).collect(),
         pushes: screen.pushes.into_iter().map(push_row).collect(),
         opened: screen.opened.map(opened),
+        push_proposal: screen.push_proposal.map(push_proposal),
     }
 }
 
@@ -264,6 +271,7 @@ fn line_kind(kind: Option<DiffLine>) -> WorkdirLineKind {
 fn download_row(row: DownloadRow) -> WorkdirDownloadRow {
     WorkdirDownloadRow {
         path: row.path,
+        name: row.name,
         label: row.label,
         failed: row.failed,
         blob: row.blob.map(Into::into),
@@ -276,6 +284,7 @@ fn push_row(row: PushRow) -> WorkdirPushRow {
     WorkdirPushRow {
         path: row.path,
         source: row.source.display().to_string(),
+        name: row.name,
         label: row.label,
         existing_sha256: row.stage.existing().map(|there| there.to_string()),
         failed: row.stage.failed(),
@@ -289,6 +298,14 @@ fn opened(file: OpenFile) -> WorkdirOpenedFile {
         path: file.path.display().to_string(),
         name: file.name,
         stale_label: file.stale,
+    }
+}
+
+fn push_proposal(proposal: PushProposal) -> WorkdirPushProposal {
+    WorkdirPushProposal {
+        number: proposal.number,
+        source: proposal.source.display().to_string(),
+        path: proposal.path,
     }
 }
 
@@ -325,7 +342,7 @@ mod tests {
     /// The page's screen, the one answer in `outs`.
     fn page(outs: Vec<Out>) -> WorkdirScreenView {
         match <[Out; 1]>::try_from(outs) {
-            Ok([Out::Workdir(WorkdirShown::Workdir { workdir })]) => workdir,
+            Ok([Out::Workdir(WorkdirShown::Workdir { workdir })]) => *workdir,
             other => panic!("expected the page alone, got {other:?}"),
         }
     }
@@ -536,6 +553,21 @@ mod tests {
 
         let cancel = WorkdirIntent::CancelDownload { path };
         assert_eq!(page(answer(&mut synced.worker, cancel)).opened, None);
+    }
+
+    #[test]
+    fn a_picked_file_comes_back_with_where_it_would_land() {
+        let (mut synced, _) = opened();
+        let picked = WorkdirIntent::PushPicked {
+            source: "/home/me/a.txt".into(),
+        };
+        let proposal = page(answer(&mut synced.worker, picked)).push_proposal;
+        let expected = WorkdirPushProposal {
+            number: 1,
+            source: "/home/me/a.txt".into(),
+            path: "a.txt".into(),
+        };
+        assert_eq!(proposal, Some(expected));
     }
 
     #[test]
