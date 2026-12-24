@@ -91,10 +91,6 @@ pub(crate) enum Request {
     RetryNow,
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
-    /// The replica changed, by sync or by what the head dispatched: what it
-    /// shows may have moved, and the alerts may have news. Goes with the
-    /// head: then only the worker writes the replica.
-    ReplicaChanged,
     /// A minute passed: what says how long ago something was may be out of
     /// date.
     Tick,
@@ -234,6 +230,10 @@ pub(crate) struct Worker {
     /// The system notifications each change to the replica asks for. No
     /// page is lent it.
     alerts: Alerts,
+    /// The core's count of changes when the alerts and the pages that follow
+    /// a change last looked; `None` before the first request, so that the
+    /// first looks at the replica as it opened.
+    seen_changes: Option<u64>,
     clock: Clock,
     /// Whether the app is on screen. Off it the system may kill the app at
     /// any time, so nothing may wait to be saved.
@@ -247,6 +247,7 @@ impl Worker {
         Worker {
             inbox: SyncInbox::new(core.seam()),
             alerts: Alerts::default(),
+            seen_changes: None,
             shared: Shared {
                 db: core.db(),
                 core,
@@ -259,7 +260,10 @@ impl Worker {
     }
 
     /// Answers `request`: its page's answer, then the screens of the other
-    /// pages it changed.
+    /// pages it changed, then what the system notifications must do. A
+    /// request that changed the replica (sync's, a page's own write, a read
+    /// mark), or that finds it changed beside the worker, moves every page
+    /// that shows it and has the alerts look again, with no page open too.
     pub(crate) fn answer(&mut self, request: Request) -> Vec<Out> {
         // Read before the request moves.
         let mut followers = follow::followers(&request);
@@ -360,7 +364,6 @@ impl Worker {
                 self.inbox.take(report);
                 Vec::new()
             }
-            Request::ReplicaChanged => alerts::synced(shared, &mut self.alerts),
             Request::Tick => Vec::new(),
             Request::Approvals(intent) => approvals::handle(shared, &mut pages.approvals, intent),
             Request::Crop(intent) => crop::handle(shared, &mut pages.crop, intent)
@@ -410,7 +413,18 @@ impl Worker {
         if session::mark_due(shared, &mut pages.session, now) {
             followers.read_marked();
         }
+        // Read before the follows: a page's look that asks for more, as the
+        // workdir's for a file's content, is found at the next request.
+        let changes = shared.core.changes();
+        let changed = self.seen_changes != Some(changes);
+        self.seen_changes = Some(changes);
+        if changed {
+            followers.replica_changed();
+        }
         outs.extend(follow::refresh(followers, shared, pages, self.clock, now));
+        if changed {
+            outs.extend(alerts::synced(shared, &mut self.alerts));
+        }
         outs
     }
 
@@ -635,9 +649,16 @@ pub(crate) mod tests {
             }
         }
 
-        /// The engine's one connection reports, with no page open.
-        pub(crate) fn report(&mut self, report: LinkReport) {
-            assert_eq!(self.worker.answer(linked(report)), []);
+        /// The engine's one connection reports, with no page open: what the
+        /// system notifications must do, alone.
+        pub(crate) fn report(&mut self, report: LinkReport) -> Vec<AlertShown> {
+            let outs = self.worker.answer(linked(report));
+            outs.into_iter()
+                .map(|out| match out {
+                    Out::Alert(alert) => alert,
+                    other => panic!("no page is open: {other:?}"),
+                })
+                .collect()
         }
 
         /// The engine's blob downloader asks: the one answer it gets.
@@ -665,6 +686,21 @@ pub(crate) mod tests {
                 })
                 .collect()
         }
+    }
+
+    /// A request that writes nothing itself, as a minute passing: after a
+    /// write beside the worker (a test's own, made as the engine's would be),
+    /// the worker finds the replica changed on it.
+    pub(crate) fn next_request() -> Request {
+        Request::Tick
+    }
+
+    /// `outs` without what the system notifications must do: a page's test
+    /// looks at the pages.
+    pub(crate) fn without_alerts(outs: Vec<Out>) -> Vec<Out> {
+        outs.into_iter()
+            .filter(|out| !matches!(out, Out::Alert(_)))
+            .collect()
     }
 
     pub(crate) fn hello() -> HelloResponse {

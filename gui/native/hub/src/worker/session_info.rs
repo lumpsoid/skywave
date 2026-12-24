@@ -127,7 +127,7 @@ mod tests {
         SyncReport, TransportError,
     };
 
-    use super::super::tests::{Replica, Synced, hello, linked};
+    use super::super::tests::{Replica, Synced, hello, linked, next_request};
     use super::super::{ClockError, Request, Worker};
     use super::*;
     use crate::signals::UsageLimitsIntent;
@@ -230,7 +230,7 @@ mod tests {
             panic!("expected the page alone, got {outs:?}");
         };
         assert_eq!(conversations[0].conversation.as_deref(), Some("4db1-a"));
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        assert_eq!(synced.worker.answer(next_request()), []);
     }
 
     #[test]

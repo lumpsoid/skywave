@@ -139,7 +139,7 @@ mod tests {
     use skywave_proto::{Event, EventBatch, EventKind, TurnUsage};
     use skywave_replica::{ContextId, LinkReport, Seq, SessionId};
 
-    use super::super::tests::{Replica, Synced, hello, linked};
+    use super::super::tests::{Replica, Synced, hello, linked, next_request};
     use super::super::{ClockError, Request, Worker};
     use super::*;
 
@@ -225,7 +225,7 @@ mod tests {
         });
         let outs = synced.worker.answer(linked(batch));
         assert_eq!(figures(&outs).2, "1 turn");
-        let same = synced.worker.answer(Request::ReplicaChanged);
+        let same = synced.worker.answer(next_request());
         assert_eq!(same, [], "nothing changed since");
     }
 

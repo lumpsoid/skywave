@@ -1168,7 +1168,7 @@ mod tests {
     use skywave_pages::pages::session::SessionPageError;
 
     use super::super::Request;
-    use super::super::tests::{Synced, hello, linked};
+    use super::super::tests::{Synced, hello, linked, next_request, without_alerts};
     use super::*;
     use crate::signals::{
         AppScreenKeyView, ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent,
@@ -1319,7 +1319,7 @@ mod tests {
         let outs = synced.worker.answer(linked(logged(session, 2, plan)));
         assert_eq!(mode(&outs), "plan");
         assert_eq!(outs.len(), 1, "{outs:?}");
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        assert_eq!(synced.worker.answer(next_request()), []);
     }
 
     #[test]
@@ -1346,7 +1346,7 @@ mod tests {
                 session_id: session,
             })
             .unwrap();
-        let outs = synced.worker.answer(Request::ReplicaChanged);
+        let outs = synced.worker.answer(next_request());
         assert!(outs.contains(&gone(session)), "{outs:?}");
     }
 
@@ -1842,7 +1842,7 @@ mod tests {
             message: "no rule 300".into(),
         });
         assert_eq!(answer(&mut synced, resolve(300)), [failed]);
-        let outs = answer(&mut synced, resolve(0));
+        let outs = without_alerts(answer(&mut synced, resolve(0)));
         let shown = approval(&outs);
         assert!(!shown.can_answer);
         let given = shown.answer.as_ref().unwrap();

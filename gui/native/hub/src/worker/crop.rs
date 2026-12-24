@@ -184,7 +184,7 @@ mod tests {
     };
 
     use super::super::Request;
-    use super::super::tests::{Synced, hello, linked};
+    use super::super::tests::{Synced, hello, linked, next_request};
     use super::*;
     use crate::signals::{BlobStateKind, LinkIntent};
 
@@ -260,7 +260,7 @@ mod tests {
         let seam = synced.replica.core.seam();
         seam.blob_status(output, BlobStatus::Available { path })
             .unwrap();
-        let shown = page(synced.worker.answer(Request::ReplicaChanged));
+        let shown = page(synced.worker.answer(next_request()));
         assert!(
             matches!(shown.content, CropContent::Unready { download: None, .. }),
             "{shown:?}"

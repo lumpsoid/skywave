@@ -205,7 +205,7 @@ mod tests {
     use skywave_pages::preferences::PreferencesError;
     use skywave_replica::{Action, LinkReport, PairedLink, SessionId, SyncReport};
 
-    use super::super::tests::{Replica, Synced, hello, linked};
+    use super::super::tests::{Replica, Synced, hello, linked, next_request};
     use super::super::{Request, Worker};
     use super::*;
     use crate::signals::{
@@ -288,8 +288,7 @@ mod tests {
             on: true,
         };
         synced.replica.core.dispatch(trust).unwrap();
-        let SettingsShown::Settings { rules, .. } =
-            settings(synced.worker.answer(Request::ReplicaChanged))
+        let SettingsShown::Settings { rules, .. } = settings(synced.worker.answer(next_request()))
         else {
             panic!("failed");
         };

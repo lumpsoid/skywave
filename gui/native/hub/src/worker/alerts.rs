@@ -46,11 +46,18 @@ mod tests {
     use skywave_replica::{LinkReport, PairedLink, Seq, SessionId};
 
     use super::*;
+    use crate::signals::{ApprovalsIntent, DecisionView};
     use crate::worker::Request;
     use crate::worker::tests::{Synced, hello};
 
-    /// The link brings `kind`, logged in `session`, as the event after `seq`.
-    fn bring(synced: &mut Synced, seq: u64, session: SessionId, kind: EventKind) {
+    /// The link brings `kind`, logged in `session`, as the event after `seq`,
+    /// with no page open: what the system notifications must do.
+    fn bring(
+        synced: &mut Synced,
+        seq: u64,
+        session: SessionId,
+        kind: EventKind,
+    ) -> Vec<AlertShown> {
         let event = Event {
             session_id: session,
             at: chrono::Utc::now(),
@@ -61,11 +68,11 @@ mod tests {
         synced.report(LinkReport::Batch(EventBatch {
             from: Seq(seq + 1),
             events: vec![event],
-        }));
+        }))
     }
 
-    #[test]
-    fn an_approval_the_link_brings_posts_with_every_page_closed() {
+    /// An online worker with one working session, every page closed.
+    fn working() -> (Synced, SessionId) {
         let mut synced = Synced::new();
         synced.report(LinkReport::Hello(hello()));
         synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
@@ -76,38 +83,73 @@ mod tests {
             from: None,
             worktree: None,
         };
-        bring(&mut synced, 0, session, created);
+        assert_eq!(bring(&mut synced, 0, session, created), []);
         let working = EventKind::SessionStateChanged(SessionState::AgentWorking);
-        bring(&mut synced, 1, session, working);
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        assert_eq!(bring(&mut synced, 1, session, working), []);
+        (synced, session)
+    }
 
-        let asked = EventKind::ApprovalRequested {
-            id: ApprovalId::new(),
+    fn asks(id: ApprovalId) -> EventKind {
+        EventKind::ApprovalRequested {
+            id,
             call: None,
             tool: "Bash".into(),
             summary: "ls".into(),
             input: None,
             suggestions: Vec::new(),
             shell: None,
-        };
-        bring(&mut synced, 2, session, asked);
+        }
+    }
 
-        let outs = synced.worker.answer(Request::ReplicaChanged);
+    #[test]
+    fn an_approval_the_link_brings_posts_with_every_page_closed() {
+        let (mut synced, session) = working();
+        let alerts = bring(&mut synced, 2, session, asks(ApprovalId::new()));
         let [
-            Out::Alert(AlertShown::Post {
+            AlertShown::Post {
                 session_id,
                 kind,
                 body,
                 ..
-            }),
-        ] = outs.as_slice()
+            },
+        ] = alerts.as_slice()
         else {
-            panic!("one notification: {outs:?}");
+            panic!("one notification: {alerts:?}");
         };
         assert_eq!(session_id, &Some(session.0.to_string()));
         assert_eq!(*kind, NotifyKind::Approval);
         assert!(body.starts_with("approval needed · "), "{body}");
-        // Once.
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        // Once: the next change to the replica does not post it again.
+        let said = EventKind::AgentMessage {
+            parent: None,
+            text: "looking".into(),
+            full: None,
+        };
+        assert_eq!(bring(&mut synced, 3, session, said), []);
+    }
+
+    /// Answered on a page, the approval waits no more: the worker's own write
+    /// takes its notification down in the same answer, sync's not needed.
+    #[test]
+    fn an_answer_the_worker_writes_takes_the_notification_down() {
+        let (mut synced, session) = working();
+        let id = ApprovalId::new();
+        let alerts = bring(&mut synced, 2, session, asks(id));
+        let [AlertShown::Post { id: posted, .. }] = alerts[..] else {
+            panic!("one notification: {alerts:?}");
+        };
+        let open = ApprovalsIntent::Open { epoch: 0, visit: 1 };
+        synced.worker.answer(Request::Approvals(open));
+        let resolve = ApprovalsIntent::Resolve {
+            approval_id: id.0.to_string(),
+            decision: DecisionView::Approve,
+            rule: None,
+        };
+        let outs = synced.worker.answer(Request::Approvals(resolve));
+        assert_eq!(
+            outs.last(),
+            Some(&Out::Alert(AlertShown::Dismiss { id: posted })),
+            "{outs:?}"
+        );
     }
 }

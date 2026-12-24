@@ -1087,9 +1087,11 @@ The head runs what goes beside the core, and stops it before
   `skywave-replica-https`.
 - The `SyncInbox`, which writes what the engine reports: the GUI hub's worker
   runs it (see **The worker**), the TUI a thread of its own (`Client`).
-- The delivery thread, `skywave-deliver`: it runs the `Deliverer` the core
-  hands out (`Core::deliver_apart`), which calls the subscribers. Without one,
-  whoever changes the core delivers.
+- The TUI's delivery thread, `skywave-deliver`: it runs the `Deliverer` the
+  core hands out (`Core::deliver_apart`), which calls the subscribers. Without
+  one, whoever changes the core delivers. The GUI hub subscribes to nothing:
+  its worker reads the core as it needs and compares `Core::changes`, the
+  core's count of changes, to know when to look again.
 
 A panic in a subscriber's callback is logged and skipped. A panic anywhere
 else on those threads would stop sync or snapshots for good with nothing to
@@ -2161,7 +2163,7 @@ Flutter (gui/lib)            one holder per signal; widgets send GuiIntent
 hub (gui/native/hub, rinf)   maps snapshots to GUI-shaped signals, intents to Actions
    ▲                         │
 skywave-present              sections, wording, policies (shared with the TUI)
-   ▲                         │ dispatcher thread (FIFO)
+   ▲                         │ the worker thread, the replica's one writer
 skywave-replica              all logic, replica; skywave-sync runs beside it
 ```
 
@@ -2169,8 +2171,8 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   every app bar says of the link, and the re-pair notice (`repair`); Dart's `LinkPage` is on screen as
   long as the booted app and hands each page an `AppBarLink`, and the navigator the notice as a
   `LinkRepair`, which changes only with the notice: a ping rebuilds no page. "Browse local data"
-  (`DismissRepair`) hides the notice until the link stops anew. The worker sends it again when sync, or an action of the head
-  (`Request::ReplicaChanged`), changed what it shows.
+  (`DismissRepair`) hides the notice until the link stops anew. The worker sends it again when a request changed what it shows: sync's, or a
+  page's own write (`Followers::replica_changed`).
 - **Signals** of no page: `Booted` names the page the app starts on (C6);
   `PlatformEffect` is a command Dart carries out and forgets
   (the Android stay-connected service). No failure goes there: each shows on its page (C10). The timeline, its search, the reader, the Shell tab's runs, a run's whole
@@ -2466,16 +2468,13 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   poll): the core is closed (queued actions applied, no stop-time draft
   save), Dart gets `HubFailed` with the panic's message and shows the boot
   failure page with Restart, which sends `Boot` and opens the core afresh
-  with a new head. A panic in `dispatch` is caught on the dispatch thread,
-  which reports it and ends (nothing queued after it is applied); the hub
-  fails the same way. A panic part way through opening the core closes
+  with a new head. A panic part way through opening the core closes
   what was built before the slot is released, so Restart does not find the
   data dir in use. `HubFailed` carries an epoch, which each page's `Open`
   carries back: a page channel drops what was queued before it, as meant for
   the hub that failed. Dart still answers `HubFailed` with `HubFailedSeen`,
   which the hub only logs (it goes with `GuiIntent`, corehead-25).
-  A panic beside the core (any task of the sync engine,
-  `skywave-deliver` outside a callback) reaches the hub through the callback
+  A panic beside the core (any task of the sync engine) reaches the hub through the callback
   it started them with, and the hub fails the same way. A failure off screen
   while the Android service holds the link would otherwise go unseen
   under a notification claiming the link is open: the hub reopens the
@@ -2501,7 +2500,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   and `Request::Stop`, save the session page's draft at once. It wakes itself for what is due without input:
   while nothing is queued its thread waits until `Worker::next_wake` (the session page's draft, once its
   typing paused), then answers `Request::Wake` with that instant. Its panic is
-  caught on its thread and fails the hub like the dispatch thread's. Each
+  caught on its thread and fails the hub like the engine's. Each
   moved page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`
   epoch. In
@@ -2585,8 +2584,9 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   removed. The alerts read the notification switches from them.
 - **Notifications** (D64, D72). The `alerts` concept
   (`skywave_pages::alerts`) owns the watchers, the switch check and the ids.
-  The worker runs it on every change to the replica (`Request::ReplicaChanged`),
-  with or without a page open, and sends each answer as `AlertShown`, the one
+  The worker runs it after every request that changed the replica, sync's or
+  its own (it compares `Core::changes` with the count it last saw, and the
+  first request of a worker always looks), with or without a page open, and sends each answer as `AlertShown`, the one
   signal of no page (`worker/alerts.rs`). `AlertShown::Post` carries a
   `NotifyKind` (`Approval`, `Shell`, `Idle`, `Stopped`), and Dart picks its
   channel in `gui/lib/effects/notifications.dart`: `Approval` and `Stopped` on

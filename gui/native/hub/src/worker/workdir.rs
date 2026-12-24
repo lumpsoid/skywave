@@ -317,7 +317,7 @@ mod tests {
         Request as CoreRequest, Seq, SessionId, SyncReport, TransportError,
     };
 
-    use super::super::tests::{Replica, Synced, hello, linked};
+    use super::super::tests::{Replica, Synced, hello, linked, next_request};
     use super::super::{ClockError, Request, Worker};
     use super::*;
     use crate::signals::{BlobStateKind, ListKindView, SessionsIntent};
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!((content.lines.len(), content.local_path), (0, None));
 
         let path = downloaded(&synced, &dir, diff.id, "@@ -1 +1 @@\n-x\n+y\n");
-        let shown = page(synced.worker.answer(Request::ReplicaChanged));
+        let shown = page(synced.worker.answer(next_request()));
         let content = shown.content.unwrap();
         assert_eq!(content.blob.state, BlobStateKind::Available);
         assert_eq!(content.local_path, Some(path));

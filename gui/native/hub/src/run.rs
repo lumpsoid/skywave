@@ -1,15 +1,15 @@
 //! The hub task: boots the core on `Boot`, then runs one `select!` loop
-//! that owns the core, the dispatcher's results and the Dart receivers,
+//! that owns the core and the Dart receivers,
 //! until `main` tells it to stop. One task, so everything it owns changes
 //! one step at a time, without locks. It decides nothing: the app's moves
 //! go to [`Awake`], and it carries out what comes back.
 //!
 //! The pages run beside it, on the `worker` thread; the loop only tells that
-//! thread what the lifecycle decided, and that the replica changed.
+//! thread what the lifecycle decided.
 //!
 //! A panic in the task (an index out of range, an overflow: clippy denies
-//! only the explicit kinds), in opening the core, on the dispatch thread, on
-//! the worker's, in the sync engine or on the delivery thread is caught
+//! only the explicit kinds), in opening the core, on the worker's thread or
+//! in the sync engine is caught
 //! where it happens: the core is closed, Dart gets `HubFailed`,
 //! and the task waits for the next `Boot` to open the core again with a
 //! fresh worker. Intents Dart sent before it saw `HubFailed` never reach
@@ -31,7 +31,6 @@ use tokio::sync::oneshot;
 use tokio::time::sleep;
 
 use crate::boot::{self, Running};
-use crate::dispatcher::Report;
 use crate::lifecycle::{Awake, Call, Holder, Moved};
 use crate::panics::panic_message;
 use crate::signals::{
@@ -404,12 +403,9 @@ enum Served {
 }
 
 /// Runs the loop over `hub` until `stop` fires, then closes the core. A
-/// panic, in the loop, on the dispatch thread, on the worker's or on the
-/// threads beside the core, ends the loop where it
-/// happens, and the core is closed all the same: actions dispatched before
-/// it are applied (on the dispatch thread, those before the one that
-/// panicked), but a worker that panicked makes no last draft save or read
-/// mark. Closing releases the core's slot and data dir, so the next `Boot`
+/// panic, in the loop, on the worker's thread or in the sync engine, ends
+/// the loop where it happens, and the core is closed all the same, but a
+/// worker that panicked makes no last draft save or read mark. Closing releases the core's slot and data dir, so the next `Boot`
 /// opens it again.
 async fn serve(
     mut hub: Running,
@@ -435,7 +431,7 @@ async fn serve(
     match ran {
         Ok(Ok(())) => Served::Stopped,
         Ok(Err(message)) => {
-            tracing::error!("hub's dispatch thread, worker or core failed: {message}");
+            tracing::error!("hub's worker or sync engine failed: {message}");
             Served::Failed(message)
         }
         Err(message) => {
@@ -445,8 +441,8 @@ async fn serve(
     }
 }
 
-/// The loop. `Err`: the dispatch thread, the worker or the core's own
-/// threads failed, with this message.
+/// The loop. `Err`: the worker or the sync engine failed, with this
+/// message.
 async fn run(
     hub: &mut Running,
     ins: &LoopIntents,
@@ -474,28 +470,9 @@ async fn run(
             Some(pack) = ins.intents.recv() => {
                 tracing::debug!(intent = ?pack.message, epoch = gate.epoch, "intent");
             }
-            Some(_) = hub.views.recv() => {
-                // Snapshots are whole: only the newest waiting one matters.
-                while hub.views.try_recv().is_ok() {}
-                // The replica changed: the alerts and the pages that follow
-                // a change look again.
-                hub.worker.send(Request::ReplicaChanged);
-            }
-            // The channel closes only when the dispatch thread ends, which
-            // while the hub runs means it panicked: then no action is
-            // applied any more, so the hub fails rather than carry on.
-            report = hub.results.recv() => match report {
-                Some(Report::Done(done)) => {
-                    if let Err(error) = done.result {
-                        tracing::warn!(%error, "dispatch failed");
-                    }
-                }
-                Some(Report::Panicked { message, .. }) => return Err(message),
-                None => return Err("the dispatch thread ended".to_owned()),
-            },
-            // The core's engine or delivery thread panicked: sync or
-            // snapshots may have stopped for good. Closed only with the
-            // core, so this branch then just goes quiet.
+            // The sync engine panicked: sync may have stopped for good.
+            // Closed only with the core, so this branch then just goes
+            // quiet.
             Ok(message) = &mut hub.failed => return Err(message),
             // The worker panicked: no page of its answers any more. Its
             // thread ends otherwise only once the loop has.
@@ -507,8 +484,7 @@ async fn run(
         tell_worker(hub, &mut on_screen, &awake);
     }
     // The one way out of the loop: closing stops the worker, which saves the
-    // unsaved draft and marks what was seen read, then applies everything
-    // queued before shutdown.
+    // unsaved draft and marks what was seen read.
     Ok(())
 }
 
@@ -571,12 +547,10 @@ mod tests {
     use std::cell::Cell;
     use std::path::Path;
 
-    use skywave_replica::Action;
     use tokio::sync::mpsc::unbounded_channel;
     use tokio::time::Instant as TokioInstant;
 
     use super::*;
-    use crate::dispatcher::Dispatcher;
     use crate::lifecycle::{Moved, Target};
     use crate::worker::probe::ProbeIntent;
 
@@ -659,7 +633,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_hub_failing_off_screen_under_the_service_reopens_the_core_itself() {
         let dir = tempfile::tempdir().unwrap();
-        let ins = LoopIntents::receivers();
+        let (_dart, ins) = one_step_waiting();
         let (_running, never) = oneshot::channel();
         let mut stop = Stop::new(never);
         let pages = PageIntents::receivers();
@@ -695,6 +669,25 @@ mod tests {
         }
     }
 
+    /// The loop's own channels, with Dart's ends to keep them open, and one
+    /// report waiting on them for the loop to step on: the service runs,
+    /// which a phone it holds the link of knew already.
+    fn one_step_waiting() -> (impl Sized, LoopIntents) {
+        let (boot_dart, boot) = rinf::signal_channel();
+        let (intents_dart, intents) = rinf::signal_channel();
+        let (lifecycle_dart, lifecycle) = rinf::signal_channel();
+        lifecycle_dart.send(DartSignalPack {
+            message: LifecycleIntent::BackgroundService { running: true },
+            binary: Vec::new(),
+        });
+        let ins = LoopIntents {
+            boot,
+            intents,
+            lifecycle,
+        };
+        ((boot_dart, intents_dart, lifecycle_dart), ins)
+    }
+
     fn boot_in(dir: &Path) -> Boot {
         Boot {
             dir: dir.display().to_string(),
@@ -715,11 +708,11 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_panicking_step_fails_the_hub_and_a_reboot_opens_the_core() {
         let dir = tempfile::tempdir().unwrap();
-        let ins = LoopIntents::receivers();
+        let (_dart, ins) = one_step_waiting();
         let (_running, never) = oneshot::channel();
         let mut stop = Stop::new(never);
 
-        // The core's first snapshot is the step that panics.
+        // The lifecycle report waiting is the step that panics.
         let hub = reopen(dir.path()).await;
         PANIC_NEXT_STEP.with(|asked| asked.set(true));
         let mut gate = Gate::default();
@@ -759,55 +752,6 @@ mod tests {
         let (stopping, stopped) = oneshot::channel();
         stopping.send(()).unwrap();
         Stop::new(stopped)
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_panicking_dispatch_fails_the_hub_and_a_reboot_opens_the_core() {
-        let dir = tempfile::tempdir().unwrap();
-        let ins = LoopIntents::receivers();
-        let (_running, never) = oneshot::channel();
-        let mut stop = Stop::new(never);
-
-        // The dispatch thread's next action panics.
-        let mut hub = reopen(dir.path()).await;
-        let (reports_tx, reports) = tokio::sync::mpsc::unbounded_channel();
-        let panicking = Dispatcher::start_with(reports_tx, |_| panic!("dispatch blew up")).unwrap();
-        std::mem::replace(&mut hub.dispatcher, panicking).stop();
-        hub.results = reports;
-        hub.dispatcher.send(1, Action::RetryNow);
-
-        let served = tokio::time::timeout(
-            Duration::from_secs(10),
-            serve(
-                hub,
-                &ins,
-                &PageIntents::receivers(),
-                &mut Gate::default(),
-                &mut Recovery::default(),
-                &mut stop,
-            ),
-        )
-        .await
-        .expect("the hub noticed the dispatch thread's panic");
-        let Served::Failed(message) = served else {
-            panic!("the hub stopped without failing");
-        };
-        assert_eq!(message, "dispatch blew up");
-
-        // Closed as after any panic: the core opens again at once.
-        let hub = reopen(dir.path()).await;
-        assert!(matches!(
-            serve(
-                hub,
-                &ins,
-                &PageIntents::receivers(),
-                &mut Gate::default(),
-                &mut Recovery::default(),
-                &mut stopped()
-            )
-            .await,
-            Served::Stopped
-        ));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -898,7 +842,7 @@ mod tests {
         boot::tests::PANIC_WHILE_OPENING.with(|asked| asked.set(true));
         let caught = catching(boot::open(boot_in(dir.path()))).await;
         assert_eq!(caught.err().unwrap(), "injected panic while opening");
-        // The core, its dispatcher and its engine were closed before the
+        // The core, its engine and its worker were closed before the
         // slot was released: the data dir is not "in use".
         reopen(dir.path()).await.close();
     }

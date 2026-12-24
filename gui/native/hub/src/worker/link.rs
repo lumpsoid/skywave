@@ -135,7 +135,7 @@ mod tests {
     };
 
     use super::super::Request;
-    use super::super::tests::{Synced, hello, linked};
+    use super::super::tests::{Synced, hello, linked, next_request};
     use super::*;
 
     const OPEN: LinkIntent = LinkIntent::Open { epoch: 0, visit: 1 };
@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn it_follows_what_sync_and_the_head_change_and_nothing_else() {
+    fn it_follows_what_sync_and_a_change_beside_it_bring_and_nothing_else() {
         let mut synced = expiring();
         link(&mut synced, OPEN);
         let outs = synced.worker.answer(lost());
@@ -212,11 +212,11 @@ mod tests {
             ),
             "{outs:?}"
         );
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        assert_eq!(synced.worker.answer(next_request()), []);
 
-        // As the head's dispatch thread does.
+        // Beside the worker, as a test can: found at its next request.
         synced.replica.core.dispatch(Action::ResetReplica).unwrap();
-        let outs = synced.worker.answer(Request::ReplicaChanged);
+        let outs = synced.worker.answer(next_request());
         assert!(
             matches!(
                 &outs[..],

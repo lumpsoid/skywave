@@ -367,7 +367,7 @@ mod tests {
     };
 
     use super::super::Request;
-    use super::super::tests::{Synced, hello, linked};
+    use super::super::tests::{Synced, hello, linked, next_request};
     use super::*;
 
     const OPEN: SessionsIntent = SessionsIntent::Open {
@@ -581,7 +581,7 @@ mod tests {
         };
         seam.command_result(id, &refused).unwrap();
 
-        let outs = synced.worker.answer(Request::ReplicaChanged);
+        let outs = synced.worker.answer(next_request());
         let shown = &creating(&outs)[0];
         assert!(shown.note.failed && shown.dismissable, "{shown:?}");
         let dismiss = SessionsIntent::Dismiss {
@@ -631,7 +631,7 @@ mod tests {
     fn it_follows_the_minutes_and_sync_and_says_nothing_twice() {
         let (mut synced, session) = synced();
         sessions(&mut synced, OPEN);
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        assert_eq!(synced.worker.answer(next_request()), []);
 
         // The test clock goes on a second at each read.
         let ticked = (0..60)

@@ -46,15 +46,38 @@ impl Followers {
     pub(crate) fn read_marked(&mut self) {
         self.sessions = true;
     }
+
+    /// The replica changed during the request, by sync or by a page's own
+    /// write, or beside the worker before it: every page that shows what the
+    /// replica holds looks again. The pairing and server addresses pages show
+    /// what an attempt to pair or a switch came to, and the worktrees page
+    /// what it was last answered, which sync's reports bring.
+    pub(crate) fn replica_changed(&mut self) {
+        self.approvals = true;
+        self.crop = true;
+        self.link = true;
+        self.search = true;
+        self.sessions = true;
+        self.settings = true;
+        self.storage = true;
+        self.usage = true;
+        self.session = true;
+        self.session_info = true;
+        self.usage_limits = true;
+        self.workdir = true;
+    }
 }
 
 /// The pages `request` changes besides its own. No `_` arm: a new request
 /// says here what it moves. A read mark the session page makes when one is
-/// due after any request moves the session list ([`Followers::read_marked`]).
+/// due after any request moves the session list ([`Followers::read_marked`]),
+/// and any request that changed the replica moves every page that shows it
+/// ([`Followers::replica_changed`]), on top of what is listed here.
 ///
 /// - The app coming back on screen may be days later: the link page's login
 ///   warning counts them, and the session list says how long ago each session
-///   was active. A minute passing changes only the latter.
+///   was active, so every page that shows the replica looks again. A minute
+///   passing changes only the ages.
 /// - The usage page counts days back from today, and the usage limits page says
 ///   how long ago the limits were read and when each resets.
 /// - The usage page names the sessions and marks the archived ones; one deleted
@@ -64,10 +87,6 @@ impl Followers {
 ///   replica, and what is on its way for a blob. The sessions it archives,
 ///   removes or deletes leave the other lists, and what it queues, the link
 ///   page counts.
-/// - What the head dispatches changes the link page (a queued command, the
-///   open session, whose approvals are not elsewhere) and the session list
-///   (a draft, what was read, a session just created). The worktrees page
-///   shows nothing the head changes while it is open.
 /// - The link page's reset empties the replica, and its retry can move the
 ///   link; the other pages are told by the reports that follow.
 /// - The retry of the app coming back on screen can move the link, as the
@@ -156,21 +175,11 @@ pub(crate) fn followers(request: &Request) -> Followers {
             link: true,
             ..Followers::default()
         },
-        Request::OnScreen(_) | Request::ReplicaChanged => Followers {
-            approvals: true,
-            crop: true,
-            link: true,
-            search: true,
-            sessions: true,
-            settings: true,
-            storage: true,
-            usage: true,
-            session: true,
-            session_info: true,
-            usage_limits: true,
-            workdir: true,
-            ..Followers::default()
-        },
+        Request::OnScreen(_) => {
+            let mut followers = Followers::default();
+            followers.replica_changed();
+            followers
+        }
         Request::Notifications(NotificationsIntent::Turn { .. }) => Followers {
             settings: true,
             ..Followers::default()
@@ -702,4 +711,92 @@ pub(crate) fn refresh(
         outs.extend(probe::refresh_echo(shared, &mut pages.echo));
     }
     outs
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use skywave_proto::{ApprovalId, ContextId, Event, EventBatch, EventKind};
+    use skywave_replica::{Action, LinkReport, PairedLink, Seq, SessionId};
+
+    use super::*;
+    use crate::signals::{LinkIntent, LinkShown};
+    use crate::worker::tests::{Synced, hello, next_request};
+
+    /// An online worker with one session whose agent waits on an approval,
+    /// and the link page open, its bell on that approval.
+    fn waiting() -> (Synced, SessionId) {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Hello(hello()));
+        synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+        let session = SessionId::new();
+        let event = |kind| Event {
+            session_id: session,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session),
+            kind,
+        };
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(1),
+            events: vec![
+                event(EventKind::SessionCreated {
+                    workdir: "/srv/work".into(),
+                    context_name: "start".into(),
+                    from: None,
+                    worktree: None,
+                }),
+                event(EventKind::ApprovalRequested {
+                    id: ApprovalId::new(),
+                    call: None,
+                    tool: "Bash".into(),
+                    summary: "ls".into(),
+                    input: None,
+                    suggestions: Vec::new(),
+                    shell: None,
+                }),
+            ],
+        }));
+        let open = LinkIntent::Open { epoch: 0, visit: 1 };
+        let outs = synced.worker.answer(Request::Link(open));
+        assert_eq!(rings(&outs), Some(true), "{outs:?}");
+        (synced, session)
+    }
+
+    /// Whether the link page among `outs` rings for an approval outside the
+    /// open session; `None` when it is not among them.
+    fn rings(outs: &[Out]) -> Option<bool> {
+        outs.iter().find_map(|out| match out {
+            Out::Link(LinkShown::Link { elsewhere, .. }) => Some(elsewhere.is_some()),
+            _ => None,
+        })
+    }
+
+    /// Opening the session page lists only the session list, but the session
+    /// it opens is the one the approval waits in: the bell goes quiet.
+    #[test]
+    fn a_pages_own_write_moves_every_page_that_shows_the_replica() {
+        let (mut synced, session) = waiting();
+        let open = SessionIntent::Open {
+            epoch: 0,
+            visit: 1,
+            session_id: session.0.to_string(),
+            subagent: None,
+            hit: None,
+        };
+        let outs = synced.worker.answer(Request::Session(open));
+        assert_eq!(rings(&outs), Some(false), "{outs:?}");
+    }
+
+    /// A minute passing lists no link page, and moves it only once the
+    /// replica changed beside the worker.
+    #[test]
+    fn a_request_follows_a_change_beside_it_and_no_other() {
+        let (mut synced, session) = waiting();
+        assert_eq!(synced.worker.answer(next_request()), []);
+        let open = Action::OpenSession(session);
+        synced.replica.core.dispatch(open).unwrap();
+        let outs = synced.worker.answer(next_request());
+        assert_eq!(rings(&outs), Some(false), "{outs:?}");
+    }
 }

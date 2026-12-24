@@ -6,19 +6,16 @@
 //! the old one has closed, so two engines never share the data dir.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Core, CoreError, StillInUse, SubscriptionId, SyncReport, ViewState};
+use skywave_replica::{Core, CoreError, StillInUse, SyncReport};
 use skywave_replica_https::HttpsConnector;
 use skywave_sync::{EngineConfig, InsideRuntime, SyncEngine, engine_requests};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 
-use crate::delivery::DeliveryThread;
-use crate::dispatcher::{Dispatcher, Report};
 use crate::signals::{Boot, BootFailed};
 use crate::worker::{Clock, Out, Worker, WorkerThread, sync_reports};
 
@@ -35,32 +32,24 @@ pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Held by whoever has a core open in this process, until it is closed.
 static CORE_SLOT: Mutex<()> = Mutex::const_new(());
 
-/// An open core, wired to the hub task: snapshots arrive on `views`,
-/// actions go through `dispatcher`, their outcomes arrive on `results`, and
-/// the first panic in the sync engine or on the delivery thread on `failed`. The pages that
-/// left the head run on `worker`, over the core's one database connection;
-/// it also writes what sync brings. Its panic arrives on `worker_failed`.
+/// An open core, wired to the hub task: the first panic in the sync engine
+/// arrives on `failed`. The pages run on `worker`, over the core's one
+/// database connection; it is the replica's one writer, of what the pages do
+/// and of what sync brings. Its panic arrives on `worker_failed`.
 pub struct Running {
     pub core: Core,
     /// Keeps the replica in step with the server; the head's lifecycle
     /// suspends and resumes it.
     pub engine: SyncEngine,
-    pub dispatcher: Dispatcher,
-    pub views: UnboundedReceiver<ViewState>,
-    pub results: UnboundedReceiver<Report>,
     pub failed: oneshot::Receiver<String>,
     pub worker: WorkerThread,
     pub worker_failed: oneshot::Receiver<String>,
-    delivery: DeliveryThread,
-    subscription: SubscriptionId,
     slot: MutexGuard<'static, ()>,
 }
 
 /// Opens the core in `<boot.dir>/skywave` under the device name Dart sent,
-/// first resetting its replica if Dart asked, starts the sync engine, the
-/// dispatcher, the pages' worker over the stored preferences and the delivery
-/// thread, and subscribes to the core's snapshots. The error is what Dart
-/// shows.
+/// first resetting its replica if Dart asked, starts the sync engine and the
+/// pages' worker over the stored preferences. The error is what Dart shows.
 pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let failed = |message: String| BootFailed {
         message,
@@ -83,19 +72,12 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     // moment the core opens, and the worker finds those reports waiting.
     let (queue, requests) = unbounded_channel();
     let reports = sync_reports(&queue);
-    // Told by whichever fails first, on its own thread; a send never blocks.
+    // Told of the engine's first panic, on its own thread; a send never
+    // blocks.
     let (failing, core_failed) = oneshot::channel();
-    let failing = Arc::new(std::sync::Mutex::new(Some(failing)));
-    let tell_failed = move |message: String| {
-        let failing = failing
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(failing) = failing {
-            let _ = failing.send(message);
-        }
+    let engine_failed = move |message: String| {
+        let _ = failing.send(message);
     };
-    let engine_failed = tell_failed.clone();
     // Opening reads SQLite and builds the engine's runtime, which must not
     // be dropped (on failure) on a runtime thread.
     let opened = tokio::task::spawn_blocking(move || {
@@ -117,10 +99,6 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     // the core: `opening` drops after every other local but `slot`.
     opening.core = Some(core.clone());
     opening.beside.engine = Some(engine);
-    let (results_tx, results) = unbounded_channel();
-    let dispatcher = Dispatcher::start(core.clone(), results_tx)
-        .map_err(|err| failed(format!("Cannot start the dispatcher: {err}")))?;
-    opening.beside.dispatcher = Some(dispatcher);
     let (worker_failed_tx, worker_failed) = oneshot::channel();
     let stored = Preferences::open(core.db(), &app_dir, BACKGROUND_SERVICE);
     let worker = Worker::new(core.clone(), stored, Clock::WALL);
@@ -128,40 +106,24 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let worker = WorkerThread::start(worker, queue, requests, emit, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
     opening.beside.worker = Some(worker);
-    let delivery = DeliveryThread::start(&core, tell_failed)
-        .map_err(|err| failed(format!("Cannot start the delivery thread: {err}")))?;
-    opening.beside.delivery = Some(delivery);
-    let (views_tx, views) = unbounded_channel();
-    // Runs on the `skywave-deliver` thread: hand the snapshot on and
-    // nothing else. Once the hub task is gone the send fails, harmlessly.
-    let subscription = core.subscribe(move |view| {
-        let _ = views_tx.send(view);
-    });
     #[cfg(test)]
     tests::panic_if_asked();
     opening.core = None;
     let Beside {
         worker: Some(worker),
-        dispatcher: Some(dispatcher),
         engine: Some(engine),
-        delivery: Some(delivery),
     } = std::mem::take(&mut opening.beside)
     else {
-        // Not reached: all four were set above.
+        // Not reached: both were set above.
         return Err(failed("Cannot start the hub's threads".into()));
     };
     tracing::info!("core open");
     Ok(Running {
         core,
         engine,
-        delivery,
-        dispatcher,
-        views,
-        results,
         failed: core_failed,
         worker,
         worker_failed,
-        subscription,
         slot,
     })
 }
@@ -195,9 +157,7 @@ fn cannot_open(err: CoreError) -> BootFailed {
 #[derive(Default)]
 struct Beside {
     worker: Option<WorkerThread>,
-    dispatcher: Option<Dispatcher>,
     engine: Option<SyncEngine>,
-    delivery: Option<DeliveryThread>,
 }
 
 /// What [`open`] has built so far, closed if dropped before it is handed on
@@ -214,40 +174,32 @@ impl Drop for Opening {
     fn drop(&mut self) {
         if let Some(core) = self.core.take() {
             tracing::warn!("closing a core that did not finish opening");
-            log_closed(close_core(core, std::mem::take(&mut self.beside), None));
+            log_closed(close_core(core, std::mem::take(&mut self.beside)));
         }
     }
 }
 
 impl Running {
-    /// Stops the pages' worker and the snapshots, applies every action
-    /// still queued, then stops the engine and closes the core, on a plain
+    /// Stops the pages' worker, which answers what it was sent first, then
+    /// stops the engine and closes the core, on a plain
     /// thread: `SyncEngine::shutdown` refuses runtime threads. Blocks the caller until
     /// done; failures are logged.
     pub fn close(self) {
         let Running {
             core,
             engine,
-            delivery,
-            dispatcher,
-            views,
-            results,
             failed,
             worker,
             worker_failed,
-            subscription,
             slot,
         } = self;
-        drop((views, results, failed, worker_failed));
+        drop((failed, worker_failed));
         log_closed(close_core(
             core,
             Beside {
                 worker: Some(worker),
-                dispatcher: Some(dispatcher),
                 engine: Some(engine),
-                delivery: Some(delivery),
             },
-            Some(subscription),
         ));
         // Only now may another runtime in this process open the core.
         drop(slot);
@@ -256,30 +208,16 @@ impl Running {
 
 /// Stops what runs `beside` the core, then closes it, on a plain thread:
 /// `SyncEngine::shutdown` refuses runtime threads. In order: the worker, which
-/// holds the core's database connection and a handle to the core;
-/// `subscription`'s snapshots; the dispatcher, once it has applied what is
-/// still queued; the engine; the delivery thread. Blocks until done.
-fn close_core(
-    core: Core,
-    beside: Beside,
-    subscription: Option<SubscriptionId>,
-) -> Result<(), CloseError> {
+/// holds the core's database connection and a handle to the core; then the
+/// engine. Blocks until done.
+fn close_core(core: Core, beside: Beside) -> Result<(), CloseError> {
     on_plain_thread(move || {
         if let Some(worker) = beside.worker {
             worker.stop();
         }
-        if let Some(subscription) = subscription {
-            core.unsubscribe(subscription);
-        }
-        if let Some(dispatcher) = beside.dispatcher {
-            dispatcher.stop();
-        }
         let engine = beside
             .engine
             .map_or(Ok(()), |engine| engine.shutdown(SHUTDOWN_TIMEOUT));
-        if let Some(delivery) = beside.delivery {
-            delivery.stop();
-        }
         core.close().map_err(CloseError::Core)?;
         engine.map_err(CloseError::Engine)
     })?
@@ -342,7 +280,7 @@ pub(crate) mod tests {
 
     thread_local! {
         /// Makes the next [`open`] on this thread panic once the core, the
-        /// dispatcher and the subscription are all up.
+        /// engine and the worker are all up.
         pub(crate) static PANIC_WHILE_OPENING: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -368,7 +306,7 @@ pub(crate) mod tests {
         assert!(tokio::runtime::Handle::try_current().is_ok());
         for _ in 0..2 {
             let (core, beside) = open();
-            close_core(core, beside, None).unwrap();
+            close_core(core, beside).unwrap();
         }
     }
 
@@ -407,20 +345,15 @@ pub(crate) mod tests {
         let Running {
             core,
             engine,
-            delivery,
-            dispatcher,
             worker,
-            subscription,
             ..
         } = running;
         worker.send(Request::Sync(SyncReport::OutboxChanged));
         let beside = Beside {
             worker: Some(worker),
-            dispatcher: Some(dispatcher),
             engine: Some(engine),
-            delivery: Some(delivery),
         };
-        close_core(core, beside, Some(subscription)).unwrap();
+        close_core(core, beside).unwrap();
     }
 
     /// The notification switches `running`'s worker reads.

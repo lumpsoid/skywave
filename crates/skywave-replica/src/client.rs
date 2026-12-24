@@ -598,6 +598,15 @@ impl Core {
         self.shared.request(request);
     }
 
+    /// How many changes the core has made since it opened, by whatever
+    /// handle: the replica, the outbox, what the model shows or asked for.
+    /// Two equal counts mean nothing changed between the reads, so a head
+    /// that reads the core as it needs can tell when to look again without
+    /// subscribing.
+    pub fn changes(&self) -> u64 {
+        lock(&self.shared.state).version
+    }
+
     /// The current snapshot, for heads that poll instead of subscribing.
     pub fn view(&self) -> ViewState {
         lock(&self.shared.state).model.view()
@@ -1130,6 +1139,24 @@ mod tests {
             .unwrap();
         // Handed out, not held: the core still works through it.
         core.dispatch(Action::RetryNow).unwrap();
+    }
+
+    #[test]
+    fn every_change_is_counted_and_no_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_detached(dir.path()).unwrap();
+        let opened = core.changes();
+        let _ = (core.view(), core.attention(), core.link_facts());
+        assert_eq!(core.changes(), opened, "a read changes nothing");
+        navigate(&core);
+        let navigated = core.changes();
+        assert!(navigated > opened);
+        // Through another handle, as sync's writes go.
+        let other = core.clone();
+        other
+            .dispatch(Action::Navigate(Route::UsageLimits))
+            .unwrap();
+        assert!(core.changes() > navigated);
     }
 
     #[test]

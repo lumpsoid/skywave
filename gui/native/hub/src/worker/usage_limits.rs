@@ -96,7 +96,7 @@ mod tests {
     use skywave_proto::{LimitSeverity, LimitWindow, UsageLimit, UsageLimitsResult};
     use skywave_replica::{LinkReport, PageAnswer, PairedLink, Request as CoreRequest, SyncReport};
 
-    use super::super::tests::{Replica, Synced};
+    use super::super::tests::{Replica, Synced, next_request};
     use super::super::{ClockError, Request, Worker};
     use super::*;
 
@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(asked(&synced).len(), 1, "opening asks");
         let close = UsageLimitsIntent::Close { visit: 1 };
         assert_eq!(answer(&mut synced.worker, close), []);
-        assert_eq!(synced.worker.answer(Request::ReplicaChanged), []);
+        assert_eq!(synced.worker.answer(next_request()), []);
         assert_eq!(answer(&mut synced.worker, UsageLimitsIntent::Refresh), []);
         assert!(asked(&synced).is_empty());
     }

@@ -129,7 +129,7 @@ mod tests {
     };
 
     use super::super::Request;
-    use super::super::tests::{Synced, hello, linked};
+    use super::super::tests::{Synced, hello, linked, next_request, without_alerts};
     use super::*;
     use crate::signals::{DecisionView, SettingsIntent};
 
@@ -224,13 +224,14 @@ mod tests {
             reason: "daemon restarted".into(),
         };
         let outs = synced.worker.answer(linked(logged(session, 3, cancelled)));
-        assert_eq!(outs, [empty()]);
-        // Nothing new for the page; the alerts may have news of their own.
-        let outs = synced.worker.answer(Request::ReplicaChanged);
         assert!(
-            !outs.iter().any(|out| matches!(out, Out::Approvals(_))),
-            "{outs:?}"
+            matches!(
+                &outs[..],
+                [list, Out::Alert(crate::signals::AlertShown::Dismiss { .. })] if *list == empty()
+            ),
+            "the page, then its notification taken down: {outs:?}"
         );
+        assert_eq!(synced.worker.answer(next_request()), [], "nothing new");
     }
 
     #[test]
@@ -238,7 +239,7 @@ mod tests {
         let (mut synced, _, id) = waiting();
         answer(&mut synced, OPEN);
         for (decision, rule) in [(DecisionView::Approve, Some(0)), (DecisionView::Deny, None)] {
-            let outs = answer(&mut synced, resolve(id, decision, rule));
+            let outs = without_alerts(answer(&mut synced, resolve(id, decision, rule)));
             assert_eq!(outs, [empty()], "{decision:?}");
         }
         let queued = queued(&synced);
@@ -265,7 +266,7 @@ mod tests {
             approval_id: id.0.to_string(),
             rules: vec![vec!["git".into()]],
         };
-        let outs = answer(&mut synced, trust);
+        let outs = without_alerts(answer(&mut synced, trust));
         assert_eq!(outs[0], empty());
         assert!(matches!(&outs[1..], [Out::Settings(_)]), "{outs:?}");
         assert_eq!(queued(&synced).len(), 2, "the rule, then the approval");
