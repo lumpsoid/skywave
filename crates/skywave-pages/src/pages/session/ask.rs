@@ -359,14 +359,16 @@ fn given(label: Option<String>, answer: Option<&skywave_replica::Answer>) -> Opt
     })
 }
 
+/// The tool call `item` is, if it is one.
 fn tool(item: &TimelineItem) -> Option<&ToolView> {
-    match item {
-        TimelineItem::Logged {
-            entry: Entry::Tool(tool),
-            ..
-        } => Some(tool),
-        _ => None,
-    }
+    let TimelineItem::Logged {
+        entry: Entry::Tool(tool),
+        ..
+    } = item
+    else {
+        return None;
+    };
+    Some(tool)
 }
 
 fn seq(item: &TimelineItem) -> Option<Seq> {

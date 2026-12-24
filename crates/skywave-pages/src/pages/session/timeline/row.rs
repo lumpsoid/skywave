@@ -534,7 +534,10 @@ fn logged_image(image: &MessageImage) -> RowImage {
                 blob_id: Some(facts.blob_id),
                 path: match &blob.state {
                     BlobState::Available { path } => Some(path.clone()),
-                    _ => None,
+                    BlobState::NotDownloaded { .. }
+                    | BlobState::Requested { .. }
+                    | BlobState::Downloading { .. }
+                    | BlobState::Failed { .. } => None,
                 },
                 label: facts.label,
                 can_download: facts.can_download,
@@ -789,7 +792,8 @@ fn unapplied(status: &ApprovalStatus, answer: Option<&Answer>) -> Option<String>
             answer_words(answer.decision, answer.rule.as_ref()),
             fail_reason(reason)
         )),
-        _ => None,
+        (_, Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_))
+        | (ApprovalStatus::Pending, Outgoing::Failed(_)) => None,
     }
 }
 

@@ -188,7 +188,7 @@ impl ApprovalsPage {
         let items = look(modules).items;
         if let Some((item, prompt)) = items.iter().find_map(|item| match &item.ask {
             Ask::Here(prompt) if item.approval == approval => Some((item, prompt)),
-            _ => None,
+            Ask::Here(_) | Ask::InSession { .. } => None,
         }) {
             for action in actions(item.session, prompt) {
                 modules.core.dispatch(action).map_err(|error| {
@@ -240,7 +240,10 @@ fn prompt(asked: &ApprovalPrompt) -> Prompt {
         title: clean_line(&asked.summary),
         input_label: match &asked.input {
             Some(FullView::Blob(blob)) if rest.is_empty() => Some(full_input_label(blob)),
-            _ => None,
+            Some(
+                FullView::Blob(_) | FullView::Inline(_) | FullView::Lost | FullView::Deleted { .. },
+            )
+            | None => None,
         },
         preview: rest
             .into_iter()
