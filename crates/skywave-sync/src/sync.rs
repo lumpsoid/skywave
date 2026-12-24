@@ -1843,8 +1843,10 @@ mod tests {
         seam: Seam,
         inbox: Mutex<SyncInbox>,
         /// The link as the core showed it when the owner started, then after
-        /// every report it took.
+        /// every report it took that changed the core.
         links: Arc<Mutex<Vec<Link>>>,
+        /// [`Core::changes`] when `links` was last added to.
+        changes: Mutex<u64>,
         /// Where its orders and answers go.
         engine: Box<dyn Fn(Request) + Send + Sync>,
     }
@@ -1854,6 +1856,7 @@ mod tests {
             Arc::new(Owner {
                 seam: seam.clone(),
                 inbox: Mutex::new(SyncInbox::new(seam.clone())),
+                changes: Mutex::new(seam.core().changes()),
                 links: Arc::new(Mutex::new(vec![seam.core().view().link])),
                 engine: Box::new(engine),
             })
@@ -1867,11 +1870,17 @@ mod tests {
             })
         }
 
-        /// Writes `report` and records the link the core shows after it.
+        /// Writes `report` and records the link the core shows after it, if
+        /// it changed the core.
         fn take(&self, report: SyncReport) {
             self.inbox.lock().unwrap().take(report);
-            let link = self.seam.core().view().link;
-            self.links.lock().unwrap().push(link);
+            let core = self.seam.core();
+            let now = core.changes();
+            let mut changes = self.changes.lock().unwrap();
+            if *changes != now {
+                *changes = now;
+                self.links.lock().unwrap().push(core.view().link);
+            }
         }
 
         /// Passes on the orders, answers and outbox changes the core asked

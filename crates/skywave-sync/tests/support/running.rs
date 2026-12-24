@@ -31,10 +31,17 @@ impl Running {
         let views = Arc::new(watch::channel(view).0);
         let (reported, reports) = mpsc::channel();
         let (shown, seen, reader) = (views.clone(), links.clone(), core.clone());
+        let mut changes = core.changes();
         // Ends once the engine, which has the only sender, is gone.
         let owner = thread::spawn(move || {
             for report in reports {
                 inbox.take(report);
+                // As a head: the core is read again only if it changed.
+                let now = reader.changes();
+                if now == changes {
+                    continue;
+                }
+                changes = now;
                 let view = reader.view();
                 seen.lock().unwrap().push(view.link.clone());
                 shown.send_replace(view);
@@ -72,7 +79,7 @@ impl Running {
     }
 
     /// The link as the core showed it at open, then after every report the
-    /// owner took.
+    /// owner took that changed the core.
     pub fn links(&self) -> Vec<Link> {
         self.links.lock().unwrap().clone()
     }
