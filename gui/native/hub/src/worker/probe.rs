@@ -54,14 +54,14 @@ pub(crate) fn handle(
             page.open = false;
             Ok(())
         }
-        ProbeIntent::Add => raise(&shared.db),
+        ProbeIntent::Add => raise(&shared.core.db()),
         ProbeIntent::Panic => panic!("a page blew up"),
     };
     if !page.open {
         return Vec::new();
     }
     let shown = changed.and_then(|()| {
-        clock.run(|at| tally(&shared.db).map(|count| ProbeShown::Count { count, at }))
+        clock.run(|at| tally(&shared.core.db()).map(|count| ProbeShown::Count { count, at }))
     });
     vec![Out::Probe(
         shown.unwrap_or_else(|message| ProbeShown::Failed { message }),
@@ -92,7 +92,7 @@ pub(crate) fn handle_echo(shared: &Shared, page: &mut EchoPage, intent: EchoInte
 
 /// The echo page's screen as it stands, for a follow; `None` while closed.
 pub(crate) fn refresh_echo(shared: &Shared, page: &mut EchoPage) -> Option<Out> {
-    let count = page.open.then(|| tally(&shared.db))?.ok()?;
+    let count = page.open.then(|| tally(&shared.core.db()))?.ok()?;
     Some(Out::Echo(EchoShown { count }))
 }
 

@@ -65,9 +65,7 @@ use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::workdir::WorkdirPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{
-    Action, Core, Db, OwnerRequest, PageAnswer, SessionId, SyncInbox, SyncReport,
-};
+use skywave_replica::{Action, Core, OwnerRequest, PageAnswer, SessionId, SyncInbox, SyncReport};
 
 use crate::signals::{
     AlertShown, ApprovalsIntent, ApprovalsShown, Booted, CropIntent, CropShown, LinkIntent,
@@ -195,14 +193,11 @@ impl Out {
 /// What more than one page uses, lent to a page for one call.
 #[derive(Debug)]
 pub(crate) struct Shared {
-    /// The replica, which the head shows too until no page is left there.
-    /// Gone with the worker, before the core closes.
+    /// The replica: every page reads it, and a page that writes is lent it
+    /// `&mut` for that call. Gone with the worker, before the core closes.
     core: Core,
     /// What the user chose on this device.
     preferences: Preferences,
-    /// The core's one connection: each concept and page store keeps a clone.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page that moved stores"))]
-    db: Db,
 }
 
 /// Every page's controller.
@@ -287,11 +282,7 @@ impl Worker {
             inbox: SyncInbox::new(&core),
             alerts: Alerts::default(),
             seen_changes: None,
-            shared: Shared {
-                db: core.db(),
-                core,
-                preferences,
-            },
+            shared: Shared { core, preferences },
             pages: Pages::new(),
             clock,
             on_screen: true,
