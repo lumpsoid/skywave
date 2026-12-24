@@ -1,7 +1,9 @@
 //! What the app leaving or returning to the screen, and the background
 //! service starting or stopping, do to the core. Dart and Kotlin only
 //! report them (`LifecycleIntent`); [`Awake`] decides, and `run.rs`, which
-//! holds the engine, makes its calls.
+//! holds the engine, makes its calls. It lives in the hub, not in a concept
+//! on the worker, because it must outlive the worker: a hub failure
+//! restarts from the holders it left (D72 names the exception).
 //!
 //! On a phone the system may freeze or kill a backgrounded app, so the
 //! engine's network loops are paused while nothing holds the link, and the

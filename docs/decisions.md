@@ -2233,6 +2233,17 @@ replaces most of D24; each says how.
   own `Snapshot` of the replica's `screen()`, `link_facts()` and
   `attention()`; the replica's `Screen`, `Route` and `Action::Back` stay for
   it. Porting it onto `skywave-pages` is a decision of its own, filed apart.
+- **The app's lifecycle stays on the hub's loop**, an exception to C6 and
+  C7 (coreaudit-07, 2026-12-24). Who holds the link (`lifecycle::Awake`:
+  on screen, the background service) and what a hub failure does
+  (`run::Recovery`: wait, restart once off screen, give up) are pure rules
+  with plain tests, but they live in the hub and run on its tokio loop, not
+  in a concept on the worker. Both must outlive the worker: a failure
+  restarts off screen from the holders the failed loop had, and the
+  engine's `suspend`/`resume` must still follow the app while the worker is
+  gone. The worker hears only the outcome, `OnScreen` and `RetryNow`.
+  Everything a failure posts is still worded by a concept
+  (`alerts::stopped`).
 - **Migration** goes page by page. The new worker runs beside the old
   `Head` over one replica, and each step deletes what it replaced, so the
   app works at every commit.
@@ -2251,7 +2262,8 @@ replaces most of D24; each says how.
   `chrono` (when the agent's login expires), `thiserror`, `tracing`.
 - `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`
   (durations and ages).
-- `hub`: `skywave-version` (the settings page), `tracing-subscriber` (it is
+- `hub`: `skywave-version` (the version it gives the settings page, so
+  that only binaries rebuild on each commit), `tracing-subscriber` (it is
   the composition root). `chrono` and `uuid` only as dev-dependencies, for
   the views and replies its tests build; it parses the ids Dart sends
   through their `FromStr`.
