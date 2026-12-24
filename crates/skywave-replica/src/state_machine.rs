@@ -1653,14 +1653,18 @@ impl Model {
                 vec![Effect::SaveDefaultSafetyCheck(on)]
             }
             Action::RetryNow => match self.link() {
+                link if !link.can_retry() => Vec::new(),
                 Link::Reconnecting { .. } => vec![Effect::Request(Request::RetryNow)],
                 // The server may have been updated (or its certificate
                 // restored) since: ask it again.
-                Link::Rejected(rejection) if rejection.can_retry() => {
+                Link::Rejected(_) => {
                     self.link_to(PairedLink::Connecting);
                     vec![Effect::Connect]
                 }
-                _ => Vec::new(),
+                Link::Unpaired
+                | Link::Connecting
+                | Link::Online { .. }
+                | Link::CatchingUp { .. } => Vec::new(),
             },
             // The link shows `Connecting` only once the reset reloaded the
             // model ([`Model::history_reset`]): if it fails, the `Connect`

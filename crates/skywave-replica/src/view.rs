@@ -221,6 +221,21 @@ pub enum PairedLink {
     Rejected(LinkRejection),
 }
 
+impl Link {
+    /// Whether [`Action::RetryNow`](crate::Action::RetryNow) does something
+    /// now: skips the wait while reconnecting, or asks the server again after
+    /// a rejection a fix on its side may clear.
+    pub fn can_retry(&self) -> bool {
+        match self {
+            Link::Reconnecting { .. } => true,
+            Link::Rejected(rejection) => rejection.can_retry(),
+            Link::Unpaired | Link::Connecting | Link::Online { .. } | Link::CatchingUp { .. } => {
+                false
+            }
+        }
+    }
+}
+
 impl From<PairedLink> for Link {
     fn from(link: PairedLink) -> Link {
         match link {

@@ -12,8 +12,6 @@ use chrono::{DateTime, Utc};
 use skywave_present::{link::repair_notice, login};
 use skywave_replica::{Action, Core, Link, LinkFacts, LinkRejection, SessionId};
 
-use crate::link::can_retry;
-
 /// What the link page shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkScreen {
@@ -273,7 +271,7 @@ fn screen(facts: &LinkFacts, dismissed: Option<&str>, now: Option<DateTime<Utc>>
         state: state(link),
         status: wording::status(link, facts.queued),
         connection: wording::connection(link),
-        can_retry: can_retry(link),
+        can_retry: link.can_retry(),
         banner: banner(facts, dismissed, now),
         elsewhere: facts.elsewhere.map(|elsewhere| ApprovalsBell {
             count: elsewhere.count,
@@ -315,7 +313,7 @@ fn banner(
         return None;
     }
     Some(LinkBanner {
-        can_retry: stopped.is_some() && can_retry(&facts.link),
+        can_retry: stopped.is_some() && facts.link.can_retry(),
         can_reset: matches!(
             facts.link,
             Link::Rejected(LinkRejection::HistoryLost { .. })
