@@ -2809,12 +2809,18 @@ void main() {
         tester,
         contextsWith(
           rows: [
-            contextRow('c1', 'start · fix the test', canMove: true),
+            contextRow(
+              'c1',
+              'start · fix the test',
+              movement: const ContextMoveViewOffered(),
+            ),
             contextRow(
               'c2',
               'velvet walrus',
               current: true,
-              moveRefusal: "can't move yet: it needs an answered turn",
+              movement: const ContextMoveViewRefused(
+                reason: "can't move yet: it needs an answered turn",
+              ),
             ),
           ],
         ),
@@ -2854,8 +2860,10 @@ void main() {
             contextRow(
               'c1',
               'start',
-              movedTo: 's2',
-              movedLabel: 'moved → “forked”',
+              movement: const ContextMoveViewMoved(
+                sessionId: 's2',
+                label: 'moved → “forked”',
+              ),
             ),
             contextRow('c2', 'velvet walrus', current: true),
           ],
@@ -4666,8 +4674,7 @@ void main() {
               'c2',
               'walrus',
               current: true,
-              canMove: true,
-              moveWarning: warning,
+              movement: ContextMoveViewOffered(warning: warning),
             ),
           ],
         ),

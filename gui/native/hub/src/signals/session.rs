@@ -1020,22 +1020,27 @@ pub struct ContextRow {
     pub current: bool,
     /// `queued`, `sending`, ...: this device's change of it on its way.
     pub outgoing_label: Option<String>,
-    /// The session it was moved to, when it was.
-    pub moved_to_session_id: Option<String>,
-    /// `moved → “fix the flaky test”`; `None` for one not moved.
-    pub moved_label: Option<String>,
     /// `SwitchContext` can make it the current one.
     pub can_switch: bool,
     /// `ViewContext` would change what the timeline shows.
     pub can_view: bool,
-    /// `MoveContext` can move it.
-    pub can_move: bool,
-    /// Why it can't move; `None` while it can, or once moved.
-    pub move_refusal: Option<String>,
-    /// What moving it does to the agent's work; `None` when nothing is lost.
-    pub move_warning: Option<String>,
+    /// Whether `MoveContext` can move it, or why not, or where it went.
+    pub movement: ContextMoveView,
     /// `DiscardMove` has a move to drop.
     pub can_discard_move: bool,
+}
+
+/// Where a context stands on moving to a new session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum ContextMoveView {
+    /// `MoveContext` can move it. `warning` says what moving it does to the
+    /// agent's work; `None` when nothing is lost.
+    Offered { warning: Option<String> },
+    /// It can't move: `reason` says why.
+    Refused { reason: String },
+    /// It was moved to session `session_id`, which it opens; `label` says so:
+    /// `moved → “fix the flaky test”`.
+    Moved { session_id: String, label: String },
 }
 
 /// The Now strip above the composer, one row: the state icon, the step,

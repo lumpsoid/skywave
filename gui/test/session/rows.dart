@@ -259,30 +259,24 @@ SessionFrameView frameWith({
   rulesLabel: rulesLabel,
 );
 
-/// A context that neither moves nor has moved, unless told otherwise; a switch
-/// and a view of it are offered as for one that is not the current.
+/// A context that can't move, unless told otherwise; a switch and a view of
+/// it are offered as for one that is not the current.
 ContextRow contextRow(
   String id,
   String label, {
   bool current = false,
   bool? canView,
-  String? movedTo,
-  String? movedLabel,
-  bool canMove = false,
-  String? moveRefusal,
-  String? moveWarning,
+  ContextMoveView movement = const ContextMoveViewRefused(
+    reason: "can't move yet",
+  ),
   bool canDiscardMove = false,
 }) => ContextRow(
   contextId: id,
   label: label,
   current: current,
-  movedToSessionId: movedTo,
-  movedLabel: movedLabel,
-  canSwitch: !current && movedTo == null,
+  canSwitch: !current && movement is! ContextMoveViewMoved,
   canView: canView ?? !current,
-  canMove: canMove,
-  moveRefusal: moveRefusal,
-  moveWarning: moveWarning,
+  movement: movement,
   canDiscardMove: canDiscardMove,
 );
 

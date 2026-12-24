@@ -47,12 +47,12 @@ Future<void> pickContext(
                     ),
                   );
                 },
-                onOpen: () {
+                onOpen: (movedTo) {
                   Navigator.of(context).pop();
-                  openSession(c.movedToSessionId!);
+                  openSession(movedTo);
                 },
-                onMove: () async {
-                  final ok = await _confirmMove(context, c);
+                onMove: (warning) async {
+                  final ok = await _confirmMove(context, c, warning);
                   if (ok != true || !context.mounted) return;
                   Navigator.of(context).pop();
                   sendSession(
@@ -95,17 +95,18 @@ Future<void> pickContext(
 }
 
 /// The move confirm. Moving the current context stops the agent, so its
-/// warning joins the confirm rather than following it with a second one.
-Future<bool?> _confirmMove(BuildContext context, ContextRow c) {
+/// [warning] joins the confirm rather than following it with a second one.
+Future<bool?> _confirmMove(
+  BuildContext context,
+  ContextRow c,
+  String? warning,
+) {
   return showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text('Move ${c.label} to a new session?'),
       content: Text(
-        [
-          'It goes on there; here it stays as it was.',
-          ?c.moveWarning,
-        ].join('\n\n'),
+        ['It goes on there; here it stays as it was.', ?warning].join('\n\n'),
       ),
       actions: [
         TextButton(
@@ -134,8 +135,12 @@ class _ContextTile extends StatelessWidget {
   final ContextRow context;
   final VoidCallback onSwitch;
   final VoidCallback onView;
-  final VoidCallback onOpen;
-  final VoidCallback onMove;
+
+  /// Opens the session the context was moved to.
+  final ValueChanged<String> onOpen;
+
+  /// Moves the context, after a confirm that carries the move's warning.
+  final ValueChanged<String?> onMove;
   final VoidCallback onDiscardMove;
 
   @override
@@ -152,8 +157,11 @@ class _ContextTile extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (c.movedToSessionId != null)
-            TextButton(onPressed: onOpen, child: const Text('Open'))
+          if (c.movement case ContextMoveViewMoved(:final sessionId))
+            TextButton(
+              onPressed: () => onOpen(sessionId),
+              child: const Text('Open'),
+            )
           else if (c.canSwitch)
             TextButton(onPressed: onSwitch, child: const Text('Switch')),
           TextButton(
@@ -168,21 +176,31 @@ class _ContextTile extends StatelessWidget {
   Widget? _subtitle(ThemeData theme, SkyColors colors) {
     final c = context;
     final warn = theme.textTheme.labelSmall?.copyWith(color: colors.warning);
+    const move = Text('Move to new session');
+    final movedLabel = switch (c.movement) {
+      ContextMoveViewMoved(:final label) => label,
+      _ => null,
+    };
     final lines = <Widget>[
       if (c.outgoingLabel case final label?) Text(label, style: warn),
-      if (c.movedLabel case final label?) Text(label),
-      if (c.outgoingLabel == null && c.movedLabel == null && c.current)
+      if (movedLabel case final label?) Text(label),
+      if (c.outgoingLabel == null && movedLabel == null && c.current)
         const Text('current'),
     ];
     final actions = <Widget>[
-      if (c.movedToSessionId == null)
-        Tooltip(
-          message: c.moveRefusal ?? '',
-          child: TextButton(
-            onPressed: c.canMove ? onMove : null,
-            child: const Text('Move to new session'),
+      ...switch (c.movement) {
+        ContextMoveViewOffered(:final warning) => [
+          TextButton(onPressed: () => onMove(warning), child: move),
+        ],
+        ContextMoveViewRefused(:final reason) => [
+          Tooltip(
+            message: reason,
+            child: const TextButton(onPressed: null, child: move),
           ),
-        ),
+        ],
+        // rinf's piece classes aren't sealed: this arm also covers Moved.
+        _ => const <Widget>[],
+      },
       if (c.canDiscardMove)
         TextButton(onPressed: onDiscardMove, child: const Text('Discard move')),
     ];

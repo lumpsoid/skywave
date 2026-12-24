@@ -101,9 +101,9 @@ pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
     AgentSettingsView, AppScreenKeyView, AskView, AttachmentsView, BackgroundWorkView,
     ComposerFile, ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription,
-    ContextRow, ContextsView, CopyWhat, EffortOption, EffortView, GivenAnswerView, HistoryRowView,
-    HistorySearchView, LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep,
-    NowStop, NowStrip, OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView,
+    ContextMoveView, ContextRow, ContextsView, CopyWhat, EffortOption, EffortView, GivenAnswerView,
+    HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NowBackground, NowOffline,
+    NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView,
     QuestionPartView, RowEffectKind, RowEffectView, SafetyCheckView, ScreenCaptureView,
     ScreenDeviceView, ScreenPaneView, ScreenRequestView, SessionApprovalView, SessionFrameView,
     SessionHit, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,

@@ -1496,15 +1496,18 @@ fn a_context_moves_once_its_agent_answered_and_a_queued_move_can_be_discarded() 
     let start = f.start();
     let row = f.move_context(start).rows.remove(0);
     assert_eq!(f.queued(), [], "no turn answered yet");
-    assert!(!row.can_move);
-    assert!(row.move_refusal.unwrap().starts_with("can't move yet"));
+    assert!(
+        matches!(&row.movement, ContextMove::Refused { reason } if reason.starts_with("can't move yet")),
+        "{row:?}"
+    );
 
     f.state_is(skywave_proto::SessionState::AgentWorking);
     f.says("done");
     let row = f.synced().unwrap().contexts.rows.remove(0);
-    assert!(row.can_move);
-    assert_eq!(row.move_refusal, None);
-    assert!(row.move_warning.is_some(), "it ends the task");
+    assert!(
+        matches!(row.movement, ContextMove::Offered { warning: Some(_) }),
+        "it ends the task: {row:?}"
+    );
 
     let moved = f.move_context(start);
     f.move_context(start);
@@ -1520,8 +1523,11 @@ fn a_context_moves_once_its_agent_answered_and_a_queued_move_can_be_discarded() 
         "{queued:?}"
     );
     let row = &moved.rows[0];
-    assert!(row.can_discard_move && !row.can_move);
-    assert_eq!(row.move_warning, None, "no longer the current one");
+    assert!(row.can_discard_move);
+    assert!(
+        matches!(&row.movement, ContextMove::Refused { reason } if reason.contains("on its way")),
+        "{row:?}"
+    );
 
     let session = f.session;
     let kept = f
@@ -1543,10 +1549,14 @@ fn a_moved_context_names_where_it_went_and_takes_no_messages() {
     let mut shown = f.synced().unwrap();
     assert_eq!(shown.opened, None, "another device moved it");
     let row = shown.contexts.rows.remove(0);
-    assert_eq!(row.moved_to, Some(new));
-    assert_eq!(row.moved_label.as_deref(), Some("moved → “work”"));
-    assert!(!row.can_move && !row.can_switch);
-    assert_eq!(row.move_refusal, None, "moved says so in its label");
+    assert_eq!(
+        row.movement,
+        ContextMove::Moved {
+            to: new,
+            label: "moved → “work”".into(),
+        }
+    );
+    assert!(!row.can_switch);
 }
 
 impl Fixture {
@@ -1564,7 +1574,10 @@ fn a_context_this_page_moved_names_its_new_session_once_logged() {
     f.on_screen();
     f.turn_answered();
     let (session, start) = (f.session, f.start());
-    assert!(f.synced().unwrap().contexts.rows[0].can_move);
+    assert!(matches!(
+        f.synced().unwrap().contexts.rows[0].movement,
+        ContextMove::Offered { .. }
+    ));
     let moved = f.call(|page, modules| page.move_context(session, start, modules));
     assert_eq!(moved.unwrap().unwrap().opened, None, "not logged yet");
 

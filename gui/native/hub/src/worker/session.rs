@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use skywave_pages::pages::session::{
-    AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen,
+    AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen, ContextMove,
     ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, GivenAnswer,
     HistorySearch, Now, NowState, Preview, PromptField, QuestionAsk, QuestionPart, Recreate,
     SafetyCheck, SessionModules, SessionPage, SessionScreen, SessionShow, Shown,
@@ -26,14 +26,14 @@ use crate::intents;
 use crate::screen::{effort_view, mode_view};
 use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
-    ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow,
-    ContextsView, CopyWhat, CreatePrompt, CreatePromptIntent, EffortOption, GivenAnswerView,
-    HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
-    NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView,
-    QuestionPartView, SafetyCheckView, SectionLine, SectionView, SessionApprovalView,
-    SessionFrameView, SessionHit, SessionIntent, SessionQuestionView, SessionShown,
-    SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings, StopTarget,
-    SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
+    ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextMoveView,
+    ContextRow, ContextsView, CopyWhat, CreatePrompt, CreatePromptIntent, EffortOption,
+    GivenAnswerView, HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NoteView,
+    NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage,
+    QuestionChoiceView, QuestionPartView, SafetyCheckView, SectionLine, SectionView,
+    SessionApprovalView, SessionFrameView, SessionHit, SessionIntent, SessionQuestionView,
+    SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings,
+    StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
 use crate::views::{blob_facts, format_view, line_style_view, outgoing_view};
 
@@ -900,14 +900,21 @@ fn context_row(row: PageContextRow) -> ContextRow {
         label: row.label,
         current: row.current,
         outgoing_label: row.outgoing_label,
-        moved_to_session_id: row.moved_to.map(|to| to.0.to_string()),
-        moved_label: row.moved_label,
         can_switch: row.can_switch,
         can_view: row.can_view,
-        can_move: row.can_move,
-        move_refusal: row.move_refusal,
-        move_warning: row.move_warning,
+        movement: context_move(row.movement),
         can_discard_move: row.can_discard_move,
+    }
+}
+
+fn context_move(movement: ContextMove) -> ContextMoveView {
+    match movement {
+        ContextMove::Offered { warning } => ContextMoveView::Offered { warning },
+        ContextMove::Refused { reason } => ContextMoveView::Refused { reason },
+        ContextMove::Moved { to, label } => ContextMoveView::Moved {
+            session_id: to.0.to_string(),
+            label,
+        },
     }
 }
 
