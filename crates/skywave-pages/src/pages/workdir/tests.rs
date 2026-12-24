@@ -159,15 +159,15 @@ fn it_opens_on_the_changes_and_reads_them_once() {
     let mut f = Fixture::new();
     let shown = f.open();
     assert_eq!(shown.pane, WorkdirPane::Changes);
-    assert_eq!(shown.fetch.unwrap().label, "Loading\u{2026}");
-    assert_eq!(shown.wording, None, "the fetch label says it");
+    assert_eq!(shown.fetch.as_ref().unwrap().label, "Loading\u{2026}");
+    assert_eq!(shown.wording(), None, "the fetch label says it");
     let ask = f.answer(Ok(changes(DiffBody::Omitted)));
     assert_eq!(ask, WorkdirAsk::Changes { session: f.session });
 
     let shown = f.synced().unwrap().unwrap();
     assert!(shown.header.starts_with("main @ 1a2b3c4"), "{shown:?}");
-    assert_eq!(shown.changes[0].mark, 'M');
-    assert_eq!(shown.changes[0].path, "a.txt");
+    assert_eq!(shown.changes()[0].mark, 'M');
+    assert_eq!(shown.changes()[0].path, "a.txt");
     assert!(!shown.can_go_back);
     assert_eq!(f.synced(), None, "nothing changed");
 
@@ -193,7 +193,7 @@ fn a_diff_asks_for_its_content_once_and_not_after_a_stop() {
     f.answer(Ok(changes(DiffBody::Blob(content.clone()))));
     let shown = f.synced().unwrap().unwrap();
     assert_eq!(shown.header, "M a.txt  +1 \u{2212}1");
-    assert_eq!(shown.content.unwrap().blob.blob_id, content.id);
+    assert_eq!(shown.content().unwrap().blob.blob_id, content.id);
     assert_eq!(f.asked().1, [content.id]);
 
     f.core
@@ -269,8 +269,9 @@ fn a_directory_lists_directories_first_with_what_each_opens() {
         ],
         truncated: false,
     })));
-    let entries = f.synced().unwrap().unwrap().entries;
-    let rows: Vec<_> = entries
+    let shown = f.synced().unwrap().unwrap();
+    let rows: Vec<_> = shown
+        .entries()
         .iter()
         .map(|e| (e.name.as_str(), e.detail.as_deref(), e.opens.clone()))
         .collect();
@@ -458,7 +459,7 @@ fn the_text_shown_is_a_diffs_lines_by_kind_or_a_files_plain_ones() {
         untracked: false,
     };
     let shown = f.on(|page, modules| page.show(pane, modules, NOW));
-    let text = shown.content.unwrap().text.unwrap().unwrap();
+    let text = shown.content().unwrap().text.clone().unwrap().unwrap();
     let kinds: Vec<_> = text.lines.iter().filter_map(|line| line.kind).collect();
     // Inside a hunk `---x` is content, not a header.
     let expected = [

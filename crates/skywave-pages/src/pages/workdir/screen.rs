@@ -45,17 +45,9 @@ pub struct WorkdirScreen {
     pub header: String,
     /// Where the pane's read stands, unless it is idle.
     pub fetch: Option<Fetch>,
-    /// What the pane says instead of its rows or content.
-    pub wording: Option<String>,
+    pub body: PaneBody,
     /// Said under the rows: more than were listed.
     pub note: Option<String>,
-    pub changes: Vec<ChangeRow>,
-    /// Newest first.
-    pub commits: Vec<CommitRow>,
-    /// Directories first.
-    pub entries: Vec<EntryRow>,
-    /// The diff or file shown, when it has a blob.
-    pub content: Option<Content>,
     /// The files asked for download, sorted by path, on every pane.
     pub downloads: Vec<DownloadRow>,
     /// The device files pushed, sorted by path, on every pane.
@@ -64,6 +56,24 @@ pub struct WorkdirScreen {
     pub opened: Option<OpenFile>,
     /// Where the file the user's last intent picked would land.
     pub push_proposal: Option<PushProposal>,
+}
+
+/// What the pane shows under its header: the rows of its kind, the diff or
+/// file, or what it says instead. One at a time, as one pane shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PaneBody {
+    /// Nothing yet: the fetch label says it is loading, or the blob of a
+    /// diff or file is not known.
+    Nothing,
+    /// What the pane says instead of its rows or content.
+    Said(String),
+    Changes(Vec<ChangeRow>),
+    /// Newest first.
+    Commits(Vec<CommitRow>),
+    /// Directories first.
+    Entries(Vec<EntryRow>),
+    /// The diff or file shown.
+    Content(Box<Content>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,64 +234,15 @@ pub(super) fn screen(
             label: clean_line(&label),
             failed: matches!(view.fetch, WorkdirFetch::Failed(_)),
         }),
-        wording: None,
+        body: PaneBody::Nothing,
         note: None,
-        changes: Vec::new(),
-        commits: Vec::new(),
-        entries: Vec::new(),
-        content: None,
         downloads: view.downloads.iter().map(download_row).collect(),
         pushes: view.pushes.iter().map(push_row).collect(),
         opened,
         push_proposal,
     };
-    match &view.body {
-        // The fetch label says it is loading.
-        WorkdirBody::Nothing => {
-            screen.wording = (view.fetch != WorkdirFetch::Loading).then(|| NOT_FETCHED.to_owned());
-        }
-        WorkdirBody::Changes(result) => {
-            screen.wording = changes_wording(result);
-            if let ChangesResult::Changes(set) = result {
-                screen.note = changes_capped(set);
-                screen.changes = set.files.iter().map(change_row).collect();
-            }
-        }
-        WorkdirBody::Log(result) => {
-            screen.wording = log_wording(result);
-            if let LogResult::Log(log) = result {
-                screen.note = log_capped(log);
-                screen.commits = log
-                    .commits
-                    .iter()
-                    .map(|commit| CommitRow {
-                        short: clean_line(&commit.short),
-                        subject: clean_line(&commit.subject),
-                        author: clean_line(&commit.author),
-                        age: commit_time_label(commit, now),
-                    })
-                    .collect();
-            }
-        }
-        WorkdirBody::Dir(result) => {
-            screen.wording = list_wording(result);
-            screen.note = list_truncated(result);
-            if let ListResult::Listed { path, entries, .. } = result {
-                screen.entries = sorted_entries(entries)
-                    .into_iter()
-                    .map(|entry| EntryRow {
-                        name: clean_line(&entry_name(entry)),
-                        detail: entry_detail(entry),
-                        opens: opens(&entry.kind, join(path, &entry.name)),
-                    })
-                    .collect();
-            }
-        }
-        WorkdirBody::Diff { file, .. } => screen.wording = diff_wording(file.as_ref()),
-        WorkdirBody::File { result, .. } => screen.wording = file_wording(result),
-    }
-    if screen.wording.is_none() {
-        screen.content = shown_blob(view).map(|blob| Content {
+    let content = || match shown_blob(view) {
+        Some(blob) => PaneBody::Content(Box::new(Content {
             blob: BlobFacts::of(blob),
             local_path: match &blob.state {
                 BlobState::Available { path } => Some(path.clone()),
@@ -291,9 +252,122 @@ pub(super) fn screen(
                 | BlobState::Failed { .. } => None,
             },
             text,
-        });
-    }
+        })),
+        None => PaneBody::Nothing,
+    };
+    // Each wording is `None` exactly when there are rows or content to show.
+    let (said, body) = match &view.body {
+        // The fetch label says it is loading.
+        WorkdirBody::Nothing => (
+            (view.fetch != WorkdirFetch::Loading).then(|| NOT_FETCHED.to_owned()),
+            PaneBody::Nothing,
+        ),
+        WorkdirBody::Changes(result) => {
+            let rows = match result {
+                ChangesResult::Changes(set) => {
+                    screen.note = changes_capped(set);
+                    PaneBody::Changes(set.files.iter().map(change_row).collect())
+                }
+                ChangesResult::NotGit
+                | ChangesResult::Failed { .. }
+                | ChangesResult::UnknownSession
+                | ChangesResult::WorkdirGone => PaneBody::Nothing,
+            };
+            (changes_wording(result), rows)
+        }
+        WorkdirBody::Log(result) => {
+            let rows = match result {
+                LogResult::Log(log) => {
+                    screen.note = log_capped(log);
+                    PaneBody::Commits(
+                        log.commits
+                            .iter()
+                            .map(|commit| CommitRow {
+                                short: clean_line(&commit.short),
+                                subject: clean_line(&commit.subject),
+                                author: clean_line(&commit.author),
+                                age: commit_time_label(commit, now),
+                            })
+                            .collect(),
+                    )
+                }
+                LogResult::NotGit
+                | LogResult::Failed { .. }
+                | LogResult::UnknownSession
+                | LogResult::WorkdirGone => PaneBody::Nothing,
+            };
+            (log_wording(result), rows)
+        }
+        WorkdirBody::Dir(result) => {
+            screen.note = list_truncated(result);
+            let rows = match result {
+                ListResult::Listed { path, entries, .. } => PaneBody::Entries(
+                    sorted_entries(entries)
+                        .into_iter()
+                        .map(|entry| EntryRow {
+                            name: clean_line(&entry_name(entry)),
+                            detail: entry_detail(entry),
+                            opens: opens(&entry.kind, join(path, &entry.name)),
+                        })
+                        .collect(),
+                ),
+                ListResult::NotADirectory
+                | ListResult::UnknownSession
+                | ListResult::WorkdirGone
+                | ListResult::NotAllowed
+                | ListResult::NotFound => PaneBody::Nothing,
+            };
+            (list_wording(result), rows)
+        }
+        WorkdirBody::Diff { file, .. } => (diff_wording(file.as_ref()), content()),
+        WorkdirBody::File { result, .. } => (file_wording(result), content()),
+    };
+    screen.body = said.map_or(body, PaneBody::Said);
     screen
+}
+
+/// What tests read of the body, whichever it is.
+#[cfg(test)]
+impl WorkdirScreen {
+    pub(super) fn wording(&self) -> Option<&str> {
+        if let PaneBody::Said(said) = &self.body {
+            Some(said)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn changes(&self) -> &[ChangeRow] {
+        if let PaneBody::Changes(rows) = &self.body {
+            rows
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn commits(&self) -> &[CommitRow] {
+        if let PaneBody::Commits(rows) = &self.body {
+            rows
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn entries(&self) -> &[EntryRow] {
+        if let PaneBody::Entries(rows) = &self.body {
+            rows
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn content(&self) -> Option<&Content> {
+        if let PaneBody::Content(content) = &self.body {
+            Some(content)
+        } else {
+            None
+        }
+    }
 }
 
 fn opens(kind: &EntryKind, path: String) -> WorkdirPane {
@@ -587,7 +661,7 @@ mod tests {
         let body = log(commits, true);
         let screen = shown(&view(WorkdirPane::Commits, WorkdirFetch::Idle, body));
         assert_eq!(screen.header, "main · taken 12:00:00");
-        assert_eq!(screen.wording, None);
+        assert_eq!(screen.wording(), None);
         assert_eq!(
             screen.note.as_deref(),
             Some("Showing the newest 2 commits.")
@@ -599,7 +673,7 @@ mod tests {
             age: age.map(Into::into),
         };
         assert_eq!(
-            screen.commits,
+            screen.commits(),
             [
                 row("a1b2c3d", "Add the log", "Ada", Some("4 h ago")),
                 row("e4f5a6b", "First", "Zoë", None),
@@ -611,8 +685,8 @@ mod tests {
     fn a_read_that_brought_nothing_to_list_says_why() {
         let worded = |pane, fetch, body| {
             let screen = shown(&view(pane, fetch, body));
-            assert_eq!(screen.content, None);
-            (screen.wording, screen.header)
+            assert_eq!(screen.content(), None);
+            (screen.wording().map(str::to_owned), screen.header)
         };
         let boom = LogResult::Failed {
             reason: "boom".into(),
@@ -675,7 +749,7 @@ mod tests {
                 failed: true,
             })
         );
-        assert!(screen.wording.is_some());
+        assert!(screen.wording().is_some());
     }
 
     #[test]

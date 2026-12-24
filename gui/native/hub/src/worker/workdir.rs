@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use skywave_pages::pages::workdir::{
-    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PushProposal, PushRow,
-    Text, WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
+    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PaneBody, PushProposal,
+    PushRow, Text, WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
 };
 use skywave_present::workdir::DiffLine;
 use skywave_replica::{ContentHash, FileChange, WorkdirPane};
@@ -184,6 +184,17 @@ fn view(screen: WorkdirScreen) -> WorkdirScreenView {
         Some(fetch) => (Some(fetch.label), fetch.failed),
         None => (None, false),
     };
+    // One of these is filled, as the body is one of them.
+    let (mut wording, mut changes, mut commits, mut entries, mut shown) =
+        (None, Vec::new(), Vec::new(), Vec::new(), None);
+    match screen.body {
+        PaneBody::Nothing => {}
+        PaneBody::Said(said) => wording = Some(said),
+        PaneBody::Changes(rows) => changes = rows.into_iter().map(change_row).collect(),
+        PaneBody::Commits(rows) => commits = rows.into_iter().map(commit_row).collect(),
+        PaneBody::Entries(rows) => entries = rows.into_iter().map(entry_row).collect(),
+        PaneBody::Content(body) => shown = Some(content(*body)),
+    }
     WorkdirScreenView {
         session_id: screen.session.0.to_string(),
         title: screen.title,
@@ -195,13 +206,13 @@ fn view(screen: WorkdirScreen) -> WorkdirScreenView {
         header: screen.header,
         fetch_label,
         fetch_failed,
-        wording: screen.wording,
+        wording,
         notes: screen.note.into_iter().collect(),
-        changes: screen.changes.into_iter().map(change_row).collect(),
-        commits: screen.commits.into_iter().map(commit_row).collect(),
+        changes,
+        commits,
         can_go_up: screen.can_go_up,
-        entries: screen.entries.into_iter().map(entry_row).collect(),
-        content: screen.content.map(content),
+        entries,
+        content: shown,
         downloads: screen.downloads.into_iter().map(download_row).collect(),
         pushes: screen.pushes.into_iter().map(push_row).collect(),
         opened: screen.opened.map(opened),
