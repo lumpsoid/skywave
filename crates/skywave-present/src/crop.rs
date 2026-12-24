@@ -1,4 +1,4 @@
-//! The crop page's rules ([`skywave_core::Screen::Crop`]): the selections a
+//! The crop page's rules ([`skywave_replica::Screen::Crop`]): the selections a
 //! head offers ready-made, how a selection is put in the shape a crop
 //! needs, how it reads, and when it may be sent.
 //!
@@ -6,11 +6,11 @@
 //! through [`normalise`] first, and sends [`Action::CropBlob`] after asking
 //! [`crop_confirmation`](crate::blob_actions::crop_confirmation).
 //!
-//! [`Action::SetCropKeep`]: skywave_core::Action::SetCropKeep
-//! [`Action::CropBlob`]: skywave_core::Action::CropBlob
+//! [`Action::SetCropKeep`]: skywave_replica::Action::SetCropKeep
+//! [`Action::CropBlob`]: skywave_replica::Action::CropBlob
 
-use skywave_core::{CropContent, CropView, LineSpan};
 use skywave_proto::crop::check_spans;
+use skywave_replica::{BlobPending, CropContent, LineSpan};
 
 /// The line counts the presets keep, each at most the content's lines.
 pub const PRESET_SIZES: [u32; 3] = [50, 200, 1000];
@@ -124,14 +124,18 @@ pub fn keeps_label(kept: u64, of: u32) -> String {
 /// Whether the page's crop may be sent: the content is counted here, the
 /// selection has a crop's shape, lies within the content and keeps fewer
 /// lines than it has, and no delete or crop of this device's is pending.
-pub fn crop_enabled(view: &CropView) -> bool {
-    let CropContent::Ready { lines, .. } = view.content else {
+pub fn crop_enabled(
+    content: &CropContent,
+    keep: &[LineSpan],
+    pending: Option<&BlobPending>,
+) -> bool {
+    let CropContent::Ready { lines, .. } = content else {
         return false;
     };
-    view.pending.is_none()
-        && check_spans(&view.keep)
-        && view.keep.last().is_some_and(|s| end(s) <= u64::from(lines))
-        && kept(&view.keep) < u64::from(lines)
+    pending.is_none()
+        && check_spans(keep)
+        && keep.last().is_some_and(|s| end(s) <= u64::from(*lines))
+        && kept(keep) < u64::from(*lines)
 }
 
 /// The line after `span`'s last.
@@ -143,9 +147,7 @@ fn end(span: &LineSpan) -> u64 {
 mod tests {
     use std::path::PathBuf;
 
-    use skywave_core::{
-        BlobCommand, BlobId, BlobPending, BlobState, BlobUse, CommandId, Outgoing, SessionId,
-    };
+    use skywave_replica::{BlobCommand, BlobState, CommandId, Outgoing};
 
     use super::*;
 
@@ -153,16 +155,9 @@ mod tests {
         LineSpan { first, count }
     }
 
-    fn page(content: CropContent, keep: Vec<LineSpan>) -> CropView {
-        CropView {
-            blob: BlobId::new(),
-            session: SessionId::new(),
-            holds: BlobUse::ShellOutput,
-            title: "make".into(),
-            content,
-            keep,
-            pending: None,
-        }
+    /// Whether a page with `content` and `keep`, and nothing pending, may crop.
+    fn enabled(content: CropContent, keep: Vec<LineSpan>) -> bool {
+        crop_enabled(&content, &keep, None)
     }
 
     fn ready(lines: u32) -> CropContent {
@@ -272,37 +267,30 @@ mod tests {
 
     #[test]
     fn crop_is_enabled_for_a_counted_selection_that_keeps_fewer_lines() {
-        assert!(crop_enabled(&page(ready(10), vec![span(0, 3)])));
+        assert!(enabled(ready(10), vec![span(0, 3)]));
         // Keeping them all is no crop.
-        assert!(!crop_enabled(&page(ready(10), vec![span(0, 10)])));
-        assert!(!crop_enabled(&page(
-            ready(10),
-            vec![span(0, 4), span(4, 6)]
-        )));
+        assert!(!enabled(ready(10), vec![span(0, 10)]));
+        assert!(!enabled(ready(10), vec![span(0, 4), span(4, 6)]));
         // Nothing chosen, past the end, or not in a crop's shape.
-        assert!(!crop_enabled(&page(ready(10), Vec::new())));
-        assert!(!crop_enabled(&page(ready(10), vec![span(8, 3)])));
-        assert!(!crop_enabled(&page(
-            ready(10),
-            vec![span(4, 2), span(0, 2)]
-        )));
+        assert!(!enabled(ready(10), Vec::new()));
+        assert!(!enabled(ready(10), vec![span(8, 3)]));
+        assert!(!enabled(ready(10), vec![span(4, 2), span(0, 2)]));
         // Not counted here.
         for content in [
             CropContent::NotHere(BlobState::NotDownloaded { size: 9 }),
             CropContent::Counting,
             CropContent::Gone,
         ] {
-            assert!(!crop_enabled(&page(content, vec![span(0, 3)])));
+            assert!(!enabled(content, vec![span(0, 3)]));
         }
         // This device's own crop of it on its way.
-        let mut sent = page(ready(10), vec![span(0, 3)]);
-        sent.pending = Some(BlobPending {
+        let sent = BlobPending {
             command: CommandId::new(),
             kind: BlobCommand::Crop,
             outgoing: Outgoing::Queued,
             discardable: true,
-        });
-        assert!(!crop_enabled(&sent));
+        };
+        assert!(!crop_enabled(&ready(10), &[span(0, 3)], Some(&sent)));
         assert_eq!(keeps_label(3, 10), "keeps 3 of 10 lines");
     }
 }

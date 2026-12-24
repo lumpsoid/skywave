@@ -2,7 +2,7 @@
 
 The Flutter head of skywave. Flutter renders and performs platform effects;
 everything else is Rust: `native/hub` is the [rinf](https://pub.dev/packages/rinf)
-bridge to `skywave-core` and `skywave-present`, and a member of the root
+bridge to `skywave-replica` and `skywave-present`, and a member of the root
 Cargo workspace. See `docs/architecture.md` ("Flutter head") and D23–D28 in
 `docs/decisions.md`.
 
@@ -105,7 +105,7 @@ cannot withdraw them; that needs MSIX packaging.
 
 ## Web
 
-Not supported: skywave-core needs threads, TCP and bundled SQLite, none of
+Not supported: skywave-replica needs threads, TCP and bundled SQLite, none of
 which wasm32 has (D26).
 
 ## Data

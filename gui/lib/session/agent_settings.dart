@@ -1,17 +1,15 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/session/agent_pickers.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The refusals of the agent settings this page asked for, one a line,
 /// or `null` for none: the pill turns red with them.
-String? agentSettingsRefusal(SessionScreen screen) {
+String? agentSettingsRefusal(SessionShownPage settings) {
   final refusals = [
-    ?screen.agent.modeRefusal,
-    ?screen.agent.modelRefusal,
-    ?screen.agent.effortRefusal,
-    ?screen.safetyCheck.refusal,
+    ?settings.agent.modeRefusal,
+    ?settings.agent.modelRefusal,
+    ?settings.agent.effortRefusal,
+    ?settings.safetyCheck.refusal,
   ];
   return refusals.isEmpty ? null : refusals.join('\n');
 }
@@ -22,25 +20,25 @@ String? agentSettingsRefusal(SessionScreen screen) {
 /// error colour while a switch is refused. A tap opens the agent settings.
 class AgentSettingsPill extends StatelessWidget {
   const AgentSettingsPill({
-    required this.screen,
+    required this.settings,
     required this.onPressed,
     super.key,
   });
 
-  final SessionScreen screen;
+  final SessionShownPage settings;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final agent = screen.agent;
-    final refusal = agentSettingsRefusal(screen);
+    final agent = settings.agent;
+    final refusal = agentSettingsRefusal(settings);
     final color = refusal == null
         ? theme.colorScheme.onSurfaceVariant
         : theme.colorScheme.error;
     final label = isCompact(context) ? agent.pillShort : agent.pillLabel;
-    final safetyOff = !screen.safetyCheck.on;
+    final safetyOff = !settings.safetyCheck.on;
     // A screen reader hears the settings in full, the safety check's state
     // and any refusal as one button.
     return Tooltip(
@@ -54,7 +52,7 @@ class AgentSettingsPill extends StatelessWidget {
           button: true,
           label: [
             'Agent settings: ${agent.pillLabel}',
-            if (safetyOff) screen.safetyCheck.label,
+            if (safetyOff) settings.safetyCheck.label,
             if (refusal case final refusal?) 'refused: $refusal',
           ].join(', '),
           excludeSemantics: true,
@@ -116,19 +114,26 @@ class AgentSettingsPill extends StatelessWidget {
 /// The agent settings, for the next message and those after it: the
 /// permission mode, the model, the effort, the safety check and the rules
 /// granted here. Each row says its setting and any refusal in the error
-/// colour; a tap runs [onLeave] (the sheet closes) and opens that
-/// setting's dialog over [page], whose context outlives the sheet.
+/// colour; a tap runs [onLeave] (the sheet closes) and then the setting's
+/// callback. The rules' dialog opens over [page], whose context outlives the
+/// sheet.
 class AgentSettingsSheet extends StatelessWidget {
   const AgentSettingsSheet({
-    required this.screen,
-    required this.send,
+    required this.settings,
+    required this.onMode,
+    required this.onModel,
+    required this.onEffort,
+    required this.onSafetyCheck,
     required this.page,
     required this.onLeave,
     super.key,
   });
 
-  final SessionScreen screen;
-  final SendIntent send;
+  final SessionShownPage settings;
+  final VoidCallback onMode;
+  final VoidCallback onModel;
+  final VoidCallback onEffort;
+  final VoidCallback onSafetyCheck;
   final BuildContext page;
   final VoidCallback onLeave;
 
@@ -136,13 +141,13 @@ class AgentSettingsSheet extends StatelessWidget {
     showDialog<void>(
       context: page,
       builder: (context) => AlertDialog(
-        title: Text(screen.rulesLabel ?? 'Rules'),
+        title: Text(settings.frame.rulesLabel ?? 'Rules'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final rule in screen.rules)
+              for (final rule in settings.frame.rules)
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -166,8 +171,8 @@ class AgentSettingsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final error = theme.colorScheme.error;
-    final agent = screen.agent;
-    final check = screen.safetyCheck;
+    final agent = settings.agent;
+    final check = settings.safetyCheck;
     VoidCallback leaving(VoidCallback action) => () {
       onLeave();
       action();
@@ -214,7 +219,7 @@ class AgentSettingsSheet extends StatelessWidget {
             title: 'Permission mode',
             value: agent.modeLabel,
             refusal: agent.modeRefusal,
-            onTap: () => pickMode(page, screen, send),
+            onTap: onMode,
           ),
           setting(
             key: const Key('agent-settings-model'),
@@ -222,7 +227,7 @@ class AgentSettingsSheet extends StatelessWidget {
             title: 'Model',
             value: agent.modelLabel,
             refusal: agent.modelRefusal,
-            onTap: () => pickModel(page, screen, send),
+            onTap: onModel,
           ),
           setting(
             key: const Key('agent-settings-effort'),
@@ -230,7 +235,7 @@ class AgentSettingsSheet extends StatelessWidget {
             title: 'Effort',
             value: agent.effortLabel,
             refusal: agent.effortRefusal,
-            onTap: () => pickEffort(page, screen, send),
+            onTap: onEffort,
           ),
           // Turning it on or off asks first: the dialog sends the switch.
           SwitchListTile(
@@ -246,10 +251,9 @@ class AgentSettingsSheet extends StatelessWidget {
             title: const Text('Safety check'),
             subtitle: subtitle(check.label, check.refusal),
             value: check.on,
-            onChanged: (_) =>
-                leaving(() => pickSafetyCheck(page, screen, send))(),
+            onChanged: (_) => leaving(onSafetyCheck)(),
           ),
-          if (screen.rulesLabel case final rules?)
+          if (settings.frame.rulesLabel case final rules?)
             ListTile(
               key: const Key('agent-settings-rules'),
               leading: const Icon(Icons.verified_outlined),

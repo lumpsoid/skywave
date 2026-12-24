@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -12,7 +11,8 @@ Future<String?> askSnippetName(BuildContext context) => showDialog<String>(
 
 /// Lists the snippets as `snippets` holds them now: a tap puts one into
 /// the composer at its cursor (`onInserted` follows), the pencil edits
-/// one, the bin deletes one. While the composer holds text, the first
+/// one, the bin deletes one; each by `send`, so a failure shows on the
+/// session page. While the composer holds text, the first
 /// entry saves it as a snippet. In `shell` mode they are the saved
 /// commands (the hub sends only those), and a long press runs one at
 /// once, leaving the composer as it is.
@@ -21,7 +21,7 @@ Future<void> pickSnippet(
   required String sessionId,
   required ValueNotifier<List<SnippetView>> snippets,
   required bool composerBlank,
-  required SendIntent send,
+  required void Function(SessionIntent intent) send,
   required VoidCallback onInserted,
   bool shell = false,
 }) async {
@@ -33,20 +33,23 @@ Future<void> pickSnippet(
       snippets: snippets,
       canSave: !composerBlank,
       shell: shell,
+      sessionId: sessionId,
       send: send,
     ),
   );
   if (!context.mounted) return;
   switch (picked) {
     case _Insert(:final snippetId):
-      send(GuiIntentInsertSnippet(sessionId: sessionId, snippetId: snippetId));
+      send(
+        SessionIntentInsertSnippet(sessionId: sessionId, snippetId: snippetId),
+      );
       onInserted();
     case _Run(:final snippetId):
-      send(GuiIntentRunSnippet(sessionId: sessionId, snippetId: snippetId));
+      send(SessionIntentRunSnippet(sessionId: sessionId, snippetId: snippetId));
     case _SaveComposer():
       final name = await askSnippetName(context);
       if (name == null) return;
-      send(GuiIntentSaveComposerSnippet(sessionId: sessionId, name: name));
+      send(SessionIntentSaveAsSnippet(sessionId: sessionId, name: name));
     case null:
   }
 }
@@ -76,13 +79,15 @@ class _SnippetSheet extends StatelessWidget {
     required this.snippets,
     required this.canSave,
     required this.shell,
+    required this.sessionId,
     required this.send,
   });
 
   final ValueNotifier<List<SnippetView>> snippets;
   final bool canSave;
   final bool shell;
-  final SendIntent send;
+  final String sessionId;
+  final void Function(SessionIntent intent) send;
 
   Future<void> _edit(BuildContext context, SnippetView snippet) async {
     final edited = await showDialog<(String, String)>(
@@ -90,8 +95,9 @@ class _SnippetSheet extends StatelessWidget {
       builder: (context) => _EditDialog(snippet: snippet),
     );
     if (edited case (final name, final text)) {
-      send.act(
-        ActionIntentEditSnippet(
+      send(
+        SessionIntentEditSnippet(
+          sessionId: sessionId,
           snippetId: snippet.snippetId,
           name: name,
           text: text,
@@ -183,8 +189,9 @@ class _SnippetSheet extends StatelessWidget {
                       IconButton(
                         tooltip: 'Delete snippet',
                         icon: const Icon(Icons.delete_outline),
-                        onPressed: () => send.act(
-                          ActionIntentDeleteSnippet(
+                        onPressed: () => send(
+                          SessionIntentDeleteSnippet(
+                            sessionId: sessionId,
                             snippetId: snippet.snippetId,
                           ),
                         ),

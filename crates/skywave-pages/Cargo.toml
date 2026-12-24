@@ -1,0 +1,38 @@
+[package]
+name = "skywave-pages"
+description = "The GUI's page controllers: what each page shows and what its intents do"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+skywave-replica.workspace = true
+# The wording and the display filter every head shares.
+skywave-present.workspace = true
+# The simple commands of a shell approval, each a rule to trust.
+skywave-safety.workspace = true
+# What the server answers a page's own requests with.
+skywave-proto.workspace = true
+# The login's expiry and the days left to it.
+chrono.workspace = true
+# The preferences' rows, over the replica's connection.
+rusqlite.workspace = true
+# The file an older build kept the preferences in.
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+skywave-replica = { workspace = true, features = ["fakes"] }
+tempfile.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

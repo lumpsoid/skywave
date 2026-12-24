@@ -5,8 +5,11 @@
 //! of options and, besides them, text. Every question must be answered
 //! before the answers go out.
 
-use skywave_core::{ApprovalId, Question, QuestionAnswer, QuestionPrompt};
 use skywave_proto::answers_fit;
+use skywave_replica::{ApprovalId, Question, QuestionAnswer, QuestionPrompt};
+
+use crate::approval::standing;
+use crate::text::clean_line;
 
 /// What the user has picked so far for one question prompt, one question
 /// in view at a time. Keyed by the prompt's id: a head starts a new draft
@@ -149,6 +152,13 @@ pub fn reply_text(prompt: &QuestionPrompt) -> Option<String> {
     Some(format!("you answered: {}", picked.join(" · ")))
 }
 
+/// [`reply_text`] and how it stands: `you answered: Rye · queued 14:02:11`.
+pub fn reply_label(prompt: &QuestionPrompt) -> Option<String> {
+    let answer = prompt.answer.as_ref()?;
+    let words = clean_line(&reply_text(prompt)?);
+    Some(format!("{words} · {}", standing(answer)))
+}
+
 /// How a question is named in one line: its header, else its text.
 pub fn question_label(question: &Question) -> &str {
     if question.header.trim().is_empty() {
@@ -161,7 +171,7 @@ pub fn question_label(question: &Question) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skywave_core::QuestionOption;
+    use skywave_replica::QuestionOption;
 
     fn question(multi_select: bool) -> Question {
         let option = |label: &str| QuestionOption {

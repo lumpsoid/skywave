@@ -11,8 +11,11 @@ publish = false
 
 [workspace.dependencies]
 skywave-proto = { path = "crates/skywave-proto" }
-skywave-core = { path = "crates/skywave-core" }
+skywave-replica = { path = "crates/skywave-replica" }
+skywave-replica-https = { path = "crates/skywave-replica-https" }
+skywave-sync = { path = "crates/skywave-sync" }
 skywave-present = { path = "crates/skywave-present" }
+skywave-pages = { path = "crates/skywave-pages" }
 skywave-safety = { path = "crates/skywave-safety" }
 skywave-version = { path = "crates/skywave-version" }
 
@@ -34,7 +37,7 @@ http-body = "1.1.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
-# Attachment preparation (skywave-core `attachment`): the four codecs only,
+# Attachment preparation (skywave-replica `attachment`): the four codecs only,
 # so no TIFF, BMP, AVIF, HEIC or other decoder enters the device build.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 libc = "0.2.191"

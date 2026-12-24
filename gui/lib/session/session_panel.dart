@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/field_rows.dart';
 import 'package:skywave_gui/session/look.dart';
@@ -31,22 +30,40 @@ typedef Stopping = Future<void> Function(
 /// panel on a wide one.
 class SessionPanel extends StatelessWidget {
   const SessionPanel({
-    required this.screen,
-    required this.send,
+    required this.page,
+    required this.sendSession,
+    required this.onRename,
     required this.stopping,
     required this.onPickContext,
+    required this.onDetails,
+    required this.onWorkdir,
+    required this.onSubagent,
     this.onLeave,
     super.key,
   });
 
-  final SessionScreen screen;
-  final SendIntent send;
+  final SessionShownPage page;
+
+  /// Sends the page's own intents.
+  final ValueChanged<SessionIntent> sendSession;
+
+  /// Asks for the session's new name over the page.
+  final VoidCallback onRename;
 
   /// The page's confirmation for New context and Stop agent.
   final Stopping stopping;
 
   /// Opens the contexts picker over the page.
   final VoidCallback onPickContext;
+
+  /// Opens the session's info page.
+  final VoidCallback onDetails;
+
+  /// Opens the session's workdir page.
+  final VoidCallback onWorkdir;
+
+  /// Opens the page of the subagent that the `Agent` call started.
+  final ValueChanged<String> onSubagent;
 
   /// Runs before an action that leaves the panel for something else: a
   /// sheet closes. A task's Stop stays, to show its progress.
@@ -56,10 +73,8 @@ class SessionPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final id = screen.sessionId;
-    final stopped = screen.state == AgentState.stopped;
-    final archived = screen.archivedLabel != null;
-    final current = screen.contexts.where((c) => c.current).firstOrNull;
+    final SessionShownPage(sessionId: id, :frame, :contexts, :work) = page;
+    final archived = frame.archived;
     VoidCallback leaving(VoidCallback action) => () {
       onLeave?.call();
       action();
@@ -77,21 +92,19 @@ class SessionPanel extends StatelessWidget {
               children: [
                 Expanded(
                   child: SelectableText(
-                    screen.title,
+                    frame.title,
                     style: theme.textTheme.titleMedium,
                   ),
                 ),
                 IconButton(
                   tooltip: 'Rename',
-                  onPressed: leaving(
-                    () => send(GuiIntentRenameOpen(sessionId: id)),
-                  ),
+                  onPressed: leaving(onRename),
                   icon: const Icon(Icons.drive_file_rename_outline),
                 ),
               ],
             ),
           ),
-          if (screen.workdir case final workdir?)
+          if (frame.workdir case final workdir?)
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 12, 0),
               child: Row(
@@ -105,22 +118,25 @@ class SessionPanel extends StatelessWidget {
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: leaving(
-                      () => send.act(ActionIntentOpenWorkdir(sessionId: id)),
-                    ),
+                    onPressed: leaving(onWorkdir),
                     icon: const Icon(Icons.folder_open, size: 18),
                     label: const Text('Open'),
                   ),
                 ],
               ),
             ),
-          _Heading('Background work', detail: screen.workLabel),
-          BackgroundWork(screen: screen, send: send, onLeave: onLeave),
+          _Heading('Background work', detail: work.label),
+          BackgroundWork(
+            page: page,
+            sendSession: sendSession,
+            onSubagent: onSubagent,
+            onLeave: onLeave,
+          ),
           const _Heading('Usage'),
-          if (screen.usage.isNotEmpty)
+          if (frame.usage.isNotEmpty)
             FieldRows(
               key: const Key('panel-usage'),
-              fields: screen.usage,
+              fields: frame.usage,
               horizontalPadding: 24,
             ),
           ListTile(
@@ -128,62 +144,55 @@ class SessionPanel extends StatelessWidget {
             title: const Text('All details'),
             subtitle: const Text('Usage, limits, agent and subagents'),
             trailing: const Icon(Icons.chevron_right),
-            onTap: leaving(
-              () => send.act(ActionIntentOpenSessionInfo(sessionId: id)),
-            ),
+            onTap: leaving(onDetails),
           ),
           const _Heading('Context'),
-          if (current != null)
+          if (contexts.currentLabel case final current?)
             ListTile(
               leading: const Icon(Icons.chat_bubble_outline),
-              title: Text(current.label),
+              title: Text(current),
             ),
-          if (screen.viewingHint case final hint?)
+          if (contexts.viewingHint case final hint?)
             ListTile(
               leading: const Icon(Icons.visibility_outlined),
               title: Text(hint),
               trailing: TextButton(
                 onPressed: leaving(
-                  () => send.act(ActionIntentViewContext(sessionId: id)),
+                  () => sendSession(SessionIntentViewContext(sessionId: id)),
                 ),
                 child: const Text('Show all'),
               ),
             ),
           ListTile(
-            enabled: screen.canClear,
+            enabled: contexts.canStart,
             leading: const Icon(Icons.alt_route),
             title: const Text('New context'),
-            subtitle: Text(
-              screen.clearLabel ??
-                  (screen.canClear
-                      ? "Clear the agent's context"
-                      : 'This context is empty'),
-            ),
+            subtitle: Text(contexts.startLabel),
             onTap: leaving(
               () => stopping(
                 (h) => h.newContext,
                 'New context',
-                () => send.act(ActionIntentClearContext(sessionId: id)),
+                () => sendSession(SessionIntentNewContext(sessionId: id)),
               ),
             ),
           ),
           ListTile(
             leading: const Icon(Icons.account_tree_outlined),
             title: const Text('Switch context…'),
-            subtitle: switch (screen.switchLabel) {
-              final label? => Text('switch $label'),
+            subtitle: switch (contexts.switchLabel) {
+              final label? => Text(label),
               null => null,
             },
             onTap: leaving(onPickContext),
           ),
           const _Heading('Session'),
           ListTile(
-            enabled: screen.workdir != null,
+            enabled: frame.canCreateHere,
             leading: const Icon(Icons.add),
             title: const Text('New session here'),
             subtitle: const Text('In the same workdir'),
             onTap: leaving(
-              () => send.act(ActionIntentCreateSessionLike(sessionId: id)),
+              () => sendSession(SessionIntentCreateLike(sessionId: id)),
             ),
           ),
           ListTile(
@@ -195,25 +204,20 @@ class SessionPanel extends StatelessWidget {
                   : 'Move to the archived list',
             ),
             onTap: leaving(
-              () => send.act(
-                ActionIntentSetSessionArchived(
-                  sessionId: id,
-                  archived: !archived,
-                ),
+              () => sendSession(
+                SessionIntentSetArchived(sessionId: id, archived: !archived),
               ),
             ),
           ),
           const Divider(height: 24),
           ListTile(
-            enabled: !stopped,
+            enabled: frame.canStop,
             leading: Icon(
               Icons.power_settings_new,
-              color: stopped ? null : theme.colorScheme.error,
+              color: frame.canStop ? theme.colorScheme.error : null,
             ),
             title: const Text('Stop agent'),
-            subtitle: switch (stopped
-                ? 'Already stopped · a message restarts it'
-                : screen.stopLabel) {
+            subtitle: switch (frame.stopLabel) {
               final label? => Text(label),
               null => null,
             },
@@ -221,7 +225,7 @@ class SessionPanel extends StatelessWidget {
               () => stopping(
                 (h) => h.stopAgent,
                 'Stop agent',
-                () => send.act(ActionIntentStopSession(sessionId: id)),
+                () => sendSession(SessionIntentStopAgent(sessionId: id)),
               ),
             ),
           ),
@@ -235,14 +239,20 @@ class SessionPanel extends StatelessWidget {
 /// panel's Background work section and nothing else of the panel.
 class BackgroundWorkSheet extends StatelessWidget {
   const BackgroundWorkSheet({
-    required this.screen,
-    required this.send,
+    required this.page,
+    required this.sendSession,
+    required this.onSubagent,
     this.onLeave,
     super.key,
   });
 
-  final SessionScreen screen;
-  final SendIntent send;
+  final SessionShownPage page;
+
+  /// Sends the page's own intents: a task's Stop.
+  final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the page of the subagent that the `Agent` call started.
+  final ValueChanged<String> onSubagent;
 
   /// Runs before Open leaves for a subagent's steps: the sheet closes.
   final VoidCallback? onLeave;
@@ -255,8 +265,13 @@ class BackgroundWorkSheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Heading('Background work', detail: screen.workLabel),
-          BackgroundWork(screen: screen, send: send, onLeave: onLeave),
+          _Heading('Background work', detail: page.work.label),
+          BackgroundWork(
+            page: page,
+            sendSession: sendSession,
+            onSubagent: onSubagent,
+            onLeave: onLeave,
+          ),
         ],
       ),
     );

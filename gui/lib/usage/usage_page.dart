@@ -1,127 +1,180 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
+import 'package:skywave_gui/labels.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
+
+typedef UsageChannel = PageChannel<UsageShown, UsageIntent>;
 
 /// Usage: cost and tokens across sessions over a span of days, by day,
 /// session, directory or model. Rust totals them from the replica, so the
-/// page works offline; picking a span or grouping sends `UsageShow`.
-class UsagePage extends StatelessWidget {
+/// page works offline. The `RouteStack` holds it over Settings while it is
+/// open, and [onBack] closes it.
+///
+/// It shows the latest totals Rust sent and sends each pick of a span or a
+/// grouping; Rust keeps both for the next opening.
+class UsagePage extends StatefulWidget {
   const UsagePage({
-    required this.screen,
-    required this.send,
-    this.canGoBack = false,
+    required this.channel,
+    required this.link,
+    required this.onBack,
+    required this.onLimits,
     super.key,
   });
 
-  final ScreenViewUsage screen;
-  final bool canGoBack;
-  final SendIntent send;
+  final UsageChannel channel;
+  final AppBarLink link;
+  final VoidCallback onBack;
 
-  static const _spans = {
-    UsageSpanView.today: 'Today',
-    UsageSpanView.week: '7 days',
-    UsageSpanView.month: '30 days',
-    UsageSpanView.all: 'All',
-  };
+  /// Opens the usage limits page.
+  final VoidCallback onLimits;
 
-  static const _groupings = {
-    UsageGroupingView.day: 'By day',
-    UsageGroupingView.session: 'By session',
-    UsageGroupingView.workdir: 'By directory',
-    UsageGroupingView.model: 'By model',
-  };
+  @override
+  State<UsagePage> createState() => _UsagePageState();
+}
 
-  void _show({UsageSpanView? span, UsageGroupingView? grouping}) => send(
-    GuiIntentUsageShow(
-      span: span ?? screen.span,
-      grouping: grouping ?? screen.grouping,
-    ),
+class _UsagePageState extends State<UsagePage> {
+  /// The openings of the page in this run of the app.
+  static int _visits = 0;
+
+  /// Names this opening in `Open` and `Close`: reopened during its exit
+  /// animation, the new page's `Open` comes before this one's `Close`.
+  final int _visit = ++_visits;
+
+  late final StreamSubscription<UsageShown> _subscription;
+
+  /// The last totals Rust sent; null before the answer to `Open`.
+  UsageShownUsage? _usage;
+
+  /// Why the last intent failed, shown until the user's next one.
+  String? _failure;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = widget.channel.shown.listen(_onShown);
+    widget.channel.epoch.addListener(_open);
+    _open();
+  }
+
+  @override
+  void dispose() {
+    widget.channel.epoch.removeListener(_open);
+    widget.channel.send(UsageIntentClose(visit: _visit));
+    unawaited(_subscription.cancel());
+    super.dispose();
+  }
+
+  void _open() => widget.channel.send(
+    UsageIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
   );
+
+  void _onShown(UsageShown shown) => setState(() {
+    switch (shown) {
+      case UsageShownFailed(:final message):
+        _failure = message;
+      case final UsageShownUsage screen:
+        _usage = screen;
+    }
+  });
+
+  void _send(UsageIntent intent) {
+    setState(() => _failure = null);
+    widget.channel.send(intent);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    final emptyLabel = screen.emptyLabel;
     return Scaffold(
       appBar: AppBar(
-        leading: backButton(
-          canGoBack: canGoBack,
-          onBack: () => send.act(const ActionIntentBack()),
-        ),
+        leading: BackButton(onPressed: widget.onBack),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Usage'), send: send),
+        flexibleSpace: LinkProgress(link: widget.link),
+        title: LinkTitle(title: const Text('Usage'), link: widget.link),
         actions: [
-          ApprovalsButton(send: send),
+          ApprovalsButton(link: widget.link),
           IconButton(
             tooltip: 'Usage limits',
             icon: const Icon(Icons.speed),
-            onPressed: () => send.act(
-              const ActionIntentNavigate(route: RouteView.usageLimits),
-            ),
+            onPressed: widget.onLimits,
           ),
         ],
       ),
       body: ReadableWidth(
-        child: ListView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final MapEntry(key: span, value: label)
-                      in _spans.entries)
-                    ChoiceChip(
-                      key: Key('usage-span-${span.name}'),
-                      label: Text(label),
-                      selected: screen.span == span,
-                      onSelected: (_) => _show(span: span),
-                    ),
-                ],
+            if (_failure case final failure?) FailureNote(message: failure),
+            Expanded(
+              child: ListView(
+                children: [if (_usage case final usage?) ..._totals(usage)],
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final MapEntry(key: grouping, value: label)
-                      in _groupings.entries)
-                    ChoiceChip(
-                      key: Key('usage-grouping-${grouping.name}'),
-                      label: Text(label),
-                      selected: screen.grouping == grouping,
-                      onSelected: (_) => _show(grouping: grouping),
-                    ),
-                ],
-              ),
-            ),
-            Card(
-              margin: const EdgeInsets.all(16),
-              child: _RowTile(row: screen.total, bold: true),
-            ),
-            if (emptyLabel != null)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(emptyLabel, style: muted),
-              ),
-            for (final row in screen.rows) _RowTile(row: row),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(screen.note, style: muted),
             ),
           ],
         ),
       ),
     );
+  }
+
+  List<Widget> _totals(UsageShownUsage usage) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final span in UsageSpanView.values)
+              ChoiceChip(
+                key: Key('usage-span-${span.name}'),
+                label: Text(usageSpanLabel(span)),
+                selected: usage.span == span,
+                onSelected: (_) => _send(UsageIntentPickSpan(span: span)),
+              ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final grouping in UsageGroupingView.values)
+              ChoiceChip(
+                key: Key('usage-grouping-${grouping.name}'),
+                label: Text(usageGroupingLabel(grouping)),
+                selected: usage.grouping == grouping,
+                onSelected: (_) =>
+                    _send(UsageIntentPickGrouping(grouping: grouping)),
+              ),
+          ],
+        ),
+      ),
+      Card(
+        margin: const EdgeInsets.all(16),
+        child: _RowTile(row: usage.total, bold: true),
+      ),
+      if (usage.emptyLabel case final empty?)
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(empty, style: muted),
+        ),
+      for (final row in usage.rows) _RowTile(row: row),
+      Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(usage.note, style: muted),
+      ),
+    ];
   }
 }
 

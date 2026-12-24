@@ -1,15 +1,13 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/row_tile.dart';
-import 'package:skywave_gui/session/search_holder.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
-import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart' hide listEquals;
 
 /// How close to the newest end still counts as showing it.
 const _endSlack = 32.0;
@@ -28,28 +26,53 @@ const timelineMaxWidth = 920.0;
 /// was when the rows below it change.
 ///
 /// It follows the newest row until the user scrolls away from it, and
-/// tells the hub whenever that changes (`FollowingChanged`: the read marks
-/// depend on it); a button brings it back. It scrolls to the current
+/// tells the session page whenever that changes (`Following`: the read
+/// marks depend on it); a button brings it back. It scrolls to the current
 /// search match (and its line), and [reveal]s rows on request.
 ///
-/// With no rows it says how to start, once the hub's rows are of
-/// [sessionId]: until then the rows are another session's or none sent
-/// yet, so it shows nothing.
+/// With no rows it says how to start, once Rust has sent the session's
+/// rows: until then [rows] is null, and it shows nothing.
 class TimelineView extends StatefulWidget {
   const TimelineView({
     required this.sessionId,
-    required this.timeline,
+    required this.rows,
     required this.search,
-    required this.send,
+    required this.subagent,
+    required this.sendSession,
+    required this.onSubagent,
+    required this.onCrop,
+    required this.onRead,
+    this.note,
     this.highlight,
     super.key,
   });
 
   /// The session shown.
   final String sessionId;
-  final TimelineHolder timeline;
-  final SearchHolder search;
-  final SendIntent send;
+
+  /// The rows, oldest first, as the session page last sent them; null before
+  /// it has.
+  final List<TimelineRow>? rows;
+
+  /// The search through the rows, while one is open.
+  final TimelineSearchView? search;
+
+  /// The `Agent` call of the subagent whose timeline this is; null for the
+  /// session's own.
+  final String? subagent;
+  final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the reader on the row of the key given.
+  final ValueChanged<String> onRead;
+
+  /// The note of the user's last action on a row, under that row.
+  final ({String key, String text})? note;
+
+  /// Shows the steps of the subagent that a call started.
+  final ValueChanged<String> onSubagent;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   /// The row of the call an ask waits on, once Show in chat revealed it:
   /// edged and tinted in the warning colour, still, until the page drops
@@ -76,15 +99,16 @@ class TimelineViewState extends State<TimelineView> {
   final _heights = _Heights();
   double? _heightsWidth;
 
-  /// The rows as of the holder's [TimelineHolder.revision] `_rowsRevision`,
-  /// copied once per change rather than once per build; [_heights] is indexed
-  /// to them.
+  /// The rows as last sent with a change, and where each key is in them (the
+  /// first row with a repeated key wins); [_heights] is indexed to them. A
+  /// screen sent again with the same rows changes neither.
   List<TimelineRow> _rows = const [];
-  TimelineHolder? _rowsOf;
-  int _rowsRevision = -1;
+  Map<String, int> _indexByKey = const {};
+
+  /// Where the query matches, by row key, of the search as last sent.
+  Map<String, SearchHit> _hits = const {};
 
   bool _following = true;
-  String? _sessionId;
 
   /// A row (and maybe its current match line) to bring into view, kept
   /// until it is in view or the user scrolls.
@@ -105,57 +129,66 @@ class TimelineViewState extends State<TimelineView> {
   /// Whether the newest row is in view.
   bool get following => _following;
 
+  /// Where the row keyed [key] is, or -1.
+  int _indexOf(String key) => _indexByKey[key] ?? -1;
+
+  void _takeRows(List<TimelineRow> rows) {
+    _rows = rows;
+    final index = <String, int>{};
+    for (var i = 0; i < rows.length; i++) {
+      index.putIfAbsent(rows[i].key, () => i);
+    }
+    _indexByKey = index;
+    _heights.index(rows);
+  }
+
+  void _takeSearch(TimelineSearchView? search) {
+    _hits = {
+      for (final hit in search?.hits ?? const <SearchHit>[]) hit.key: hit,
+    };
+  }
+
   @override
   void initState() {
     super.initState();
-    _sessionId = widget.timeline.sessionId;
-    widget.timeline.addListener(_rowsChanged);
-    widget.search.addListener(_searchChanged);
-    _searchTarget = _targetOf(widget.search.search);
+    _takeRows(widget.rows ?? const []);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _jumpToEnd();
-      widget.send(const GuiIntentFollowingChanged(following: true));
+      _sendFollowing(true);
     });
+    // A search open already (a search page hit opened the session at it):
+    // its match is brought into view once the rows are laid out.
+    _searchChanged(widget.search);
   }
 
   @override
   void didUpdateWidget(TimelineView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.timeline != widget.timeline) {
-      oldWidget.timeline.removeListener(_rowsChanged);
-      widget.timeline.addListener(_rowsChanged);
-    }
-    if (oldWidget.search != widget.search) {
-      oldWidget.search.removeListener(_searchChanged);
-      widget.search.addListener(_searchChanged);
-    }
-    // Shown again (a subagent's page over it went): the hub heard the
-    // other page's following last.
-    if (oldWidget.send != widget.send) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.send(GuiIntentFollowingChanged(following: _following));
-      });
+    final rows = widget.rows ?? const <TimelineRow>[];
+    final session = widget.sessionId != oldWidget.sessionId;
+    if (session || !listEquals(rows, _rows)) _rowsChanged(rows, session);
+    if (!identical(widget.search, oldWidget.search)) {
+      _searchChanged(widget.search);
     }
   }
 
   @override
   void dispose() {
-    widget.timeline.removeListener(_rowsChanged);
-    widget.search.removeListener(_searchChanged);
     _scroll.dispose();
     focusNode.dispose();
     super.dispose();
   }
 
-  void _rowsChanged() {
-    setState(() {});
-    if (widget.timeline.sessionId != _sessionId) {
+  /// Takes [rows], which changed since the last build, or are of another
+  /// [session]; it runs before the build that lays them out, so the rows in
+  /// view are still where they were.
+  void _rowsChanged(List<TimelineRow> rows, bool session) {
+    if (session) {
       // Another session: start at its newest row.
-      _sessionId = widget.timeline.sessionId;
       _reveal = null;
-      _setFollowing(true, force: true);
+      _following = true;
+      _sendFollowing(true);
     }
     if (!_following && _reveal == null && _held == null) {
       final held = [
@@ -165,6 +198,7 @@ class TimelineViewState extends State<TimelineView> {
       ];
       if (held.isNotEmpty) _held = held;
     }
+    _takeRows(rows);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // The hold moves the view with no scroll notification, so following is
@@ -241,23 +275,37 @@ class TimelineViewState extends State<TimelineView> {
     ];
   }
 
-  (String?, int?) _targetOf(SearchUpdate? search) =>
+  (String?, int?) _targetOf(TimelineSearchView? search) =>
       (search?.currentKey, search?.currentLine);
 
-  void _searchChanged() {
-    setState(() {});
-    final target = _targetOf(widget.search.search);
+  /// Takes [search], sent anew, and scrolls to its current match once that
+  /// moved, after the build that lays the rows out.
+  void _searchChanged(TimelineSearchView? search) {
+    _takeSearch(search);
+    final target = _targetOf(search);
     if (target == _searchTarget) return;
     _searchTarget = target;
     final (key, line) = target;
-    if (key != null) reveal(key, line: line != null);
+    if (key == null) return;
+    _reveal = (key: key, line: line != null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _stepReveal(10);
+    });
   }
 
   void _setFollowing(bool following, {bool force = false}) {
     if (following == _following && !force) return;
     setState(() => _following = following);
-    widget.send(GuiIntentFollowingChanged(following: following));
+    _sendFollowing(following);
   }
+
+  void _sendFollowing(bool following) => widget.sendSession(
+    SessionIntentFollowing(
+      sessionId: widget.sessionId,
+      subagent: widget.subagent,
+      following: following,
+    ),
+  );
 
   bool _onScroll(ScrollNotification note) {
     if (note.depth != 0) return false;
@@ -332,7 +380,7 @@ class TimelineViewState extends State<TimelineView> {
       if (!target.line || lineContext != null) _reveal = null;
       return;
     }
-    final index = widget.timeline.indexOf(target.key);
+    final index = _indexOf(target.key);
     if (index < 0 || tries <= 0) return;
     final guess = _estimate(index);
     if (guess == null) return;
@@ -353,7 +401,7 @@ class TimelineViewState extends State<TimelineView> {
     for (final MapEntry(:key, value: context) in _slots.entries) {
       final box = context.findRenderObject();
       if (box is! RenderBox || !box.hasSize) continue;
-      final at = widget.timeline.indexOf(key);
+      final at = _indexOf(key);
       if (at < 0) continue;
       total += box.size.height;
       count++;
@@ -382,29 +430,23 @@ class TimelineViewState extends State<TimelineView> {
           .getOffsetToReveal(box, 0)
           .offset;
       if (start >= bottom || start + box.size.height <= top) continue;
-      final index = widget.timeline.indexOf(key);
+      final index = _indexOf(key);
       if (index >= 0) inView.add((key: key, index: index));
     }
     inView.sort((a, b) => b.index.compareTo(a.index));
     return [for (final item in inView) item.key];
   }
 
-  /// The newest row in view, for a search step that starts from it.
-  String? newestVisibleKey() {
-    final keys = _keysInView();
-    return keys.isEmpty ? null : keys.first;
-  }
-
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final search = widget.search.search;
-    final searching = search != null && search.open;
     final shift = HardwareKeyboard.instance.isShiftPressed;
     final key = event.logicalKey;
-    if (searching && key == LogicalKeyboardKey.keyN) {
-      widget.send(GuiIntentSearchStep(older: !shift));
+    if (widget.search != null && key == LogicalKeyboardKey.keyN) {
+      widget.sendSession(
+        SessionIntentStepSearch(sessionId: widget.sessionId, older: !shift),
+      );
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.home) {
@@ -421,17 +463,10 @@ class TimelineViewState extends State<TimelineView> {
 
   @override
   Widget build(BuildContext context) {
-    if (!identical(widget.timeline, _rowsOf) ||
-        widget.timeline.revision != _rowsRevision) {
-      _rows = widget.timeline.rows;
-      _rowsOf = widget.timeline;
-      _rowsRevision = widget.timeline.revision;
-      _heights.index(_rows);
-    }
     final rows = _rows;
-    final search = widget.search.search;
-    final currentKey = search != null && search.open ? search.currentKey : null;
-    final searching = search != null && search.open;
+    final search = widget.search;
+    final currentKey = search?.currentKey;
+    final note = widget.note;
 
     return Focus(
       focusNode: focusNode,
@@ -465,7 +500,7 @@ class TimelineViewState extends State<TimelineView> {
                         rows: rows,
                         heights: _heights,
                         findChildIndexCallback: (key) {
-                          final index = widget.timeline.indexOf(
+                          final index = _indexOf(
                             (key as ValueKey<String>).value,
                           );
                           return index < 0 ? null : rows.length - 1 - index;
@@ -476,11 +511,19 @@ class TimelineViewState extends State<TimelineView> {
                           final tile = RowTile(
                             sessionId: widget.sessionId,
                             row: row,
-                            send: widget.send,
-                            timeline: widget.timeline,
-                            hit: searching
-                                ? widget.search.hitFor(row.key)
+                            sendSession: widget.sendSession,
+                            onSubagent: widget.onSubagent,
+                            onCrop: widget.onCrop,
+                            onRead: () => widget.onRead(row.key),
+                            onRecreate: () => widget.sendSession(
+                              SessionIntentStartRecreate(
+                                sessionId: widget.sessionId,
+                              ),
+                            ),
+                            note: note != null && note.key == row.key
+                                ? note.text
                                 : null,
+                            hit: _hits[row.key],
                             current: current,
                             currentLine: current ? search?.currentLine : null,
                             currentLineKey: current ? _lineKey : null,
@@ -501,7 +544,7 @@ class TimelineViewState extends State<TimelineView> {
                 },
               ),
             ),
-            if (rows.isEmpty && widget.timeline.sessionId == widget.sessionId)
+            if (widget.rows case final shown? when shown.isEmpty)
               Positioned.fill(
                 child: Center(
                   child: Padding(

@@ -1,83 +1,122 @@
-use rinf::{RustSignal, SignalPiece};
-use serde::Serialize;
+use rinf::{DartSignal, RustSignal, SignalPiece};
+use serde::{Deserialize, Serialize};
 
-/// The link as every screen shows it: a status line in the app bar's
-/// title while the link is on its way, and a banner over the screen only
-/// for what the user must act on. Sent whole whenever it changes,
-/// including once a second while a retry counts down; Dart replaces.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
-pub struct LinkUpdate {
-    pub state: LinkState,
-    /// The banner's text while the link stopped until the user acts:
-    /// `device revoked · re-pair to reconnect · 2 queued`, `server lost
-    /// history (had 9, server at 4) · sync stopped`. Empty in every other
-    /// state: the status line says those. No key hints.
-    pub label: String,
-    /// The app bar's status line while the link is on its way back:
-    /// `Connecting…`, `Syncing · 4/9 · 2 queued`, `Offline · server
-    /// unreachable`. Offline says no queue (the session page's Now strip
-    /// counts the session's own) and no countdown: the link can stay down
-    /// for hours, and nothing on screen may tick meanwhile. `None` while
-    /// online (a queued send says so on its own row), unpaired, or
-    /// stopped (the banner says it).
-    pub status_label: Option<String>,
-    /// The link for Settings, always said: `Connected · 12 ms`,
-    /// `Connecting…`, `Syncing · 4/9`, `Offline · server unreachable`,
-    /// `Device revoked`, `Not paired`. Carries the round trip while online, so it
-    /// changes on every ping: only the tile showing it should rebuild.
-    pub connection_label: String,
-    /// `RetryNow` would do something: skip the wait while reconnecting, or
-    /// ask the server again after a protocol mismatch or a server
-    /// certificate change.
-    pub can_retry_now: bool,
-    /// The link stopped until the user acts (re-pair, a protocol
-    /// mismatch, or the server's log lost history): retries have stopped.
-    pub rejected: bool,
-    /// `ResetReplica` would do something: the server lost history this
-    /// device holds. The reset drops the replica (and queued sends) for a
-    /// fresh copy of the server's log, so ask before sending it.
-    pub can_reset_replica: bool,
-    /// Own commands persisted here and not answered by the server yet.
-    pub queued: u32,
-    /// Approvals waiting outside the open session; `OpenNextApproval`
-    /// opens the next one.
-    pub approvals_elsewhere: u32,
-    /// `1 approval elsewhere`, `3 approvals elsewhere`; `None` for none.
-    pub elsewhere_label: Option<String>,
-    /// `agent login expires in 2 days · log in again on the server`, `agent
-    /// login expired · …`, within three days of the agent's login expiring
-    /// on the server; `None` otherwise. Says `from settings` instead of
-    /// `on the server` where the server offers a login from a device. The
-    /// banner shows it whatever the link, even while online with nothing
-    /// else to say. `None` while the agent is logged out: `logged_out_label`
-    /// says so instead.
-    pub login_label: Option<String>,
-    /// `agent not logged in · log in from settings` (or `… on the server`
-    /// where the server offers no login from a device) while the server
-    /// says its agent is logged out; `None` otherwise. Shown as
-    /// `login_label` is, ahead of it.
-    pub logged_out_label: Option<String>,
+/// A link-page intent from Dart, answered with a [`LinkShown`] while the page
+/// is open. The page is the banner and every app bar's link; it is open for
+/// as long as the app shows.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, DartSignal)]
+pub enum LinkIntent {
+    /// The page is on screen. `epoch` is the last `HubFailed::epoch` Dart saw
+    /// (0 before any). `visit` tells this opening from every other of this run
+    /// of the app.
+    Open { epoch: u32, visit: u32 },
+    /// The page of `visit` is gone. One that comes after the next `Open`
+    /// changes nothing.
+    Close { visit: u32 },
+    /// Try the link again now; ignored when there is nothing to retry.
+    Retry,
+    /// Replace this device's copy, and queued sends, with the server's log;
+    /// ignored unless the server lost history. Ask the user first.
+    ResetReplica,
+    /// Hide the banner's login warning, worded `warning`, until its words
+    /// change.
+    DismissLogin { warning: String },
+    /// Browse local data behind the re-pair notice titled `title`: hides it
+    /// until the link stops anew.
+    DismissRepair { title: String },
 }
 
-/// The link's state, for the banner's colour and icon.
+/// What the link page shows, or why an intent failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one screen at a time, sent whole; boxing gains nothing"
+)]
+pub enum LinkShown {
+    /// The link as every page shows it, sent whole whenever it changes.
+    Link {
+        state: LinkState,
+        /// The app bar's status line while the link is on its way back:
+        /// `Connecting…`, `Syncing · 4/9 · 2 queued`, `Offline · server
+        /// unreachable`. `None` otherwise.
+        status_label: Option<String>,
+        /// The link for Settings, always said: `Connected · 12 ms`, `Not
+        /// paired`. Changes on every ping: only the tile showing it should
+        /// rebuild.
+        connection_label: String,
+        /// `Retry` would do something.
+        can_retry: bool,
+        /// What the user must act on; `None` hides the banner.
+        banner: Option<LinkBannerView>,
+        /// `None` while no approval waits outside the open session.
+        elsewhere: Option<ApprovalsElsewhereView>,
+        /// The link stopped for a reason only pairing again fixes: covers
+        /// every page but pairing. `None` once dismissed.
+        repair: Option<RepairNoticeView>,
+    },
+    /// The page keeps what it showed and shows `message` until the next
+    /// intent.
+    Failed { message: String },
+}
+
+/// The banner over every page; at least one of its lines is there. They are
+/// shown in this order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct LinkBannerView {
+    /// The link stopped until the user acts: `device revoked · re-pair to
+    /// reconnect · 2 queued`.
+    pub stopped_label: Option<String>,
+    /// `agent not logged in · log in from settings`.
+    pub logged_out_label: Option<String>,
+    /// `agent login expires in 2 days · log in again on the server`.
+    /// `DismissLogin` hides it.
+    pub login_label: Option<String>,
+    /// Offers `Retry`.
+    pub can_retry: bool,
+    /// Offers `ResetReplica`.
+    pub can_reset_replica: bool,
+}
+
+/// The full-screen re-pair notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct RepairNoticeView {
+    /// A sentence: `This device was revoked.`
+    pub title: String,
+    /// What happened and what to do.
+    pub body: String,
+    /// Offers `Retry`: a fix on the server may clear it.
+    pub can_retry: bool,
+}
+
+/// The approvals waiting outside the open session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ApprovalsElsewhereView {
+    pub count: u32,
+    /// `1 approval elsewhere`, `3 approvals elsewhere`.
+    pub label: String,
+    /// The session of the next one, for Ctrl+G to open.
+    pub next_session_id: String,
+}
+
+/// The link's state, for its colour and icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
 pub enum LinkState {
-    /// Never paired: no server to connect to. The banner is empty.
+    /// Never paired: no server to connect to.
     Unpaired,
     Connecting,
     Online,
     /// Pulling events; the local replica shows meanwhile.
     CatchingUp,
-    /// Down, waiting to try again; `RetryNow` skips the wait.
+    /// Down, waiting to try again; `Retry` skips the wait.
     Reconnecting,
-    /// Only pairing again brings the link back: this device was revoked,
-    /// the server's CA or names changed, or this device's identity is
-    /// damaged. [`ScreenUpdate::repair`](super::ScreenUpdate::repair) says
-    /// which.
+    /// Only pairing again, or a fix on the server, brings the link back: this
+    /// device was revoked, the server's CA or names changed, or this device's
+    /// identity is damaged.
+    /// [`LinkShown::Link::repair`] says which, until dismissed.
     RepairNeeded,
     /// Client and server speak different protocol versions.
     ProtocolMismatch,
-    /// The server's log lost events this device holds; sync stopped until
-    /// the user resets the replica ([`LinkUpdate::can_reset_replica`]).
+    /// The server's log lost events this device holds; sync stopped until the
+    /// user resets the replica.
     HistoryLost,
 }

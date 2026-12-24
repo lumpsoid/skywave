@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/highlight.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -9,10 +8,12 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// follows the field's text; this only draws them. Newest is at the bottom,
 /// as fzf lays it out, and the count sits under the list as fzf's info line.
 class HistoryPicker extends StatefulWidget {
-  const HistoryPicker({required this.view, required this.send, super.key});
+  const HistoryPicker({required this.view, required this.onPick, super.key});
 
   final HistorySearchView view;
-  final SendIntent send;
+
+  /// A row tapped, by its index: its command goes into the field.
+  final void Function(int row) onPick;
 
   @override
   State<HistoryPicker> createState() => _HistoryPickerState();
@@ -90,8 +91,7 @@ class _HistoryPickerState extends State<HistoryPicker> {
                         key: Key('history-row-$i'),
                         row: rows[i],
                         selected: i == view.selected,
-                        onTap: () =>
-                            widget.send(GuiIntentHistorySearchPick(index: i)),
+                        onTap: () => widget.onPick(i),
                       ),
                     ),
             ),

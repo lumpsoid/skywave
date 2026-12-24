@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// System notifications, through flutter_local_notifications on every
@@ -10,10 +9,13 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// under which id (one per session); this only shows or cancels it, and a
 /// tap on one opens the session it names.
 class SystemNotifications {
-  SystemNotifications(this.send, {FlutterLocalNotificationsPlugin? plugin})
-    : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+  SystemNotifications({
+    required this.onOpenSession,
+    FlutterLocalNotificationsPlugin? plugin,
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
-  final SendIntent send;
+  /// Opens the session of a tapped notification.
+  final void Function(String sessionId) onOpenSession;
   final FlutterLocalNotificationsPlugin _plugin;
   bool _ready = false;
 
@@ -124,6 +126,6 @@ class SystemNotifications {
 
   void _open(String? sessionId) {
     if (sessionId == null || sessionId.isEmpty) return;
-    send.act(ActionIntentOpenSession(sessionId: sessionId));
+    onOpenSession(sessionId);
   }
 }

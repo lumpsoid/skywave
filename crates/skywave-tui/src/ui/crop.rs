@@ -14,11 +14,11 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
-use skywave_core::{BlobState, CropContent, CropView, LineIndex, LineSpan};
 use skywave_present::crop::{keeps_label, kept, presets};
 use skywave_present::format::{blob_size, bytes};
 use skywave_present::text::clean;
 use skywave_proto::strip_ansi;
+use skywave_replica::{BlobState, CropContent, CropView, LineIndex, LineSpan};
 
 use super::timeline::blob_note;
 use crate::app::{App, CropIndex, CropUi};

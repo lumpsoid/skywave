@@ -1,28 +1,35 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 const _picker = Key('conversation-picker');
 
-ScreenViewSessionList withPicker(
-  ConversationsView? conversations, {
-  CreatePrompt? create = const CreatePrompt(
-    input: '',
-    inputRev: 0,
-    conversation: '',
-    worktree: '',
-  ),
-}) => ScreenViewSessionList(
-  kind: ListKindView.active,
-  title: 'Sessions',
-  rows: const [],
-  plain: false,
-  creating: const [],
-  create: create,
-  conversations: conversations,
-);
+/// The active list with the prompt open, and [conversations] over it.
+SessionsShownList withPicker(ConversationsView? conversations) =>
+    SessionsShownList(
+      plain: false,
+      list: ListKindView.active,
+      rows: const [],
+      groups: const [],
+      creating: const [],
+      canCreate: true,
+      marksArchived: false,
+      newSession: NewSessionView(
+        prompt: const CreatePrompt(
+          input: '',
+          inputRev: 0,
+          conversation: '',
+          worktree: '',
+        ),
+        conversations: conversations,
+      ),
+    );
 
 const _listed = ConversationsView(
   rows: [
@@ -44,25 +51,57 @@ const _listed = ConversationsView(
 );
 
 void main() {
-  late List<GuiIntent> sent;
+  late StreamController<SessionsShown> shown;
+  late ValueNotifier<int> epoch;
 
-  Future<void> pump(WidgetTester tester, ScreenViewSessionList screen) async {
+  /// What went to Rust's screens, and what went on the page's own channel.
+  /// The sessions the page opened.
+  late List<String> opened;
+  late List<SessionsIntent> asked;
+
+  setUp(() {
+    shown = StreamController.broadcast(sync: true);
+    epoch = ValueNotifier(0);
+    opened = [];
+    asked = [];
+  });
+  tearDown(() {
+    unawaited(shown.close());
+    epoch.dispose();
+  });
+
+  Future<void> pump(WidgetTester tester, SessionsShownList list) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SessionListPage(screen: screen, send: sent.add),
+        home: SessionListPage(
+          link: silentLink(),
+          channel: SessionsChannel(
+            shown: shown.stream,
+            send: asked.add,
+            epoch: epoch,
+          ),
+          list: ListKindView.active,
+          onList: (_) {},
+          onOpenSession: opened.add,
+          onSearch: () {},
+          onSettings: () {},
+          onWorktrees: () {},
+        ),
       ),
     );
+    shown.add(list);
+    asked.clear();
+    await tester.pump();
+    // The sheet takes the focus after the frame that shows it.
     await tester.pump();
   }
-
-  setUp(() => sent = []);
 
   testWidgets('the dialog button opens the picker', (tester) async {
     await pump(tester, withPicker(null));
     expect(find.byKey(_picker), findsNothing);
     await tester.tap(find.byKey(const Key('create-pick-conversation')));
     expect(find.text('Pick a conversation…'), findsOneWidget);
-    expect(sent, [const GuiIntentConversationsOpen()]);
+    expect(asked, [const SessionsIntentConversationsOpen()]);
     // The paste field stays.
     expect(find.byKey(const Key('create-conversation')), findsOneWidget);
   });
@@ -84,13 +123,14 @@ void main() {
     expect(find.text('Open'), findsOneWidget);
 
     await tester.tap(find.text('write the docs'));
-    await tester.tap(find.text('Open'));
     await tester.tap(find.byTooltip('List again'));
-    expect(sent, [
-      const GuiIntentConversationPick(conversationId: 'bbb'),
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's-1')),
-      const GuiIntentConversationsOpen(),
+    await tester.tap(find.text('Open'));
+    expect(asked, [
+      const SessionsIntentConversationPick(conversationId: 'bbb'),
+      const SessionsIntentConversationsOpen(),
+      const SessionsIntentCreateClose(),
     ]);
+    expect(opened, ['s-1']);
   });
 
   testWidgets('Close, Esc, a tap outside and paste-instead close the sheet', (
@@ -102,7 +142,7 @@ void main() {
     // Esc goes to the sheet, not the prompt under it.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.tapAt(const Offset(10, 10));
-    expect(sent, List.filled(4, const GuiIntentConversationsClose()));
+    expect(asked, List.filled(4, const SessionsIntentConversationsClose()));
   });
 
   testWidgets('an empty picker says why, a refusal as a warning', (

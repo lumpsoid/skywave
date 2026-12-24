@@ -1,0 +1,309 @@
+use skywave_proto::{ContextId, Event, EventBatch, EventKind};
+use skywave_replica::{DeviceId, PairedCredentials, Seam};
+
+use super::*;
+
+const NOW: i64 = 1_793_448_000;
+
+/// A paired core with no engine and two sessions: "a fox asked" in `/srv/a`,
+/// then "the fox ran" in `/srv/b`. The page is closed.
+struct Fixture {
+    _dir: tempfile::TempDir,
+    core: Core,
+    seam: Seam,
+    a: SessionId,
+    b: SessionId,
+    page: SearchPage,
+}
+
+/// A search the page asked for.
+#[derive(Debug, PartialEq)]
+struct Asked {
+    req: u64,
+    query: String,
+    scope: Option<SessionId>,
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_detached(dir.path()).unwrap();
+        let seam = core.seam();
+        let credentials = PairedCredentials {
+            device_id: DeviceId::new(),
+            device_key_pem: "KEY".into(),
+            device_cert_pem: "CERT".into(),
+            ca_cert_pem: "CA".into(),
+        };
+        seam.pairing_succeeded(&"srv:7443".parse().unwrap(), credentials)
+            .unwrap();
+        let f = Fixture {
+            _dir: dir,
+            core,
+            seam,
+            a: SessionId::new(),
+            b: SessionId::new(),
+            page: SearchPage::default(),
+        };
+        for (session, workdir) in [(f.a, "/srv/a"), (f.b, "/srv/b")] {
+            f.log(
+                session,
+                0,
+                EventKind::SessionCreated {
+                    workdir: workdir.into(),
+                    context_name: "start".into(),
+                    from: None,
+                    worktree: None,
+                },
+            );
+        }
+        for (session, minute, text) in [(f.a, 1, "a fox asked"), (f.b, 2, "the fox ran")] {
+            f.log(
+                session,
+                minute,
+                EventKind::AgentMessage {
+                    parent: None,
+                    text: text.into(),
+                    full: None,
+                },
+            );
+        }
+        f
+    }
+
+    fn log(&self, session: SessionId, minute: i64, kind: EventKind) {
+        let event = Event {
+            session_id: session,
+            at: DateTime::from_timestamp(NOW + minute * 60, 0).unwrap(),
+            command_id: None,
+            context: ContextId::first_of(session),
+            kind,
+        };
+        self.seam
+            .apply_events(&EventBatch {
+                from: Seq(self.seam.cursor().unwrap().0 + 1),
+                events: vec![event],
+            })
+            .unwrap();
+    }
+
+    /// Calls the page two minutes after its last message.
+    fn on<T>(&mut self, op: impl FnOnce(&mut SearchPage, SearchModules<'_>, i64) -> T) -> T {
+        let modules = SearchModules { core: &self.core };
+        op(&mut self.page, modules, NOW + 4 * 60)
+    }
+
+    fn open(&mut self, scope: Option<SessionId>, query: Option<&str>) -> SearchScreen {
+        self.on(|page, modules, now| page.open(1, scope, query, modules, now))
+    }
+
+    fn search(&mut self, query: &str) -> SearchScreen {
+        self.on(|page, modules, now| page.search(query, modules, now))
+            .unwrap()
+    }
+
+    fn synced(&mut self) -> Option<SearchScreen> {
+        self.on(|page, modules, now| page.synced(modules, now))
+    }
+
+    /// The searches asked for since the last call.
+    fn asked(&self) -> Vec<Asked> {
+        std::iter::from_fn(|| self.seam.next_request())
+            .filter_map(|request| match request {
+                Request::Search { req, query, scope } => Some(Asked {
+                    req,
+                    query: query.as_str().to_owned(),
+                    scope,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn one_asked(&self) -> Asked {
+        let [asked] = <[_; 1]>::try_from(self.asked()).unwrap();
+        asked
+    }
+
+    /// Runs `asked` as the engine does, and hands the page the answer.
+    fn answer(&mut self, asked: &Asked) -> Option<SearchScreen> {
+        let query = Query::new(&asked.query);
+        let found = self.core.searcher().search(&query, asked.scope).unwrap();
+        self.on(|page, modules, now| page.searched(asked.req, Ok(found), modules, now))
+    }
+
+    /// Answers the one search asked for since the last look.
+    fn answer_asked(&mut self) -> SearchScreen {
+        let asked = self.one_asked();
+        self.answer(&asked).unwrap()
+    }
+}
+
+fn snippets(screen: &SearchScreen) -> Vec<&str> {
+    screen.hits.iter().map(|hit| hit.snippet.as_str()).collect()
+}
+
+#[test]
+fn a_query_finds_items_of_every_session_newest_first() {
+    let mut f = Fixture::new();
+    let shown = f.open(None, None);
+    assert_eq!((shown.status, shown.scope), (None, None));
+    assert_eq!(f.asked(), [], "there is nothing to search for");
+
+    let shown = f.search("fox");
+    assert_eq!(shown.status.as_deref(), Some("searching…"));
+    let shown = f.answer_asked();
+    assert_eq!(shown.status.as_deref(), Some("2 matches"));
+    assert_eq!(shown.found_query, "fox");
+    assert_eq!(snippets(&shown), ["the fox ran", "a fox asked"]);
+    let hit = &shown.hits[0];
+    assert_eq!(hit.session, f.b);
+    assert!(hit.at.is_some());
+    assert_eq!(
+        (hit.kind.as_str(), hit.time.as_str()),
+        ("Agent", "2 min ago")
+    );
+    assert_eq!(hit.matched, std::iter::once(4..7).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_session_hit_names_no_item() {
+    let mut f = Fixture::new();
+    f.open(None, Some("/srv/a"));
+    let shown = f.answer_asked();
+    let hits: Vec<_> = shown.hits.iter().map(|hit| (hit.session, hit.at)).collect();
+    assert_eq!(hits, [(f.a, None)]);
+}
+
+#[test]
+fn the_hits_stay_until_the_next_answer_and_an_empty_query_drops_them() {
+    let mut f = Fixture::new();
+    f.open(None, Some("fox"));
+    f.answer_asked();
+
+    let shown = f.search("asked");
+    assert_eq!(shown.status.as_deref(), Some("searching…"));
+    assert_eq!(
+        (shown.query.as_str(), shown.found_query.as_str()),
+        ("asked", "fox")
+    );
+    assert_eq!(shown.hits.len(), 2);
+    assert_eq!(snippets(&f.answer_asked()), ["a fox asked"]);
+
+    let shown = f.search("");
+    assert_eq!((shown.status, shown.hits), (None, Vec::new()));
+    assert_eq!(f.asked(), []);
+}
+
+#[test]
+fn an_answer_to_an_older_search_changes_nothing() {
+    let mut f = Fixture::new();
+    f.open(None, Some("fox"));
+    let first = f.one_asked();
+    f.search("asked");
+    let second = f.one_asked();
+    assert_eq!(f.answer(&first), None);
+    assert_eq!(snippets(&f.answer(&second).unwrap()), ["a fox asked"]);
+
+    // Nor does one that comes once the field is empty.
+    f.search("fox");
+    let late = f.one_asked();
+    f.search("");
+    assert_eq!(f.answer(&late), None);
+}
+
+#[test]
+fn a_scope_is_searched_alone_until_it_is_dropped() {
+    let mut f = Fixture::new();
+    let a = f.a;
+    let shown = f.open(Some(a), Some("fox"));
+    assert_eq!(shown.scope.unwrap().session, a);
+    assert_eq!(snippets(&f.answer_asked()), ["a fox asked"]);
+
+    let everywhere = |f: &mut Fixture| {
+        f.on(|page, modules, now| page.search_everywhere(modules, now))
+            .unwrap()
+    };
+    let shown = everywhere(&mut f);
+    assert_eq!((shown.scope, shown.hits), (None, Vec::new()));
+    assert_eq!(f.answer_asked().hits.len(), 2);
+
+    // A second tap finds no scope to drop.
+    assert_eq!(everywhere(&mut f).hits.len(), 2);
+    assert_eq!(f.asked(), []);
+}
+
+#[test]
+fn a_scope_whose_session_is_gone_becomes_every_session() {
+    let mut f = Fixture::new();
+    let a = f.a;
+    f.open(Some(a), Some("fox"));
+    f.answer_asked();
+    f.log(
+        a,
+        3,
+        EventKind::SessionDeleted {
+            by: DeviceId::new(),
+        },
+    );
+    let shown = f.synced().unwrap();
+    assert_eq!((shown.scope, shown.hits), (None, Vec::new()));
+    assert_eq!(snippets(&f.answer_asked()), ["the fox ran"]);
+
+    // Opened on it, the page searches once.
+    f.on(|page, modules, now| page.open(2, Some(a), None, modules, now));
+    assert_eq!(f.one_asked().scope, None);
+}
+
+#[test]
+fn a_failed_search_says_so() {
+    let mut f = Fixture::new();
+    f.open(None, Some("fox"));
+    let req = f.one_asked().req;
+    let failed = Err("the store is closed".to_owned());
+    let shown = f
+        .on(|page, modules, now| page.searched(req, failed, modules, now))
+        .unwrap();
+    assert_eq!(
+        shown.status.as_deref(),
+        Some("The search failed: the store is closed")
+    );
+}
+
+#[test]
+fn the_query_outlives_a_close_and_its_hits_are_searched_anew() {
+    let mut f = Fixture::new();
+    f.open(None, Some("fox"));
+    let late = f.one_asked();
+    f.page.close(1);
+    assert_eq!(f.answer(&late), None);
+
+    let shown = f.on(|page, modules, now| page.open(2, None, None, modules, now));
+    assert_eq!((shown.query.as_str(), shown.hits.len()), ("fox", 0));
+    assert_eq!(f.answer(&late), None, "it is not this visit's");
+    assert_eq!(f.answer_asked().hits.len(), 2);
+}
+
+#[test]
+fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
+    let mut f = Fixture::new();
+    f.open(None, None);
+    f.on(|page, modules, now| page.open(2, None, None, modules, now));
+    f.page.close(1);
+    assert!(f.page.is_open());
+    assert_eq!(f.synced(), None, "nothing changed");
+
+    f.page.close(2);
+    let closed = f.on(|page, modules, now| page.search("fox", modules, now));
+    assert_eq!(closed, None);
+    let closed = f.on(|page, modules, now| page.search_everywhere(modules, now));
+    assert_eq!(closed, None);
+    assert_eq!(f.asked(), []);
+}
+
+#[test]
+fn a_pasted_query_becomes_one_line() {
+    let mut f = Fixture::new();
+    let shown = f.open(None, Some("a\nfox\u{1b} asked"));
+    assert_eq!(shown.query, "a fox asked");
+}

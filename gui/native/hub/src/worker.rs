@@ -1,0 +1,1000 @@
+//! The worker: one thread that owns every page, and answers one
+//! [`Request`] at a time (`ARCH-CORE-HEAD.md` C6-C8).
+//!
+//! It is also the replica's one writer of what the link, the outbox and page
+//! answers bring: the engine's reports arrive as [`Request::Sync`] and go to
+//! the [`SyncInbox`] it owns.
+//!
+//! - [`Worker::answer`]: a request in, the signals it sends out.
+//! - `worker/<page>.rs`: one page's mapping.
+//! - [`stay_connected`]: when Dart is asked for the background service.
+//! - [`alerts`]: the system notifications each change to the replica asks for.
+//! - [`follow`]: which other pages a request changes.
+//! - [`forward`]: a page's Dart channel into the worker's queue.
+//! - [`thread`]: the thread and its queue.
+
+mod alerts;
+mod approvals;
+pub(crate) mod crop;
+mod follow;
+pub(crate) mod forward;
+mod link;
+mod notifications;
+mod pairing;
+#[cfg(test)]
+pub(crate) mod probe;
+mod search;
+mod server_addresses;
+mod session;
+mod session_info;
+mod sessions;
+mod settings;
+mod start;
+mod stay_connected;
+mod storage;
+mod thread;
+mod usage;
+mod usage_limits;
+mod workdir;
+mod worktrees;
+
+#[doc(hidden)]
+pub use session::shown_bytes;
+
+use std::fmt;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use rinf::RustSignal;
+use skywave_pages::alerts::Alerts;
+use skywave_pages::pages::approvals::ApprovalsPage;
+use skywave_pages::pages::crop::CropPage;
+use skywave_pages::pages::link::LinkPage;
+use skywave_pages::pages::notifications::NotificationsPage;
+use skywave_pages::pages::pairing::PairingPage;
+use skywave_pages::pages::search::SearchPage;
+use skywave_pages::pages::server_addresses::ServerAddressesPage;
+use skywave_pages::pages::session::SessionPage;
+use skywave_pages::pages::session_info::SessionInfoPage;
+use skywave_pages::pages::sessions::SessionsPage;
+use skywave_pages::pages::settings::SettingsPage;
+use skywave_pages::pages::storage::StoragePage;
+use skywave_pages::pages::usage::UsagePage;
+use skywave_pages::pages::usage_limits::UsageLimitsPage;
+use skywave_pages::pages::workdir::WorkdirPage;
+use skywave_pages::pages::worktrees::WorktreesPage;
+use skywave_pages::preferences::Preferences;
+use skywave_replica::{Action, Core, Db, PageAnswer, SyncInbox, SyncReport};
+
+use crate::signals::{
+    AlertShown, ApprovalsIntent, ApprovalsShown, Booted, CropIntent, CropShown, LinkIntent,
+    LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
+    PlatformEffect, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
+    SessionInfoIntent, SessionInfoShown, SessionIntent, SessionShown, SessionsIntent,
+    SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, UsageIntent,
+    UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent,
+    WorktreesShown,
+};
+
+pub(crate) use thread::{WorkerThread, sync_reports};
+
+/// One thing the worker is asked to do. Each page that moves adds its
+/// intents.
+#[derive(Debug)]
+pub(crate) enum Request {
+    /// The core is open: tell Dart `Booted`, with the page to start on.
+    Booted,
+    /// The app came on screen, or left it.
+    OnScreen(bool),
+    /// Cut the link's backoff wait short: the app came back on screen while
+    /// the background service held the link, or something took it again.
+    RetryNow,
+    /// The sync engine brings something, or asks what to do next.
+    Sync(SyncReport),
+    /// A minute passed: what says how long ago something was may be out of
+    /// date.
+    Tick,
+    /// The time [`Worker::next_wake`] asked for came, at the instant given:
+    /// what waited on a pause is due, a draft or a read mark.
+    Wake(Instant),
+    /// The hub is closing: save what must be saved. The last request, but
+    /// for what sync may still report.
+    Stop,
+    Approvals(ApprovalsIntent),
+    Crop(CropIntent),
+    Link(LinkIntent),
+    Notifications(NotificationsIntent),
+    Pairing(PairingIntent),
+    Search(SearchIntent),
+    ServerAddresses(ServerAddressesIntent),
+    Session(SessionIntent),
+    SessionInfo(SessionInfoIntent),
+    Sessions(SessionsIntent),
+    Settings(SettingsIntent),
+    Storage(StorageIntent),
+    Usage(UsageIntent),
+    UsageLimits(UsageLimitsIntent),
+    Workdir(WorkdirIntent),
+    Worktrees(WorktreesIntent),
+    #[cfg(test)]
+    Probe(probe::ProbeIntent),
+    #[cfg(test)]
+    Echo(probe::EchoIntent),
+}
+
+/// One signal to Dart. Each page that moves adds its `Shown`.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Out {
+    Alert(AlertShown),
+    /// Of no page: the core is open.
+    Booted(Booted),
+    Approvals(ApprovalsShown),
+    Crop(CropShown),
+    Link(LinkShown),
+    Notifications(NotificationsShown),
+    Pairing(PairingShown),
+    Search(SearchShown),
+    ServerAddresses(ServerAddressesShown),
+    Session(SessionShown),
+    SessionInfo(SessionInfoShown),
+    Sessions(SessionsShown),
+    Settings(SettingsShown),
+    Storage(StorageShown),
+    Usage(UsageShown),
+    UsageLimits(UsageLimitsShown),
+    Workdir(WorkdirShown),
+    Worktrees(WorktreesShown),
+    /// Of no page: the background service.
+    Effect(PlatformEffect),
+    #[cfg(test)]
+    Probe(probe::ProbeShown),
+    #[cfg(test)]
+    Echo(probe::EchoShown),
+}
+
+impl Out {
+    /// Sends the signal to Dart.
+    pub(crate) fn send(self) {
+        match self {
+            Out::Alert(shown) => shown.send_signal_to_dart(),
+            Out::Booted(booted) => booted.send_signal_to_dart(),
+            Out::Approvals(shown) => shown.send_signal_to_dart(),
+            Out::Crop(shown) => shown.send_signal_to_dart(),
+            Out::Link(shown) => shown.send_signal_to_dart(),
+            Out::Notifications(shown) => shown.send_signal_to_dart(),
+            Out::Pairing(shown) => shown.send_signal_to_dart(),
+            Out::Search(shown) => shown.send_signal_to_dart(),
+            Out::ServerAddresses(shown) => shown.send_signal_to_dart(),
+            Out::Session(shown) => shown.send_signal_to_dart(),
+            Out::SessionInfo(shown) => shown.send_signal_to_dart(),
+            Out::Sessions(shown) => shown.send_signal_to_dart(),
+            Out::Settings(shown) => shown.send_signal_to_dart(),
+            Out::Storage(shown) => shown.send_signal_to_dart(),
+            Out::Usage(shown) => shown.send_signal_to_dart(),
+            Out::UsageLimits(shown) => shown.send_signal_to_dart(),
+            Out::Workdir(shown) => shown.send_signal_to_dart(),
+            Out::Worktrees(shown) => shown.send_signal_to_dart(),
+            Out::Effect(effect) => effect.send_signal_to_dart(),
+            // No Dart side.
+            #[cfg(test)]
+            Out::Probe(_) | Out::Echo(_) => {}
+        }
+    }
+}
+
+/// What more than one page uses, lent to a page for one call.
+#[derive(Debug)]
+pub(crate) struct Shared {
+    /// The replica, which the head shows too until no page is left there.
+    /// Gone with the worker, before the core closes.
+    core: Core,
+    /// What the user chose on this device.
+    preferences: Preferences,
+    /// The core's one connection: each concept and page store keeps a clone.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page that moved stores"))]
+    db: Db,
+}
+
+/// Every page's controller.
+#[derive(Debug, Default)]
+pub(crate) struct Pages {
+    approvals: ApprovalsPage,
+    crop: CropPage,
+    link: LinkPage,
+    notifications: NotificationsPage,
+    pairing: PairingPage,
+    search: SearchPage,
+    server_addresses: ServerAddressesPage,
+    session: SessionPage,
+    session_info: SessionInfoPage,
+    sessions: SessionsPage,
+    settings: SettingsPage,
+    storage: StoragePage,
+    usage: UsagePage,
+    usage_limits: UsageLimitsPage,
+    workdir: WorkdirPage,
+    worktrees: WorktreesPage,
+    #[cfg(test)]
+    probe: probe::ProbePage,
+    #[cfg(test)]
+    echo: probe::EchoPage,
+}
+
+/// Owns every shared concept, every page and the replica's side of sync.
+#[derive(Debug)]
+pub(crate) struct Worker {
+    shared: Shared,
+    pages: Pages,
+    /// Writes what sync brings. No page is lent it.
+    inbox: SyncInbox,
+    /// The system notifications each change to the replica asks for. No
+    /// page is lent it.
+    alerts: Alerts,
+    /// The core's count of changes when the alerts and the pages that follow
+    /// a change last looked; `None` before the first request, so that the
+    /// first looks at the replica as it opened.
+    seen_changes: Option<u64>,
+    clock: Clock,
+    /// Whether the app is on screen. Off it the system may kill the app at
+    /// any time, so nothing may wait to be saved.
+    on_screen: bool,
+}
+
+impl Worker {
+    /// A worker with every page closed, over `core` and the `preferences`
+    /// stored in it, the app on screen.
+    pub(crate) fn new(core: Core, preferences: Preferences, clock: Clock) -> Worker {
+        Worker {
+            inbox: SyncInbox::new(core.seam()),
+            alerts: Alerts::default(),
+            seen_changes: None,
+            shared: Shared {
+                db: core.db(),
+                core,
+                preferences,
+            },
+            pages: Pages::default(),
+            clock,
+            on_screen: true,
+        }
+    }
+
+    /// Answers `request`: its page's answer, then the screens of the other
+    /// pages it changed, then what the system notifications must do. A
+    /// request that changed the replica (sync's, a page's own write, a read
+    /// mark), or that finds it changed beside the worker, moves every page
+    /// that shows it and has the alerts look again, with no page open too.
+    pub(crate) fn answer(&mut self, request: Request) -> Vec<Out> {
+        // Read before the request moves.
+        let mut followers = follow::followers(&request);
+        // The monotonic time, once per request, for what waits on a pause.
+        let now = if let Request::Wake(at) = request {
+            at
+        } else {
+            Instant::now()
+        };
+        let (shared, pages) = (&mut self.shared, &mut self.pages);
+        let mut outs = match request {
+            Request::OnScreen(on_screen) => {
+                self.on_screen = on_screen;
+                if on_screen {
+                    stay_connected::ask(shared)
+                } else {
+                    // The system may end the app at any time while it is away.
+                    session::away(shared, &mut pages.session, now);
+                    Vec::new()
+                }
+            }
+            Request::Wake(_) => {
+                session::wake(shared, &mut pages.session, now);
+                Vec::new()
+            }
+            Request::Stop => {
+                session::away(shared, &mut pages.session, now);
+                Vec::new()
+            }
+            Request::Booted => {
+                let mut outs = vec![start::booted(&shared.core)];
+                outs.extend(stay_connected::ask(shared));
+                outs
+            }
+            Request::RetryNow => {
+                if let Err(error) = shared.core.dispatch(Action::RetryNow) {
+                    tracing::warn!(%error, "cannot retry the link");
+                }
+                Vec::new()
+            }
+            // Kept nowhere, so each goes to its page and not to the inbox.
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Dirs(result),
+            }) => {
+                sessions::directories_listed(shared, &mut pages.sessions, req, result, self.clock)
+            }
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Conversations(result),
+            }) => {
+                sessions::conversations_listed(shared, &mut pages.sessions, req, result, self.clock)
+            }
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Worktrees(result),
+            }) => worktrees::listed(shared, &mut pages.worktrees, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Storage(result),
+            }) => storage::reported(shared, &mut pages.storage, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::StorageReclaimed(result),
+            }) => storage::reclaimed(shared, &mut pages.storage, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::DeviceStorage(result),
+            }) => storage::device_read(shared, &mut pages.storage, req, result),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::LinesIndexed(result),
+            }) => crop::indexed(shared, &mut pages.crop, req, result)
+                .into_iter()
+                .collect(),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::LinesRead(result),
+            }) => crop::lines_read(shared, &mut pages.crop, req, result)
+                .into_iter()
+                .collect(),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::Searched(result),
+            }) => search::searched(shared, &mut pages.search, req, result, self.clock)
+                .into_iter()
+                .collect(),
+            Request::Sync(SyncReport::Answer {
+                req,
+                answer: PageAnswer::AttachmentPrepared(result),
+            }) => session::attachment_prepared(shared, &mut pages.session, req, result, now)
+                .into_iter()
+                .collect(),
+            Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
+                storage::reclaim_step(shared, &mut pages.storage, req)
+            }
+            Request::Sync(report) => {
+                self.inbox.take(report);
+                Vec::new()
+            }
+            Request::Tick => Vec::new(),
+            Request::Approvals(intent) => approvals::handle(shared, &mut pages.approvals, intent),
+            Request::Crop(intent) => crop::handle(shared, &mut pages.crop, intent)
+                .into_iter()
+                .collect(),
+            Request::Link(intent) => link::handle(shared, &mut pages.link, intent, self.clock),
+            Request::Notifications(intent) => {
+                notifications::handle(shared, &mut pages.notifications, intent)
+            }
+            Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
+            Request::Search(intent) => {
+                search::handle(shared, &mut pages.search, intent, self.clock)
+                    .into_iter()
+                    .collect()
+            }
+            Request::ServerAddresses(intent) => {
+                server_addresses::handle(shared, &mut pages.server_addresses, intent)
+            }
+            Request::Session(intent) => {
+                session::handle(shared, &mut pages.session, intent, now, !self.on_screen)
+            }
+            Request::SessionInfo(intent) => {
+                session_info::handle(shared, &mut pages.session_info, intent, self.clock)
+            }
+            Request::Sessions(intent) => {
+                sessions::handle(shared, &mut pages.sessions, intent, self.clock)
+            }
+            Request::Settings(intent) => {
+                settings::handle(shared, &mut pages.settings, intent, self.clock)
+            }
+            Request::Storage(intent) => storage::handle(shared, &mut pages.storage, intent),
+            Request::Usage(intent) => usage::handle(shared, &mut pages.usage, intent, self.clock),
+            Request::UsageLimits(intent) => {
+                usage_limits::handle(shared, &mut pages.usage_limits, intent, self.clock)
+            }
+            Request::Workdir(intent) => {
+                workdir::handle(shared, &mut pages.workdir, intent, self.clock)
+            }
+            Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
+            #[cfg(test)]
+            Request::Probe(intent) => probe::handle(shared, &mut pages.probe, intent, self.clock),
+            #[cfg(test)]
+            Request::Echo(intent) => probe::handle_echo(shared, &mut pages.echo, intent),
+        };
+        // What the request brought on screen, or the time that passed, may
+        // be due to be read: the session list then shows it read.
+        if session::mark_due(shared, &mut pages.session, now) {
+            followers.read_marked();
+        }
+        // Read before the follows: a page's look that asks for more, as the
+        // workdir's for a file's content, is found at the next request.
+        let changes = shared.core.changes();
+        let changed = self.seen_changes != Some(changes);
+        self.seen_changes = Some(changes);
+        if changed {
+            followers.replica_changed();
+        }
+        outs.extend(follow::refresh(followers, shared, pages, self.clock, now));
+        if changed {
+            outs.extend(alerts::synced(shared, &mut self.alerts));
+        }
+        outs
+    }
+
+    /// When something is due without input at or after `now`, for
+    /// [`Request::Wake`]: a draft whose typing paused, or a read mark. `None`
+    /// while nothing waits.
+    pub(crate) fn next_wake(&self, now: Instant) -> Option<Instant> {
+        session::next_wake(&self.shared, &self.pages.session, now)
+    }
+}
+
+/// The wall clock in Unix seconds, read only by a request that needs the
+/// time, and once: a clock that can't be read fails that request and no
+/// other.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clock(pub(crate) fn() -> Result<i64, ClockError>);
+
+/// The system's clock can't be read as a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ClockError;
+
+impl fmt::Display for ClockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("This device's clock is set before 1970. Set it to the right time.")
+    }
+}
+
+impl Clock {
+    /// The system's clock.
+    pub(crate) const WALL: Clock = Clock(|| {
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ClockError)?;
+        i64::try_from(since.as_secs()).map_err(|_| ClockError)
+    });
+
+    /// Runs `op` at the time the clock reads. A clock that can't be read, or
+    /// `op` failing, gives the message the page shows.
+    pub(crate) fn run<T, E: fmt::Display>(
+        self,
+        op: impl FnOnce(i64) -> Result<T, E>,
+    ) -> Result<T, String> {
+        let now = (self.0)().map_err(|error| error.to_string())?;
+        op(now).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+pub(crate) mod tests {
+    use std::cell::Cell;
+    use std::sync::mpsc::Receiver;
+
+    use skywave_proto::{
+        BlobId, BlobRef, CommandResult, ContentHash, Event, EventBatch, EventKind, Full,
+        HelloResponse, LogId, LogRun, RunId, RunsSince, ServerId, ToolResult, TranscribeResult,
+    };
+    use skywave_replica::{
+        Action, BlobAnswer, BlobAsk, BlobQueueChange, BlobStatus, ConnectionId, ContextId, Core,
+        DeviceId, LinkOrder, LinkReport, OutboxStatus, PROTOCOL_VERSION, PageAnswer, PairError,
+        Paired, PairedCredentials, PairedLink, PushState, Request as CoreRequest, Route, Screen,
+        SendOutcome, Seq, SessionId, TranscriptionState, TransportError, workdir::PushOutcome,
+    };
+
+    use super::probe::{EchoIntent, EchoShown, ProbeIntent, ProbeShown};
+    use super::*;
+
+    thread_local! {
+        static READS: Cell<i64> = const { Cell::new(0) };
+    }
+
+    /// Reads 1, then 2, and so on, from each [`worker`] on.
+    const COUNTING: Clock = Clock(|| {
+        READS.with(|reads| {
+            reads.set(reads.get() + 1);
+            Ok(reads.get())
+        })
+    });
+
+    const BROKEN: Clock = Clock(|| Err(ClockError));
+
+    /// The core a worker is tested over: no engine serves it.
+    pub(crate) struct Replica {
+        _dir: tempfile::TempDir,
+        pub(crate) core: Core,
+    }
+
+    impl Replica {
+        pub(crate) fn new() -> Replica {
+            let dir = tempfile::tempdir().unwrap();
+            let core = Core::open_detached(dir.path()).unwrap();
+            Replica { _dir: dir, core }
+        }
+
+        pub(crate) fn worker(&self, clock: Clock) -> Worker {
+            self.worker_with(clock, false)
+        }
+
+        /// A worker on a device that has the background service or not.
+        pub(crate) fn worker_with(&self, clock: Clock, background_service: bool) -> Worker {
+            let preferences =
+                Preferences::open(self.core.db(), self._dir.path(), background_service);
+            Worker::new(self.core.clone(), preferences, clock)
+        }
+
+        /// From here on the pairing's record can't be written.
+        pub(crate) fn refuse_pairing_writes(&self) {
+            std::fs::create_dir(self._dir.path().join("pairing.json.new")).unwrap();
+        }
+    }
+
+    /// A worker for tests of its pages, whose tables are the connection's
+    /// own: the replica's directory may go.
+    fn worker(clock: Clock) -> Worker {
+        READS.set(0);
+        Replica::new().worker(clock)
+    }
+
+    fn open_probe(worker: &mut Worker) -> Vec<Out> {
+        worker.answer(Request::Probe(ProbeIntent::Open { epoch: 0 }))
+    }
+
+    #[test]
+    fn a_request_is_answered_then_the_page_it_moves_follows() {
+        let mut worker = worker(COUNTING);
+        open_probe(&mut worker);
+        assert_eq!(
+            worker.answer(Request::Echo(EchoIntent::Open)),
+            [Out::Echo(EchoShown { count: 0 })],
+            "opening the follower moves no other page"
+        );
+        assert_eq!(
+            worker.answer(Request::Probe(ProbeIntent::Add)),
+            [
+                Out::Probe(ProbeShown::Count { count: 1, at: 2 }),
+                Out::Echo(EchoShown { count: 1 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_closed_page_follows_nothing() {
+        let mut worker = worker(COUNTING);
+        open_probe(&mut worker);
+        worker.answer(Request::Echo(EchoIntent::Open));
+        assert_eq!(worker.answer(Request::Echo(EchoIntent::Close)), []);
+        assert_eq!(
+            worker.answer(Request::Probe(ProbeIntent::Add)),
+            [Out::Probe(ProbeShown::Count { count: 1, at: 2 })]
+        );
+    }
+
+    #[test]
+    fn the_clock_is_read_once_and_only_by_a_request_that_needs_it() {
+        let mut worker = worker(COUNTING);
+        open_probe(&mut worker);
+        assert_eq!(READS.get(), 1);
+        worker.answer(Request::Probe(ProbeIntent::Close));
+        worker.answer(Request::OnScreen(false));
+        worker.answer(Request::Stop);
+        assert_eq!(READS.get(), 1);
+    }
+
+    #[test]
+    fn a_broken_clock_fails_only_the_request_that_reads_it() {
+        let mut worker = worker(BROKEN);
+        assert_eq!(
+            open_probe(&mut worker),
+            [Out::Probe(ProbeShown::Failed {
+                message: ClockError.to_string()
+            })]
+        );
+        assert_eq!(
+            worker.answer(Request::Echo(EchoIntent::Open)),
+            [Out::Echo(EchoShown { count: 0 })]
+        );
+    }
+
+    #[test]
+    fn it_knows_whether_the_app_is_on_screen() {
+        let mut worker = worker(COUNTING);
+        assert!(worker.on_screen);
+        worker.answer(Request::OnScreen(false));
+        assert!(!worker.on_screen);
+        worker.answer(Request::OnScreen(true));
+        assert!(worker.on_screen);
+    }
+
+    /// A worker over a paired core, and what it asks of the engine.
+    pub(crate) struct Synced {
+        pub(crate) replica: Replica,
+        pub(crate) requests: Receiver<CoreRequest>,
+        pub(crate) worker: Worker,
+    }
+
+    /// What the engine's one connection reports.
+    pub(crate) fn linked(report: LinkReport) -> Request {
+        // The core paired once, which began replica 1.
+        let connection = ConnectionId {
+            replica: 1,
+            number: 1,
+        };
+        Request::Sync(SyncReport::Link { connection, report })
+    }
+
+    impl Synced {
+        pub(crate) fn new() -> Synced {
+            let replica = Replica::new();
+            let seam = replica.core.seam();
+            let credentials = PairedCredentials {
+                device_id: DeviceId::new(),
+                device_key_pem: "KEY".into(),
+                device_cert_pem: "CERT".into(),
+                ca_cert_pem: "CA".into(),
+            };
+            seam.pairing_succeeded(&"srv:7443".parse().unwrap(), credentials)
+                .unwrap();
+            Synced {
+                requests: seam.take_requests().unwrap(),
+                worker: replica.worker(COUNTING),
+                replica,
+            }
+        }
+
+        /// The engine's one connection reports, with no page open: what the
+        /// system notifications must do, alone.
+        pub(crate) fn report(&mut self, report: LinkReport) -> Vec<AlertShown> {
+            let outs = self.worker.answer(linked(report));
+            outs.into_iter()
+                .map(|out| match out {
+                    Out::Alert(alert) => alert,
+                    other => panic!("no page is open: {other:?}"),
+                })
+                .collect()
+        }
+
+        /// The engine's blob downloader asks: the one answer it gets.
+        fn blob(&mut self, ask: BlobAsk) -> BlobAnswer {
+            self.requests.try_iter().for_each(drop);
+            let report = SyncReport::Blob {
+                replica: 1,
+                number: 7,
+                ask,
+            };
+            assert_eq!(self.worker.answer(Request::Sync(report)), []);
+            let mut asked: Vec<_> = self.requests.try_iter().collect();
+            match (asked.pop(), &asked[..]) {
+                (Some(CoreRequest::Blob { number: 7, answer }), []) => answer,
+                other => panic!("expected one answer, got {other:?}"),
+            }
+        }
+
+        fn orders(&self) -> Vec<LinkOrder> {
+            self.requests
+                .try_iter()
+                .filter_map(|request| match request {
+                    CoreRequest::Link { order, .. } => Some(order),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// A request that writes nothing itself, as a minute passing: after a
+    /// write beside the worker (a test's own, made as the engine's would be),
+    /// the worker finds the replica changed on it.
+    pub(crate) fn next_request() -> Request {
+        Request::Tick
+    }
+
+    /// `outs` without what the system notifications must do: a page's test
+    /// looks at the pages.
+    pub(crate) fn without_alerts(outs: Vec<Out>) -> Vec<Out> {
+        outs.into_iter()
+            .filter(|out| !matches!(out, Out::Alert(_)))
+            .collect()
+    }
+
+    pub(crate) fn hello() -> HelloResponse {
+        HelloResponse {
+            protocol_version: PROTOCOL_VERSION,
+            server_id: ServerId::new(),
+            device_id: DeviceId::new(),
+            head: Seq::ZERO,
+            log: LogRun {
+                log: LogId(uuid::Uuid::from_u128(1)),
+                run: RunId(uuid::Uuid::from_u128(2)),
+                since: Some(RunsSince::Known { next_start: None }),
+            },
+            devices: Vec::new(),
+            shell: false,
+            screen: false,
+            bypass: false,
+            login_expires: None,
+            agent_login_offered: false,
+            agent_logged_out: false,
+            transcribe: false,
+        }
+    }
+
+    #[test]
+    fn what_the_link_and_the_outbox_bring_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        let seam = synced.replica.core.seam();
+        synced.report(LinkReport::Hello(hello()));
+        assert_eq!(synced.orders(), [LinkOrder::Start { after: Seq::ZERO }]);
+
+        let create = Action::CreateSession {
+            session_id: SessionId::new(),
+            workdir: "/srv/a".into(),
+            conversation: None,
+            worktree: None,
+        };
+        synced.replica.core.dispatch(create).unwrap();
+        let outbox_changed = Request::Sync(SyncReport::OutboxChanged);
+        assert_eq!(synced.worker.answer(outbox_changed), []);
+        let claimed = seam.pending_outbox().unwrap().remove(0);
+        assert_eq!((claimed.status, claimed.tries), (OutboxStatus::Sending, 1));
+        let id = claimed.command.id;
+        let send = LinkOrder::Send {
+            command: Box::new(claimed.command),
+            files: Vec::new(),
+        };
+        assert_eq!(synced.orders(), [send]);
+
+        let outcome = SendOutcome::Answered(CommandResult::Accepted { seq: Seq(1) });
+        synced.report(LinkReport::Sent { id, outcome });
+        assert!(seam.pending_outbox().unwrap().is_empty());
+
+        let session_id = SessionId::new();
+        let created = Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session_id),
+            kind: EventKind::SessionCreated {
+                workdir: "/srv/b".into(),
+                context_name: "start".into(),
+                from: None,
+                worktree: None,
+            },
+        };
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(1),
+            events: vec![created],
+        }));
+        assert_eq!(synced.orders(), [LinkOrder::Stored { ask_devices: false }]);
+        assert_eq!(seam.cursor().unwrap(), Seq(1));
+    }
+
+    #[test]
+    fn a_page_answer_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+        let core = synced.replica.core.clone();
+        core.dispatch(Action::Navigate(Route::UsageLimits)).unwrap();
+        let asked = synced
+            .requests
+            .try_iter()
+            .find_map(|request| match request {
+                CoreRequest::UsageLimits { req } => Some(req),
+                _ => None,
+            });
+        let waiting = core.screen();
+        let report = SyncReport::Answer {
+            req: asked.unwrap(),
+            answer: PageAnswer::UsageLimits(Err(TransportError::BadStatus(503))),
+        };
+        assert_eq!(synced.worker.answer(Request::Sync(report)), []);
+        assert!(core.screen() != waiting, "the page shows the answer");
+    }
+
+    fn answer(req: u64, answer: PageAnswer) -> Request {
+        Request::Sync(SyncReport::Answer { req, answer })
+    }
+
+    #[test]
+    fn a_pairing_is_stored_by_the_worker() {
+        let replica = Replica::new();
+        let seam = replica.core.seam();
+        let requests = seam.take_requests().unwrap();
+        let mut worker = replica.worker(COUNTING);
+
+        let refused = SyncReport::Pairing(Err(PairError::CodeRejected));
+        assert_eq!(worker.answer(Request::Sync(refused)), []);
+        assert!(seam.pairing().is_none());
+        assert_eq!(requests.try_iter().count(), 0);
+
+        let paired = SyncReport::Pairing(Ok(Paired {
+            address: "srv:7443".parse().unwrap(),
+            credentials: PairedCredentials {
+                device_id: DeviceId::new(),
+                device_key_pem: "KEY".into(),
+                device_cert_pem: "CERT".into(),
+                ca_cert_pem: "CA".into(),
+            },
+        }));
+        assert_eq!(worker.answer(Request::Sync(paired)), []);
+        let asked: Vec<_> = requests.try_iter().collect();
+        let [CoreRequest::Connect(server)] = &asked[..] else {
+            panic!("expected one Connect, got {asked:?}");
+        };
+        assert_eq!(Some(&server.pairing), seam.pairing().as_ref());
+    }
+
+    #[test]
+    fn a_reclaim_runs_on_the_worker_then_the_storage_is_read() {
+        let mut synced = Synced::new();
+        synced.requests.try_iter().for_each(drop);
+        let reclaim = SyncReport::ReclaimDeviceSpace { req: 7 };
+        assert_eq!(synced.worker.answer(Request::Sync(reclaim)), []);
+        let asked: Vec<_> = synced.requests.try_iter().collect();
+        assert_eq!(asked, [CoreRequest::DeviceStorage { req: 7 }]);
+    }
+
+    /// A push and a transcription, each asked for by the open session's page
+    /// and answered through the worker.
+    #[test]
+    fn what_a_transfer_ends_as_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+        let session_id = SessionId::new();
+        let created = Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session_id),
+            kind: EventKind::SessionCreated {
+                workdir: "/srv/b".into(),
+                context_name: "start".into(),
+                from: None,
+                worktree: None,
+            },
+        };
+        synced.report(LinkReport::Hello(hello()));
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(1),
+            events: vec![created],
+        }));
+        let core = synced.replica.core.clone();
+        core.dispatch(Action::OpenSession(session_id)).unwrap();
+        synced.requests.try_iter().for_each(drop);
+
+        core.dispatch(Action::Transcribe {
+            session_id,
+            recording: "words.ogg".into(),
+        })
+        .unwrap();
+        core.dispatch(Action::PushWorkdirFile {
+            session_id,
+            source: "notes.md".into(),
+            path: "notes.md".into(),
+            replace: None,
+        })
+        .unwrap();
+        let (mut transcribe, mut push) = (None, None);
+        for request in synced.requests.try_iter() {
+            match request {
+                CoreRequest::Transcribe { req, .. } => transcribe = Some(req),
+                CoreRequest::PushWorkdirFile { req, .. } => push = Some(req),
+                _ => {}
+            }
+        }
+
+        let words = TranscribeResult::Text {
+            text: "the words".into(),
+        };
+        let transcribed = PageAnswer::Transcribed(Ok(words));
+        synced
+            .worker
+            .answer(answer(transcribe.unwrap(), transcribed));
+        let Screen::Session(view) = core.screen() else {
+            panic!("expected the session");
+        };
+        assert_eq!(
+            view.transcription,
+            Some(TranscriptionState::Ready("the words".into()))
+        );
+
+        // A push shows on the workdir page.
+        core.dispatch(Action::OpenWorkdir { session_id }).unwrap();
+        let push_state = || match core.screen() {
+            Screen::Workdir(view) => view.pushes[0].state.clone(),
+            other => panic!("expected the workdir, got {other:?}"),
+        };
+        let pushed = PageAnswer::Pushed {
+            session: session_id,
+            path: "notes.md".into(),
+            result: Ok(PushOutcome::Cancelled),
+        };
+        let req = push.unwrap();
+        synced.worker.answer(answer(req + 1, pushed.clone()));
+        assert_eq!(push_state(), PushState::Pushing, "an answer to another");
+        synced.worker.answer(answer(req, pushed));
+        assert_eq!(push_state(), PushState::Done(PushOutcome::Cancelled));
+    }
+
+    #[test]
+    fn what_a_blob_download_brings_is_written_by_the_worker() {
+        let mut synced = Synced::new();
+        let seam = synced.replica.core.seam();
+        let session_id = SessionId::new();
+        let id = BlobId::new();
+        let event = |kind| Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session_id),
+            kind,
+        };
+        let created = event(EventKind::SessionCreated {
+            workdir: "/srv/b".into(),
+            context_name: "start".into(),
+            from: None,
+            worktree: None,
+        });
+        let output = event(EventKind::ToolResult(ToolResult {
+            call: None,
+            is_error: false,
+            status: None,
+            preview: "log".into(),
+            lines: 1,
+            output: Some(Full::Blob(BlobRef {
+                id,
+                size: 3,
+                sha256: ContentHash::of(b"abc"),
+            })),
+        }));
+        synced.report(LinkReport::Hello(hello()));
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(1),
+            events: vec![created, output],
+        }));
+
+        let opened = match synced.blob(BlobAsk::Open(id)) {
+            BlobAnswer::Opened(Ok(Some(opened))) => opened,
+            other => panic!("expected the blob, got {other:?}"),
+        };
+        assert_eq!(Some(opened.record), seam.blob(id).unwrap());
+        let lease = opened.lease;
+        let write = |status: &BlobStatus| BlobAsk::Write {
+            id,
+            lease,
+            status: status.clone(),
+        };
+        let status = || seam.blob(id).unwrap().unwrap().status;
+        let path = std::path::PathBuf::from("/blobs/it.part");
+
+        let downloading = BlobStatus::Downloading {
+            got: 2,
+            path: path.clone(),
+        };
+        let written = synced.blob(write(&downloading));
+        assert_eq!(written, BlobAnswer::Written(Ok(())));
+        assert_eq!(status(), downloading);
+
+        let stopped = SyncReport::BlobQueue(BlobQueueChange::Stopped(id));
+        assert_eq!(synced.worker.answer(Request::Sync(stopped)), []);
+        assert_eq!(status(), BlobStatus::Stopped { got: 2, path });
+        assert_eq!(synced.requests.try_iter().count(), 0, "not answered");
+
+        let available = BlobStatus::Available {
+            path: "/blobs/it".into(),
+        };
+        let written = synced.blob(write(&available));
+        assert_eq!(written, BlobAnswer::Written(Ok(())));
+        assert_eq!(status(), available);
+    }
+
+    #[test]
+    fn the_wall_clock_reads_a_time_after_this_was_written() {
+        assert!(Clock::WALL.run(Ok::<_, ClockError>).unwrap() > 1_760_000_000);
+    }
+}

@@ -8,7 +8,7 @@
 
 use std::mem;
 
-use skywave_core::{ApprovalStatus, Entry, ImportedEntry, SessionView, TimelineItem};
+use skywave_replica::{ApprovalStatus, Entry, ImportedEntry, SessionView, TimelineItem};
 
 use crate::sections::{ItemKey, selectable};
 
@@ -97,7 +97,7 @@ impl ConversationOnly {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{ApprovalId, CallId, ToolApproval, ToolKind, ToolOutcome, ToolView};
+    use skywave_replica::{ApprovalId, CallId, ToolApproval, ToolKind, ToolOutcome, ToolView};
 
     use super::*;
     use crate::policy::tests::{logged, message, session};
@@ -197,7 +197,7 @@ mod tests {
         let mut only = ConversationOnly::default();
         let mut view = session(vec![tool(1, None), message(2, "go"), tool(3, None)]);
         only.toggle(Some(&mut view));
-        let key = |seq| ItemKey::Logged(skywave_core::Seq(seq));
+        let key = |seq| ItemKey::Logged(skywave_replica::Seq(seq));
         assert_eq!(only.stand_in(key(3)), Some(key(2)));
         assert_eq!(only.stand_in(key(1)), Some(key(2)), "none before: after");
         assert_eq!(only.stand_in(key(2)), Some(key(2)));

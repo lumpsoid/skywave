@@ -2,12 +2,12 @@
 //! to chosen lines, on the server and on every device. One rule for every
 //! head, from a timeline item's content or a storage row.
 //!
-//! Both are queued like any command ([`skywave_core::Action::DeleteBlob`],
-//! [`skywave_core::Action::CropBlob`]) and can't be undone once the server
+//! Both are queued like any command ([`skywave_replica::Action::DeleteBlob`],
+//! [`skywave_replica::Action::CropBlob`]) and can't be undone once the server
 //! takes them, so a head asks first ([`delete_confirmation`],
 //! [`crop_confirmation`]).
 
-use skywave_core::{
+use skywave_replica::{
     Action, BlobCommand, BlobId, BlobPending, BlobUse, Entry, FullView, ImportedEntry, SessionId,
     ShellRun, ToolOutcome,
 };
@@ -176,9 +176,9 @@ pub fn crop_confirmation(kept: u32, of: u32) -> String {
 }
 
 /// This device's pending delete or crop of a blob
-/// ([`BlobView::pending`](skywave_core::BlobView::pending)) in words, with
+/// ([`BlobView::pending`](skywave_replica::BlobView::pending)) in words, with
 /// why the server refused it. A head offers
-/// [`Action::Discard`](skywave_core::Action::Discard) of its `command`
+/// [`Action::Discard`](skywave_replica::Action::Discard) of its `command`
 /// while it is `discardable`; once discarded, the blob's offers return.
 pub fn pending_note(pending: &BlobPending) -> String {
     let what = match pending.kind {
@@ -190,7 +190,7 @@ pub fn pending_note(pending: &BlobPending) -> String {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{
+    use skywave_replica::{
         BlobChange, BlobId, BlobState, BlobView, CommandId, DeviceId, DeviceRef, FailReason,
         Outgoing, RejectReason, Seq,
     };
@@ -354,10 +354,10 @@ mod tests {
     }
 
     fn tool(outcome: ToolOutcome) -> Entry {
-        Entry::Tool(Box::new(skywave_core::ToolView {
-            call: skywave_core::CallId::new(),
+        Entry::Tool(Box::new(skywave_replica::ToolView {
+            call: skywave_replica::CallId::new(),
             name: "Bash".into(),
-            kind: skywave_core::ToolKind::Shell,
+            kind: skywave_replica::ToolKind::Shell,
             title: "$ make".into(),
             detail: None,
             body: None,
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(target.offers, [BlobAction::Crop, BlobAction::Delete]);
 
         // A lone result is titled by its summary's first line, imported too.
-        let result = |output| skywave_core::ImportedEntry::ToolResult {
+        let result = |output| skywave_replica::ImportedEntry::ToolResult {
             summary: "12 files\nmore".into(),
             output,
         };
@@ -433,12 +433,12 @@ mod tests {
         let session = SessionId::new();
         let waiting = pending(BlobCommand::Delete, Outgoing::Queued);
         let output = kept(Some(waiting));
-        let run = skywave_core::ShellRun {
+        let run = skywave_replica::ShellRun {
             run: CommandId::new(),
             command: "make test".into(),
-            when: skywave_core::RunWhen::Always,
+            when: skywave_replica::RunWhen::Always,
             by: me(),
-            state: skywave_core::ShellRunState::Running,
+            state: skywave_replica::ShellRunState::Running,
             requested_at: None,
             started_at: None,
             finished_at: None,
@@ -458,7 +458,7 @@ mod tests {
         );
         assert!(target.offers.is_empty());
         assert_eq!(target.pending, Some(waiting));
-        let none = skywave_core::ShellRun {
+        let none = skywave_replica::ShellRun {
             output: None,
             ..run
         };

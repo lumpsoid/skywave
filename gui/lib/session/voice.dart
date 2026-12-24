@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Whether this platform records for the composer (D69): Android only for
@@ -152,7 +151,7 @@ class TranscriptionBar extends StatelessWidget {
 
   final String sessionId;
   final ComposerTranscription transcription;
-  final SendIntent send;
+  final void Function(SessionIntent intent) send;
 
   @override
   Widget build(BuildContext context) {
@@ -183,7 +182,7 @@ class TranscriptionBar extends StatelessWidget {
             TextButton(
               key: const Key('transcription-retry'),
               onPressed: () =>
-                  send(GuiIntentRetryTranscription(sessionId: sessionId)),
+                  send(SessionIntentRetryTranscription(sessionId: sessionId)),
               child: const Text('Retry'),
             ),
           IconButton(
@@ -192,7 +191,7 @@ class TranscriptionBar extends StatelessWidget {
                 ? 'Stop transcribing'
                 : 'Discard the recording',
             onPressed: () =>
-                send(GuiIntentEndTranscription(sessionId: sessionId)),
+                send(SessionIntentEndTranscription(sessionId: sessionId)),
             icon: const Icon(Icons.close),
           ),
         ],

@@ -2,29 +2,21 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/session_page.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/voice.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
 
+import '../fakes.dart';
+
 final _originalRecorder = makeRecorder;
 
-TimelineHolder _holding() =>
-    TimelineHolder()..apply(TimelineUpdateSnapshot(sessionId: 's1', items: []));
-
-ComposerView _draft({
+ComposerScreenView _draft({
   int rev = 1,
   bool microphone = true,
   ComposerTranscription? transcription,
-}) => ComposerView(
-  text: '',
-  cursorUtf16: 0,
+}) => composerWith(
   rev: rev,
-  mode: ComposerModeView.agent,
-  images: const [],
-  files: const [],
-  preparing: 0,
   microphone: microphone,
   transcription: transcription,
 );
@@ -83,20 +75,35 @@ void main() {
     });
   }
 
-  /// Pumps the page once: a transcription's spinner never settles.
-  Future<List<GuiIntent>> pump(WidgetTester tester, ComposerView draft) async {
-    final sent = <GuiIntent>[];
+  /// Pumps a new page until Rust's answer: a transcription's spinner never
+  /// settles. Returns Rust's side, which records what the page sent.
+  Future<FakeSession> pump(
+    WidgetTester tester,
+    ComposerScreenView draft,
+  ) async {
+    final session = FakeSession(composer: draft);
     await tester.pumpWidget(
       MaterialApp(
         home: SessionPage(
-          screen: screenWith(composer: draft),
-          timeline: _holding(),
-          send: sent.add,
+          key: UniqueKey(),
+          channel: session.channel,
+          onTop: true,
+          link: silentLink(),
+          sessionId: 's1',
+          subagent: null,
+          onBack: () {},
+          onGone: () {},
+          onOpenSession: (_) {},
+          onSubagent: (_) {},
+          onSearch: () {},
+          onDetails: () {},
+          onWorkdir: () {},
+          onCrop: (_) {},
         ),
       ),
     );
     await tester.pump();
-    return sent;
+    return session;
   }
 
   testOnAndroid('the microphone records, then stop sends the recording', (
@@ -114,8 +121,11 @@ void main() {
     await tester.tap(find.byTooltip('Stop and transcribe'));
     await tester.pump();
     expect(recorder.calls, ['start', 'stop']);
-    expect(sent.whereType<GuiIntentTranscribe>(), [
-      const GuiIntentTranscribe(sessionId: 's1', path: '/tmp/recording.m4a'),
+    expect(sent.asked.whereType<SessionIntentTranscribe>(), [
+      const SessionIntentTranscribe(
+        sessionId: 's1',
+        path: '/tmp/recording.m4a',
+      ),
     ]);
     expect(find.text('Recording'), findsNothing);
   });
@@ -127,7 +137,7 @@ void main() {
     await tester.tap(find.byKey(const Key('recording-cancel')));
     await tester.pump();
     expect(recorder.calls, ['start', 'cancel']);
-    expect(sent.whereType<GuiIntentTranscribe>(), isEmpty);
+    expect(sent.asked.whereType<SessionIntentTranscribe>(), isEmpty);
     expect(find.text('Recording'), findsNothing);
   });
 
@@ -143,6 +153,7 @@ void main() {
       find.text('Allow the microphone to record a message.'),
       findsOneWidget,
     );
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testOnAndroid(
@@ -173,8 +184,8 @@ void main() {
     expect(find.byKey(const Key('microphone')), findsNothing);
     expect(find.byKey(const Key('transcription-retry')), findsNothing);
     await tester.tap(find.byKey(const Key('transcription-end')));
-    expect(sent.whereType<GuiIntentEndTranscription>(), [
-      const GuiIntentEndTranscription(sessionId: 's1'),
+    expect(sent.asked.whereType<SessionIntentEndTranscription>(), [
+      const SessionIntentEndTranscription(sessionId: 's1'),
     ]);
   });
 
@@ -192,8 +203,8 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(find.byKey(const Key('transcription-retry')));
-    expect(sent.whereType<GuiIntentRetryTranscription>(), [
-      const GuiIntentRetryTranscription(sessionId: 's1'),
+    expect(sent.asked.whereType<SessionIntentRetryTranscription>(), [
+      const SessionIntentRetryTranscription(sessionId: 's1'),
     ]);
   });
 }

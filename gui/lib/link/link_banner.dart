@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -16,51 +14,65 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// Nothing otherwise: the link on its way back is the app bar's status
 /// line (`LinkTitle`), approvals elsewhere its bell (`ApprovalsButton`).
 class LinkBanner extends StatelessWidget {
-  const LinkBanner({required this.holder, required this.send, super.key});
+  const LinkBanner({
+    required this.state,
+    required this.banner,
+    required this.failure,
+    required this.onRetry,
+    required this.onReset,
+    required this.onDismissLogin,
+    super.key,
+  });
 
-  final LinkHolder holder;
-  final SendIntent send;
+  final LinkState? state;
+
+  /// What Rust says to show; null for nothing.
+  final LinkBannerView? banner;
+
+  /// Why the last link intent failed; shown whether there is a banner or not.
+  final String? failure;
+  final VoidCallback onRetry;
+
+  /// The user confirmed the reset.
+  final VoidCallback onReset;
+  final void Function(String warning) onDismissLogin;
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: holder,
-      builder: (context, _) {
-        final link = holder.link;
-        final shown = holder.bannerShown;
-        // Slides in and out where the banner has no top inset to hand over:
-        // the screen below takes the inset at once, so a phone's status bar
-        // would get it twice for the length of the slide.
-        final instant =
-            MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.paddingOf(context).top > 0;
-        return AnimatedSwitcher(
-          duration: instant ? Duration.zero : const Duration(milliseconds: 200),
-          transitionBuilder: (child, animation) => SizeTransition(
-            sizeFactor: animation,
-            alignment: Alignment.topCenter,
-            child: child,
-          ),
-          child: shown && link != null
-              ? KeyedSubtree(
-                  key: const ValueKey('link-banner'),
-                  child: _banner(context, link),
-                )
-              : const SizedBox.shrink(key: ValueKey('no-link-banner')),
-        );
-      },
+    // Slides in and out where the banner has no top inset to hand over: the
+    // screen below takes the inset at once, so a phone's status bar would get
+    // it twice for the length of the slide.
+    final instant =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.paddingOf(context).top > 0;
+    return AnimatedSwitcher(
+      duration: instant ? Duration.zero : const Duration(milliseconds: 200),
+      transitionBuilder: (child, animation) => SizeTransition(
+        sizeFactor: animation,
+        alignment: Alignment.topCenter,
+        child: child,
+      ),
+      child: banner != null || failure != null
+          ? KeyedSubtree(
+              key: const ValueKey('link-banner'),
+              child: _banner(context),
+            )
+          : const SizedBox.shrink(key: ValueKey('no-link-banner')),
     );
   }
 
-  Widget _banner(BuildContext context, LinkUpdate link) {
-    final refused = link.label.isNotEmpty;
+  Widget _banner(BuildContext context) {
+    final stopped = banner?.stoppedLabel;
+    final refused = stopped != null || failure != null;
+    final loginWarning = banner?.loginLabel;
+    final canRetry = banner?.canRetry ?? false;
+    final canReset = banner?.canResetReplica ?? false;
     final (:background, :foreground) = SkyColors.of(context)
         .banner(refused: refused);
     final buttonStyle = TextButton.styleFrom(
       foregroundColor: foreground,
       visualDensity: VisualDensity.compact,
     );
-    final loginWarning = holder.loginWarning;
     return Material(
       color: background,
       child: SafeArea(
@@ -72,7 +84,7 @@ class LinkBanner extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  refused ? _icon(link.state) : Icons.warning_amber,
+                  refused ? _icon(state) : Icons.warning_amber,
                   size: 18,
                   color: foreground,
                 ),
@@ -82,17 +94,18 @@ class LinkBanner extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (refused)
+                      if (stopped != null)
                         Text(
-                          link.label,
+                          stopped,
                           key: const Key('link-label'),
                           style: TextStyle(color: foreground),
                           overflow: TextOverflow.ellipsis,
                           maxLines: 2,
                         ),
                       for (final (key, warning) in [
-                        ('logged-out-label', link.loggedOutLabel),
+                        ('logged-out-label', banner?.loggedOutLabel),
                         ('login-label', loginWarning),
+                        ('link-failure', failure),
                       ])
                         if (warning != null)
                           Text(
@@ -109,23 +122,22 @@ class LinkBanner extends StatelessWidget {
                   ),
                 ),
                 // Side by side when there is room, stacked on a phone.
-                if ((link.canRetryNow && refused) || link.canResetReplica)
+                if (canRetry || canReset)
                   Flexible(
                     child: OverflowBar(
                       alignment: MainAxisAlignment.end,
                       overflowAlignment: OverflowBarAlignment.end,
                       children: [
-                        if (link.canResetReplica)
+                        if (canReset)
                           TextButton(
                             style: buttonStyle,
                             onPressed: () => _confirmReset(context),
                             child: const Text('Reset local data'),
                           ),
-                        if (link.canRetryNow && refused)
+                        if (canRetry)
                           TextButton(
                             style: buttonStyle,
-                            onPressed: () =>
-                                send.act(const ActionIntentRetryNow()),
+                            onPressed: onRetry,
                             child: const Text('Retry now'),
                           ),
                       ],
@@ -137,7 +149,7 @@ class LinkBanner extends StatelessWidget {
                     tooltip: 'Dismiss until tomorrow',
                     visualDensity: VisualDensity.compact,
                     color: foreground,
-                    onPressed: holder.dismissLoginWarning,
+                    onPressed: () => onDismissLogin(loginWarning),
                     icon: const Icon(Icons.close, size: 18),
                   ),
               ],
@@ -172,35 +184,40 @@ class LinkBanner extends StatelessWidget {
         ],
       ),
     );
-    if (reset ?? false) send.act(const ActionIntentResetReplica());
+    if (reset ?? false) onReset();
   }
 
   /// The banner's icon for a link that stopped.
-  static IconData _icon(LinkState state) => switch (state) {
+  static IconData _icon(LinkState? state) => switch (state) {
     LinkState.historyLost => Icons.history_toggle_off,
     _ => Icons.block,
   };
 }
 
 /// Desktop shortcuts that work on every screen, as in the TUI: Ctrl+R
-/// retries the link now, Ctrl+G opens the next approval elsewhere. Rust
-/// ignores either when it does not apply. In the shell composer Ctrl+R opens
+/// retries the link now, Ctrl+G opens the next approval elsewhere. Both
+/// are ignored when they do not apply. In the shell composer Ctrl+R opens
 /// the history picker instead (D53). Escape is system back (ScreenNavigator's
 /// PopScope), but never leaves the app.
 class LinkShortcuts extends StatelessWidget {
-  const LinkShortcuts({required this.send, required this.child, super.key});
+  const LinkShortcuts({
+    required this.onRetry,
+    required this.onNextApproval,
+    required this.child,
+    super.key,
+  });
 
-  final SendIntent send;
+  final VoidCallback onRetry;
+  final VoidCallback onNextApproval;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyR, control: true): () =>
-            send.act(const ActionIntentRetryNow()),
-        const SingleActivator(LogicalKeyboardKey.keyG, control: true): () =>
-            send.act(const ActionIntentOpenNextApproval()),
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): onRetry,
+        const SingleActivator(LogicalKeyboardKey.keyG, control: true):
+            onNextApproval,
         const SingleActivator(
           LogicalKeyboardKey.escape,
           includeRepeats: false,

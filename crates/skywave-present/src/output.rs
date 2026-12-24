@@ -5,8 +5,8 @@
 
 use std::borrow::Cow;
 
-use skywave_core::{Action, BlobState, BlobView, FullView, ShellRun, ShellRunState};
 use skywave_proto::strip_ansi;
+use skywave_replica::{Action, BlobState, BlobView, FullView, ShellRun, ShellRunState};
 
 use crate::sections::{deleted_note, whole_lines};
 
@@ -119,7 +119,7 @@ pub fn lines_before(run: &ShellRun, text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{BlobId, CommandId, DeviceId, DeviceRef, RunWhen, ShellEnd};
+    use skywave_replica::{BlobId, CommandId, DeviceId, DeviceRef, RunWhen, ShellEnd};
 
     use super::*;
 
@@ -288,7 +288,7 @@ mod tests {
                 path: "/blobs/x".into(),
             },
             pending: None,
-            change: Some(skywave_core::BlobChange::Cropped {
+            change: Some(skywave_replica::BlobChange::Cropped {
                 kept: 5,
                 of: 400,
                 by: DeviceRef {

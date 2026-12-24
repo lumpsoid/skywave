@@ -21,9 +21,9 @@ struct Browse<S> {
     stash: S,
 }
 
-/// Browsing [`SessionView::prompts`](skywave_core::SessionView::prompts),
+/// Browsing [`SessionView::prompts`](skywave_replica::SessionView::prompts),
 /// or with an instance of its own
-/// [`ShellView::commands`](skywave_core::ShellView::commands). `S` is the head's composer state (text and
+/// [`ShellView::commands`](skywave_replica::ShellView::commands). `S` is the head's composer state (text and
 /// cursor) kept aside while browsing. The prompt shown is the draft: a head
 /// saves it like typed text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn shell_commands_are_a_source_of_their_own() {
-        use skywave_core::{
+        use skywave_replica::{
             CommandId, DeviceId, DeviceRef, RunWhen, ShellEnd, ShellRun, ShellRunState,
         };
         let mut view = session(vec![message(1, "a prompt")]);

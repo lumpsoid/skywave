@@ -1,20 +1,21 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// Lists the session's contexts. Switch makes one the context messages go
-/// to (not offered on the current one); View filters the timeline to it,
-/// and on the current one shows the whole session again. Move continues one
-/// as a session of its own, after a confirm; a moved one offers Open on that
-/// session instead of Switch, and a move of this device's that is refused or
-/// untried offers Discard move.
+/// Lists the contexts of [page]'s session, each with what Rust says may be
+/// done to it, sent by [sendSession]. Switch makes one the context messages
+/// go to; View filters the timeline to it, and on the current one shows the
+/// whole session again. Move continues one as a session of its own, after a
+/// confirm; a moved one offers Open on that session, by [openSession], instead
+/// of Switch.
 Future<void> pickContext(
   BuildContext context,
-  SessionScreen screen,
-  SendIntent send,
-) {
+  SessionShownPage page, {
+  required ValueChanged<SessionIntent> sendSession,
+  required ValueChanged<String> openSession,
+}) {
+  final SessionShownPage(:sessionId, :contexts, :work) = page;
   return showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
@@ -25,55 +26,57 @@ Future<void> pickContext(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final c in screen.contexts)
+            for (final c in contexts.rows)
               _ContextTile(
                 context: c,
-                viewing: c.contextId == screen.viewingId,
                 onSwitch: () async {
-                  if (screen.stopWarning case final warning?) {
+                  if (work.stopWarning case final warning?) {
                     final ok = await confirmStop(
                       context,
-                      heading: screen.stopHeadings.switchContext,
+                      heading: work.stopHeadings.switchContext,
                       warning: warning,
                       action: 'Switch',
                     );
                     if (!ok || !context.mounted) return;
                   }
                   Navigator.of(context).pop();
-                  send.act(
-                    ActionIntentSwitchContext(
-                      sessionId: screen.sessionId,
+                  sendSession(
+                    SessionIntentSwitchContext(
+                      sessionId: sessionId,
                       contextId: c.contextId,
                     ),
                   );
                 },
                 onOpen: () {
                   Navigator.of(context).pop();
-                  send.act(
-                    ActionIntentOpenSession(sessionId: c.movedToSessionId!),
-                  );
+                  openSession(c.movedToSessionId!);
                 },
                 onMove: () async {
-                  final ok = await _confirmMove(context, c, screen);
+                  final ok = await _confirmMove(context, c);
                   if (ok != true || !context.mounted) return;
                   Navigator.of(context).pop();
-                  send.act(
-                    ActionIntentMoveContext(
-                      sessionId: screen.sessionId,
+                  sendSession(
+                    SessionIntentMoveContext(
+                      sessionId: sessionId,
                       contextId: c.contextId,
                     ),
                   );
                 },
                 onDiscardMove: () {
                   Navigator.of(context).pop();
-                  send.act(ActionIntentDiscard(commandId: c.discardMove!));
+                  sendSession(
+                    SessionIntentDiscardMove(
+                      sessionId: sessionId,
+                      contextId: c.contextId,
+                    ),
+                  );
                 },
                 onView: () {
                   Navigator.of(context).pop();
-                  send.act(
-                    ActionIntentViewContext(
-                      sessionId: screen.sessionId,
-                      contextId: c.current ? null : c.contextId,
+                  sendSession(
+                    SessionIntentViewContext(
+                      sessionId: sessionId,
+                      contextId: c.contextId,
                     ),
                   );
                 },
@@ -93,11 +96,7 @@ Future<void> pickContext(
 
 /// The move confirm. Moving the current context stops the agent, so its
 /// warning joins the confirm rather than following it with a second one.
-Future<bool?> _confirmMove(
-  BuildContext context,
-  ContextRow c,
-  SessionScreen screen,
-) {
+Future<bool?> _confirmMove(BuildContext context, ContextRow c) {
   return showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -105,7 +104,7 @@ Future<bool?> _confirmMove(
       content: Text(
         [
           'It goes on there; here it stays as it was.',
-          if (c.current) ?screen.stopWarning,
+          ?c.moveWarning,
         ].join('\n\n'),
       ),
       actions: [
@@ -125,7 +124,6 @@ Future<bool?> _confirmMove(
 class _ContextTile extends StatelessWidget {
   const _ContextTile({
     required this.context,
-    required this.viewing,
     required this.onSwitch,
     required this.onView,
     required this.onOpen,
@@ -134,7 +132,6 @@ class _ContextTile extends StatelessWidget {
   });
 
   final ContextRow context;
-  final bool viewing;
   final VoidCallback onSwitch;
   final VoidCallback onView;
   final VoidCallback onOpen;
@@ -157,10 +154,10 @@ class _ContextTile extends StatelessWidget {
         children: [
           if (c.movedToSessionId != null)
             TextButton(onPressed: onOpen, child: const Text('Open'))
-          else if (!c.current)
+          else if (c.canSwitch)
             TextButton(onPressed: onSwitch, child: const Text('Switch')),
           TextButton(
-            onPressed: viewing ? null : onView,
+            onPressed: c.canView ? onView : null,
             child: const Text('View'),
           ),
         ],
@@ -186,7 +183,7 @@ class _ContextTile extends StatelessWidget {
             child: const Text('Move to new session'),
           ),
         ),
-      if (c.discardMove != null)
+      if (c.canDiscardMove)
         TextButton(onPressed: onDiscardMove, child: const Text('Discard move')),
     ];
     if (lines.isEmpty && actions.isEmpty) return null;

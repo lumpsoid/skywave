@@ -16,12 +16,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use skywave_core::search::BlobLine;
-use skywave_core::{
-    Answer, ApprovalStatus, BlobId, BlobState, BodyFormat, Decision, DeviceRef, Entry,
-    ImportedEntry, Outgoing, QUESTION_TOOL, Query, RuleSuggestion, SessionView, TimelineItem,
-    ToolKind, ToolOutcome, ToolView, read_head,
-};
 use skywave_present::blob_actions::pending_note;
 use skywave_present::format::{
     IMPORTED_MARK, adopted_line, agent_setting_line, agent_version_line, answer_words, asked_by,
@@ -36,6 +30,12 @@ use skywave_present::sections::{
     selectable, starts_turn, unseen_blob,
 };
 use skywave_present::text::clean;
+use skywave_replica::engine::search::BlobLine;
+use skywave_replica::{
+    Answer, ApprovalStatus, BlobId, BlobState, BodyFormat, Decision, DeviceRef, Entry,
+    ImportedEntry, Outgoing, QUESTION_TOOL, Query, RuleSuggestion, SessionView, TimelineItem,
+    ToolKind, ToolOutcome, ToolView, read_head,
+};
 use unicode_width::UnicodeWidthChar;
 
 use super::outgoing_badge;
@@ -172,7 +172,7 @@ impl TimelineCache {
             .shown
             .search
             .as_ref()
-            .and_then(|search| search.current_line(session));
+            .and_then(|search| search.current_line(&session.timeline));
         let layout = Layout {
             ui,
             focused,
@@ -184,7 +184,7 @@ impl TimelineCache {
                 .shown
                 .search
                 .as_ref()
-                .and_then(|search| find(session, search.current?)),
+                .and_then(|search| find(&session.timeline, search.current?)),
             current_line: current_line.map(|(_, line)| line),
             matched: Cell::new(None),
             heads: RefCell::new(&mut self.heads),

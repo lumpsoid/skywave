@@ -1,0 +1,46 @@
+// The words for the value enums Rust sends, all here (ARCH-CORE-HEAD.md C1).
+
+import 'package:skywave_gui/src/bindings/bindings.dart';
+
+/// What a session's agent does, in a word.
+String agentStateLabel(AgentState state) => switch (state) {
+  AgentState.idle => 'idle',
+  AgentState.creating => 'creating',
+  AgentState.working => 'working',
+  AgentState.awaitingApproval => 'approval',
+  AgentState.errored => 'error',
+  AgentState.stopped => 'stopped',
+};
+
+/// A worktree's tag, as its chip says it.
+String worktreeTagLabel(WorktreeTagView tag) => switch (tag) {
+  WorktreeTagView.main => 'main',
+  WorktreeTagView.missing => 'missing',
+  WorktreeTagView.uncommittedChanges => 'uncommitted changes',
+  WorktreeTagView.statusUnknown => 'status unknown',
+  WorktreeTagView.merged => 'merged',
+  WorktreeTagView.notMerged => 'not merged',
+};
+
+/// What the storage page lists, as its chip says it.
+String storageGroupingLabel(StorageGroupingView grouping) => switch (grouping) {
+  StorageGroupingView.sessions => 'By session',
+  StorageGroupingView.blobs => 'Largest blobs',
+  StorageGroupingView.shellRuns => 'Shell runs',
+};
+
+/// The days the usage page counts, as its chip says them.
+String usageSpanLabel(UsageSpanView span) => switch (span) {
+  UsageSpanView.today => 'Today',
+  UsageSpanView.week => '7 days',
+  UsageSpanView.month => '30 days',
+  UsageSpanView.all => 'All',
+};
+
+/// What the usage page's rows are, as its chip says it.
+String usageGroupingLabel(UsageGroupingView grouping) => switch (grouping) {
+  UsageGroupingView.day => 'By day',
+  UsageGroupingView.session => 'By session',
+  UsageGroupingView.workdir => 'By directory',
+  UsageGroupingView.model => 'By model',
+};

@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -7,17 +6,23 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// each under the one that started it, with a Stop that asks first (and,
 /// for a subagent's task, an Open on its steps), then the loops, which only
 /// inform (Skywave cannot end a loop; the agent can, when asked). Built
-/// from the live [screen], so a stop's progress shows in its row.
+/// from the live [page], so a stop's progress shows in its row.
 class BackgroundWork extends StatelessWidget {
   const BackgroundWork({
-    required this.screen,
-    required this.send,
+    required this.page,
+    required this.sendSession,
+    required this.onSubagent,
     this.onLeave,
     super.key,
   });
 
-  final SessionScreen screen;
-  final SendIntent send;
+  final SessionShownPage page;
+
+  /// Sends the page's own intents: a task's Stop.
+  final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the page of the subagent that the `Agent` call started.
+  final ValueChanged<String> onSubagent;
 
   /// Runs before Open leaves for a subagent's steps: a sheet closes.
   final VoidCallback? onLeave;
@@ -25,7 +30,8 @@ class BackgroundWork extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final empty = screen.tasks.isEmpty && screen.schedules.isEmpty;
+    final SessionShownPage(:sessionId, :work) = page;
+    final empty = work.tasks.isEmpty && work.loops.isEmpty;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -33,37 +39,31 @@ class BackgroundWork extends StatelessWidget {
         if (empty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-            child: Text(screen.workEmptyLabel),
+            child: Text(work.emptyLabel),
           ),
-        for (final task in screen.tasks)
+        for (final task in work.tasks)
           _TaskTile(
             task: task,
             onOpen: switch (task.call) {
               final call? => () {
                 onLeave?.call();
-                send.act(
-                  ActionIntentViewSubagent(
-                    sessionId: screen.sessionId,
-                    call: call,
-                  ),
-                );
+                onSubagent(call);
               },
               null => null,
             },
             onStop: () async {
               final ok = await _confirmTaskStop(context, task);
               if (!ok || !context.mounted) return;
-              send.act(
-                ActionIntentStopTask(
-                  sessionId: screen.sessionId,
+              sendSession(
+                SessionIntentStopTask(
+                  sessionId: sessionId,
                   taskId: task.taskId,
                 ),
               );
             },
           ),
-        for (final schedule in screen.schedules)
-          _ScheduleTile(schedule: schedule),
-        if (screen.loopsNote case final note?)
+        for (final loop in work.loops) _LoopTile(loop: loop),
+        if (work.loopsNote case final note?)
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
             child: Text(note, style: theme.textTheme.bodySmall),
@@ -105,34 +105,29 @@ class _TaskTile extends StatelessWidget {
         children: [
           if (onOpen case final open?)
             TextButton(onPressed: open, child: const Text('Open')),
-          TextButton(onPressed: onStop, child: const Text('Stop')),
+          TextButton(
+            onPressed: task.canStop ? onStop : null,
+            child: const Text('Stop'),
+          ),
         ],
       ),
     );
   }
 }
 
-class _ScheduleTile extends StatelessWidget {
-  const _ScheduleTile({required this.schedule});
+class _LoopTile extends StatelessWidget {
+  const _LoopTile({required this.loop});
 
-  final ScheduleRow schedule;
+  final LoopRow loop;
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 24),
       leading: const Icon(Icons.schedule),
-      title: Text(
-        schedule.prompt,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(loop.prompt, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        [
-          'loop ${schedule.when}',
-          schedule.repeatLabel,
-          ?schedule.savedLabel,
-        ].join(' · '),
+        ['loop ${loop.when}', loop.repeatLabel, ?loop.savedLabel].join(' · '),
       ),
     );
   }
@@ -159,7 +154,7 @@ Future<bool> _confirmTaskStop(BuildContext context, TaskRow task) async {
 }
 
 /// Asks before an action that stops the agent, naming what it ends or
-/// pauses. Call only while [SessionScreen.stopWarning] is set; without it
+/// pauses. Call only while [BackgroundWorkView.stopWarning] is set; without it
 /// the action goes ahead unasked.
 Future<bool> confirmStop(
   BuildContext context, {

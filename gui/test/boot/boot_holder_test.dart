@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/app.dart';
 import 'package:skywave_gui/boot/boot_failure_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
+import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -19,9 +21,16 @@ void main() {
     var notified = 0;
     holder
       ..addListener(() => notified++)
-      ..booted();
+      ..booted(StartPageView.sessionList);
 
-    expect(holder.status, isA<BootReady>());
+    expect(
+      holder.status,
+      isA<BootReady>().having(
+        (ready) => ready.start,
+        'start',
+        StartPageView.sessionList,
+      ),
+    );
     expect(notified, 1);
   });
 
@@ -80,26 +89,45 @@ void main() {
   test('Booted after a failure clears it', () {
     final holder = BootHolder()
       ..fail('Cannot open the data: locked')
-      ..booted();
+      ..booted(StartPageView.sessionList);
 
     expect(holder.status, isA<BootReady>());
   });
 
   test('a second Booted keeps it ready', () {
     final holder = BootHolder()
-      ..booted()
-      ..booted();
+      ..booted(StartPageView.sessionList)
+      ..booted(StartPageView.sessionList);
 
     expect(holder.status, isA<BootReady>());
+  });
+
+  test('a hub crash moves the epoch pages open with', () {
+    final holder = BootHolder();
+    final seen = <int>[];
+    holder.epoch.addListener(() => seen.add(holder.epoch.value));
+    expect(holder.epoch.value, 0);
+
+    holder
+      ..booted(StartPageView.sessionList)
+      ..crashed('first', epoch: 1)
+      ..booted(StartPageView.sessionList)
+      ..crashed('second', epoch: 2);
+    expect(seen, [1, 2]);
   });
 
   testWidgets('shows the startup page, then the failure, then the app', (
     tester,
   ) async {
     final holder = BootHolder();
-    final sent = <GuiIntent>[];
+    final routes = RouteStack();
     await tester.pumpWidget(
-      SkywaveApp(boot: holder, holders: fakeHolders(), send: sent.add),
+      SkywaveApp(
+        boot: holder,
+        routes: routes,
+        channels: silentChannels(),
+        reportLifecycle: (_) {},
+      ),
     );
     expect(find.byType(StartupPage), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -115,28 +143,33 @@ void main() {
     expect(find.text('Retry'), findsOneWidget);
     expect(find.text('Reset local data'), findsOneWidget);
 
-    holder.booted();
+    holder.booted(StartPageView.pairing);
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsOneWidget);
-    // Booted asks Rust for the whole state.
-    expect(sent, [const GuiIntentAppReady()]);
+    // The page Booted names is the bottom of the stack.
+    expect(routes.routes, [const PairingRoute()]);
   });
 
   testWidgets('a hub crash shows the failure with Restart, which boots', (
     tester,
   ) async {
-    final answered = <GuiIntent>[];
-    final holder = BootHolder(send: answered.add);
+    final holder = BootHolder();
     await tester.pumpWidget(
-      SkywaveApp(boot: holder, holders: fakeHolders(), send: (_) {}),
+      SkywaveApp(
+        boot: holder,
+        routes: RouteStack(),
+        channels: silentChannels(),
+        reportLifecycle: (_) {},
+      ),
     );
-    holder.booted();
+    holder.booted(StartPageView.sessionList);
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsOneWidget);
 
     holder.crashed('index out of bounds', epoch: 3);
-    // Answered at once, so Rust can drop what was sent before.
-    expect(answered, [const GuiIntentHubFailedSeen(epoch: 3)]);
+    // Each page's Open carries it from now on, so Rust drops what was sent
+    // before.
+    expect(holder.epoch.value, 3);
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsNothing);
     expect(
@@ -157,9 +190,14 @@ void main() {
   testWidgets('leaving and returning to the screen is reported once each', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
+    final sent = <LifecycleIntent>[];
     await tester.pumpWidget(
-      SkywaveApp(boot: BootHolder(), holders: fakeHolders(), send: sent.add),
+      SkywaveApp(
+        boot: BootHolder(),
+        routes: RouteStack(),
+        channels: silentChannels(),
+        reportLifecycle: sent.add,
+      ),
     );
 
     // Away: through inactive and hidden to paused.
@@ -170,7 +208,7 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    expect(sent, [const GuiIntentAppBackgrounded()]);
+    expect(sent, [const LifecycleIntentBackgrounded()]);
 
     // Back: the same way up to resumed.
     sent.clear();
@@ -181,19 +219,20 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    expect(sent, [const GuiIntentAppForegrounded()]);
+    expect(sent, [const LifecycleIntentForegrounded()]);
   });
 
   testWidgets('a detached Activity keeps the core, and a new one reports '
       'the return and checks its launch', (tester) async {
-    final sent = <GuiIntent>[];
+    final sent = <LifecycleIntent>[];
     var finalized = 0;
     var reattached = 0;
     await tester.pumpWidget(
       SkywaveApp(
         boot: BootHolder(),
-        holders: fakeHolders(),
-        send: sent.add,
+        routes: RouteStack(),
+        channels: silentChannels(),
+        reportLifecycle: sent.add,
         finalize: () => finalized++,
         onReattach: () => reattached++,
       ),
@@ -208,14 +247,14 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    expect(sent, [const GuiIntentAppBackgrounded()]);
+    expect(sent, [const LifecycleIntentBackgrounded()]);
     expect(finalized, 0);
     expect(reattached, 0);
 
     // A new Activity attaches: detached straight to resumed.
     sent.clear();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    expect(sent, [const GuiIntentAppForegrounded()]);
+    expect(sent, [const LifecycleIntentForegrounded()]);
     expect(reattached, 1);
     expect(finalized, 0);
 
@@ -230,8 +269,8 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
     expect(sent, [
-      const GuiIntentAppBackgrounded(),
-      const GuiIntentAppForegrounded(),
+      const LifecycleIntentBackgrounded(),
+      const LifecycleIntentForegrounded(),
     ]);
     expect(reattached, 1);
     expect(finalized, 0);
@@ -242,8 +281,9 @@ void main() {
     await tester.pumpWidget(
       SkywaveApp(
         boot: BootHolder(),
-        holders: fakeHolders(),
-        send: (_) {},
+        routes: RouteStack(),
+        channels: silentChannels(),
+        reportLifecycle: (_) {},
         finalize: () => finalized++,
       ),
     );

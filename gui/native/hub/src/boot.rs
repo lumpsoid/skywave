@@ -9,46 +9,47 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use skywave_core::{Core, CoreError, EngineConfig, ShutdownError, SubscriptionId, ViewState};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use skywave_pages::preferences::Preferences;
+use skywave_replica::{Core, CoreError, StillInUse, SyncReport};
+use skywave_replica_https::HttpsConnector;
+use skywave_sync::{EngineConfig, InsideRuntime, SyncEngine, engine_requests};
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 
-use crate::dispatcher::{Dispatcher, Report};
-use crate::prefs::{self, Prefs};
 use crate::signals::{Boot, BootFailed};
+use crate::worker::{Clock, Out, Worker, WorkerThread, sync_reports};
 
 /// The core's data dir under the directory Dart sends.
 pub const DATA_DIR: &str = "skywave";
 
-/// How long shutdown waits for engine work and a running callback.
+/// Whether this device has the background service that Stay connected runs
+/// (D21): Android alone does.
+const BACKGROUND_SERVICE: bool = cfg!(target_os = "android");
+
+/// How long shutdown waits for engine work in the middle of a step.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Held by whoever has a core open in this process, until it is closed.
 static CORE_SLOT: Mutex<()> = Mutex::const_new(());
 
-/// An open core, wired to the hub task: snapshots arrive on `views`,
-/// actions go through `dispatcher`, their outcomes arrive on `results`, and
-/// the core's own failure ([`Core::on_failure`]) on `failed`.
+/// An open core, wired to the hub task: the first panic in the sync engine
+/// arrives on `failed`. The pages run on `worker`, over the core's one
+/// database connection; it is the replica's one writer, of what the pages do
+/// and of what sync brings. Its panic arrives on `worker_failed`.
 pub struct Running {
     pub core: Core,
-    pub dispatcher: Dispatcher,
-    pub views: UnboundedReceiver<ViewState>,
-    pub results: UnboundedReceiver<Report>,
+    /// Keeps the replica in step with the server; the hub's lifecycle
+    /// suspends and resumes it.
+    pub engine: SyncEngine,
     pub failed: oneshot::Receiver<String>,
-    /// The head's preferences as read at boot.
-    pub prefs: Prefs,
-    /// Where they are written back: beside the core's data dir.
-    pub prefs_path: PathBuf,
-    /// The core's data dir, under which the attachments are stored.
-    pub data_dir: PathBuf,
-    subscription: SubscriptionId,
+    pub worker: WorkerThread,
+    pub worker_failed: oneshot::Receiver<String>,
     slot: MutexGuard<'static, ()>,
 }
 
 /// Opens the core in `<boot.dir>/skywave` under the device name Dart sent,
-/// first resetting its replica if Dart asked, subscribes to its snapshots
-/// and starts the dispatcher, and reads the head's preferences from
-/// `<boot.dir>/skywave-gui.json`. The error is what Dart shows.
+/// first resetting its replica if Dart asked, starts the sync engine and the
+/// pages' worker over the stored preferences. The error is what Dart shows.
 pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let failed = |message: String| BootFailed {
         message,
@@ -57,154 +58,169 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let slot = CORE_SLOT.lock().await;
     let mut opening = Opening {
         core: None,
-        dispatcher: None,
+        beside: Beside::default(),
     };
-    let dir = Path::new(&boot.dir).join(DATA_DIR);
-    let data_dir = dir.clone();
-    let prefs_path = prefs::path_in(Path::new(&boot.dir));
+    let app_dir = PathBuf::from(boot.dir);
+    let dir = app_dir.join(DATA_DIR);
     let config = EngineConfig {
         device_name: Some(boot.device_name),
-        ..EngineConfig::default()
+        ..EngineConfig::new(HttpsConnector::default())
     };
     let reset = boot.reset_replica;
     tracing::info!(dir = %dir.display(), reset, "opening the core");
+    // The worker's queue comes first: the engine reports to it from the
+    // moment the core opens, and the worker finds those reports waiting.
+    let (queue, requests) = unbounded_channel();
+    let reports = sync_reports(&queue);
+    // Told of the engine's first panic, on its own thread; a send never
+    // blocks.
+    let (failing, core_failed) = oneshot::channel();
+    let engine_failed = move |message: String| {
+        let _ = failing.send(message);
+    };
     // Opening reads SQLite and builds the engine's runtime, which must not
     // be dropped (on failure) on a runtime thread.
     let opened = tokio::task::spawn_blocking(move || {
         if reset {
-            Core::reset_replica(&dir)?;
+            Core::reset_replica(&dir).map_err(cannot_open)?;
         }
-        Core::open_with(&dir, config)
+        open_core(&dir, config, reports, engine_failed)
     })
     .await;
-    let opened = match opened {
-        Ok(opened) => opened,
+    let (core, engine) = match opened {
+        Ok(opened) => opened?,
         // A panic is the hub's, not the data's: it goes on to the caller,
         // which answers `HubFailed`.
         Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
         Err(err) => return Err(failed(format!("Opening the data failed: {err}"))),
     };
-    let core = match opened {
-        Ok(core) => core,
-        Err(err @ CoreError::ReplicaUnreadable { .. }) => {
-            return Err(BootFailed {
-                message: format!("Cannot open the data: {err}"),
-                unreadable: true,
-            });
-        }
-        Err(err) => return Err(failed(format!("Cannot open the data: {err}"))),
-    };
 
     // From here on, leaving early (an error, or a panic unwinding) closes
     // the core: `opening` drops after every other local but `slot`.
     opening.core = Some(core.clone());
-    let (results_tx, results) = unbounded_channel();
-    let dispatcher = Dispatcher::start(core.clone(), results_tx)
-        .map_err(|err| failed(format!("Cannot start the dispatcher: {err}")))?;
-    opening.dispatcher = Some(dispatcher);
-    let (views_tx, views) = unbounded_channel();
-    // Runs on the core's `skywave-deliver` thread: hand the snapshot on and
-    // nothing else. Once the hub task is gone the send fails, harmlessly.
-    let subscription = core.subscribe(move |view| {
-        let _ = views_tx.send(view);
-    });
-    // Runs on the thread that failed; a send never blocks.
-    let (core_failed_tx, core_failed) = oneshot::channel();
-    core.on_failure(move |message| {
-        let _ = core_failed_tx.send(message);
-    });
+    opening.beside.engine = Some(engine);
+    let (worker_failed_tx, worker_failed) = oneshot::channel();
+    let stored = Preferences::open(core.db(), &app_dir, BACKGROUND_SERVICE);
+    let worker = Worker::new(core.clone(), stored, Clock::WALL);
+    let emit = |out: Out| out.send();
+    let worker = WorkerThread::start(worker, queue, requests, emit, worker_failed_tx)
+        .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
+    opening.beside.worker = Some(worker);
     #[cfg(test)]
     tests::panic_if_asked();
-    let Some(dispatcher) = opening.disarm() else {
-        // Not reached: it was set above.
-        return Err(failed("Cannot start the dispatcher".into()));
+    opening.core = None;
+    let Beside {
+        worker: Some(worker),
+        engine: Some(engine),
+    } = std::mem::take(&mut opening.beside)
+    else {
+        // Not reached: both were set above.
+        return Err(failed("Cannot start the hub's threads".into()));
     };
     tracing::info!("core open");
     Ok(Running {
         core,
-        dispatcher,
-        views,
-        results,
+        engine,
         failed: core_failed,
-        prefs: prefs::load(&prefs_path),
-        prefs_path,
-        data_dir,
-        subscription,
+        worker,
+        worker_failed,
         slot,
     })
 }
 
-/// What [`open`] has built so far, closed if dropped before it is handed on
-/// to [`Running`]: a failed open, or a panic in it, must not leave the data
-/// dir locked by a core nobody closes (dropping a `Core` only stops it in
-/// the background), or the next `Boot` fails with "in use".
-struct Opening {
-    core: Option<Core>,
-    dispatcher: Option<Dispatcher>,
+/// Opens the core over `dir` and starts its engine, which tells `failed` of a
+/// panic. Fails with what Dart shows.
+fn open_core(
+    dir: &Path,
+    config: EngineConfig,
+    reports: impl Fn(SyncReport) + Send + Sync + 'static,
+    failed: impl FnOnce(String) + Send + 'static,
+) -> Result<(Core, SyncEngine), BootFailed> {
+    let (requests, waiting) = engine_requests();
+    let (core, start) = Core::open(dir, requests).map_err(cannot_open)?;
+    let engine =
+        SyncEngine::start(start, config, waiting, reports, failed).map_err(|err| BootFailed {
+            message: format!("Cannot start the sync engine: {err}"),
+            unreadable: false,
+        })?;
+    Ok((core, engine))
 }
 
-impl Opening {
-    /// Hands the dispatcher on and lets go of the core: closing both is
-    /// [`Running::close`]'s job from now on. `None`, and still armed, if
-    /// there is no dispatcher yet.
-    fn disarm(&mut self) -> Option<Dispatcher> {
-        let dispatcher = self.dispatcher.take()?;
-        self.core = None;
-        Some(dispatcher)
+fn cannot_open(err: CoreError) -> BootFailed {
+    BootFailed {
+        message: format!("Cannot open the data: {err}"),
+        unreadable: matches!(err, CoreError::ReplicaUnreadable { .. }),
     }
+}
+
+/// What runs beside the core, as far as it was started.
+#[derive(Default)]
+struct Beside {
+    worker: Option<WorkerThread>,
+    engine: Option<SyncEngine>,
+}
+
+/// What [`open`] has built so far, closed if dropped before it is handed on
+/// to [`Running`]: a failed open, or a panic in it, must not leave the data
+/// dir locked by a core nobody closes, or the next `Boot` fails with "in
+/// use".
+struct Opening {
+    /// `None` before the core is open, and once it was handed on.
+    core: Option<Core>,
+    beside: Beside,
 }
 
 impl Drop for Opening {
     fn drop(&mut self) {
         if let Some(core) = self.core.take() {
             tracing::warn!("closing a core that did not finish opening");
-            log_closed(close_core(core, self.dispatcher.take(), None));
+            log_closed(close_core(core, std::mem::take(&mut self.beside)));
         }
     }
 }
 
 impl Running {
-    /// Stops snapshots, applies every action still queued, then shuts the
-    /// core down, on a plain thread: `Core::shutdown` refuses runtime
-    /// threads. Blocks the caller until done; failures are logged.
+    /// Stops the pages' worker, which answers what it was sent first, then
+    /// stops the engine and closes the core, on a plain
+    /// thread: `SyncEngine::shutdown` refuses runtime threads. Blocks the caller until
+    /// done; failures are logged.
     pub fn close(self) {
         let Running {
             core,
-            dispatcher,
-            views,
-            results,
+            engine,
             failed,
-            prefs: _,
-            prefs_path: _,
-            data_dir: _,
-            subscription,
+            worker,
+            worker_failed,
             slot,
         } = self;
-        drop((views, results, failed));
-        log_closed(close_core(core, Some(dispatcher), Some(subscription)));
+        drop((failed, worker_failed));
+        log_closed(close_core(
+            core,
+            Beside {
+                worker: Some(worker),
+                engine: Some(engine),
+            },
+        ));
         // Only now may another runtime in this process open the core.
         drop(slot);
     }
 }
 
-/// Stops `subscription`'s snapshots, lets `dispatcher` apply what is still
-/// queued, then shuts `core` down, on a plain thread: `Core::shutdown`
-/// refuses runtime threads. Blocks until done.
-fn close_core(
-    core: Core,
-    dispatcher: Option<Dispatcher>,
-    subscription: Option<SubscriptionId>,
-) -> Result<(), CloseError> {
+/// Stops what runs `beside` the core, then closes it, on a plain thread:
+/// `SyncEngine::shutdown` refuses runtime threads. In order: the worker, which
+/// holds the core's database connection and a handle to the core; then the
+/// engine. Blocks until done.
+fn close_core(core: Core, beside: Beside) -> Result<(), CloseError> {
     on_plain_thread(move || {
-        if let Some(subscription) = subscription {
-            core.unsubscribe(subscription);
+        if let Some(worker) = beside.worker {
+            worker.stop();
         }
-        if let Some(dispatcher) = dispatcher {
-            dispatcher.stop();
-        }
-        core.shutdown(SHUTDOWN_TIMEOUT)
+        let engine = beside
+            .engine
+            .map_or(Ok(()), |engine| engine.shutdown(SHUTDOWN_TIMEOUT));
+        core.close().map_err(CloseError::Core)?;
+        engine.map_err(CloseError::Engine)
     })?
-    .map_err(CloseError::Core)
 }
 
 fn log_closed(closed: Result<(), CloseError>) {
@@ -217,12 +233,13 @@ fn log_closed(closed: Result<(), CloseError>) {
 /// Why closing the core failed.
 #[derive(Debug)]
 pub enum CloseError {
-    /// No thread could be started to close it on; it was dropped instead,
-    /// which stops the engine in the background.
+    /// No thread could be started to close it on; everything was dropped
+    /// instead, which stops the engine in the background.
     Spawn(std::io::Error),
     /// The closing thread panicked.
     Panicked,
-    Core(ShutdownError),
+    Core(StillInUse),
+    Engine(InsideRuntime),
 }
 
 impl std::fmt::Display for CloseError {
@@ -231,6 +248,7 @@ impl std::fmt::Display for CloseError {
             CloseError::Spawn(err) => write!(f, "cannot start the closing thread: {err}"),
             CloseError::Panicked => write!(f, "the closing thread panicked"),
             CloseError::Core(err) => write!(f, "{err}"),
+            CloseError::Engine(err) => write!(f, "{err}"),
         }
     }
 }
@@ -254,10 +272,15 @@ pub(crate) mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use skywave_pages::preferences::NotificationSwitches;
+
+    use crate::signals::{NotificationSwitchView, NotificationsIntent};
+    use crate::worker::Request;
+    use crate::worker::probe::{self, ProbeIntent};
 
     thread_local! {
         /// Makes the next [`open`] on this thread panic once the core, the
-        /// dispatcher and the subscription are all up.
+        /// engine and the worker are all up.
         pub(crate) static PANIC_WHILE_OPENING: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -270,13 +293,21 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn shutdown_from_a_runtime_thread_closes_the_core() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
-        // Called here directly, shutdown would refuse.
+        let open = || {
+            let config = EngineConfig::new(HttpsConnector::default());
+            let (core, engine) = open_core(dir.path(), config, |_| {}, |_| {}).unwrap();
+            let beside = Beside {
+                engine: Some(engine),
+                ..Beside::default()
+            };
+            (core, beside)
+        };
+        // Called here directly, the engine's shutdown would refuse.
         assert!(tokio::runtime::Handle::try_current().is_ok());
-        close_core(core, None, None).unwrap();
-        // Closed for good: the same dir opens again at once.
-        let again = Core::open(dir.path()).unwrap();
-        close_core(again, None, None).unwrap();
+        for _ in 0..2 {
+            let (core, beside) = open();
+            close_core(core, beside).unwrap();
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -290,24 +321,81 @@ pub(crate) mod tests {
         running.close();
     }
 
-    /// The preferences sit beside the data dir, so a replica reset keeps
-    /// them.
+    /// The worker's pages write through the core's own connection, and
+    /// closing lets go of it: the data dir opens again.
     #[tokio::test(flavor = "current_thread")]
-    async fn open_reads_the_preferences_beside_the_data_even_after_a_reset() {
+    async fn the_worker_shares_the_cores_connection_until_closed() {
         let dir = tempfile::tempdir().unwrap();
         let running = open(boot_in(dir.path(), false)).await.unwrap();
-        assert_eq!(running.prefs, Prefs::default(), "no file yet");
-        assert_eq!(running.prefs_path, dir.path().join(prefs::PREFS_FILE));
-        assert!(!running.prefs_path.starts_with(dir.path().join(DATA_DIR)));
-        let on = Prefs {
-            stay_connected: true,
-            ..Prefs::default()
+        let db = running.core.db();
+        running.worker.send(Request::Probe(ProbeIntent::Add));
+        running.close();
+        // Temporary, so only the connection that made it sees it.
+        assert_eq!(probe::tally(&db).unwrap(), 1);
+        drop(db);
+        open(boot_in(dir.path(), false)).await.unwrap().close();
+    }
+
+    /// The worker writes what sync brings through a handle to the core, which
+    /// is gone before the core closes: `Core::close` would refuse.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_worker_lets_go_of_the_core_before_it_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let Running {
+            core,
+            engine,
+            worker,
+            ..
+        } = running;
+        worker.send(Request::Sync(SyncReport::OutboxChanged));
+        let beside = Beside {
+            worker: Some(worker),
+            engine: Some(engine),
         };
-        prefs::save(&running.prefs_path, &on).unwrap();
+        close_core(core, beside).unwrap();
+    }
+
+    /// The notification switches `running`'s worker reads.
+    fn switches(running: &Running, dir: &Path) -> NotificationSwitches {
+        Preferences::open(running.core.db(), dir, BACKGROUND_SERVICE).notifications()
+    }
+
+    /// The next boot reads a change the worker stores, after a reset too.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_preference_the_worker_stores_survives_a_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        assert_eq!(switches(&running, dir.path()), NotificationSwitches::ON);
+        for intent in [
+            NotificationsIntent::Open { epoch: 0, visit: 1 },
+            NotificationsIntent::Turn {
+                which: NotificationSwitchView::Idle,
+                on: false,
+            },
+        ] {
+            running.worker.send(Request::Notifications(intent));
+        }
+        // Closing answers what the worker was sent first.
         running.close();
 
         let running = open(boot_in(dir.path(), true)).await.unwrap();
-        assert_eq!(running.prefs, on);
+        let mut idle_off = NotificationSwitches::ON;
+        idle_off.idle = false;
+        assert_eq!(switches(&running, dir.path()), idle_off);
+        running.close();
+    }
+
+    /// An older build kept them in a file beside the core's data dir.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_preferences_of_an_older_build_are_moved_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("skywave-gui.json");
+        let kept = r#"{"notifications":{"all":false,"approvals":true,"idle":true,"shell":true}}"#;
+        std::fs::write(&file, kept).unwrap();
+        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        assert!(!switches(&running, dir.path()).all);
+        assert!(!file.exists());
         running.close();
     }
 
@@ -334,7 +422,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join(DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join(skywave_core::store::DB_FILE), b"not sqlite").unwrap();
+        std::fs::write(data.join(skywave_replica::store::DB_FILE), b"not sqlite").unwrap();
         let err = open(boot_in(dir.path(), false)).await.err().unwrap();
         assert!(err.unreadable, "{err:?}");
         // A retry alone fails the same way.

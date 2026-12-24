@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
+import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/sessions/delete_session_dialog.dart';
 import 'package:skywave_gui/sessions/remove_worktree_dialog.dart';
@@ -15,13 +15,21 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 class SessionRow extends StatelessWidget {
   const SessionRow({
     required this.row,
+    required this.onOpen,
+    required this.onRename,
     required this.send,
     this.markArchived = false,
     super.key,
   });
 
   final SessionRowView row;
-  final SendIntent send;
+  final VoidCallback onOpen;
+
+  /// Asks for the new name.
+  final VoidCallback onRename;
+
+  /// Sends what the menu picked, once the user confirmed what needs it.
+  final void Function(SessionsIntent intent) send;
 
   /// Mark the row when it is archived: on the all list, where archived and
   /// active rows mix.
@@ -34,7 +42,6 @@ class SessionRow extends StatelessWidget {
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: colors.onSurfaceVariant,
     );
-    final renameFailed = row.rename?.state == OutgoingState.failed;
     final compact = isCompact(context);
     // A phone shows the project folder, which the path's end would hide.
     final workdir = compact ? row.workdirName : row.workdir;
@@ -45,7 +52,7 @@ class SessionRow extends StatelessWidget {
       child: ListTile(
         leading: ExcludeSemantics(
           child: Tooltip(
-            message: row.badgeLabel,
+            message: agentStateLabel(row.state),
             child: AgentStateIcon(
               state: row.state,
               key: Key('row-state-${row.sessionId}'),
@@ -60,11 +67,11 @@ class SessionRow extends StatelessWidget {
                   text: row.title,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
-                if (row.renameLabel case final rename?)
+                if (row.rename case final rename?)
                   TextSpan(
-                    text: '  $rename',
+                    text: '  ${rename.label}',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: renameFailed ? colors.error : colors.primary,
+                      color: rename.failed ? colors.error : colors.primary,
                     ),
                   ),
               ],
@@ -152,9 +159,8 @@ class SessionRow extends StatelessWidget {
           ),
         ),
         isThreeLine: workdir != null,
-        trailing: _RowMenu(row: row, send: send),
-        onTap: () =>
-            send.act(ActionIntentOpenSession(sessionId: row.sessionId)),
+        trailing: _RowMenu(row: row, onRename: onRename, send: send),
+        onTap: onOpen,
       ),
     );
   }
@@ -170,7 +176,7 @@ const _worktreeRemovedLabel = 'worktree removed';
 /// "archived" when [markArchived] marks it, its state (unless a marker says
 /// it), the markers, where it works, and its cost and last activity.
 String rowSemanticsLabel(SessionRowView row, {bool markArchived = false}) {
-  final rename = row.renameLabel;
+  final rename = row.rename?.label;
   final saysState =
       !(row.state == AgentState.awaitingApproval &&
           row.approvalsLabel != null) &&
@@ -179,7 +185,7 @@ String rowSemanticsLabel(SessionRowView row, {bool markArchived = false}) {
     row.title,
     if (rename != null) rename.startsWith('rename') ? rename : 'rename $rename',
     if (markArchived && row.archived) 'archived',
-    if (saysState) row.badgeLabel,
+    if (saysState) agentStateLabel(row.state),
     ?row.importingLabel,
     if (row.unread > 0) _unreadLabel(row.unread),
     if (row.approvalsLabel case final approvals?) _approvalsLabel(approvals),
@@ -256,15 +262,20 @@ class _RowAction {
 }
 
 class _RowMenu extends StatelessWidget {
-  const _RowMenu({required this.row, required this.send});
+  const _RowMenu({
+    required this.row,
+    required this.onRename,
+    required this.send,
+  });
 
   final SessionRowView row;
-  final SendIntent send;
+  final VoidCallback onRename;
+  final void Function(SessionsIntent intent) send;
 
   @override
   Widget build(BuildContext context) {
-    void archive() => send.act(
-      ActionIntentSetSessionArchived(
+    void archive() => send(
+      SessionsIntentSetArchived(
         sessionId: row.sessionId,
         archived: !row.archived,
       ),
@@ -274,14 +285,9 @@ class _RowMenu extends StatelessWidget {
         _RowAction(
           icon: Icons.add,
           title: 'New session here',
-          onTap: () =>
-              send.act(ActionIntentCreateSessionLike(sessionId: row.sessionId)),
+          onTap: () => send(SessionsIntentCreateLike(sessionId: row.sessionId)),
         ),
-      _RowAction(
-        icon: Icons.edit,
-        title: 'Rename',
-        onTap: () => send(GuiIntentRenameOpen(sessionId: row.sessionId)),
-      ),
+      _RowAction(icon: Icons.edit, title: 'Rename', onTap: onRename),
       if (row.archived)
         _RowAction(icon: Icons.unarchive, title: 'Unarchive', onTap: archive)
       else
@@ -410,14 +416,16 @@ class _RowMenu extends StatelessWidget {
       title: row.title,
       everywhere: row.deletableEverywhere,
     ).then((scope) {
-      final id = row.sessionId;
-      switch (scope) {
-        case DeleteScope.thisDevice:
-          send.act(ActionIntentDeleteSessionLocally(sessionId: id));
-        case DeleteScope.everywhere:
-          send.act(ActionIntentDeleteSessionEverywhere(sessionId: id));
-        case null:
-      }
+      if (scope == null) return;
+      send(
+        SessionsIntentDelete(
+          sessionId: row.sessionId,
+          from: switch (scope) {
+            DeleteScope.thisDevice => DeleteFromView.thisDevice,
+            DeleteScope.everywhere => DeleteFromView.everywhere,
+          },
+        ),
+      );
     });
   }
 
@@ -426,7 +434,7 @@ class _RowMenu extends StatelessWidget {
       confirmed,
     ) {
       if (confirmed) {
-        send.act(ActionIntentRemoveWorktree(sessionId: row.sessionId));
+        send(SessionsIntentRemoveWorktree(sessionId: row.sessionId));
       }
     });
   }

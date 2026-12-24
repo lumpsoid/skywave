@@ -7,8 +7,8 @@ use ratatui::layout::Rect;
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
-use skywave_core::UsageLimitsView;
 use skywave_present::limits::{Body, LimitRow, body, status_line};
+use skywave_replica::UsageLimitsView;
 
 use crate::notify;
 

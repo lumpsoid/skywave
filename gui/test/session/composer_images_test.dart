@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/image_picking.dart';
-import 'package:skywave_gui/session/session_page.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
@@ -13,43 +11,26 @@ import 'rows.dart';
 final _originalPicker = pickAttachments;
 final _originalClipboard = readClipboardImage;
 
-TimelineHolder _holding() =>
-    TimelineHolder()..apply(TimelineUpdateSnapshot(sessionId: 's1', items: []));
-
-/// The session page pumped once, as `pumpSession` does but without
-/// settling: a spinner never settles, so `pumpAndSettle` would time out.
-Future<void> _pumpOnce(
-  WidgetTester tester,
-  SessionScreen screen,
-  TimelineHolder timeline,
-  List<GuiIntent> sent,
-) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      home: SessionPage(screen: screen, timeline: timeline, send: sent.add),
-    ),
-  );
-  await tester.pump();
-}
+List<TimelineRow> _holding() => [];
 
 ComposerImage _image(String sha, String name) =>
     ComposerImage(sha256: sha, path: '/no/such/$name', sizeLabel: '1 KB');
 
-ComposerView _draft({
+ComposerScreenView _draft({
   String text = '',
   int rev = 1,
+  ComposerModeView mode = ComposerModeView.agent,
+}) => composerWith(text: text, rev: rev, mode: mode);
+
+AttachmentsView _attached({
   List<ComposerImage> images = const [],
   int preparing = 0,
-  ComposerModeView mode = ComposerModeView.agent,
-}) => ComposerView(
-  text: text,
-  cursorUtf16: text.length,
-  rev: rev,
-  mode: mode,
+  List<String> refusals = const [],
+}) => AttachmentsView(
   images: images,
   files: const [],
   preparing: preparing,
-  microphone: false,
+  refusals: refusals,
 );
 
 Finder _composer() => find.byType(TextField).last;
@@ -88,97 +69,129 @@ void main() {
   });
 
   testWidgets('chips show the draft\'s images and ✕ detaches', (tester) async {
-    final sent = <GuiIntent>[];
+    final session = FakeSession(
+      attachments: _attached(
+        images: [_image('aaa', 'a.png'), _image('bbb', 'b.jpg')],
+      ),
+    );
     await pumpSession(
       tester,
-      screen: screenWith(
-        composer: _draft(
-          images: [_image('aaa', 'a.png'), _image('bbb', 'b.jpg')],
-        ),
-      ),
+      sessionId: 's1',
       timeline: _holding(),
-      sent: sent,
+      session: session,
     );
     expect(find.byTooltip('Remove image'), findsNWidgets(2));
     expect(find.byKey(const Key('detach-aaa')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('detach-bbb')));
     await tester.pump();
-    expect(sent.whereType<GuiIntentDetachImage>(), [
-      const GuiIntentDetachImage(sessionId: 's1', sha256: 'bbb'),
+    expect(session.asked, [
+      const SessionIntentDetachImage(sessionId: 's1', sha256: 'bbb'),
     ]);
   });
 
-  testWidgets('the attach button sends a file intent per picked image', (
+  testWidgets('what could not be attached is said over the field', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
+    const refusal = '“a.pdf” was not attached: the file could not be read.';
+    final session = FakeSession(attachments: _attached(refusals: [refusal]));
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
-      sent: sent,
+      session: session,
+    );
+    expect(find.text(refusal), findsOneWidget);
+    expect(_sendButton(tester).onPressed, isNull);
+
+    // As many as a drop can bring leave the field on screen.
+    session.show(
+      attachments: _attached(
+        refusals: [for (var i = 0; i < 60; i++) 'Refusal $i.'],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_composer().hitTestable(), findsOneWidget);
+
+    session.show(attachments: noAttachments);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Refusal '), findsNothing);
+  });
+
+  testWidgets('the attach button sends one intent with every picked file', (
+    tester,
+  ) async {
+    final session = FakeSession();
+    await pumpSession(
+      tester,
+      sessionId: 's1',
+      timeline: _holding(),
+      session: session,
     );
     pickAttachments = (_) async => ['/a.png', '/b.jpg'];
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attach-file')));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentAttachFile>(), [
-      const GuiIntentAttachFile(sessionId: 's1', path: '/a.png'),
-      const GuiIntentAttachFile(sessionId: 's1', path: '/b.jpg'),
+    expect(session.asked, [
+      const SessionIntentAttachFiles(
+        sessionId: 's1',
+        paths: ['/a.png', '/b.jpg'],
+      ),
     ]);
 
     // Control: a cancelled pick attaches nothing.
-    sent.clear();
+    session.sent.clear();
     pickAttachments = (_) async => [];
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attach-file')));
     await tester.pumpAndSettle();
-    expect(sent.whereType<GuiIntentAttachFile>(), isEmpty);
+    expect(session.asked, isEmpty);
   });
 
   testWidgets(
-    'an image-only draft can be sent, but not while one is preparing',
+    'an image-only draft is sent when Rust says it can be, and Send is off '
+    'while Rust says it waits',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       try {
-        final sent = <GuiIntent>[];
         final image = _image('aaa', 'a.png');
-        final timeline = _holding();
+        final session = FakeSession(
+          attachments: _attached(images: [image]),
+          composer: composerWith(canSend: true),
+        );
         await pumpSession(
           tester,
-          screen: screenWith(composer: _draft(rev: 1, images: [image])),
-          timeline: timeline,
-          sent: sent,
+          sessionId: 's1',
+          timeline: _holding(),
+          session: session,
         );
         expect(_sendButton(tester).onPressed, isNotNull);
         await tester.tap(find.byTooltip('Send'));
-        expect(sent.whereType<GuiIntentComposerSubmit>(), [
-          const GuiIntentComposerSubmit(sessionId: 's1'),
+        expect(session.asked.whereType<SessionIntentSend>(), [
+          const SessionIntentSend(sessionId: 's1', rev: 1),
         ]);
 
         // Enter sends it too.
-        sent.clear();
+        session.sent.clear();
         await tester.tap(_composer());
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(sent.whereType<GuiIntentComposerSubmit>(), hasLength(1));
+        expect(session.asked.whereType<SessionIntentSend>(), hasLength(1));
 
-        // One still being prepared: off, the spinner shown, and nothing sent.
+        // One still being prepared: off, the spinner shown, and Rust's note.
         // The spinner never settles, so this pumps once rather than settling.
-        sent.clear();
-        await _pumpOnce(
-          tester,
-          screenWith(composer: _draft(rev: 2, images: [image], preparing: 1)),
-          timeline,
-          sent,
+        session.show(
+          attachments: _attached(images: [image], preparing: 1),
+          composer: composerWith(
+            canSend: false,
+            sendNote: 'Waiting for an attachment',
+          ),
         );
+        await tester.pump();
         expect(_sendButton(tester).onPressed, isNull);
         expect(find.byKey(const ValueKey('image-preparing-0')), findsOneWidget);
-        await tester.tap(find.byTooltip('Send'));
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(sent.whereType<GuiIntentComposerSubmit>(), isEmpty);
+        expect(find.text('Waiting for an attachment'), findsOneWidget);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -186,12 +199,11 @@ void main() {
   );
 
   testWidgets('shell mode shows no attach button', (tester) async {
-    final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(composer: _draft(mode: ComposerModeView.shell)),
+      sessionId: 's1',
+      composer: _draft(mode: ComposerModeView.shell),
       timeline: _holding(),
-      sent: sent,
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -202,9 +214,9 @@ void main() {
     await tester.pumpAndSettle();
     await pumpSession(
       tester,
-      screen: screenWith(composer: _draft(rev: 2)),
+      sessionId: 's1',
+      composer: _draft(rev: 2),
       timeline: _holding(),
-      sent: sent,
     );
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
@@ -215,22 +227,21 @@ void main() {
     'Ctrl+V with an image in the clipboard attaches it',
     (tester) => _asLinux(() async {
       readClipboardImage = () async => Uint8List.fromList([1, 2, 3]);
-      final sent = <GuiIntent>[];
+      final session = FakeSession(composer: _draft(text: 'look'));
       await pumpSession(
         tester,
-        screen: screenWith(composer: _draft(text: 'look')),
+        sessionId: 's1',
         timeline: _holding(),
-        sent: sent,
+        session: session,
       );
       await tester.tap(_composer());
       await tester.pump();
       await _pressCtrlV(tester);
       await tester.pumpAndSettle();
-      expect(sent.whereType<GuiIntentAttachImageBytes>(), [
-        GuiIntentAttachImageBytes(
+      expect(session.asked, [
+        const SessionIntentAttachImageBytes(
           sessionId: 's1',
-          bytes: Uint8List.fromList([1, 2, 3]),
-          mime: 'image/png',
+          image: PastedImage(bytes: [1, 2, 3]),
         ),
       ]);
       expect(tester.widget<TextField>(_composer()).controller!.text, 'look');
@@ -248,31 +259,31 @@ void main() {
             }
             return null;
           });
-      final sent = <GuiIntent>[];
+      final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: _holding(),
-        sent: sent,
+        session: session,
       );
       await tester.tap(_composer());
       await tester.pump();
       await _pressCtrlV(tester);
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(_composer()).controller!.text, 'hello');
-      expect(sent.whereType<GuiIntentAttachImageBytes>(), isEmpty);
+      expect(session.asked, isEmpty);
     }),
   );
 
   testWidgets(
     'a dropped file is attached, in drop order',
     (tester) => _asLinux(() async {
-      final sent = <GuiIntent>[];
+      final session = FakeSession();
       await pumpSession(
         tester,
-        screen: screenWith(),
+        sessionId: 's1',
         timeline: _holding(),
-        sent: sent,
+        session: session,
       );
       tester.widget<DropTarget>(find.byType(DropTarget)).onDragDone!(
         DropDoneDetails(
@@ -282,18 +293,19 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(sent.whereType<GuiIntentAttachFile>(), [
-        const GuiIntentAttachFile(sessionId: 's1', path: '/a.png'),
-        const GuiIntentAttachFile(sessionId: 's1', path: '/b.txt'),
+      expect(session.asked, [
+        const SessionIntentAttachFiles(
+          sessionId: 's1',
+          paths: ['/a.png', '/b.txt'],
+        ),
       ]);
 
       // Control: in shell mode the drop target is off.
-      sent.clear();
       await pumpSession(
         tester,
-        screen: screenWith(composer: _draft(mode: ComposerModeView.shell)),
+        sessionId: 's1',
+        composer: _draft(mode: ComposerModeView.shell),
         timeline: _holding(),
-        sent: sent,
       );
       expect(
         tester.widget<DropTarget>(find.byType(DropTarget)).enable,
@@ -303,12 +315,12 @@ void main() {
   );
 
   testWidgets('keyboard image insertion attaches it', (tester) async {
-    final sent = <GuiIntent>[];
+    final session = FakeSession();
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding(),
-      sent: sent,
+      session: session,
     );
     final insertion = tester
         .widget<TextField>(_composer())
@@ -322,11 +334,10 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(sent.whereType<GuiIntentAttachImageBytes>(), [
-      GuiIntentAttachImageBytes(
+    expect(session.asked, [
+      const SessionIntentAttachImageBytes(
         sessionId: 's1',
-        bytes: Uint8List.fromList([9]),
-        mime: 'image/png',
+        image: PastedImage(bytes: [9]),
       ),
     ]);
   });

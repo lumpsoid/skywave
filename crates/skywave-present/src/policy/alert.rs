@@ -4,7 +4,7 @@
 //! head's; an approval alert names the session, never what the agent wants
 //! to run. A shell alert names the command the user ran themselves.
 
-use skywave_core::{Attention, RunWhen, SessionId};
+use skywave_replica::{Attention, RunWhen, SessionId};
 
 use crate::format::shell_end_label;
 use crate::text::bidi_escape;
@@ -244,7 +244,7 @@ impl IdleWatcher {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{
+    use skywave_replica::{
         ApprovalId, IdleAlert, PendingApprovalRef, SessionId, ShellAlert, ShellEnd,
     };
 

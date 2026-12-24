@@ -1,7 +1,7 @@
 //! What the app leaving or returning to the screen, and the background
 //! service starting or stopping, do to the core. Dart and Kotlin only
-//! report them (`AppBackgrounded`, `AppForegrounded`, `BackgroundService`);
-//! [`Awake`] decides.
+//! report them (`LifecycleIntent`); [`Awake`] decides, and `run.rs`, which
+//! holds the engine, makes its calls.
 //!
 //! On a phone the system may freeze or kill a backgrounded app, so the
 //! engine's network loops are paused while nothing holds the link, and the
@@ -15,17 +15,11 @@
 //!
 //! Leaving is treated like quitting on every platform, held or not: the
 //! system may kill a phone app within the draft saver's debounce, and a
-//! desktop window can be closed from the background. So the unsaved draft
-//! is saved and what was seen is marked read at once, both forced, as the
-//! TUI does on quit. They go to the dispatcher before the suspend; suspend
-//! only pauses the network loops, and a dispatch still writes the store
-//! after it.
-//!
-//! Closing (the hub task stopping, whatever stopped it) saves and marks the
-//! same way, without counting on Dart having reported the app leaving
-//! first: closing the core applies every action still queued, these last.
-
-use skywave_core::Action;
+//! desktop window can be closed from the background. So the session page
+//! saves its unsaved draft and marks what was seen read at once, on the
+//! worker's `OnScreen(false)`, and again on its `Stop` when the hub task
+//! stops, whatever stopped it; suspend only pauses the network loops, and the
+//! worker still writes the store after it.
 
 /// The kind of platform, as far as the app's lifecycle goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,23 +42,18 @@ impl Target {
 pub enum Moved {
     Backgrounded,
     Foregrounded,
-    /// The hub is stopping: the core closes next.
-    Closed,
 }
 
 /// What to do to the core, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
-    /// Save the open session's unsaved draft now, without the debounce.
-    SaveDraft,
-    /// Mark what the open session shows read now, unthrottled.
-    MarkRead,
-    /// `Core::suspend`.
+    /// `SyncEngine::suspend`.
     Suspend,
     /// `Core::resume`.
     Resume,
-    /// Hand the action to the dispatcher.
-    Dispatch(Action),
+    /// Cut a backoff wait short (`Action::RetryNow`, which the worker
+    /// dispatches).
+    RetryNow,
 }
 
 /// What keeps the link up.
@@ -114,11 +103,7 @@ impl Awake {
     /// The calls the app's move makes.
     pub fn moved(&mut self, moved: Moved) -> Vec<Call> {
         match moved {
-            Moved::Backgrounded => {
-                let mut calls = vec![Call::SaveDraft, Call::MarkRead];
-                calls.extend(self.set(Holder::Visible, false));
-                calls
-            }
+            Moved::Backgrounded => self.set(Holder::Visible, false),
             Moved::Foregrounded => {
                 // Coming on screen while the service held the link: it ran
                 // all along, maybe deep in a backoff wait. The user looking
@@ -129,12 +114,10 @@ impl Awake {
                     && self.holds(Holder::Service);
                 let mut calls = self.set(Holder::Visible, true);
                 if retry {
-                    calls.push(Call::Dispatch(Action::RetryNow));
+                    calls.push(Call::RetryNow);
                 }
                 calls
             }
-            // No suspend: the core shuts down right after.
-            Moved::Closed => vec![Call::SaveDraft, Call::MarkRead],
         }
     }
 
@@ -161,7 +144,7 @@ impl Awake {
             (Target::Mobile, true, false) => vec![Call::Suspend],
             // Resumed, the link starts over from `Connecting`; the retry
             // cuts short a backoff wait that began before the suspend.
-            (Target::Mobile, false, true) => vec![Call::Resume, Call::Dispatch(Action::RetryNow)],
+            (Target::Mobile, false, true) => vec![Call::Resume, Call::RetryNow],
             (Target::Mobile, ..) => Vec::new(),
         }
     }
@@ -171,10 +154,8 @@ impl Awake {
 mod tests {
     use super::*;
 
-    const SAVE: [Call; 2] = [Call::SaveDraft, Call::MarkRead];
-
     fn resume() -> Vec<Call> {
-        vec![Call::Resume, Call::Dispatch(Action::RetryNow)]
+        vec![Call::Resume, Call::RetryNow]
     }
 
     #[test]
@@ -188,20 +169,17 @@ mod tests {
     }
 
     #[test]
-    fn mobile_saves_then_suspends_away_and_resumes_then_retries_on_return() {
+    fn mobile_suspends_away_and_resumes_then_retries_on_return() {
         let mut awake = Awake::new(Target::Mobile);
-        assert_eq!(
-            awake.moved(Moved::Backgrounded),
-            vec![Call::SaveDraft, Call::MarkRead, Call::Suspend]
-        );
+        assert_eq!(awake.moved(Moved::Backgrounded), vec![Call::Suspend]);
         assert_eq!(awake.moved(Moved::Foregrounded), resume());
     }
 
     #[test]
-    fn mobile_with_the_service_running_saves_away_but_does_not_suspend() {
+    fn mobile_with_the_service_running_does_not_suspend_away() {
         let mut awake = Awake::new(Target::Mobile);
         assert_eq!(awake.service(true), vec![]);
-        assert_eq!(awake.moved(Moved::Backgrounded), SAVE);
+        assert_eq!(awake.moved(Moved::Backgrounded), vec![]);
     }
 
     #[test]
@@ -227,10 +205,7 @@ mod tests {
         let mut awake = Awake::new(Target::Mobile);
         awake.service(true);
         awake.moved(Moved::Backgrounded);
-        assert_eq!(
-            awake.moved(Moved::Foregrounded),
-            vec![Call::Dispatch(Action::RetryNow)]
-        );
+        assert_eq!(awake.moved(Moved::Foregrounded), vec![Call::RetryNow]);
     }
 
     #[test]
@@ -245,30 +220,19 @@ mod tests {
         awake.moved(Moved::Backgrounded);
         assert_eq!(awake.service(false), vec![Call::Suspend]);
         assert_eq!(awake.service(false), vec![]);
-        assert_eq!(awake.moved(Moved::Backgrounded), SAVE, "already away");
+        assert_eq!(awake.moved(Moved::Backgrounded), vec![], "already away");
     }
 
     #[test]
     fn desktop_never_suspends_or_resumes() {
         let mut awake = Awake::new(Target::Desktop);
-        assert_eq!(awake.moved(Moved::Backgrounded), SAVE);
+        assert_eq!(awake.moved(Moved::Backgrounded), vec![]);
         assert_eq!(awake.service(true), vec![]);
         assert_eq!(awake.service(false), vec![]);
-        assert_eq!(awake.moved(Moved::Backgrounded), SAVE);
+        assert_eq!(awake.moved(Moved::Backgrounded), vec![]);
         assert_eq!(awake.moved(Moved::Foregrounded), vec![]);
         assert_eq!(awake.service(true), vec![]);
         assert_eq!(awake.moved(Moved::Foregrounded), vec![]);
-    }
-
-    #[test]
-    fn closing_saves_and_marks_on_every_target() {
-        for target in [Target::Mobile, Target::Desktop] {
-            for running in [false, true] {
-                let mut awake = Awake::new(target);
-                awake.service(running);
-                assert_eq!(awake.moved(Moved::Closed), SAVE);
-            }
-        }
     }
 
     #[test]

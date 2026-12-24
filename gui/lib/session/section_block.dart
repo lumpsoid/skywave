@@ -48,12 +48,7 @@ class SectionBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final base = theme.textTheme.bodySmall!.copyWith(
-      fontFamily: monoFamily,
-      fontFamilyFallback: monoFallback,
-      height: 1.35,
-      color: theme.colorScheme.onSurface,
-    );
+    final base = LineBox.textStyle(context);
     final numbers = base.copyWith(color: colors.muted);
     final lines = section.lines;
     final width = section.numbered
@@ -79,46 +74,32 @@ class SectionBlock extends StatelessWidget {
             ),
           )
         else if (lines.isNotEmpty)
-          Container(
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withValues(
-                alpha: 0.6,
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              primary: false,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final (i, line) in lines.indexed)
-                    Text.rich(
-                      key: i == currentLine ? currentLineKey : null,
+          LineBox(
+            children: [
+              for (final (i, line) in lines.indexed)
+                Text.rich(
+                  key: i == currentLine ? currentLineKey : null,
+                  TextSpan(
+                    children: [
+                      if (section.numbered)
+                        TextSpan(
+                          text:
+                              '${'${section.firstLine + i}'.padLeft(width)}  ',
+                          style: numbers,
+                        ),
                       TextSpan(
-                        children: [
-                          if (section.numbered)
-                            TextSpan(
-                              text:
-                                  '${'${section.firstLine + i}'.padLeft(width)}  ',
-                              style: numbers,
-                            ),
-                          TextSpan(
-                            style: colors.line(line.style, base),
-                            children: highlighted(
-                              line.text,
-                              hits[i] ?? const [],
-                              mark ?? base,
-                            ),
-                          ),
-                        ],
+                        style: colors.line(line.style, base),
+                        children: highlighted(
+                          line.text,
+                          hits[i] ?? const [],
+                          mark ?? base,
+                        ),
                       ),
-                      softWrap: false,
-                    ),
-                ],
-              ),
-            ),
+                    ],
+                  ),
+                  softWrap: false,
+                ),
+            ],
           ),
         if (section.note != null || blob != null || section.cutShort)
           Padding(
@@ -151,6 +132,44 @@ class SectionBlock extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Lines of text in a tinted box, which scrolls sideways where one is too
+/// long: give each `softWrap: false` and [textStyle].
+class LineBox extends StatelessWidget {
+  const LineBox({required this.children, super.key});
+
+  final List<Widget> children;
+
+  static TextStyle textStyle(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.textTheme.bodySmall!.copyWith(
+      fontFamily: monoFamily,
+      fontFamilyFallback: monoFallback,
+      height: 1.35,
+      color: theme.colorScheme.onSurface,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest
+            .withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        primary: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      ),
     );
   }
 }

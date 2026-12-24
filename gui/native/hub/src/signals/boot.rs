@@ -1,4 +1,4 @@
-use rinf::{DartSignal, RustSignal};
+use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 /// Sent by Dart at app start and to retry a failed boot. `dir` is the app's
@@ -16,9 +16,21 @@ pub struct Boot {
 }
 
 /// The core is open and the hub task runs. Answers every [`Boot`] from then
-/// on, without opening the core again.
-#[derive(Serialize, RustSignal)]
-pub struct Booted;
+/// on, without opening the core again. `start` is the page at the bottom of
+/// Dart's stack: the core's rule, as it stands at this boot.
+#[derive(Debug, Clone, PartialEq, Serialize, RustSignal)]
+pub struct Booted {
+    pub start: StartPageView,
+}
+
+/// The page the app starts on (`skywave_pages::pages::start::StartPage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum StartPageView {
+    /// The device never paired: the pairing page, without back. Once it
+    /// paired, Dart puts the session list in its place.
+    Pairing,
+    SessionList,
+}
 
 /// The core could not be opened. Dart shows `message` instead of the startup
 /// page and may send [`Boot`] again to retry. `unreadable`: the local data is
@@ -30,17 +42,17 @@ pub struct BootFailed {
     pub unreadable: bool,
 }
 
-/// The hub panicked (its task, or the dispatch thread): `message` is the
+/// The hub panicked (its task, the worker's thread or the sync engine): `message` is the
 /// panic's. The core is closed and nothing the GUI sends is acted on until
 /// Dart sends [`Boot`] again, which opens the core afresh and answers
 /// [`Booted`] (or [`BootFailed`]). Off screen with the background service
 /// holding the link, the hub reopens the core itself, once, and answers
 /// [`Booted`] (or [`BootFailed`]) unasked.
 ///
-/// `epoch` counts the failures in this process. Dart answers each at once
-/// with `GuiIntent::HubFailedSeen` of the same `epoch`: the intents it sent
-/// before that were meant for the head that failed, and the new head drops
-/// them.
+/// `epoch` counts the failures in this process. Each page's `Open` carries
+/// the last one Dart saw, and each page's channel drops its intents until an
+/// `Open` of the current epoch: those sent before were meant for the hub
+/// that failed.
 #[derive(Debug, Serialize, RustSignal)]
 pub struct HubFailed {
     pub message: String,

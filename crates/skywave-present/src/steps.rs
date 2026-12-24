@@ -12,7 +12,7 @@
 //! Pure: a head keeps which runs the user unfolded and lays its rows out
 //! from [`runs`].
 
-use skywave_core::{
+use skywave_replica::{
     ApprovalStatus, Entry, ImportedEntry, Seq, TimelineItem, ToolKind, ToolOutcome, ToolView,
 };
 
@@ -251,7 +251,7 @@ fn cut(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use skywave_core::{ApprovalId, CallId, SubagentStatus, ToolApproval};
+    use skywave_replica::{ApprovalId, CallId, SubagentStatus, ToolApproval};
 
     use super::*;
     use crate::policy::tests::{logged, message};

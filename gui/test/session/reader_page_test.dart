@@ -2,14 +2,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/reader_page.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
 
-TimelineHolder holding(List<TimelineRow> rows) =>
-    TimelineHolder()
-      ..apply(TimelineUpdateSnapshot(sessionId: 's1', items: rows));
+List<TimelineRow> holding(List<TimelineRow> rows) => rows;
 
 MarkdownBlock paragraphBlock(String text) => MarkdownBlock(
   kind: MarkdownKindParagraph(
@@ -51,11 +48,12 @@ Finder timelineScrollable() => find
 double timelineOffset(WidgetTester tester) =>
     tester.state<ScrollableState>(timelineScrollable()).position.pixels;
 
-/// Opens the reader on the row keyed `s:1` of [timeline] from a button.
+/// Opens the reader on the row keyed `s:1` of the session page [shown]
+/// from a button, recording what it sends in [sent].
 Future<void> pumpOpenReader(
   WidgetTester tester, {
-  required TimelineHolder timeline,
-  required List<GuiIntent> sent,
+  required ValueNotifier<SessionShownPage?> shown,
+  required List<SessionIntent> sent,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -64,9 +62,9 @@ Future<void> pumpOpenReader(
           builder: (context) => TextButton(
             onPressed: () => showReader(
               context,
-              timeline: timeline,
+              shown: shown,
               rowKey: 's:1',
-              send: sent.add,
+              sendSession: sent.add,
             ),
             child: const Text('open'),
           ),
@@ -116,13 +114,7 @@ void main() {
           else
             anyRow('s:$n', RowKind.agentMessage, 'row $n', author: 'agent'),
       ]);
-      final sent = <GuiIntent>[];
-      await pumpSession(
-        tester,
-        screen: screenWith(),
-        timeline: timeline,
-        sent: sent,
-      );
+      await pumpSession(tester, sessionId: 's1', timeline: timeline);
 
       final corner = find.byKey(const Key('readable-corner'));
       await tester.scrollUntilVisible(
@@ -175,12 +167,7 @@ void main() {
         markdown: [headingBlock(1, 'Plan'), paragraphBlock('the body')],
       ),
     ]);
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: timeline,
-      sent: <GuiIntent>[],
-    );
+    await pumpSession(tester, sessionId: 's1', timeline: timeline);
 
     await tester.tapAt(
       authorOf(tester, find.byKey(const Key('readable-corner'))),
@@ -204,12 +191,7 @@ void main() {
     final timeline = holding([
       anyRow('s:1', RowKind.agentMessage, 'short', author: 'agent'),
     ]);
-    await pumpSession(
-      tester,
-      screen: screenWith(),
-      timeline: timeline,
-      sent: <GuiIntent>[],
-    );
+    await pumpSession(tester, sessionId: 's1', timeline: timeline);
     expect(find.byKey(const Key('readable-corner')), findsNothing);
 
     await tester.tapAt(
@@ -243,8 +225,12 @@ void main() {
         ],
       ),
     ]);
-    final sent = <GuiIntent>[];
-    await pumpOpenReader(tester, timeline: timeline, sent: sent);
+    final sent = <SessionIntent>[];
+    await pumpOpenReader(
+      tester,
+      shown: ValueNotifier(FakeSession(rows: timeline).page()),
+      sent: sent,
+    );
 
     await tester.tap(find.byTooltip('Outline'));
     await tester.pumpAndSettle();
@@ -257,7 +243,10 @@ void main() {
 
     await tester.tap(find.byTooltip('Copy message'));
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentCopy(key: 's:1', what: CopyWhat.main));
+    expect(
+      sent.last,
+      const SessionIntentCopy(sessionId: 's1', key: 's:1', what: CopyWhat.main),
+    );
   });
 
   testWidgets('a long message shows its start until the hub sends it whole', (
@@ -278,41 +267,44 @@ void main() {
         markdown: [paragraphBlock('the start')],
       ),
     ]);
-    final sent = <GuiIntent>[];
-    await pumpOpenReader(tester, timeline: timeline, sent: sent);
+    final session = FakeSession(rows: timeline);
+    final shown = ValueNotifier<SessionShownPage?>(session.page());
+    final sent = <SessionIntent>[];
+    await pumpOpenReader(tester, shown: shown, sent: sent);
 
     expect(find.text('the start', findRichText: true), findsOneWidget);
     expect(find.byKey(const Key('reader-read-all')), findsOneWidget);
     await tester.tap(find.byKey(const Key('reader-read-all')));
     await tester.pumpAndSettle();
-    expect(sent.last, const GuiIntentExpandItem(key: 's:1'));
-
-    timeline.apply(
-      TimelineUpdateUpserted(
-        key: 's:1',
-        index: 0,
-        item: anyRow(
-          's:1',
-          RowKind.agentMessage,
-          'the whole',
-          author: 'agent',
-          readable: true,
-          expandable: true,
-          expanded: true,
-          sections: [
-            SectionView(
-              format: SectionFormat.text,
-              numbered: false,
-              firstLine: 1,
-              input: false,
-              lines: const [],
-              markdown: [paragraphBlock('the whole')],
-              cutShort: false,
-            ),
-          ],
-        ),
-      ),
+    expect(
+      sent.last,
+      const SessionIntentExpandItem(sessionId: 's1', key: 's:1'),
     );
+
+    session.rows = [
+      anyRow(
+        's:1',
+        RowKind.agentMessage,
+        'the whole',
+        author: 'agent',
+        readable: true,
+        expandable: true,
+        expanded: true,
+        readerSection: 0,
+        sections: [
+          SectionView(
+            format: SectionFormat.text,
+            numbered: false,
+            firstLine: 1,
+            input: false,
+            lines: const [],
+            markdown: [paragraphBlock('the whole')],
+            cutShort: false,
+          ),
+        ],
+      ),
+    ];
+    shown.value = session.page();
     await tester.pumpAndSettle();
 
     final reader = find.byType(ReaderView);

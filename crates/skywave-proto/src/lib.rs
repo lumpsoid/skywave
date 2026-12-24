@@ -1,4 +1,4 @@
-//! Skywave wire types, shared by `skywaved` and `skywave-core`.
+//! Skywave wire types, shared by `skywaved` and `skywave-replica`.
 //!
 //! Encoded as JSON for the MVP. Large content is never inlined; it travels as
 //! a [`BlobRef`] and is fetched separately. No type here names a concrete
@@ -278,8 +278,31 @@ macro_rules! uuid_id {
                 Self(uuid)
             }
         }
+
+        /// Any UUID in text form; an id has no rule beyond that.
+        impl std::str::FromStr for $name {
+            type Err = InvalidId;
+
+            fn from_str(text: &str) -> Result<Self, InvalidId> {
+                Uuid::parse_str(text)
+                    .map(Self)
+                    .map_err(|_| InvalidId(text.to_owned()))
+            }
+        }
     };
 }
+
+/// Text that is not an id: not a UUID. Holds the rejected input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidId(pub String);
+
+impl std::fmt::Display for InvalidId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not an id: {:?}", self.0)
+    }
+}
+
+impl std::error::Error for InvalidId {}
 
 uuid_id!(
     /// Identifies a session. Its events live in the server's global log (D12).

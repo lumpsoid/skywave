@@ -10,10 +10,6 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
-use skywave_core::{
-    ApprovalPrompt, ApprovalStatus, BlobView, Entry, Link, Outgoing, QuestionPrompt,
-    RuleSuggestion, RunWhen, SessionState, SessionUsage, SessionView, TimelineItem, ToolView,
-};
 use skywave_present::format::{
     AMBIENT_WORD, BackgroundRow, COMPACTING_LABEL, LOOPS_NOTE, NOTHING_RUNNING, SAVED_IN_FOLDER,
     StopAction, TRAIL_SEPARATOR, agent_effort_label, agent_mode_label, agent_model_label,
@@ -27,6 +23,10 @@ use skywave_present::sections::{
     ItemKey, Section, approval_lost, asked_note, gated_item, sections, tool_sections,
 };
 use skywave_present::text::clean;
+use skywave_replica::{
+    ApprovalPrompt, ApprovalStatus, BlobView, Entry, Link, Outgoing, QuestionPrompt,
+    RuleSuggestion, RunWhen, SessionState, SessionUsage, SessionView, TimelineItem, ToolView,
+};
 
 use super::timeline::{
     approval_state, detail_lines, glyph, head_lines, preview_lines, rule_index, title_spans, wrap,
@@ -230,7 +230,7 @@ fn status_line(session: &SessionView, ui: &SessionUi, width: usize) -> Line<'sta
             ));
         }
     }
-    if let Some(hint) = viewing_hint(session) {
+    if let Some(hint) = viewing_hint(&session.contexts, session.context, session.viewing) {
         spans.push(Span::raw(format!(" · {}", clean(&hint))).yellow());
     }
     // Read-only: only what was granted here; `?` lists them.
@@ -244,7 +244,7 @@ fn status_line(session: &SessionView, ui: &SessionUi, width: usize) -> Line<'sta
     }
     // While the prompt is open, the footer shows it instead.
     if let Some(search) = ui.shown.search.as_ref().filter(|s| !s.editing) {
-        spans.push(Span::raw(format!(" · {}", search.status(session))).yellow());
+        spans.push(Span::raw(format!(" · {}", search.status(&session.timeline))).yellow());
         if search.wrapped {
             spans.push(Span::raw(" · search wrapped").yellow().bold());
         }

@@ -1,65 +1,90 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/session/look.dart';
-import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// Opens a run's whole output over the session: Rust sends it in the run's
-/// row while it is expanded (`ExpandShellRun`, which downloads the output
-/// if needed), and stops once the view closes (`CollapseShellRun`).
+/// Opens a run's whole output over the session: Rust sends it in the run
+/// while it is expanded (`ExpandShellRun`, which downloads the output if
+/// needed), and stops once the view closes (`CollapseShellRun`).
 Future<void> showShellOutput(
   BuildContext context, {
   required String sessionId,
   required String runKey,
-  required ShellHolder shell,
-  required SendIntent send,
+  required ValueListenable<SessionShownPage?> shown,
+  required AppBarLink link,
+  required ValueChanged<SessionIntent> sendSession,
+  required void Function(BlobTargetView target) onCrop,
 }) async {
-  send(GuiIntentExpandShellRun(sessionId: sessionId, runId: runKey));
+  sendSession(SessionIntentExpandShellRun(sessionId: sessionId, runId: runKey));
   await showDialog<void>(
     context: context,
     builder: (_) => Dialog.fullscreen(
       child: ShellOutputView(
         sessionId: sessionId,
         runKey: runKey,
-        shell: shell,
-        send: send,
+        shown: shown,
+        link: link,
+        sendSession: sendSession,
+        onCrop: onCrop,
       ),
     ),
   );
-  send(GuiIntentCollapseShellRun(sessionId: sessionId, runId: runKey));
+  sendSession(
+    SessionIntentCollapseShellRun(sessionId: sessionId, runId: runKey),
+  );
 }
 
-/// One run's whole output, ANSI stripped, as its row carries it: line by
-/// line, selectable, with a copy of all of it and its delete and crop
-/// menu. While the output is still downloading, where that stands and its
-/// Download button.
+/// One run's whole output, ANSI stripped, as the session page carries it:
+/// line by line, selectable, with a copy of all of it (what the copy came
+/// to said under the header) and its delete and crop menu. While the output
+/// is still downloading, where that stands and its Download button.
 class ShellOutputView extends StatelessWidget {
   const ShellOutputView({
+    required this.link,
     required this.sessionId,
     required this.runKey,
-    required this.shell,
-    required this.send,
+    required this.shown,
+    required this.sendSession,
+    required this.onCrop,
     super.key,
   });
 
+  final AppBarLink link;
+
   final String sessionId;
   final String runKey;
-  final ShellHolder shell;
-  final SendIntent send;
+
+  /// The session page as Rust last sent it.
+  final ValueListenable<SessionShownPage?> shown;
+  final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: shell,
-      builder: (context, _) {
-        final run = shell.runs.where((run) => run.key == runKey).firstOrNull;
+    return ValueListenableBuilder(
+      valueListenable: shown,
+      builder: (context, page, _) {
+        final run = page?.shell.where((run) => run.key == runKey).firstOrNull;
+        final note = switch (page?.rowEffect) {
+          RowEffectView(
+            :final key,
+            kind: RowEffectKindCopy(:final note) ||
+                RowEffectKindNote(:final note),
+          )
+              when key == 'r:$runKey' =>
+            note,
+          _ => null,
+        };
         return Scaffold(
           appBar: AppBar(
             leading: const CloseButton(),
             toolbarHeight: LinkTitle.toolbarHeight(context),
-            flexibleSpace: const LinkProgress(),
+            flexibleSpace: LinkProgress(link: link),
             title: LinkTitle(
               title: Text(
                 run?.command.split('\n').first ?? 'Shell output',
@@ -70,7 +95,7 @@ class ShellOutputView extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              send: send,
+              link: link,
             ),
             actions: [
               IconButton(
@@ -78,8 +103,8 @@ class ShellOutputView extends StatelessWidget {
                 tooltip: 'Copy output',
                 onPressed: run == null
                     ? null
-                    : () => send(
-                        GuiIntentCopyShellOutput(
+                    : () => sendSession(
+                        SessionIntentCopyShellOutput(
                           sessionId: sessionId,
                           runId: runKey,
                         ),
@@ -89,16 +114,35 @@ class ShellOutputView extends StatelessWidget {
               if (run?.target case final target?)
                 BlobMenu(
                   target: target,
-                  send: send,
+                  onDelete: (blobId) => sendSession(
+                    SessionIntentDeleteBlob(
+                      sessionId: sessionId,
+                      blobId: blobId,
+                    ),
+                  ),
+                  onDiscard: (commandId) => sendSession(
+                    SessionIntentDiscard(
+                      sessionId: sessionId,
+                      commandId: commandId,
+                    ),
+                  ),
                   // This view is a dialog over the session: it would
                   // cover the crop page.
-                  beforeCrop: () => Navigator.of(context).pop(),
+                  onCrop: (target) {
+                    Navigator.of(context).pop();
+                    onCrop(target);
+                  },
                 ),
             ],
           ),
           body: run == null
               ? const Center(child: Text('This run is gone.'))
-              : _Body(run: run, send: send),
+              : _Body(
+                  sessionId: sessionId,
+                  run: run,
+                  note: note,
+                  sendSession: sendSession,
+                ),
         );
       },
     );
@@ -106,10 +150,19 @@ class ShellOutputView extends StatelessWidget {
 }
 
 class _Body extends StatefulWidget {
-  const _Body({required this.run, required this.send});
+  const _Body({
+    required this.sessionId,
+    required this.run,
+    required this.note,
+    required this.sendSession,
+  });
 
-  final ShellRunRow run;
-  final SendIntent send;
+  final String sessionId;
+  final ShellRunView run;
+
+  /// What the user's last copy of it came to.
+  final String? note;
+  final ValueChanged<SessionIntent> sendSession;
 
   @override
   State<_Body> createState() => _BodyState();
@@ -147,6 +200,12 @@ class _BodyState extends State<_Body> {
               ),
               if (widget.run.wholeNote case final note?)
                 Text(note, style: small),
+              if (widget.note case final note?)
+                Text(
+                  note,
+                  key: const Key('shell-output-note'),
+                  style: theme.textTheme.labelSmall,
+                ),
             ],
           ),
         ),
@@ -159,8 +218,11 @@ class _BodyState extends State<_Body> {
                       if (output != null) Text(output.label, style: small),
                       if (output != null && output.canDownload)
                         TextButton(
-                          onPressed: () => widget.send.act(
-                            ActionIntentDownloadBlob(blobId: output.blobId),
+                          onPressed: () => widget.sendSession(
+                            SessionIntentDownloadBlob(
+                              sessionId: widget.sessionId,
+                              blobId: output.blobId,
+                            ),
                           ),
                           child: const Text('Download'),
                         ),
@@ -184,7 +246,8 @@ class _BodyState extends State<_Body> {
 }
 
 /// The lines of a run's whole output, split once per distinct text: the
-/// view rebuilds on every shell update, and the text can be 512 KiB.
+/// view rebuilds on every screen of the session's, and the text can be
+/// 512 KiB.
 class OutputLines {
   String? _of;
   List<String> _lines = const [];

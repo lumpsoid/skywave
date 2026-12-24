@@ -2,13 +2,13 @@
 
 use std::process::{Command, Stdio};
 
-use skywave_core::{PROTOCOL_VERSION, Store};
+use skywave_replica::{PROTOCOL_VERSION, Store};
 
 #[test]
 fn unreadable_local_data_names_the_reset_flag_and_exits() {
     let dir = tempfile::tempdir().unwrap();
     drop(Store::open(dir.path()).unwrap());
-    rusqlite::Connection::open(dir.path().join(skywave_core::store::DB_FILE))
+    rusqlite::Connection::open(dir.path().join(skywave_replica::store::DB_FILE))
         .unwrap()
         .execute(
             "UPDATE protocol_stamp SET version = ?1",

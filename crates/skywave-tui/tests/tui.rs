@@ -3,7 +3,7 @@
 //! in through `core.seam()`, and frames are checked on ratatui's
 //! `TestBackend`.
 
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
@@ -12,12 +12,6 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
-use skywave_core::workdir::{WorkdirAnswer, WorkdirAsk};
-use skywave_core::{
-    Action, ApprovalId, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core, Decision,
-    Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, PairedCredentials, PairedLink,
-    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, ViewState, WorkdirPane,
-};
 use skywave_present::format::took_label;
 use skywave_present::sections::{ItemKey, delivery, find};
 use skywave_proto::{
@@ -28,10 +22,16 @@ use skywave_proto::{
     SessionState as LogState, ShellEnd, ToolCall, ToolDisplay, ToolKind, ToolResult, TurnUsage,
     limits,
 };
-use skywave_tui::App;
+use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
+use skywave_replica::{
+    Action, ApprovalId, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core, Decision,
+    Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, PairedCredentials, PairedLink,
+    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, WorkdirPane,
+};
 use skywave_tui::app::{Anchor, DRAFT_SAVE_AFTER, Field, PromptKind, READ_MARK_EVERY};
 use skywave_tui::clipboard::{self, Clip};
 use skywave_tui::ui;
+use skywave_tui::{App, Snapshot};
 
 const FP: &str = "ab:cd:ef";
 
@@ -41,7 +41,8 @@ struct Harness {
     core: Core,
     seam: Seam,
     requests: Receiver<Request>,
-    views: Receiver<ViewState>,
+    /// What [`Core::changes`] said when the app last read the core.
+    changes: u64,
     app: App,
     t0: Instant,
 }
@@ -55,16 +56,15 @@ impl Harness {
         let core = Core::open_detached(dir.path()).unwrap();
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
-        let (tx, views) = mpsc::channel();
-        core.subscribe(move |view| tx.send(view).unwrap());
+        let changes = core.changes();
         let t0 = Instant::now();
-        let app = App::new(views.recv().unwrap());
+        let app = App::new(Snapshot::read(&core));
         Harness {
             dir,
             core,
             seam,
             requests,
-            views,
+            changes,
             app,
             t0,
         }
@@ -100,7 +100,7 @@ impl Harness {
     /// Makes every enqueue fail (`true`), as a full disk would, or work
     /// again.
     fn fail_enqueue(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_core::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
@@ -113,7 +113,7 @@ impl Harness {
     /// Makes every draft save fail (`true`), as a full disk would, or work
     /// again.
     fn fail_draft_save(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_core::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full_drafts BEFORE INSERT ON drafts BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
@@ -125,7 +125,7 @@ impl Harness {
 
     /// The draft the core keeps for the open session.
     fn core_draft(&self) -> Option<Draft> {
-        match self.core.view().screen {
+        match self.core.screen() {
             Screen::Session(view) => view.draft,
             other => panic!("expected the session screen, got {other:?}"),
         }
@@ -142,23 +142,14 @@ impl Harness {
         h
     }
 
-    /// Takes the snapshots the core pushed, then asks for what expanded
-    /// items need, as the event loop does; until a fetch brings no new
-    /// snapshot.
+    /// Reads the core if it changed, then asks for what expanded items
+    /// need, as the event loop does; until a fetch changes nothing.
     fn sync(&mut self) {
-        let mut fetched = false;
         loop {
-            match self.views.try_recv() {
-                Ok(view) => {
-                    self.app.set_view(view);
-                    fetched = false;
-                }
-                Err(TryRecvError::Empty) if fetched => return,
-                Err(TryRecvError::Empty) => {
-                    skywave_tui::fetch_expanded(&mut self.app, &self.core);
-                    fetched = true;
-                }
-                Err(TryRecvError::Disconnected) => panic!("core gone"),
+            skywave_tui::refresh(&mut self.app, &self.core, &mut self.changes);
+            skywave_tui::fetch_expanded(&mut self.app, &self.core);
+            if self.core.changes() == self.changes {
+                return;
             }
         }
     }
@@ -538,6 +529,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
     let mut h = Harness::paired();
     h.core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/a".into(),
             worktree: None,
@@ -545,6 +537,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
         .unwrap();
     h.core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/b".into(),
             worktree: None,
@@ -556,7 +549,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
         attempt: 3,
         retry_at: t0 + TimeDelta::seconds(5),
         offline_since: t0,
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_eq!(
@@ -570,6 +563,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
     // Another snapshot in the same wait does not restart the countdown.
     h.core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/c".into(),
             worktree: None,
@@ -603,7 +597,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
         attempt: 4,
         retry_at: later + TimeDelta::seconds(10),
         offline_since: t0,
-        reason: skywave_core::LinkFailure::ServerError(503),
+        reason: skywave_replica::LinkFailure::ServerError(503),
     });
     h.sync();
     // It says why this attempt failed, not the first one.
@@ -650,7 +644,11 @@ fn settings_change_the_server_address_without_re_pairing() {
         })
     );
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
-    assert_eq!(h.drain_requests(), vec![Request::Connect]);
+    let requests = h.drain_requests();
+    assert!(
+        matches!(requests[..], [Request::Connect(_)]),
+        "{requests:?}"
+    );
     let screen = h.screen();
     assert_contains(&screen, "Server:      10.0.0.7:7443");
     assert!(matches!(h.app.view().screen, Screen::Settings(_)));
@@ -730,7 +728,11 @@ fn identity_faults_get_the_re_pair_screen_saying_why() {
     assert_contains(&screen, "try again");
     h.drain_requests();
     assert_eq!(h.key_with(ctrl('r')), Some(Action::RetryNow));
-    assert_eq!(h.drain_requests(), vec![Request::Connect]);
+    let requests = h.drain_requests();
+    assert!(
+        matches!(requests[..], [Request::Connect(_)]),
+        "{requests:?}"
+    );
 
     h.seam
         .set_link(PairedLink::Rejected(LinkRejection::NameMismatch));
@@ -1008,7 +1010,10 @@ fn settings_toggle_the_blob_policy_through_the_core() {
     );
     assert_eq!(
         h.drain_requests(),
-        vec![Request::BlobPolicyChanged(BlobPolicy::Eager)]
+        vec![Request::BlobPolicyChanged {
+            policy: BlobPolicy::Eager,
+            blobs: Vec::new(),
+        }]
     );
     assert_contains(&h.screen(), "(•) Eager");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -1198,12 +1203,8 @@ fn create_session_goes_from_queued_to_the_real_row() {
     // The listings the typing asked for; Enter asks for none.
     h.drain_requests();
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            conversation: None,
-            workdir: "/srv/new".into(),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/new".into(), None, None))
     );
     assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
@@ -1507,12 +1508,8 @@ fn tab_fills_in_the_only_directory() {
     assert!(!popup(&h.screen()).is_empty());
     // Enter, with no row highlighted, creates the session as usual.
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            conversation: None,
-            workdir: "/srv/api/".into(),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/api/".into(), None, None))
     );
 }
 
@@ -1564,12 +1561,12 @@ fn pasting_an_outside_conversation_asks_the_workdir_then_the_id() {
     // A pasted id, with its trailing newline, is the whole input.
     h.app.on_paste(" 0b6c1a2e-1111-4222-8333-444455556666\n");
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            workdir: "/srv/api/".into(),
-            conversation: Some("0b6c1a2e-1111-4222-8333-444455556666".into()),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some((
+            "/srv/api/".into(),
+            Some("0b6c1a2e-1111-4222-8333-444455556666".into()),
+            None
+        ))
     );
     assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
@@ -1682,12 +1679,8 @@ fn c_lists_the_servers_conversations_and_enter_continues_one() {
     assert_eq!(h.key(KeyCode::Down), None);
     assert_contains(&line_with(&h.screen(), "first prompt of c-old"), "> ");
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            workdir: "/srv/web".into(),
-            conversation: Some("c-old".into()),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/web".into(), Some("c-old".into()), None))
     );
     assert!(h.app.conversation_picker().is_none(), "the core closes it");
     assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
@@ -1792,7 +1785,7 @@ fn the_picker_says_when_it_cannot_list() {
         attempt: 1,
         retry_at: mockup_now(),
         offline_since: mockup_now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_eq!(h.key(KeyCode::Char('c')), Some(Action::ListConversations));
@@ -1896,7 +1889,7 @@ fn esc_unselects_then_cancels() {
         attempt: 1,
         retry_at: Utc::now() + TimeDelta::seconds(5),
         offline_since: Utc::now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     h.key(KeyCode::Char('n'));
@@ -1963,12 +1956,8 @@ fn stale_rows_cannot_be_chosen_while_a_new_directory_loads() {
     h.key(KeyCode::Down);
     assert!(!h.screen().contains("Esc unselect"));
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            conversation: None,
-            workdir: "/srv/api/".into(),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/api/".into(), None, None))
     );
 }
 
@@ -3800,7 +3789,7 @@ fn tool_output_expands_through_every_blob_state() {
         attempt: 1,
         retry_at: mockup_now() + TimeDelta::seconds(5),
         offline_since: mockup_now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_contains(&h.screen(), "│ … downloading 40% · paused, offline");
@@ -4584,7 +4573,7 @@ fn offline_composer_says_messages_wait() {
         attempt: 1,
         retry_at: mockup_now() + TimeDelta::seconds(5),
         offline_since: mockup_now(),
-        reason: skywave_core::LinkFailure::Unreachable,
+        reason: skywave_replica::LinkFailure::Unreachable,
     });
     h.sync();
     assert_contains(&h.screen(), "Message · offline, sends when back online");
@@ -6147,7 +6136,7 @@ fn scroll_follows_pending_to_logged() {
 
 /// The app's view with `key` taken out of the open session's timeline, as
 /// if the message were discarded.
-fn without(h: &Harness, key: ItemKey) -> ViewState {
+fn without(h: &Harness, key: ItemKey) -> Snapshot {
     let mut view = h.app.view().clone();
     let Screen::Session(session) = &mut view.screen else {
         panic!("no session open");
@@ -6441,18 +6430,18 @@ fn dismiss_refused_creation() {
 /// The delivery of the own message `key` names, as the core shows it.
 fn delivery_of(h: &Harness, key: ItemKey) -> Delivery {
     let (view, _) = h.app.session().unwrap();
-    let index = find(view, key).unwrap();
+    let index = find(&view.timeline, key).unwrap();
     delivery(&view.timeline[index]).unwrap().1
 }
 
 /// The app's view with the delivery of `key`'s message replaced, so the
 /// times on screen are fixed.
-fn with_delivery(h: &Harness, key: ItemKey, new: Delivery) -> ViewState {
+fn with_delivery(h: &Harness, key: ItemKey, new: Delivery) -> Snapshot {
     let mut view = h.app.view().clone();
     let Screen::Session(session) = &mut view.screen else {
         panic!("no session open");
     };
-    let index = find(session, key).unwrap();
+    let index = find(&session.timeline, key).unwrap();
     match &mut session.timeline[index] {
         TimelineItem::Pending { delivery, .. }
         | TimelineItem::Logged {
@@ -8695,7 +8684,7 @@ fn select_row(h: &mut Harness, title: &str) {
     for step in 0..8 {
         let selected = h.app.ui().session.as_ref().unwrap().shown.selected;
         let on_it = match (selected, h.app.session()) {
-            (Some(key), Some((view, _))) => skywave_present::sections::find(view, key)
+            (Some(key), Some((view, _))) => skywave_present::sections::find(&view.timeline, key)
                 .is_some_and(|i| format!("{:?}", view.timeline[i]).contains(title)),
             _ => false,
         };
@@ -8791,12 +8780,11 @@ fn leaving_a_subagent_selects_its_agent_row_and_keeps_the_main_composer() {
     // subagent view had selected.
     let (view, ui) = h.app.session().unwrap();
     assert!(view.subagent.is_none());
-    let row = ui
-        .shown
-        .selected
-        .and_then(|key| skywave_present::sections::find(view, key).map(|i| &view.timeline[i]));
-    let Some(skywave_core::TimelineItem::Logged {
-        entry: skywave_core::Entry::Tool(tool),
+    let row = ui.shown.selected.and_then(|key| {
+        skywave_present::sections::find(&view.timeline, key).map(|i| &view.timeline[i])
+    });
+    let Some(skywave_replica::TimelineItem::Logged {
+        entry: skywave_replica::Entry::Tool(tool),
         ..
     }) = row
     else {
@@ -9003,8 +8991,8 @@ fn shell_session() -> (Harness, SessionId, DeviceId) {
 }
 
 /// The open session as the core shows it.
-fn session_view(h: &Harness) -> skywave_core::SessionView {
-    match h.core.view().screen {
+fn session_view(h: &Harness) -> skywave_replica::SessionView {
+    match h.core.screen() {
         Screen::Session(view) => *view,
         other => panic!("expected the session screen, got {other:?}"),
     }
@@ -10001,7 +9989,7 @@ fn x_still_denies_and_shift_c_still_opens_contexts() {
 /// The id of the line count the crop page asked for.
 fn count_request(h: &Harness) -> u64 {
     match h.drain_requests().as_slice() {
-        [Request::CountLines { req, .. }] => *req,
+        [Request::IndexLines { req, .. }] => *req,
         other => panic!("expected one line count, got {other:?}"),
     }
 }
@@ -10208,4 +10196,18 @@ fn storage_rows_move_with_j_k_and_act_on_their_blob() {
             title: "a · tool output".into(),
         })
     );
+}
+
+/// What a create asks for, but its new session's id, which is fresh on every
+/// key: its workdir, conversation and worktree.
+fn create_asked(action: Option<Action>) -> Option<(String, Option<String>, Option<String>)> {
+    match action {
+        Some(Action::CreateSession {
+            workdir,
+            conversation,
+            worktree,
+            ..
+        }) => Some((workdir, conversation, worktree)),
+        _ => None,
+    }
 }

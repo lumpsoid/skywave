@@ -12,6 +12,10 @@ Flutter head over a Rust hub.
 ## D2. Heads only render
 All logic lives in `core`. The TUI is a head like any other and gets no
 shortcuts around `dispatch` / `subscribe`.
+**Amended by D72:** the rule stands, but "`core`" is now the Rust crates
+under the heads (`skywave-replica`, `skywave-present`, `skywave-pages`), and the
+GUI reaches them through page controllers. Only the TUI keeps `dispatch` /
+`subscribe`, until it is ported.
 
 ## D3. Agent-agnostic
 No type, message, or API outside the agent adapter names a concrete agent
@@ -128,6 +132,8 @@ Mirrors are plain data. If a head would need logic to render something
 conversion layer is the one place the boundary is visible.
 **Superseded by D28:** `skywave-core-ffi` is removed. The rules about
 `Instant` and plain-data mirrors still describe how the hub maps for Dart.
+**Amended by D72:** for the GUI, logic a mirror would need goes into the
+page controller's screen, not into `ViewState`.
 
 ## D17. One core per process, pushed to Kotlin as a `StateFlow`
 - The Android `Application` opens and owns the single `SkywaveCore` for the
@@ -174,7 +180,7 @@ CameraX + ZXing core stays the fallback if the embedded library's camera
 handling proves inadequate.
 **Superseded by D28, then restored:** the Flutter head scans with the same
 library, launched from `MainActivity` over the `io.github.lumpsoid.skywave/scan`
-method channel; the scanned text goes to the hub as `PairScanned`.
+method channel; the scanned text goes to the hub as `PairingIntent::Scanned`.
 
 ## D21. Background: suspend on stop, resume on start
 The head calls `suspend()` when the app goes to the background
@@ -206,6 +212,8 @@ Android only (the settings screen gets no switch elsewhere).
 - The hub owns the preference, in `<app support>/skywave-gui.json` beside
   the core's data dir, so a replica reset keeps it. It is head-local: not
   in the core, not in `SettingsView`, not in `SharedPreferences`.
+  (Since D72 it is a row of the replica's `settings` table, owned by
+  `skywave_pages::preferences`; a reset still keeps it.)
 - The hub's `Awake` has two holders, `Visible` and `Service`. `Service` is
   set only by Kotlin's report that `startForeground` succeeded, and cleared
   by its report that the service stopped or was refused; the preference
@@ -213,7 +221,8 @@ Android only (the settings screen gets no switch elsewhere).
   that report.
 - The service (`StayConnectedService`, `specialUse`) is `START_NOT_STICKY`
   and started only from the foreground: on the toggle, on
-  `AppForegrounded` and on `AppReady`. Starting a running service re-reports
+  `AppForegrounded` and on each boot (since D72, with `Booted`).
+  Starting a running service re-reports
   `running`, which a fresh head (after a hub failure) needs.
 - The Flutter engine is app-owned (`FlutterEngineCache`), so the hub keeps
   running once the Activity is gone. The `start`/`stop` channel is bound
@@ -262,6 +271,9 @@ key hints, geometry, colours).
 break "heads only render" (D2). The hub must stay pure mapping,
 so it cannot own the logic either. Core's `ViewState` is the wrong home for
 head wording ("press d").
+**Amended by D72:** present stays the pure rules crate both heads share. In
+the GUI the page controllers and concepts of `skywave-pages` run its
+policies and hold their state, not the hub.
 
 ## D24. Flutter head over rinf; Flutter only renders
 The GUI head (`gui/`) is Flutter, bridged to Rust by rinf 8.11. Its Rust
@@ -287,6 +299,11 @@ rinf's message passing keeps Rust's state off the Dart side.
 notifications while suspended and deep links. "Stay connected" returned on
 Android (D21). QR scanning
 returned on Android (D20).
+**Replaced by D72:** the hub that owns the head's state, the
+one `GuiIntent` enum, the timeline diffs, the dispatch thread and a Dart
+holder per signal are gone; every page has moved. Flutter over rinf, Dart
+that only renders, and leaving the app being reported and not decided all
+stay.
 
 ## D25. The GUI has its own data dir and pairs as its own device
 The hub opens the core in `<application support dir>/skywave`, which Dart
@@ -317,8 +334,9 @@ old runtime is still shutting down. The hub closes the core on
 runtime's open wait until the old core has closed.
 **Why:** D17 allows one core per process; two engines on one data dir
 would race. Reopening costs a cold start from the replica, which is the
-normal path anyway. Within one runtime, `AppReady` asks the hub to resend
-everything, so a rebuilt widget tree starts whole.
+normal path anyway. Within one runtime, a rebuilt widget tree starts whole:
+each page's `Open` asks for its screen, and Dart's `RouteStack` outlives the
+tree (since D72; `AppReady` resent everything before).
 
 ## D28. Flutter is the only Android head; the Kotlin head is removed
 `android/` (Kotlin, Compose) and `skywave-core-ffi` (its UniFFI bindings)
@@ -1099,7 +1117,7 @@ on 2026-11-07), upgrading keeps the data:
   and a device's replica, the outbox's unsent commands included.
 - **One step per version, on each side, chained.** `MIGRATED_SINCE`
   (`skywave-proto`, 23) is the oldest version migrated. `db.rs` and
-  `store.rs` each hold `PROTOCOL_STEPS`, an array whose length is
+  `store/migrations.rs` each hold `PROTOCOL_STEPS`, an array whose length is
   `PROTOCOL_VERSION - MIGRATED_SINCE`, so a bump does not compile until
   both sides have a step for it. Step `i` rewrites the stored wire JSON
   from `MIGRATED_SINCE + i` to the next; a bump that changes nothing stored
@@ -1818,7 +1836,8 @@ which still shows a session with only schedules or ambient tasks as working.
   dismisses it once the session works again or is gone.
 - Switches, all on by default (user decision): `Prefs.notifications` in
   `skywave-gui.json` holds `{ all, approvals, idle, shell }`. An older file
-  without the field keeps them on. A notice posts only if `all` and its kind
+  without the field keeps them on. (Since D72 they are rows of the replica's
+  `settings` table, and the file is moved in once.) A notice posts only if `all` and its kind
   are on. The switches stop new notices only: dismissals and watchers go on,
   and the hub-stopped notice is not affected. They are edited on the
   Settings → Notifications page.
@@ -1903,10 +1922,8 @@ low-fps live mode for good links.
 ## D66. One search page, over every session or one
 
 A session's search and the search over every session are one page with a
-scope. `Action::OpenSearch(scope)` opens it (`Screen::Search`, the core owns
-the page); `Core::search(text, scope)` finds the hits. The hub holds the
-query and the newest results, as a head-side state, the way it holds the
-timeline search. A hit opens its session at the item, and the in-place
+scope. Its controller (`skywave_pages::pages::search`, D72) holds the query
+and the newest results; the engine runs each search (`Request::Search`). A hit opens its session at the item, and the in-place
 search marks the matches there, so the results only lead into a session.
 
 - **One system for both scopes.** What is searched, the cap, the order and
@@ -1920,10 +1937,10 @@ search marks the matches there, so the results only lead into a session.
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and
   not pending ones.
-- **The hub owns the clock.** The search runs 250 ms after typing pauses.
-  Present's policies never read the clock, so the wait lives in the hub.
-- **GUI only for now.** The TUI keeps its `/` search and has inert arms for
-  the page. It gets the page when someone needs it.
+- **Dart waits for typing to pause.** The search runs 250 ms after. The worker
+  keeps no timers, so the wait lives in the page.
+- **GUI only for now.** The TUI keeps its `/` search. It gets the page when
+  someone needs it.
 
 ## D67. A device's defaults for new sessions (v44)
 
@@ -2146,3 +2163,114 @@ returns to the same place. It opens zoomed out to fit the screen's width.
 **Why:** the view is geometry, which D23 leaves to the head; a screen in
 the hub would make Rust track a transient view and rebuild the timeline
 on return.
+
+## D72. The GUI moves to the core → hub → head architecture
+
+The GUI stack is rebuilt on `ARCH-CORE-HEAD.md` (user decision, 2026-12-22):
+one page controller per page in Rust, one `<Page>Intent`/`<Page>Shown` pair
+per page, a hub that only maps, one worker thread that owns the pages, and
+failures shown on the page they belong to. It amends D2, D16 and D23 and
+replaces most of D24; each says how.
+
+**Decided:**
+- **Crates are named for the one thing they know** (user decision), in the
+  roles of `ARCH-RUST-WORKSPACE.md`:
+  - `skywave-replica`, formerly `skywave-core`: the device's copy of the log
+    and the outbox, its storage and its pure rules. One crate, because
+    applying a batch changes events, outbox and blobs in one transaction.
+  - `skywave-sync`: keeps the replica in step with the server (reconnecting,
+    pulling, sending the outbox, blob transfers).
+  - `skywave-replica-https`: the HTTPS connection to the server, an adapter.
+  - `skywave-present`: the display rules both heads share, as before.
+  - `skywave-pages`: the GUI's page controllers, and the concepts that need
+    present's rules (`link`, `alerts`) or that its pages share
+    (`preferences`, what the user chose on this device). Apart from the replica because the
+    TUI needs the replica without them. Where the file says
+    `core/src/pages/<page>/`, read `crates/skywave-pages/src/pages/<page>/`.
+- **Sync** (user decision) follows C5 and C7 as written, in two parts. What to
+  do next (reconnect, wait, send again, give up, settle) is pure rules in the
+  replica crate, tested with plain values. `skywave-sync` has the runtime, so
+  it is the edge: it reports what happened and carries out the answer. It has
+  no access to the replica. The worker hands it a start position and commands
+  already claimed on disk; it sends back events, answers and failures as
+  requests, and the worker writes the replica. Server answers a page asked
+  for carry their request id, and stale ones are dropped.
+- **The architecture file is not changed to fit the code being refactored**
+  (user decision). Where today's code breaks a rule, a task fixes the code.
+- **The session page** (user decision) starts as one controller with one
+  `SessionIntent`/`SessionShown` pair, covering the frame, composer,
+  timeline, shell and app screen. It is split only once its state is big,
+  its parts update unrelatedly and a clean cut shows. There are no timeline
+  diffs; they may return only after a split, as an optimization.
+- **Ordering.** rinf orders signals only within a type, so:
+  - `DraftEdited` names the `draft_rev` its composer was filled at; an edit
+    on an older revision changes nothing. This stops a late keystroke from
+    overwriting a queued message just taken back into the draft.
+  - While the app is backgrounded the worker saves a draft edit at once, so
+    an edit that arrives after `AppBackgrounded` is not left to a debounce.
+  - Each page's `Open` carries the hub's failure epoch, and each forward
+    task drops its own channel's intents until an `Open` of the current one.
+    `Open` also takes over `AppReady`'s resend (D27).
+- **Notifications** (user decision). An `alerts` concept owns the watchers
+  (D64), the preference check and the ids it posted. It runs on every sync,
+  with or without a page open, and sends one `AlertShown`, the only signal
+  that belongs to no page. Dart turns it into a notification or a dismissal.
+- **The link banner** is a page of its own, `LinkIntent`/`LinkShown`.
+- **Page lifetime.** A page opens and closes with its widget. The widgets of
+  the link banner and the session list live as long as the app.
+- **Navigation** is Dart's (`ARCH-CORE-HEAD.md` C11), no longer the core's.
+  While pages move, Dart's route stack holds Rust's screen as an entry among
+  its own. The stack is Dart state that lives as long as the engine; no route
+  is stored.
+- **Problem text** is the core's English `Display`; the app has one language.
+- **Reference page** (user decision): worktrees moves first, and is named the
+  reference once it is finished and CI passes.
+- **The TUI** keeps `Core::subscribe` and `ViewState` until it is ported,
+  last. Retiring the GUI's old stack leaves them in place.
+  Amended 2026-12-24 (corehead-26, -73, the user): both went before any
+  port. The TUI reads the core again when `Core::changes` moved, into its
+  own `Snapshot` of the replica's `screen()`, `link_facts()` and
+  `attention()`; the replica's `Screen`, `Route` and `Action::Back` stay for
+  it. Porting it onto `skywave-pages` is a decision of its own, filed apart.
+- **Migration** goes page by page. The new worker runs beside the old
+  `Head` over one replica, and each step deletes what it replaced, so the
+  app works at every commit.
+
+**Crates beyond the file's list:**
+- `skywave-sync`: `tokio`.
+- `skywave-replica-https`: `hyper`, `hyper-util`, `http-body-util`, `bytes`,
+  `tokio`; `rustls`, `rustls-pki-types`, `tokio-rustls`, `rcgen` (mutual TLS
+  with the pinned CA, D9); `libc` (socket options); `zstd` (D45).
+- `skywave-replica`: `rustls-pki-types` (checks a server name and reads the
+  certificates of a PEM; no TLS); `libc` (the data dir lock); `chrono` (wall-clock times
+  from the wire); `image` (image attachments; it runs in a plain test, so it
+  needs no adapter); `uuid` (command ids).
+- `skywave-pages`: `skywave-proto` (the answers of a page's own server
+  requests), `skywave-safety` (the simple commands of a shell approval),
+  `chrono` (when the agent's login expires), `thiserror`, `tracing`.
+- `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`
+  (durations and ages).
+- `hub`: `skywave-version` (the settings page), `tracing-subscriber` (it is
+  the composition root). `chrono` and `uuid` only as dev-dependencies, for
+  the views and replies its tests build; it parses the ids Dart sends
+  through their `FromStr`.
+
+**Why:** in the D24 design the hub grew into the place where decisions are
+made (`Head` holds about 30 fields of page state, runs the policies and
+decides notifications), no page can be followed from tap to screen, and one
+page's failure shows as a snackbar over another.
+
+**Rejected:**
+- A sync engine inside the core, or a replica it writes behind its own lock,
+  as exceptions to C5 and C7 (user decision): they describe the code before
+  the refactor. A page's long work (a large search) that would hold up the
+  worker, and so the link, becomes a job (C9). Giving this device's free space
+  back is not one: a `VACUUM` on another thread would still hold the one
+  connection, and so the worker. It runs on the worker in short steps, each a
+  request of its own.
+- Keeping the timeline diffs as an exception from the start (user decision):
+  one shape first, and an optimization only where it is shown to be needed.
+- Controllers inside the replica crate: the TUI would carry the GUI's pages.
+- `app` or `client` as a crate name (user decision): too broad. One looks for
+  application logic in `app`, and both heads are clients.
+- One cut-over at the end: the app would not work in between.

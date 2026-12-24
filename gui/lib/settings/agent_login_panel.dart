@@ -2,29 +2,32 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
 import 'package:skywave_gui/src/bindings/bindings.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// Logging the server's agent in from this device, under Settings' agent
-/// login tile: where the login stands in Rust's words
-/// (`login::flow_lines`), the URL to sign in at with copy and open, the
+/// login tile: where the login stands in Rust's words, the URL to sign in at with copy and open, the
 /// field to paste the code shown there, and Retry, for a code that got no
-/// answer, and Close, which forgets the login (`DismissAgentLogin`).
+/// answer, and Close, which forgets the login (`DismissLogin`).
 ///
-/// It sits on the Settings screen itself, so the core stays on Settings,
-/// the only place it acts on the login intents. The pasted code lives in
-/// this widget's state only: no restoration id, no draft, nothing stored.
+/// The pasted code lives in this widget's state only: no restoration id, no draft, nothing stored.
 /// It is cleared once the login takes no code (sent, started again, ended)
 /// or shows another URL, and dropped with the widget when Settings is
 /// left. Leaving does not dismiss the login: back on Settings the open
 /// login is still there, waiting for a code.
 class AgentLoginPanel extends StatefulWidget {
-  const AgentLoginPanel({required this.login, required this.send, super.key});
+  const AgentLoginPanel({
+    required this.login,
+    required this.send,
+    required this.onOpen,
+    super.key,
+  });
 
-  final AgentLoginView login;
-  final SendIntent send;
+  final LoginPanelView login;
+  final void Function(SettingsIntent intent) send;
+
+  /// Opens the URL to sign in at.
+  final void Function(String url) onOpen;
 
   @override
   State<AgentLoginPanel> createState() => _AgentLoginPanelState();
@@ -59,11 +62,11 @@ class _AgentLoginPanelState extends State<AgentLoginPanel>
     super.dispose();
   }
 
-  void _finish() => widget.send.act(
-    ActionIntentFinishAgentLogin(code: PastedCode(text: _code.text)),
+  void _finish() => widget.send(
+    SettingsIntentFinishLogin(code: PastedCode(text: _code.text)),
   );
 
-  void _dismiss() => widget.send.act(const ActionIntentDismissAgentLogin());
+  void _dismiss() => widget.send(const SettingsIntentDismissLogin());
 
   @override
   Widget build(BuildContext context) {
@@ -104,7 +107,7 @@ class _AgentLoginPanelState extends State<AgentLoginPanel>
                 IconButton(
                   tooltip: 'Open in browser',
                   icon: const Icon(Icons.open_in_browser),
-                  onPressed: () => unawaited(_open(context, url)),
+                  onPressed: () => widget.onOpen(url),
                 ),
               ],
             ),
@@ -144,7 +147,7 @@ class _AgentLoginPanelState extends State<AgentLoginPanel>
                 if (login.canRetry)
                   FilledButton(
                     onPressed: () =>
-                        widget.send.act(const ActionIntentRetryAgentLogin()),
+                        widget.send(const SettingsIntentRetryLogin()),
                     child: const Text('Retry'),
                   ),
                 if (login.canDismiss)
@@ -154,19 +157,5 @@ class _AgentLoginPanelState extends State<AgentLoginPanel>
         ],
       ),
     );
-  }
-
-  static Future<void> _open(BuildContext context, String url) async {
-    final uri = Uri.tryParse(url);
-    final opened =
-        uri != null &&
-        await launchUrl(
-          uri,
-          mode: LaunchMode.externalApplication,
-        ).catchError((_) => false);
-    if (!opened && context.mounted) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text('Could not open $url')));
-    }
   }
 }

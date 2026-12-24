@@ -1,13 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import 'rows.dart';
 
-TimelineHolder _holding(List<TimelineRow> rows) =>
-    TimelineHolder()
-      ..apply(TimelineUpdateSnapshot(sessionId: 's1', items: rows));
+List<TimelineRow> _holding(List<TimelineRow> rows) => rows;
 
 void _tall(WidgetTester tester) {
   tester.view
@@ -35,10 +32,9 @@ TimelineRow _queued(List<RowFile> files, {bool allowed = false}) => anyRow(
 void main() {
   testWidgets('a queued message lists its files', (tester) async {
     _tall(tester);
-    final sent = <GuiIntent>[];
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         anyRow(
           'p:1',
@@ -52,7 +48,6 @@ void main() {
           ],
         ),
       ]),
-      sent: sent,
     );
 
     expect(find.byKey(const Key('row-file-0')), findsOneWidget);
@@ -70,18 +65,16 @@ void main() {
     ];
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([_queued(found)]),
-      sent: <GuiIntent>[],
     );
     expect(find.byKey(const Key('resend-replacing')), findsNothing);
 
     // Control: the same row, allowed, offers it.
     await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([_queued(found, allowed: true)]),
-      sent: <GuiIntent>[],
     );
     expect(find.byKey(const Key('resend-replacing')), findsOneWidget);
   });
@@ -90,18 +83,15 @@ void main() {
     tester,
   ) async {
     _tall(tester);
-    final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         _queued(const [
           RowFile(name: 'x.txt', sizeLabel: '1 KB', found: true),
         ], allowed: true),
       ]),
-      sent: sent,
     );
-    sent.clear();
 
     await tester.tap(find.byKey(const Key('resend-replacing')));
     await tester.pumpAndSettle();
@@ -112,34 +102,35 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(sent, isEmpty, reason: 'nothing is sent before the user confirms');
+    expect(
+      session.asked,
+      isEmpty,
+      reason: 'nothing is sent before the user confirms',
+    );
 
     await tester.tap(find.byKey(const Key('confirm-ok')));
     await tester.pumpAndSettle();
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentResendReplacing(commandId: 'c1')),
+    expect(session.asked, [
+      const SessionIntentResendReplacing(sessionId: 's1', commandId: 'c1'),
     ]);
   });
 
   testWidgets('cancelling Replace & resend sends nothing', (tester) async {
     _tall(tester);
-    final sent = <GuiIntent>[];
-    await pumpSession(
+    final session = await pumpSession(
       tester,
-      screen: screenWith(),
+      sessionId: 's1',
       timeline: _holding([
         _queued(const [
           RowFile(name: 'x.txt', sizeLabel: '1 KB', found: true),
         ], allowed: true),
       ]),
-      sent: sent,
     );
-    sent.clear();
 
     await tester.tap(find.byKey(const Key('resend-replacing')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('confirm-cancel')));
     await tester.pumpAndSettle();
-    expect(sent, isEmpty);
+    expect(session.asked, isEmpty);
   });
 }

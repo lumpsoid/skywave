@@ -931,14 +931,14 @@ name = "hub"
 version = "0.6.0"
 dependencies = [
  "chrono",
- "image",
  "rinf",
  "serde",
- "serde_json",
- "skywave-core",
+ "skywave-pages",
  "skywave-present",
  "skywave-proto",
- "skywave-safety",
+ "skywave-replica",
+ "skywave-replica-https",
+ "skywave-sync",
  "skywave-version",
  "tempfile",
  "tokio",
@@ -2023,32 +2023,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "skywave-core"
+name = "skywave-pages"
 version = "0.6.0"
 dependencies = [
- "bytes",
  "chrono",
- "http-body-util",
- "hyper",
- "hyper-util",
- "image",
- "libc",
- "rcgen",
  "rusqlite",
- "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
+ "skywave-present",
  "skywave-proto",
- "skywave-testkit",
- "skywaved",
+ "skywave-replica",
+ "skywave-safety",
  "tempfile",
  "thiserror",
- "tokio",
- "tokio-rustls",
  "tracing",
- "uuid",
- "zstd",
 ]
 
 [[package]]
@@ -2057,8 +2045,8 @@ version = "0.6.0"
 dependencies = [
  "chrono",
  "pulldown-cmark",
- "skywave-core",
  "skywave-proto",
+ "skywave-replica",
  "uuid",
 ]
 
@@ -2075,11 +2063,79 @@ dependencies = [
 ]
 
 [[package]]
+name = "skywave-replica"
+version = "0.6.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "image",
+ "libc",
+ "rcgen",
+ "rusqlite",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "skywave-proto",
+ "skywaved",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "skywave-replica-https"
+version = "0.6.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "skywave-proto",
+ "skywave-replica",
+ "skywave-testkit",
+ "skywaved",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
 name = "skywave-safety"
 version = "0.6.0"
 dependencies = [
  "brush-parser",
  "tempfile",
+]
+
+[[package]]
+name = "skywave-sync"
+version = "0.6.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "image",
+ "rusqlite",
+ "serde_json",
+ "skywave-proto",
+ "skywave-replica",
+ "skywave-replica-https",
+ "skywave-testkit",
+ "skywaved",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2101,9 +2157,11 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "signal-hook",
- "skywave-core",
  "skywave-present",
  "skywave-proto",
+ "skywave-replica",
+ "skywave-replica-https",
+ "skywave-sync",
  "skywave-testkit",
  "skywave-version",
  "skywaved",

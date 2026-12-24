@@ -1,13 +1,13 @@
 //! A search through the open session's timeline. What matches is the
-//! core's ([`skywave_core::search`]); the query, which match is current,
+//! core's ([`skywave_replica::engine::search`]); the query, which match is current,
 //! stepping round the ends, and the downloaded blobs read so far are kept
 //! here. Where a match is on screen is the head's.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use skywave_core::search::{self, BlobLine, BlobText, Found, HEAD_BYTES, Hit};
-use skywave_core::{BlobId, BlobState, BlobView, Query, Seq, SessionView, TimelineItem};
+use skywave_replica::engine::search::{self, BlobLine, BlobText, Found, HEAD_BYTES, Hit};
+use skywave_replica::{BlobId, BlobState, BlobView, Query, Seq, TimelineItem};
 
 use crate::format::bytes;
 use crate::sections::{ItemKey, find, match_hidden};
@@ -32,7 +32,7 @@ pub struct Jump {
 /// A search through a session's timeline: the query, its matches, and the
 /// current one. Reading a downloaded blob is the head's: the methods that
 /// search take `read`, called for each downloaded blob the search does not
-/// keep from an earlier pass (e.g. [`BlobText::read`]).
+/// keep from an earlier pass (e.g. [`skywave_replica::searched_text`]).
 #[derive(Debug, Clone)]
 pub struct TimelineSearch {
     /// The query; change it through [`TimelineSearch::edit`].
@@ -106,9 +106,9 @@ struct Kept {
 impl BlobCache {
     /// Ranks the timeline's downloaded blobs for a new pass, top-down, and
     /// drops the kept ones no longer among them.
-    fn rank(&mut self, view: &SessionView) -> HashMap<BlobId, usize> {
+    fn rank(&mut self, timeline: &[TimelineItem]) -> HashMap<BlobId, usize> {
         let mut ranks = HashMap::new();
-        for item in &view.timeline {
+        for item in timeline {
             let TimelineItem::Logged { entry, .. } = item else {
                 continue;
             };
@@ -208,10 +208,14 @@ impl TimelineSearch {
     /// Finds the matches in `view`, reading with `read` the downloaded
     /// blobs not kept: new ones, ones that did not fit, and ones that could
     /// not be read last time.
-    fn find(&mut self, view: &SessionView, mut read: impl FnMut(&BlobView) -> Option<BlobText>) {
-        let ranks = self.blob_cache.rank(view);
+    fn find(
+        &mut self,
+        timeline: &[TimelineItem],
+        mut read: impl FnMut(&BlobView) -> Option<BlobText>,
+    ) {
+        let ranks = self.blob_cache.rank(timeline);
         let cache = &mut self.blob_cache;
-        self.found = search::find(&view.timeline, &self.query, &mut |blob| {
+        self.found = search::find(timeline, &self.query, &mut |blob| {
             let rank = ranks.get(&blob.id).copied().unwrap_or(usize::MAX);
             cache.get(blob, rank, &mut read)
         });
@@ -220,14 +224,14 @@ impl TimelineSearch {
     /// Edits the query and finds its matches again; no match is current.
     pub fn edit(
         &mut self,
-        view: &SessionView,
+        timeline: &[TimelineItem],
         edit: impl FnOnce(&mut String),
         read: impl FnMut(&BlobView) -> Option<BlobText>,
     ) {
         let mut text = self.query.as_str().to_owned();
         edit(&mut text);
         self.query = Query::new(&text);
-        self.find(view, read);
+        self.find(timeline, read);
         self.current = None;
     }
 
@@ -236,34 +240,39 @@ impl TimelineSearch {
     /// snapshot before, is current.
     pub fn refresh(
         &mut self,
-        view: &SessionView,
+        timeline: &[TimelineItem],
         old: Option<usize>,
         read: impl FnMut(&BlobView) -> Option<BlobText>,
     ) {
-        self.find(view, read);
+        self.find(timeline, read);
         let Some(key) = self.current else {
             return;
         };
-        let index = find(view, key).or_else(|| {
+        let index = find(timeline, key).or_else(|| {
             let old = old?;
             self.hits()
                 .iter()
                 .map(|hit| hit.index)
                 .min_by_key(|&i| i.abs_diff(old))
         });
-        self.current = index.and_then(|i| view.timeline.get(i)).map(ItemKey::of);
+        self.current = index.and_then(|i| timeline.get(i)).map(ItemKey::of);
     }
 
     /// Jumps to the next older (`Some(true)`) or newer match from the
     /// current one, round the ends of the timeline; with no current match,
     /// or `None`, to the nearest one at or above (newer: below) timeline
     /// index `from`, where the user is. `None` when nothing matches.
-    pub fn jump(&mut self, view: &SessionView, older: Option<bool>, from: usize) -> Option<Jump> {
+    pub fn jump(
+        &mut self,
+        timeline: &[TimelineItem],
+        older: Option<bool>,
+        from: usize,
+    ) -> Option<Jump> {
         let hits: Vec<usize> = self.hits().iter().map(|hit| hit.index).collect();
         let (&oldest, &newest) = (hits.first()?, hits.last()?);
         let current = self
             .current
-            .and_then(|key| find(view, key))
+            .and_then(|key| find(timeline, key))
             .filter(|_| older.is_some());
         let newer = older == Some(false);
         let target = match current {
@@ -277,7 +286,7 @@ impl TimelineSearch {
             .copied()
             .unwrap_or(if newer { oldest } else { newest });
         let in_blob = self.hit(index).and_then(|hit| hit.blob).is_some();
-        let item = view.timeline.get(index)?;
+        let item = timeline.get(index)?;
         let expand = match item {
             TimelineItem::Logged { seq, entry, .. } if match_hidden(entry, &self.query) => {
                 Some(*seq)
@@ -297,14 +306,14 @@ impl TimelineSearch {
     }
 
     /// The current match's place among the matches, 1 the oldest.
-    pub fn position(&self, view: &SessionView) -> Option<usize> {
-        let index = find(view, self.current?)?;
+    pub fn position(&self, timeline: &[TimelineItem]) -> Option<usize> {
+        let index = find(timeline, self.current?)?;
         Some(self.hits().iter().position(|hit| hit.index == index)? + 1)
     }
 
     /// The current match's line in its blob, with its timeline index.
-    pub fn current_line(&self, view: &SessionView) -> Option<(usize, BlobLine)> {
-        let index = find(view, self.current?)?;
+    pub fn current_line(&self, timeline: &[TimelineItem]) -> Option<(usize, BlobLine)> {
+        let index = find(timeline, self.current?)?;
         Some((index, self.hit(index)?.blob?))
     }
 
@@ -322,8 +331,8 @@ impl TimelineSearch {
 
     /// How the search stands: `3 of 17`, `17 matches` before a jump, `no
     /// matches`.
-    pub fn count(&self, view: &SessionView) -> String {
-        match (self.hits().len(), self.position(view)) {
+    pub fn count(&self, timeline: &[TimelineItem]) -> String {
+        match (self.hits().len(), self.position(timeline)) {
             (0, _) => "no matches".to_owned(),
             (of, Some(at)) => format!("{at} of {of}"),
             (1, None) => "1 match".to_owned(),
@@ -332,8 +341,8 @@ impl TimelineSearch {
     }
 
     /// The query and how it stands: `/foo · 3 of 17`.
-    pub fn status(&self, view: &SessionView) -> String {
-        format!("/{} · {}", self.query.as_str(), self.count(view))
+    pub fn status(&self, timeline: &[TimelineItem]) -> String {
+        format!("/{} · {}", self.query.as_str(), self.count(timeline))
     }
 }
 
@@ -364,7 +373,7 @@ mod tests {
 
     use std::cell::Cell;
 
-    use skywave_core::Entry;
+    use skywave_replica::Entry;
 
     use super::*;
     use crate::policy::tests::{logged, message, session};
@@ -386,7 +395,7 @@ mod tests {
             Entry::ToolCall {
                 name: "bash".into(),
                 summary: "run".into(),
-                input: Some(skywave_core::FullView::Blob(blob.clone())),
+                input: Some(skywave_replica::FullView::Blob(blob.clone())),
             },
         )
     }
@@ -399,7 +408,7 @@ mod tests {
     /// `count` calls, each with a blob of filler, below one whose small
     /// blob holds `needle`.
     struct Big {
-        view: SessionView,
+        view: skywave_replica::SessionView,
         needle: BlobView,
         filler: Arc<str>,
     }
@@ -441,7 +450,7 @@ mod tests {
         let big = Big::new(100);
         let reads = Cell::new(0);
         let mut search = Big::search();
-        search.edit(&big.view, |q| q.push('x'), big.read(&reads));
+        search.edit(&big.view.timeline, |q| q.push('x'), big.read(&reads));
         assert_eq!(search.hits().len(), 100);
         assert_eq!(reads.get(), 101);
         let cache = &search.blob_cache;
@@ -461,7 +470,7 @@ mod tests {
 
         // The next pass reads only what did not fit, and keeps the same.
         reads.set(0);
-        search.edit(&big.view, |q| q.push('x'), big.read(&reads));
+        search.edit(&big.view.timeline, |q| q.push('x'), big.read(&reads));
         assert_eq!(reads.get(), 101 - 64);
         assert!(bottom.iter().all(|id| search.blob_text(*id).is_some()));
         assert_eq!(search.blob_cache.bytes, BUDGET);
@@ -471,7 +480,7 @@ mod tests {
         let mut view = big.view.clone();
         let gone = *bottom.last().unwrap();
         view.timeline.pop();
-        search.refresh(&view, None, big.read(&reads));
+        search.refresh(&view.timeline, None, big.read(&reads));
         assert!(search.blob_text(gone).is_none());
         assert_eq!(search.blob_cache.texts.len(), 64);
         assert_eq!(search.blob_cache.bytes, BUDGET);
@@ -482,14 +491,22 @@ mod tests {
         let big = Big::new(64);
         let reads = Cell::new(0);
         let mut search = Big::search();
-        search.edit(&big.view, |q| q.push_str("needle"), big.read(&reads));
+        search.edit(
+            &big.view.timeline,
+            |q| q.push_str("needle"),
+            big.read(&reads),
+        );
         assert_eq!(search.hits().len(), 1);
         // The blobs below it displaced it.
         assert!(search.blob_text(big.needle.id).is_none());
 
         // Searched again, it is read again and still found.
         reads.set(0);
-        search.edit(&big.view, |q| *q = "the needle".into(), big.read(&reads));
+        search.edit(
+            &big.view.timeline,
+            |q| *q = "the needle".into(),
+            big.read(&reads),
+        );
         assert_eq!(reads.get(), 1);
         assert_eq!(search.hits().len(), 1);
         assert_eq!(search.hits()[0].index, 0);
@@ -501,17 +518,17 @@ mod tests {
         let blob = available();
         let view = session(vec![call(1, &blob)]);
         let mut search = TimelineSearch::new();
-        search.edit(&view, |q| q.push_str("needle"), no_blobs);
-        assert_eq!(search.count(&view), "no matches");
+        search.edit(&view.timeline, |q| q.push_str("needle"), no_blobs);
+        assert_eq!(search.count(&view.timeline), "no matches");
         assert!(search.blob_text(blob.id).is_none());
 
-        search.refresh(&view, None, |_: &BlobView| {
+        search.refresh(&view.timeline, None, |_: &BlobView| {
             Some(BlobText {
                 text: Arc::from("a needle"),
                 cut: false,
             })
         });
-        assert_eq!(search.count(&view), "1 match");
+        assert_eq!(search.count(&view.timeline), "1 match");
         assert!(search.blob_text(blob.id).is_some());
     }
 
@@ -529,8 +546,8 @@ mod tests {
         None
     }
 
-    fn typed(search: &mut TimelineSearch, view: &SessionView, query: &str) {
-        search.edit(view, |q| q.push_str(query), no_blobs);
+    fn typed(search: &mut TimelineSearch, timeline: &[TimelineItem], query: &str) {
+        search.edit(timeline, |q| q.push_str(query), no_blobs);
     }
 
     #[test]
@@ -541,27 +558,27 @@ mod tests {
             agent(3, "needle two"),
         ]);
         let mut search = TimelineSearch::new();
-        typed(&mut search, &view, "needle");
-        assert_eq!(search.count(&view), "2 matches");
+        typed(&mut search, &view.timeline, "needle");
+        assert_eq!(search.count(&view.timeline), "2 matches");
 
         // From the bottom: the nearest at or above.
-        let jump = search.jump(&view, None, 2).unwrap();
+        let jump = search.jump(&view.timeline, None, 2).unwrap();
         assert_eq!((jump.index, jump.wrapped), (2, false));
-        assert_eq!(search.status(&view), "/needle · 2 of 2");
-        let jump = search.jump(&view, Some(true), 2).unwrap();
+        assert_eq!(search.status(&view.timeline), "/needle · 2 of 2");
+        let jump = search.jump(&view.timeline, Some(true), 2).unwrap();
         assert_eq!((jump.index, jump.wrapped), (0, false));
         // Older than the oldest: round to the newest.
-        let jump = search.jump(&view, Some(true), 2).unwrap();
+        let jump = search.jump(&view.timeline, Some(true), 2).unwrap();
         assert_eq!((jump.index, jump.wrapped), (2, true));
         assert!(search.wrapped);
         // Newer than the newest: round to the oldest.
-        let jump = search.jump(&view, Some(false), 2).unwrap();
+        let jump = search.jump(&view.timeline, Some(false), 2).unwrap();
         assert_eq!((jump.index, jump.wrapped), (0, true));
         assert_eq!(search.current, Some(ItemKey::Logged(Seq(1))));
 
-        typed(&mut search, &view, "x");
-        assert_eq!(search.count(&view), "no matches");
-        assert_eq!(search.jump(&view, Some(true), 2), None);
+        typed(&mut search, &view.timeline, "x");
+        assert_eq!(search.count(&view.timeline), "no matches");
+        assert_eq!(search.jump(&view.timeline, Some(true), 2), None);
     }
 
     #[test]
@@ -581,7 +598,7 @@ mod tests {
                 Entry::ToolCall {
                     name: "bash".into(),
                     summary: "ls".into(),
-                    input: Some(skywave_core::FullView::Blob(blob.clone())),
+                    input: Some(skywave_replica::FullView::Blob(blob.clone())),
                 },
             ),
         ]);
@@ -595,11 +612,14 @@ mod tests {
                 cut: true,
             })
         };
-        search.edit(&view, |q| q.push_str("needle"), read);
-        let jump = search.jump(&view, None, 1).unwrap();
+        search.edit(&view.timeline, |q| q.push_str("needle"), read);
+        let jump = search.jump(&view.timeline, None, 1).unwrap();
         assert_eq!(jump.expand, Some(Seq(2)));
         assert!(jump.in_blob);
-        assert_eq!(search.current_line(&view).map(|(_, l)| l.line), Some(1));
+        assert_eq!(
+            search.current_line(&view.timeline).map(|(_, l)| l.line),
+            Some(1)
+        );
         assert_eq!(
             search.partial().as_deref(),
             Some("1 output searched only in its first 1.0 MiB")
@@ -607,11 +627,11 @@ mod tests {
 
         // The blob is read once; a match the title shows expands nothing.
         search.edit(
-            &view,
+            &view.timeline,
             |q| *q = "ls".into(),
             |_: &BlobView| -> Option<BlobText> { panic!("read again") },
         );
-        let jump = search.jump(&view, None, 1).unwrap();
+        let jump = search.jump(&view.timeline, None, 1).unwrap();
         assert_eq!((jump.index, jump.expand, jump.in_blob), (1, None, false));
         assert!(search.blob_text(blob.id).is_some());
         assert_eq!(reads, 1);
@@ -621,22 +641,22 @@ mod tests {
     fn the_current_match_follows_its_item() {
         let mut view = session(vec![agent(1, "needle"), agent(3, "needle")]);
         let mut search = TimelineSearch::new();
-        typed(&mut search, &view, "needle");
-        search.jump(&view, None, 1);
+        typed(&mut search, &view.timeline, "needle");
+        search.jump(&view.timeline, None, 1);
         assert_eq!(search.current, Some(ItemKey::Logged(Seq(3))));
         // Gone: the match nearest its old index.
         view.timeline.remove(1);
-        search.refresh(&view, Some(1), no_blobs);
+        search.refresh(&view.timeline, Some(1), no_blobs);
         assert_eq!(search.current, Some(ItemKey::Logged(Seq(1))));
     }
 
     #[test]
     fn ranges_count_utf16_code_units() {
         let mut search = TimelineSearch::new();
-        typed(&mut search, &session(Vec::new()), "x");
+        typed(&mut search, &[], "x");
         assert_eq!(search.ranges_utf16("héllo 👋 x"), vec![9..10]);
         let mut search = TimelineSearch::new();
-        typed(&mut search, &session(Vec::new()), "👋");
+        typed(&mut search, &[], "👋");
         assert_eq!(search.ranges_utf16("héllo 👋 x"), vec![6..8]);
     }
 }

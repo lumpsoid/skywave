@@ -1,16 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/app.dart';
 import 'package:skywave_gui/link/link_banner.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-import '../link/link_banner_test.dart' show link;
 import '../sessions/session_list_page_test.dart' show list, sessionRow;
+
+import '../fakes.dart';
 
 /// WCAG's contrast ratio of [a] over [b].
 double contrast(Color a, Color b) {
@@ -91,19 +93,18 @@ void main() {
   testWidgets('dark mode takes the dark working and banner colours', (
     tester,
   ) async {
+    final shown = StreamController<SessionsShown>.broadcast(sync: true);
+    addTearDown(shown.close);
+    final epoch = ValueNotifier(0);
+    addTearDown(epoch.dispose);
     final working = SessionRowView(
       sessionId: 'w',
       title: 'busy',
-      group: '',
-      groupName: 'no directory',
-      branch: null,
+      renameInitial: '',
       state: AgentState.working,
-      badgeLabel: 'working',
       unread: 0,
-      approvals: 0,
       hasDraft: false,
       lastActivityLabel: sessionRow('a').lastActivityLabel,
-      lastActivityMs: 0,
       deletable: false,
       deletableEverywhere: false,
       removable: false,
@@ -128,11 +129,22 @@ void main() {
         MaterialApp(
           theme: skywaveTheme(brightness),
           home: SessionListPage(
-            screen: list(rows: [working]),
-            send: (_) {},
+            link: silentLink(),
+            channel: SessionsChannel(
+              shown: shown.stream,
+              send: (_) {},
+              epoch: epoch,
+            ),
+            list: ListKindView.active,
+            onList: (_) {},
+            onOpenSession: (_) {},
+            onSearch: () {},
+            onSettings: () {},
+            onWorktrees: () {},
           ),
         ),
       );
+      shown.add(list(rows: [working]));
       // The theme cross-fades when it changes.
       await tester.pumpAndSettle();
       expect(find.text('working'), findsNothing, reason: '$brightness');
@@ -149,17 +161,20 @@ void main() {
       );
     }
 
-    final holder = LinkHolder();
     await tester.pumpWidget(
       MaterialApp(
         theme: skywaveTheme(Brightness.dark),
         home: Scaffold(
-          body: LinkBanner(holder: holder, send: (_) {}),
+          body: LinkBanner(
+            state: LinkState.online,
+            banner: linkBanner(loggedOut: 'agent not logged in'),
+            failure: null,
+            onRetry: () {},
+            onReset: () {},
+            onDismissLogin: (_) {},
+          ),
         ),
       ),
-    );
-    holder.apply(
-      link(LinkState.online, '', loggedOutLabel: 'agent not logged in'),
     );
     await tester.pumpAndSettle();
     final banner = tester.widget<Material>(

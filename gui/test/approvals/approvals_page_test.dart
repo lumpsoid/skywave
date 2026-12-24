@@ -1,116 +1,271 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// A shell approval that can be answered here.
-ApprovalPanel panelOf(
-  String approvalId, {
-  List<List<String>> ruleCandidates = const [],
-}) => ApprovalPanel(
-  approvalId: approvalId,
-  kind: ToolKindView.shell,
-  tool: 'Bash',
-  title: r'$ rm -rf build',
-  canAnswer: true,
-  suggestions: const [],
-  ruleCandidates: ruleCandidates,
-  alwaysPicks: false,
-);
+import '../fakes.dart';
 
-GuiIntent resolve(String approvalId, DecisionView decision) => GuiIntentAct(
-  action: ActionIntentResolveApproval(
-    approvalId: approvalId,
-    decision: decision,
-    rule: null,
-  ),
-);
-
-Future<void> pumpApprovals(
-  WidgetTester tester,
-  List<ApprovalsItem> items,
-  SendIntent send,
-) => tester.pumpWidget(
-  MaterialApp(
-    home: ApprovalsPage(
-      screen: ScreenViewApprovals(items: items),
-      canGoBack: true,
-      send: send,
+/// An approval of the session `s-<id>` to answer here.
+WaitingApprovalView waiting(
+  String id, {
+  String title = 'fix the build',
+  List<String> preview = const [],
+  String? previewNote,
+  List<String> rules = const [],
+  List<List<String>> commands = const [],
+  String? answerLabel,
+}) => WaitingApprovalView(
+  sessionId: 's-$id',
+  sessionTitle: title,
+  approvalId: id,
+  ask: ApprovalAskHere(
+    prompt: ApprovalPromptView(
+      tool: 'Bash',
+      title: r'$ rm -rf build',
+      preview: preview,
+      previewNote: previewNote,
+      rules: rules,
+      commands: commands,
+      answerLabel: answerLabel,
     ),
   ),
 );
 
+ApprovalsIntent resolve(String id, DecisionView decision, [int? rule]) =>
+    ApprovalsIntentResolve(approvalId: id, decision: decision, rule: rule);
+
 void main() {
+  late StreamController<ApprovalsShown> shown;
+  late ValueNotifier<int> epoch;
+  late List<ApprovalsIntent> sent;
+  late List<String> went;
+
+  setUp(() {
+    shown = StreamController.broadcast(sync: true);
+    epoch = ValueNotifier(3);
+    sent = [];
+    went = [];
+  });
+  tearDown(() {
+    unawaited(shown.close());
+    epoch.dispose();
+  });
+
+  Widget page() => ApprovalsPage(
+    channel: ApprovalsChannel(
+      shown: shown.stream,
+      send: sent.add,
+      epoch: epoch,
+    ),
+    link: silentLink(),
+    onBack: () => went.add('back'),
+    onOpenSession: (sessionId) => went.add('open $sessionId'),
+  );
+
+  /// Shows the page with [items] on it, and drops the `Open` it sends.
+  Future<void> pump(
+    WidgetTester tester,
+    List<WaitingApprovalView> items,
+  ) async {
+    await tester.pumpWidget(MaterialApp(home: page()));
+    sent.clear();
+    shown.add(ApprovalsShownList(items: items));
+    await tester.pump();
+  }
+
+  /// [text] on the panel of [id].
+  Finder onPanel(String id, String text) => find.descendant(
+    of: find.byKey(ValueKey('panel-$id')),
+    matching: find.text(text),
+  );
+
+  testWidgets('it opens with the epoch, again when that changes, and closes '
+      'its visit', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: page()));
+    final open = sent.single as ApprovalsIntentOpen;
+    expect(open.epoch, 3);
+    expect(
+      find.byKey(const Key('approvals-empty')),
+      findsNothing,
+      reason: 'Rust has not said yet',
+    );
+
+    epoch.value = 4;
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(sent, [
+      open,
+      ApprovalsIntentOpen(epoch: 4, visit: open.visit),
+      ApprovalsIntentClose(visit: open.visit),
+    ]);
+  });
+
   testWidgets('each waiting approval answers in place', (tester) async {
-    final sent = <GuiIntent>[];
-    await pumpApprovals(tester, [
-      ApprovalsItem(
-        sessionId: 's1',
-        sessionTitle: 'fix the build',
-        approvalId: 'a1',
-        panel: panelOf('a1'),
-      ),
-      const ApprovalsItem(
+    await pump(tester, [
+      waiting('a1'),
+      const WaitingApprovalView(
         sessionId: 's2',
         sessionTitle: 'docs',
         approvalId: 'q2',
-        note: 'a question · answer it in its session',
+        ask: ApprovalAskInSession(
+          note: 'a question · answer it in its session',
+        ),
       ),
-    ], sent.add);
+    ]);
     expect(find.text('fix the build'), findsOneWidget);
     expect(find.text('docs'), findsOneWidget);
     expect(find.text('a question · answer it in its session'), findsOneWidget);
+    expect(find.byKey(const ValueKey('panel-q2')), findsNothing);
 
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('panel-a1')),
-        matching: find.text('Approve'),
-      ),
-    );
-    await tester.tap(find.byKey(const Key('approvals-open-q2')));
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(onPanel('a1', 'Approve'));
+    await tester.tap(onPanel('a1', 'Deny'));
     expect(sent, [
       resolve('a1', DecisionView.approve),
-      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 's2')),
-      const GuiIntentAct(action: ActionIntentBack()),
+      resolve('a1', DecisionView.deny),
     ]);
+    await tester.tap(find.byKey(const Key('approvals-open-q2')));
+    await tester.tap(find.byType(BackButton));
+    expect(went, ['open s2', 'back']);
+    expect(sent, hasLength(2));
   });
 
-  testWidgets('trust from the list sets the rule in the approval\'s session '
-      'and approves', (tester) async {
-    final sent = <GuiIntent>[];
-    await pumpApprovals(tester, [
-      ApprovalsItem(
-        sessionId: 's7',
-        sessionTitle: 'lint · subagent',
-        approvalId: 'a7',
-        panel: panelOf(
-          'a7',
-          ruleCandidates: const [
-            ['git', 'status'],
-          ],
-        ),
+  testWidgets('a failure shows in place and stays when a new list comes, '
+      'until the next answer', (tester) async {
+    await pump(tester, [waiting('a1'), waiting('a2', title: 'docs')]);
+    shown.add(const ApprovalsShownFailed(message: 'It went wrong.'));
+    await tester.pump();
+    expect(find.text('It went wrong.'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('fix the build'), findsOneWidget);
+
+    shown.add(ApprovalsShownList(items: [waiting('a1')]));
+    await tester.pump();
+    expect(find.text('docs'), findsNothing);
+    expect(find.text('It went wrong.'), findsOneWidget);
+
+    await tester.tap(onPanel('a1', 'Approve'));
+    await tester.pump();
+    expect(find.text('It went wrong.'), findsNothing);
+  });
+
+  testWidgets('trust sends the words kept and approves, in one intent', (
+    tester,
+  ) async {
+    await pump(tester, [
+      waiting(
+        'a7',
+        commands: const [
+          ['git', 'status'],
+          ['ls'],
+        ],
       ),
-    ], sent.add);
+    ]);
     await tester.tap(find.byKey(const Key('approval-trust')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('trust-word-0-0')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('trust-confirm')));
     await tester.pumpAndSettle();
     expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentSetSafetyRule(
-          sessionId: 's7',
-          words: ['git', 'status'],
-          on: true,
-        ),
+      const ApprovalsIntentTrustAndApprove(
+        approvalId: 'a7',
+        rules: [
+          ['git'],
+          ['ls'],
+        ],
       ),
-      resolve('a7', DecisionView.approve),
     ]);
   });
 
+  testWidgets('always allow grants its one rule', (tester) async {
+    await pump(tester, [
+      waiting('a1', rules: const ['Bash(rm:*)']),
+    ]);
+    await tester.tap(find.text('Always allow'));
+    await tester.pumpAndSettle();
+    expect(sent, [resolve('a1', DecisionView.approve, 0)]);
+  });
+
+  testWidgets('always allow asks which of several rules, and dismissed grants '
+      'none', (tester) async {
+    await pump(tester, [
+      waiting('a1', rules: const ['Bash(rm:*)', 'Bash(*)']),
+    ]);
+    await tester.tap(find.text('Always allow…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Always allow which rule?'), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Always allow which rule?'), findsNothing);
+    expect(sent, isEmpty);
+
+    await tester.tap(find.text('Always allow…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bash(*)'));
+    await tester.pumpAndSettle();
+    expect(sent, [resolve('a1', DecisionView.approve, 1)]);
+  });
+
+  testWidgets('a rule picked once the page is gone sends nothing', (
+    tester,
+  ) async {
+    final open = ValueNotifier(true);
+    addTearDown(open.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder(
+          valueListenable: open,
+          builder: (context, open, _) => open ? page() : const SizedBox(),
+        ),
+      ),
+    );
+    shown.add(
+      ApprovalsShownList(
+        items: [
+          waiting('a1', rules: const ['Bash(rm:*)', 'Bash(*)']),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Always allow…'));
+    await tester.pumpAndSettle();
+    open.value = false;
+    await tester.pump();
+    expect(sent.last, isA<ApprovalsIntentClose>());
+    await tester.tap(find.text('Bash(*)'));
+    await tester.pumpAndSettle();
+    expect(sent.last, isA<ApprovalsIntentClose>());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the panel shows every preview line, then what is left out', (
+    tester,
+  ) async {
+    await pump(tester, [
+      waiting(
+        'a1',
+        preview: [for (var i = 1; i <= 10; i++) 'line $i'],
+        previewNote: '… +12 lines',
+      ),
+    ]);
+    for (var i = 1; i <= 10; i++) {
+      expect(find.text('line $i'), findsOneWidget);
+    }
+    expect(find.text('… +12 lines'), findsOneWidget);
+    expect(find.textContaining('Show'), findsNothing);
+  });
+
+  testWidgets('an answer that was refused shows, and the approval still '
+      'answers', (tester) async {
+    await pump(tester, [waiting('a1', answerLabel: 'you approved · refused')]);
+    expect(find.text('you approved · refused'), findsOneWidget);
+    await tester.tap(onPanel('a1', 'Deny'));
+    expect(sent, [resolve('a1', DecisionView.deny)]);
+  });
+
   testWidgets('nothing waiting says so', (tester) async {
-    await pumpApprovals(tester, const [], (_) {});
+    await pump(tester, const []);
     expect(find.byKey(const Key('approvals-empty')), findsOneWidget);
     expect(find.text('Nothing waits for you'), findsOneWidget);
   });
@@ -119,20 +274,10 @@ void main() {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    await pumpApprovals(tester, [
-      ApprovalsItem(
-        sessionId: 's1',
-        sessionTitle: 'one',
-        approvalId: 'a1',
-        panel: panelOf('a1'),
-      ),
-      ApprovalsItem(
-        sessionId: 's2',
-        sessionTitle: 'two',
-        approvalId: 'a2',
-        panel: panelOf('a2'),
-      ),
-    ], (_) {});
+    await pump(tester, [
+      waiting('a1', title: 'one'),
+      waiting('a2', title: 'two'),
+    ]);
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('panel-a1')), findsOneWidget);
     expect(find.byKey(const ValueKey('panel-a2')), findsOneWidget);

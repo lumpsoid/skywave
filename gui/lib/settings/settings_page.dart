@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/crop/blob_menu.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
-import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/settings/agent_login_panel.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+typedef SettingsChannel = PageChannel<SettingsShown, SettingsIntent>;
 
 /// Settings, the most visited first:
 /// - New sessions: the permission mode and safety check a new session
@@ -24,284 +29,356 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 ///   ([AgentLoginPanel] below it); this device's id and the fingerprint,
 ///   each saying what to compare it with; and Re-pair.
 /// - About: the version and the licenses.
-class SettingsPage extends StatelessWidget {
+///
+/// It shows the latest settings Rust sent and sends what the user did.
+class SettingsPage extends StatefulWidget {
   const SettingsPage({
-    required this.screen,
+    required this.channel,
     required this.link,
-    required this.send,
+    required this.onBack,
     required this.onNotifications,
-    this.canGoBack = false,
+    required this.onRepair,
+    required this.onServerAddresses,
+    required this.onStorage,
+    required this.onUsage,
     super.key,
   });
 
-  final ScreenViewSettings screen;
-  final LinkHolder link;
-  final bool canGoBack;
-  final SendIntent send;
+  final SettingsChannel channel;
+  final AppBarLink link;
+  final VoidCallback onBack;
   final VoidCallback onNotifications;
 
-  /// What the Notifications tile says: `Off` when `all` is off, `On` when
-  /// every kind is on, else `Some off`.
-  static String _notificationsLabel(NotificationsView view) => switch (view) {
-    NotificationsView(all: false) => 'Off',
-    NotificationsView(approvals: true, idle: true, shell: true) => 'On',
-    _ => 'Some off',
-  };
+  /// Opens the pairing page, which says what pairing again drops.
+  final VoidCallback onRepair;
+  final VoidCallback onServerAddresses;
+  final VoidCallback onStorage;
+  final VoidCallback onUsage;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  /// The openings of the page in this run of the app.
+  static int _visits = 0;
+
+  /// Names this opening in `Open` and `Close`: reopened during its exit
+  /// animation, the new page's `Open` comes before this one's `Close`.
+  final int _visit = ++_visits;
+
+  late final StreamSubscription<SettingsShown> _subscription;
+
+  /// The last settings Rust sent; null before the answer to `Open`.
+  SettingsShownSettings? _settings;
+
+  /// Why the last intent failed, shown until the user's next one.
+  String? _failure;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = widget.channel.shown.listen(_onShown);
+    widget.channel.epoch.addListener(_open);
+    _open();
+  }
+
+  @override
+  void dispose() {
+    widget.channel.epoch.removeListener(_open);
+    widget.channel.send(SettingsIntentClose(visit: _visit));
+    unawaited(_subscription.cancel());
+    super.dispose();
+  }
+
+  void _open() => widget.channel.send(
+    SettingsIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
+  );
+
+  void _onShown(SettingsShown shown) => setState(() {
+    switch (shown) {
+      case SettingsShownFailed(:final message):
+        _failure = message;
+      case final SettingsShownSettings settings:
+        _settings = settings;
+    }
+  });
+
+  void _send(SettingsIntent intent) {
+    setState(() => _failure = null);
+    widget.channel.send(intent);
+  }
+
+  /// Opens the agent's login page in a browser.
+  Future<void> _openLogin(String url) async {
+    setState(() => _failure = null);
+    final uri = Uri.tryParse(url);
+    final opened =
+        uri != null &&
+        await launchUrl(
+          uri,
+          mode: LaunchMode.externalApplication,
+        ).catchError((_) => false);
+    if (!opened && mounted) setState(() => _failure = 'Could not open $url');
+  }
+
+  Future<void> _pickBlobPolicy(BlobPolicyView current) async {
+    final picked = await _askBlobPolicy(context, current);
+    if (picked == null || !mounted) return;
+    _send(SettingsIntentSetBlobPolicy(policy: picked));
+  }
+
+  Future<void> _pickDefaultMode(SettingsShownSettings settings) async {
+    final picked = await _askDefaultMode(context, settings);
+    if (picked == null || !mounted) return;
+    final option = picked.option;
+    if (option != null && option.needsConfirmation) {
+      final confirmed = await _confirmDefault(context, option);
+      if (!confirmed || !mounted) return;
+    }
+    _send(SettingsIntentSetDefaultMode(mode: option?.mode));
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
     return Scaffold(
       appBar: AppBar(
-        leading: backButton(
-          canGoBack: canGoBack,
-          onBack: () => send.act(const ActionIntentBack()),
-        ),
+        leading: BackButton(onPressed: widget.onBack),
         toolbarHeight: LinkTitle.toolbarHeight(context),
-        flexibleSpace: const LinkProgress(),
-        title: LinkTitle(title: const Text('Settings'), send: send),
-        actions: [ApprovalsButton(send: send)],
+        flexibleSpace: LinkProgress(link: widget.link),
+        title: LinkTitle(title: const Text('Settings'), link: widget.link),
+        actions: [ApprovalsButton(link: widget.link)],
       ),
       body: ReadableWidth(
-        child: ListView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _Section('New sessions'),
-            ListTile(
-              key: const Key('default-mode'),
-              leading: const Icon(Icons.shield_outlined),
-              title: const Text('Permission mode'),
-              subtitle: Text(screen.defaultModeLabel),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _pickDefaultMode(context, screen, send),
-            ),
-            SwitchListTile(
-              key: const Key('default-safety-check'),
-              secondary: const Icon(Icons.fact_check_outlined),
-              title: const Text('Safety check'),
-              subtitle: const Text(
-                "Shell commands that only read files in the session's "
-                'folder, and the trusted commands below, run without asking',
-              ),
-              value: screen.defaultSafetyCheck,
-              onChanged: (on) =>
-                  send.act(ActionIntentSetDefaultSafetyCheck(on: on)),
-            ),
-            const _Section('Trusted commands'),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                screen.safetyRules.isEmpty
-                    ? 'None yet. In every session with the safety check on, '
-                          'a trusted command runs without asking. To trust '
-                          'one, pick "Trust command…" in a shell command\'s '
-                          'menu, or "Trust…" on its approval.'
-                    : 'In every session with the safety check on, these run '
-                          'without asking.',
-                key: const Key('safety-rules-note'),
-                style: muted,
-              ),
-            ),
-            // Keyed by position: two rules can share a label.
-            for (final (index, rule) in screen.safetyRules.indexed)
-              ListTile(
-                key: Key('safety-rule-$index'),
-                leading: const Icon(Icons.verified_user_outlined),
-                title: Text(rule.label, style: monoText),
-                subtitle: switch (rule.pending) {
-                  final pending? => Text(pending),
-                  null => null,
-                },
-                trailing: switch (rule.discard) {
-                  // A failed change is dismissed, not removed.
-                  final discard? => IconButton(
-                    key: Key('dismiss-safety-rule-$index'),
-                    icon: const Icon(Icons.close),
-                    tooltip: 'Dismiss',
-                    onPressed: () =>
-                        send.act(ActionIntentDiscard(commandId: discard)),
-                  ),
-                  null => IconButton(
-                    key: Key('remove-safety-rule-$index'),
-                    icon: const Icon(Icons.close),
-                    tooltip: 'Stop trusting this command',
-                    onPressed: rule.on
-                        ? () => send.act(
-                            ActionIntentSetSafetyRule(
-                              sessionId: rule.sessionId,
-                              words: rule.words,
-                              on: false,
-                            ),
-                          )
-                        : null,
-                  ),
-                },
-              ),
-            const _Section('Alerts'),
-            ListTile(
-              key: const Key('notifications'),
-              leading: const Icon(Icons.notifications_outlined),
-              title: const Text('Notifications'),
-              subtitle: Text(_notificationsLabel(screen.notifications)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: onNotifications,
-            ),
-            if (screen.stayConnected case final on?)
-              SwitchListTile(
-                key: const Key('stay-connected'),
-                secondary: const Icon(Icons.sync),
-                title: const Text('Stay connected'),
-                subtitle: const Text(
-                  'Keeps the connection open while the app is in the '
-                  'background, so approval alerts arrive. Shows an ongoing '
-                  'notification.',
-                ),
-                value: on,
-                onChanged: (value) =>
-                    send(GuiIntentSetStayConnected(on: value)),
-              ),
-            const _Section('Usage and data'),
-            ListTile(
-              key: const Key('usage'),
-              leading: const Icon(Icons.bar_chart),
-              title: const Text('Usage'),
-              subtitle: const Text('Cost and tokens across sessions'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () =>
-                  send.act(const ActionIntentNavigate(route: RouteView.usage)),
-            ),
-            ListTile(
-              key: const Key('storage'),
-              leading: const Icon(Icons.storage),
-              title: const Text('Server storage'),
-              subtitle: const Text("Space the server's data takes on its disk"),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => send.act(
-                const ActionIntentNavigate(route: RouteView.storage),
-              ),
-            ),
-            ListTile(
-              key: const Key('blob-policy'),
-              leading: const Icon(Icons.download_outlined),
-              title: const Text('Download tool details'),
-              subtitle: Text(
-                screen.blobPolicyLabel,
-                key: const Key('blob-policy-label'),
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _pickBlobPolicy(context, screen, send),
-            ),
-            const _Section('Server'),
-            switch (screen.serverAddresses) {
-              final addresses? => ListTile(
-                key: const Key('server-addresses'),
-                leading: const Icon(Icons.dns),
-                title: const Text('Server'),
-                subtitle: Text('${screen.server}\n$addresses'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => send.act(
-                  const ActionIntentNavigate(route: RouteView.serverAddresses),
-                ),
-              ),
-              null => ListTile(
-                leading: const Icon(Icons.dns),
-                title: const Text('Server'),
-                subtitle: Text(screen.server),
-              ),
-            },
-            ConnectionTile(holder: link),
-            if (screen.agentLogin case final expiry?)
-              ListTile(
-                key: const Key('agent-login'),
-                leading: const Icon(Icons.key),
-                title: const Text('Agent login'),
-                subtitle: Text(expiry),
-                trailing: switch (screen.login) {
-                  final login? when login.canLogIn => OutlinedButton(
-                    key: const Key('agent-log-in'),
-                    onPressed: login.canStart
-                        ? () => send.act(const ActionIntentStartAgentLogin())
-                        : null,
-                    child: Text(login.startLabel),
-                  ),
-                  _ => null,
-                },
-              ),
-            if (screen.login case final login?)
-              AgentLoginPanel(
-                key: const Key('agent-login-panel'),
-                login: login,
-                send: send,
-              ),
-            ListTile(
-              leading: const Icon(Icons.devices),
-              title: const Text('This device'),
-              subtitle: _Detail(
-                value: SelectableText(screen.device),
-                note: 'Its id, as `skywaved devices list` shows it',
-                style: muted,
-              ),
-            ),
-            if (screen.fingerprint case final fingerprint?)
-              ListTile(
-                leading: const Icon(Icons.fingerprint),
-                title: const Text('Server fingerprint'),
-                subtitle: _Detail(
-                  value: SelectableText(fingerprint, style: monoText),
-                  note: 'Matches the CA fingerprint `skywaved pair` prints',
-                  style: muted,
-                ),
-              ),
-            ListTile(
-              key: const Key('re-pair'),
-              leading: Icon(Icons.qr_code, color: theme.colorScheme.error),
-              title: Text(
-                'Re-pair',
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
-              subtitle: const Text(
-                "Pair with another server. Drops this device's sessions, "
-                'drafts and unsent messages.',
-              ),
-              onTap: () async {
-                final yes = await confirmIrreversible(
-                  context,
-                  question:
-                      'Re-pair this device? Pairing with another server '
-                      "drops this device's sessions, drafts and messages "
-                      'not sent yet.',
-                  action: 'Re-pair',
-                );
-                if (yes) {
-                  send.act(
-                    const ActionIntentNavigate(route: RouteView.pairing),
-                  );
-                }
-              },
-            ),
-            const _Section('About'),
-            ListTile(
-              key: const Key('version'),
-              leading: const Icon(Icons.info_outline),
-              title: const Text('Version'),
-              subtitle: SelectableText(screen.version),
-            ),
-            ListTile(
-              key: const Key('licenses'),
-              leading: const Icon(Icons.description_outlined),
-              title: const Text('Licenses'),
-              onTap: () => showLicensePage(
-                context: context,
-                applicationName: 'Skywave',
-                applicationVersion: screen.version,
+            if (_failure case final failure?) FailureNote(message: failure),
+            Expanded(
+              child: ListView(
+                children: [
+                  if (_settings case final settings?) ..._tiles(settings),
+                ],
               ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  List<Widget> _tiles(SettingsShownSettings screen) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return [
+      const _Section('New sessions'),
+      ListTile(
+        key: const Key('default-mode'),
+        leading: const Icon(Icons.shield_outlined),
+        title: const Text('Permission mode'),
+        subtitle: Text(screen.defaultModeLabel),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _pickDefaultMode(screen),
+      ),
+      SwitchListTile(
+        key: const Key('default-safety-check'),
+        secondary: const Icon(Icons.fact_check_outlined),
+        title: const Text('Safety check'),
+        subtitle: const Text(
+          "Shell commands that only read files in the session's "
+          'folder, and the trusted commands below, run without asking',
+        ),
+        value: screen.safetyCheck,
+        onChanged: (on) => _send(SettingsIntentSetSafetyCheck(on: on)),
+      ),
+      const _Section('Trusted commands'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Text(
+          screen.rules.isEmpty
+              ? 'None yet. In every session with the safety check on, '
+                    'a trusted command runs without asking. To trust '
+                    'one, pick "Trust command…" in a shell command\'s '
+                    'menu, or "Trust…" on its approval.'
+              : 'In every session with the safety check on, these run '
+                    'without asking.',
+          key: const Key('safety-rules-note'),
+          style: muted,
+        ),
+      ),
+      // Keyed by position: two rules can share a label.
+      for (final (index, rule) in screen.rules.indexed)
+        ListTile(
+          key: Key('safety-rule-$index'),
+          leading: const Icon(Icons.verified_user_outlined),
+          title: Text(rule.label, style: monoText),
+          subtitle: switch (rule.pending) {
+            final pending? => Text(pending),
+            null => null,
+          },
+          trailing: switch (rule.refused) {
+            // A failed change is dismissed, not removed.
+            final refused? => IconButton(
+              key: Key('dismiss-safety-rule-$index'),
+              icon: const Icon(Icons.close),
+              tooltip: 'Dismiss',
+              onPressed: () =>
+                  _send(SettingsIntentDismissChange(commandId: refused)),
+            ),
+            null => IconButton(
+              key: Key('remove-safety-rule-$index'),
+              icon: const Icon(Icons.close),
+              tooltip: 'Stop trusting this command',
+              onPressed: rule.canRemove
+                  ? () => _send(SettingsIntentStopTrusting(words: rule.words))
+                  : null,
+            ),
+          },
+        ),
+      const _Section('Alerts'),
+      ListTile(
+        key: const Key('notifications'),
+        leading: const Icon(Icons.notifications_outlined),
+        title: const Text('Notifications'),
+        subtitle: Text(screen.notificationsLabel),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: widget.onNotifications,
+      ),
+      if (screen.stayConnected case final on?)
+        SwitchListTile(
+          key: const Key('stay-connected'),
+          secondary: const Icon(Icons.sync),
+          title: const Text('Stay connected'),
+          subtitle: const Text(
+            'Keeps the connection open while the app is in the '
+            'background, so approval alerts arrive. Shows an ongoing '
+            'notification.',
+          ),
+          value: on,
+          onChanged: (value) =>
+              _send(SettingsIntentSetStayConnected(on: value)),
+        ),
+      const _Section('Usage and data'),
+      ListTile(
+        key: const Key('usage'),
+        leading: const Icon(Icons.bar_chart),
+        title: const Text('Usage'),
+        subtitle: const Text('Cost and tokens across sessions'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: widget.onUsage,
+      ),
+      ListTile(
+        key: const Key('storage'),
+        leading: const Icon(Icons.storage),
+        title: const Text('Server storage'),
+        subtitle: const Text("Space the server's data takes on its disk"),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: widget.onStorage,
+      ),
+      ListTile(
+        key: const Key('blob-policy'),
+        leading: const Icon(Icons.download_outlined),
+        title: const Text('Download tool details'),
+        subtitle: Text(
+          screen.blobPolicyLabel,
+          key: const Key('blob-policy-label'),
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _pickBlobPolicy(screen.blobPolicy),
+      ),
+      const _Section('Server'),
+      switch (screen.serverAddresses) {
+        final addresses? => ListTile(
+          key: const Key('server-addresses'),
+          leading: const Icon(Icons.dns),
+          title: const Text('Server'),
+          subtitle: Text('${screen.server}\n$addresses'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: widget.onServerAddresses,
+        ),
+        null => ListTile(
+          leading: const Icon(Icons.dns),
+          title: const Text('Server'),
+          subtitle: Text(screen.server),
+        ),
+      },
+      ConnectionTile(link: widget.link),
+      if (screen.loginExpiry case final expiry?)
+        ListTile(
+          key: const Key('agent-login'),
+          leading: const Icon(Icons.key),
+          title: const Text('Agent login'),
+          subtitle: Text(expiry),
+          trailing: switch (screen.login) {
+            final login? when login.offered => OutlinedButton(
+              key: const Key('agent-log-in'),
+              onPressed: login.canStart
+                  ? () => _send(const SettingsIntentStartLogin())
+                  : null,
+              child: Text(login.startLabel),
+            ),
+            _ => null,
+          },
+        ),
+      if (screen.login case final login?)
+        AgentLoginPanel(
+          key: const Key('agent-login-panel'),
+          login: login,
+          send: _send,
+          onOpen: (url) => unawaited(_openLogin(url)),
+        ),
+      ListTile(
+        leading: const Icon(Icons.devices),
+        title: const Text('This device'),
+        subtitle: _Detail(
+          value: SelectableText(screen.device),
+          note: 'Its id, as `skywaved devices list` shows it',
+          style: muted,
+        ),
+      ),
+      if (screen.fingerprint case final fingerprint?)
+        ListTile(
+          leading: const Icon(Icons.fingerprint),
+          title: const Text('Server fingerprint'),
+          subtitle: _Detail(
+            value: SelectableText(fingerprint, style: monoText),
+            note: 'Matches the CA fingerprint `skywaved pair` prints',
+            style: muted,
+          ),
+        ),
+      ListTile(
+        key: const Key('re-pair'),
+        leading: Icon(Icons.qr_code, color: theme.colorScheme.error),
+        title: Text(
+          'Re-pair',
+          style: TextStyle(color: theme.colorScheme.error),
+        ),
+        subtitle: const Text(
+          "Pair with another server. Drops this device's sessions, "
+          'drafts and unsent messages.',
+        ),
+        onTap: widget.onRepair,
+      ),
+      const _Section('About'),
+      ListTile(
+        key: const Key('version'),
+        leading: const Icon(Icons.info_outline),
+        title: const Text('Version'),
+        subtitle: SelectableText(screen.version),
+      ),
+      ListTile(
+        key: const Key('licenses'),
+        leading: const Icon(Icons.description_outlined),
+        title: const Text('Licenses'),
+        onTap: () => showLicensePage(
+          context: context,
+          applicationName: 'Skywave',
+          applicationVersion: screen.version,
+        ),
+      ),
+    ];
   }
 }
 
@@ -327,21 +404,23 @@ class _Detail extends StatelessWidget {
 /// The link to the server as Rust says it, `Connected · 12 ms` while
 /// online. The latency changes on every ping, so only this tile listens.
 class ConnectionTile extends StatelessWidget {
-  const ConnectionTile({required this.holder, super.key});
+  const ConnectionTile({required this.link, super.key});
 
-  final LinkHolder holder;
+  final AppBarLink link;
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: holder,
+      listenable: link.shown,
       builder: (context, _) => ListTile(
         leading: Icon(
-          holder.link?.state == LinkState.online ? Icons.link : Icons.link_off,
+          link.shown.value?.state == LinkState.online
+              ? Icons.link
+              : Icons.link_off,
         ),
         title: const Text('Connection'),
         subtitle: Text(
-          holder.link?.connectionLabel ?? 'Not known yet',
+          link.shown.value?.connectionLabel ?? 'Not known yet',
           key: const Key('connection-label'),
         ),
       ),
@@ -350,13 +429,12 @@ class ConnectionTile extends StatelessWidget {
 }
 
 /// Picks when tool details (blobs) download, each choice saying what it
-/// costs. A dismissed dialog (`null`) sends nothing.
-Future<void> _pickBlobPolicy(
+/// costs. `null` when dismissed.
+Future<BlobPolicyView?> _askBlobPolicy(
   BuildContext context,
-  ScreenViewSettings screen,
-  SendIntent send,
-) async {
-  final picked = await showDialog<BlobPolicyChoice>(
+  BlobPolicyView policy,
+) {
+  return showDialog<BlobPolicyView>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Download tool details'),
@@ -381,18 +459,18 @@ Future<void> _pickBlobPolicy(
               detail:
                   'Saves data and space; opening one needs a connection '
                   'the first time',
-              current: screen.blobPolicy == BlobPolicyView.onDemand,
+              current: policy == BlobPolicyView.onDemand,
               warn: false,
-              onTap: () => Navigator.of(context).pop(BlobPolicyChoice.onDemand),
+              onTap: () => Navigator.of(context).pop(BlobPolicyView.onDemand),
             ),
             _defaultChoice(
               context,
               key: const Key('blob-policy-eager'),
               label: 'Right away',
               detail: 'Ready offline; uses more data and disk',
-              current: screen.blobPolicy == BlobPolicyView.eager,
+              current: policy == BlobPolicyView.eager,
               warn: false,
-              onTap: () => Navigator.of(context).pop(BlobPolicyChoice.eager),
+              onTap: () => Navigator.of(context).pop(BlobPolicyView.eager),
             ),
           ],
         ),
@@ -405,20 +483,16 @@ Future<void> _pickBlobPolicy(
       ],
     ),
   );
-  if (picked == null) return;
-  send.act(ActionIntentSetBlobPolicy(policy: picked));
 }
 
 /// Lists the modes a new session can start in, the agent's own first; a
-/// pick sets the default for sessions started from now on. A mode that lets
-/// every tool run unasked is confirmed first. The dialog pops `option: null`
-/// for the agent's own, so a dismissed dialog (`null`) sends nothing.
-Future<void> _pickDefaultMode(
+/// pick is the default for sessions started from now on. `option: null` is
+/// the agent's own, `null` a dismissed dialog.
+Future<({DefaultModeView? option})?> _askDefaultMode(
   BuildContext context,
-  ScreenViewSettings screen,
-  SendIntent send,
-) async {
-  final picked = await showDialog<({ModeOption? option})>(
+  SettingsShownSettings settings,
+) {
+  return showDialog<({DefaultModeView? option})>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Permission mode for new sessions'),
@@ -433,17 +507,17 @@ Future<void> _pickDefaultMode(
               key: const Key('default-mode-none'),
               label: "The agent's own",
               detail: 'Whatever the agent starts in',
-              current: screen.defaultMode == null,
+              current: settings.defaultMode == null,
               warn: false,
               onTap: () => Navigator.of(context).pop((option: null)),
             ),
-            for (final option in screen.defaultModes)
+            for (final option in settings.modes)
               _defaultChoice(
                 context,
                 key: Key('default-mode-${option.mode.name}'),
                 label: option.label,
                 detail: option.detail,
-                current: screen.defaultMode == option.mode,
+                current: option.current,
                 warn: option.needsConfirmation,
                 onTap: () => Navigator.of(context).pop((option: option)),
               ),
@@ -458,14 +532,6 @@ Future<void> _pickDefaultMode(
       ],
     ),
   );
-  if (picked == null || !context.mounted) return;
-  final option = picked.option;
-  if (option != null &&
-      option.needsConfirmation &&
-      !await _confirmDefault(context, option)) {
-    return;
-  }
-  send.act(ActionIntentSetDefaultMode(mode: option?.mode));
 }
 
 /// One choice in a picker, the current one checked. A mode that lets every
@@ -497,7 +563,10 @@ ListTile _defaultChoice(
 }
 
 /// Asks once more before a default mode that lets every tool run unasked.
-Future<bool> _confirmDefault(BuildContext context, ModeOption option) async {
+Future<bool> _confirmDefault(
+  BuildContext context,
+  DefaultModeView option,
+) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) {

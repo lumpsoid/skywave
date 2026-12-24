@@ -6,9 +6,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use skywave_core::StorageView;
 use skywave_present::blob_actions::pending_note;
 use skywave_present::storage::{Grouping, Row, rows, status_line, totals};
+use skywave_replica::StorageView;
 
 use crate::app::App;
 use crate::notify;

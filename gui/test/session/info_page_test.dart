@@ -1,16 +1,20 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/info_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-ScreenViewSessionInfo infoScreen({
+import '../fakes.dart';
+
+SessionInfoShownInfo infoShown({
   String sessionId = 's1',
   List<SubagentRowView> subagents = const [],
   String? subagentsEmptyLabel,
   List<ConversationIdView> conversations = const [],
   String noConversationLabel = 'not started',
-}) => ScreenViewSessionInfo(
+}) => SessionInfoShownInfo(
   sessionId: sessionId,
   conversations: conversations,
   noConversationLabel: noConversationLabel,
@@ -50,27 +54,100 @@ ScreenViewSessionInfo infoScreen({
 );
 
 void main() {
+  late StreamController<SessionInfoShown> shown;
+  late ValueNotifier<int> epoch;
+  late List<SessionInfoIntent> sent;
+  late List<String> opened;
+
+  setUp(() {
+    shown = StreamController.broadcast(sync: true);
+    epoch = ValueNotifier(3);
+    sent = [];
+    opened = [];
+  });
+  tearDown(() {
+    unawaited(shown.close());
+    epoch.dispose();
+  });
+
+  Future<void> place(WidgetTester tester, {String sessionId = 's1'}) =>
+      tester.pumpWidget(
+        MaterialApp(
+          home: InfoPage(
+            channel: SessionInfoChannel(
+              shown: shown.stream,
+              send: sent.add,
+              epoch: epoch,
+            ),
+            link: silentLink(),
+            sessionId: sessionId,
+            onBack: () => opened.add('back'),
+          ),
+        ),
+      );
+
+  /// Shows the page with [next] on it, and drops the `Open` it sends.
+  Future<void> pump(WidgetTester tester, SessionInfoShownInfo next) async {
+    await place(tester, sessionId: next.sessionId);
+    sent.clear();
+    shown.add(next);
+    await tester.pump();
+  }
+
+  testWidgets('it opens on its session with the epoch, again when that '
+      'changes, and closes its visit', (tester) async {
+    await place(tester);
+    final open = sent.single as SessionInfoIntentOpen;
+    expect((open.epoch, open.sessionId), (3, 's1'));
+
+    epoch.value = 4;
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(sent, [
+      open,
+      SessionInfoIntentOpen(epoch: 4, visit: open.visit, sessionId: 's1'),
+      SessionInfoIntentClose(visit: open.visit),
+    ]);
+  });
+
+  testWidgets("another session's particulars change nothing", (tester) async {
+    await pump(tester, infoShown());
+    shown.add(infoShown(sessionId: 's2'));
+    await tester.pump();
+    expect(find.text('s1'), findsOneWidget);
+    expect(find.text('s2'), findsNothing);
+  });
+
+  testWidgets('a failure shows over what the page showed, until the next '
+      'intent', (tester) async {
+    await pump(tester, infoShown());
+    shown.add(const SessionInfoShownFailed(message: 'It went wrong.'));
+    await tester.pump();
+    expect(find.text('It went wrong.'), findsOneWidget);
+    expect(find.text('fix the flaky test'), findsOneWidget);
+    // A screen Rust sends by itself is no answer to it.
+    shown.add(infoShown());
+    await tester.pump();
+    expect(find.text('It went wrong.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Refresh usage limits'));
+    await tester.pump();
+    expect(find.text('It went wrong.'), findsNothing);
+  });
+
   testWidgets('the info page shows the sections, limits and subagents', (
     tester,
   ) async {
-    final sent = <GuiIntent>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: InfoPage(
-          screen: infoScreen(
-            subagents: const [
-              SubagentRowView(
-                title: 'find the bug',
-                detail: 'Explore',
-                trail: 'outer',
-                statusLabel: 'finished · 14 steps · 4.3s · ctx 12k',
-                live: false,
-              ),
-            ],
+    await pump(
+      tester,
+      infoShown(
+        subagents: const [
+          SubagentRowView(
+            title: 'find the bug',
+            detail: 'Explore',
+            trail: 'outer',
+            statusLabel: 'finished · 14 steps · 4.3s · ctx 12k',
+            live: false,
           ),
-          canGoBack: true,
-          send: sent.add,
-        ),
+        ],
       ),
     );
     for (final text in [
@@ -93,40 +170,34 @@ void main() {
 
     await tester.tap(find.byTooltip('Refresh usage limits'));
     await tester.tap(find.byType(BackButton));
-    expect(sent, [
-      const GuiIntentAct(action: ActionIntentRefreshUsageLimits()),
-      const GuiIntentAct(action: ActionIntentBack()),
-    ]);
+    expect(sent, [const SessionInfoIntentRefreshLimits()]);
+    expect(opened, ['back']);
   });
 
   testWidgets('a model name too long for the label column shows whole', (
     tester,
   ) async {
     const model = 'claude-opus-5-5-20261101[1m] (1M context)';
-    await tester.pumpWidget(
-      MaterialApp(
-        home: InfoPage(
-          screen: ScreenViewSessionInfo(
-            sessionId: 's1',
-            sections: [
-              ...infoScreen().sections,
-              const InfoSectionView(
-                title: 'Models',
-                fields: [
-                  InfoFieldView(
-                    label: model,
-                    value: r'$1.23 · 3.1k in · 812 out · 2 turns',
-                  ),
-                ],
+    await pump(
+      tester,
+      SessionInfoShownInfo(
+        sessionId: 's1',
+        sections: [
+          ...infoShown().sections,
+          const InfoSectionView(
+            title: 'Models',
+            fields: [
+              InfoFieldView(
+                label: model,
+                value: r'$1.23 · 3.1k in · 812 out · 2 turns',
               ),
             ],
-            limits: const LimitsView(rows: []),
-            subagents: const [],
-            conversations: const [],
-            noConversationLabel: 'not started',
           ),
-          send: (_) {},
-        ),
+        ],
+        limits: const LimitsView(rows: []),
+        subagents: const [],
+        conversations: const [],
+        noConversationLabel: 'not started',
       ),
     );
     final label = find.text(model);
@@ -140,15 +211,9 @@ void main() {
   });
 
   testWidgets('a session without subagents says so', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: InfoPage(
-          screen: infoScreen(
-            subagentsEmptyLabel: 'No subagents ran in this session.',
-          ),
-          send: (_) {},
-        ),
-      ),
+    await pump(
+      tester,
+      infoShown(subagentsEmptyLabel: 'No subagents ran in this session.'),
     );
     expect(find.text('Subagents (0)'), findsOneWidget);
     expect(find.text('No subagents ran in this session.'), findsOneWidget);
@@ -174,21 +239,15 @@ void main() {
         null,
       ),
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: InfoPage(
-          screen: infoScreen(sessionId: id),
-          canGoBack: true,
-          send: (_) {},
-        ),
-      ),
-    );
+    await pump(tester, infoShown(sessionId: id));
     expect(find.text('Id'), findsOneWidget);
     expect(find.text(id), findsOneWidget);
     await tester.tap(find.byTooltip('Copy session id'));
     await tester.pump();
     expect(copied, [id]);
-    expect(find.text('Session id copied'), findsOneWidget);
+    // The button says it, where the user looked; nothing to dismiss.
+    expect(find.byTooltip('Session id copied'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('the info page lists the agent conversations and copies one', (
@@ -211,17 +270,13 @@ void main() {
         null,
       ),
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: InfoPage(
-          screen: infoScreen(
-            conversations: const [
-              ConversationIdView(label: 'start', conversation: id),
-              ConversationIdView(label: 'calm owl', conversation: null),
-            ],
-          ),
-          send: (_) {},
-        ),
+    await pump(
+      tester,
+      infoShown(
+        conversations: const [
+          ConversationIdView(label: 'start', conversation: id),
+          ConversationIdView(label: 'calm owl', conversation: null),
+        ],
       ),
     );
     expect(find.text('Agent conversations'), findsOneWidget);
@@ -233,6 +288,8 @@ void main() {
     await tester.tap(find.byTooltip('Copy conversation id'));
     await tester.pump();
     expect(copied, [id]);
-    expect(find.text('Conversation id copied'), findsOneWidget);
+    // The button says it, where the user looked; nothing to dismiss.
+    expect(find.byTooltip('Conversation id copied'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 }

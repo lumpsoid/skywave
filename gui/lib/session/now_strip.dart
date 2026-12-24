@@ -3,6 +3,9 @@ import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+/// The row's height while the agent rests.
+const _restHeight = 30.0;
+
 /// The Now strip, one row above the composer: what the agent does right
 /// now. The state is its icon alone (its words are the tooltip), then the
 /// step itself (the tool muted, its argument in mono, up to two lines),
@@ -25,7 +28,8 @@ class NowStripView extends StatelessWidget {
     super.key,
   });
 
-  final NowStrip now;
+  /// Null until Rust has said: the row is there, with nothing on it.
+  final NowStrip? now;
 
   /// Stop's tap: the page knows how to interrupt or stop a task.
   final ValueChanged<NowStop> onStop;
@@ -56,6 +60,14 @@ class NowStripView extends StatelessWidget {
           ),
           child: Material(type: MaterialType.transparency, child: ask),
         ),
+      );
+    }
+    final now = this.now;
+    if (now == null) {
+      return const Padding(
+        key: Key('now-strip'),
+        padding: EdgeInsets.fromLTRB(10, 6, 10, 0),
+        child: SizedBox(height: _restHeight, width: double.infinity),
       );
     }
     if (now.offline case final offline?) {
@@ -145,7 +157,7 @@ class NowStripView extends StatelessWidget {
               ),
             )
           : ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 30),
+              constraints: const BoxConstraints(minHeight: _restHeight),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: row,
@@ -200,7 +212,7 @@ class _OfflineRow extends StatelessWidget {
               ),
               IconButton(
                 key: const Key('now-retry'),
-                tooltip: offline.retryLabel,
+                tooltip: 'Retry the link now',
                 onPressed: offline.canRetry ? onRetry : null,
                 icon: const Icon(Icons.refresh),
               ),
@@ -268,11 +280,11 @@ class _StopButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final colors = SkyColors.of(context);
-    // The key's hint only where a hardware keyboard is the norm.
-    final tooltip = switch (stop.keyHint) {
-      final hint? when enterSends => '${stop.label} ($hint)',
-      _ => stop.label,
-    };
+    // Ctrl+X does the same while Stop is ready and interrupts; said only where
+    // a hardware keyboard is the norm.
+    final byKey =
+        stop.target is StopTargetInterrupt && !stop.busy && !stop.refused;
+    final tooltip = byKey && enterSends ? '${stop.label} (Ctrl+X)' : stop.label;
     const icon = Icon(Icons.stop_rounded);
     return IconButton.filled(
       key: const Key('now-stop'),

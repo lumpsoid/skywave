@@ -4,74 +4,149 @@
 //! `rinf gen` reads every signal type in the crate into one flat namespace,
 //! so names are unique across files and avoid Flutter's own.
 //!
-//! - [`app_screen`]: the open session's app screen, whole (`AppScreenUpdate`).
-//! - [`boot`]: `Boot` in, `Booted`/`BootFailed` out, `HubFailed` on a
-//!   panic.
-//! - [`intents`]: every GUI intent after boot, as one ordered `GuiIntent`.
-//! - [`link`]: the link's status line, banner and approvals elsewhere (`LinkUpdate`).
-//! - [`screen`]: the screen and its data but the timeline (`ScreenUpdate`).
-//! - [`timeline`]: the open session's timeline, snapshot then keyed diffs.
-//! - [`search`]: the timeline search (`SearchUpdate`).
+//! - [`alerts`]: the system notifications to post or take down (`AlertShown`),
+//!   the one signal of no page.
+//! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
+//!   `ApprovalsShown` out), and an answer to an approval (`DecisionView`).
+//! - [`boot`]: `Boot` in, `Booted` (with the start page)/`BootFailed` out,
+//!   `HubFailed` on a panic.
+//! - [`lifecycle`]: the app's moves and the background service's reports
+//!   (`LifecycleIntent`), the one channel in of no page.
+//! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
+//!   out): the banner, the status line, the approvals elsewhere and the
+//!   re-pair notice.
+//! - [`notifications`]: the notifications page's own channel
+//!   (`NotificationsIntent` in, `NotificationsShown` out).
+//! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
+//!   `PairingShown` out).
+//! - [`screen`]: a session's agent state, as the session list shows it.
+//! - [`server_addresses`]: the server addresses page's own channel
+//!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
+//! - [`session`]: the session page's own channel (`SessionIntent` in,
+//!   `SessionShown` out): all of the page but its timeline, shell runs and app
+//!   screen.
+//! - [`session_info`]: a session's info page's own channel
+//!   (`SessionInfoIntent` in, `SessionInfoShown` out).
+//! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
+//!   `SessionsShown` out).
+//! - [`settings`]: the settings page's own channel (`SettingsIntent` in,
+//!   `SettingsShown` out).
+//! - [`storage`]: the storage page's own channel (`StorageIntent` in,
+//!   `StorageShown` out).
+//! - [`timeline`]: the pieces of the session page's timeline rows.
+//! - [`search`]: where the timeline search matches, in a row's strings.
+//! - [`search_page`]: the search page's own channel (`SearchIntent` in,
+//!   `SearchShown` out).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
-//! - [`workdir`]: the workdir screen's data (`ScreenView::Workdir`), and the
-//!   text of its shown diff or file (`WorkdirTextUpdate`), once per blob.
-//! - [`crop`]: the crop page (`ScreenView::Crop`), its line windows
-//!   (`CropLinesUpdate`), and the blob a delete or crop names
-//!   (`BlobTargetView`).
+//! - [`usage`]: the usage page's own channel (`UsageIntent` in, `UsageShown`
+//!   out).
+//! - [`usage_limits`]: the usage limits page's own channel
+//!   (`UsageLimitsIntent` in, `UsageLimitsShown` out).
+//! - [`workdir`]: a session's workdir page's own channel (`WorkdirIntent` in,
+//!   `WorkdirShown` out).
+//! - [`crop`]: the crop page's own channel (`CropIntent` in, `CropShown` out),
+//!   and the blob a delete or crop names (`BlobTargetView`).
 //! - [`effects`]: one-shot platform effects (`PlatformEffect`).
+//! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
+//!   `WorktreesShown` out).
 
-mod app_screen;
+mod alerts;
+mod approvals;
 mod boot;
 mod crop;
 mod effects;
-mod intents;
+mod lifecycle;
 mod link;
+mod notifications;
+mod pairing;
 mod screen;
 mod search;
-mod shell;
+mod search_page;
+mod server_addresses;
+mod session;
+mod session_info;
+mod session_list;
+mod settings;
+mod storage;
 mod timeline;
+mod usage;
+mod usage_limits;
 mod workdir;
+mod worktrees;
 
-pub use app_screen::{
-    AppScreenCapture, AppScreenDevice, AppScreenKeyView, AppScreenRow, AppScreenTextResult,
-    AppScreenUpdate,
+pub use alerts::{AlertShown, NotifyKind};
+pub use approvals::{
+    ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, DecisionView,
+    WaitingApprovalView,
 };
-pub use boot::{Boot, BootFailed, Booted, HubFailed};
+pub use boot::{Boot, BootFailed, Booted, HubFailed, StartPageView};
 pub use crop::{
-    BlobTargetView, BlobUseView, CropContentKind, CropLine, CropLinesUpdate, CropPresetView,
-    CropScreen, LineSpanView,
+    BlobTargetView, CropContent, CropIntent, CropLine, CropPresetView, CropScreen, CropShown,
+    CropWindow, LineSpanView,
 };
-pub use effects::{NotifyKind, PlatformEffect};
-pub use intents::{
-    ActionIntent, BlobPolicyChoice, CopyWhat, DecisionView, GuiIntent, PastedCode,
-    QuestionAnswerView, RouteView,
+pub use effects::PlatformEffect;
+pub use lifecycle::LifecycleIntent;
+pub use link::{
+    ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,
 };
-pub use link::{LinkState, LinkUpdate};
-pub use screen::{
-    AgentLoginView, AgentSettingsView, AgentState, ApprovalPanel, ApprovalsItem, BlobPolicyView,
-    CandidateView, CompletionPopup, ComposerFile, ComposerImage, ComposerModeView,
-    ComposerTranscription, ComposerView, ContextRow, ConversationIdView, ConversationRowView,
-    ConversationsView, CreatePrompt, CreatingView, EffortOption, EffortView, HistoryRowView,
-    HistorySearchView, InfoFieldView, InfoSectionView, LimitRowView, LimitsView, ListKindView,
-    LoginFlowState, ModeOption, ModelOption, NotificationsView, NowBackground, NowOffline, NowStep,
-    NowStop, NowStrip, PairForm, PairingState, PermissionModeView, QuestionOptionView,
-    QuestionPanel, QuestionView, RenamePrompt, RepairNotice, RuleOption, SafetyCheckView,
-    SafetyRuleRow, ScheduleRow, ScreenUpdate, ScreenView, SearchRowView, SessionRowView,
-    SessionScreen, SessionViewKind, ShellPromptView, SnippetView, StopHeadings, StopTarget,
-    StorageGroupingView, StorageKindView, StorageRowView, StorageSessionView, StorageTotalView,
-    SubagentHeaderView, SubagentRowView, TaskRow, UsageGroupingView, UsageRowView, UsageSpanView,
-    ViewTab, WorktreeRemoveView, WorktreeRepoView, WorktreeSessionView, WorktreeView,
+pub use notifications::{NotificationSwitchView, NotificationsIntent, NotificationsShown};
+pub use pairing::{
+    PairedWithView, PairingAttemptView, PairingFieldView, PairingFilledView, PairingIntent,
+    PairingProblemsView, PairingShown,
 };
-pub use search::{LineHit, SearchHit, SearchUpdate, Utf16Range};
-pub use shell::{ShellRunKind, ShellRunRow, ShellUpdate};
+pub use screen::AgentState;
+pub use search::{LineHit, SearchHit, Utf16Range};
+pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
+pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
+pub use session::{
+    AgentSettingsView, AppScreenKeyView, AskView, AttachmentsView, BackgroundWorkView,
+    ComposerFile, ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription,
+    ContextRow, ContextsView, CopyWhat, EffortOption, EffortView, GivenAnswerView, HistoryRowView,
+    HistorySearchView, LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep,
+    NowStop, NowStrip, OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView,
+    QuestionPartView, RowEffectKind, RowEffectView, SafetyCheckView, ScreenCaptureView,
+    ScreenDeviceView, ScreenPaneView, ScreenRequestView, SessionApprovalView, SessionFrameView,
+    SessionHit, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
+    ShellRunKind, ShellRunView, ShownView, SnippetView, StopHeadings, StopTarget,
+    SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
+};
+pub use session_info::{
+    ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,
+    SubagentRowView,
+};
+pub use session_list::{
+    CandidateView, CompletionPopup, ConversationRowView, ConversationsView, CreatePrompt,
+    CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView, NoteView,
+    SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
+};
+pub use settings::{
+    BlobPolicyView, DefaultModeView, LoginFlowState, LoginPanelView, PastedCode, SettingsIntent,
+    SettingsShown, TrustedCommandView,
+};
+pub use storage::{
+    StorageGroupingView, StorageIntent, StorageKindView, StorageQuestionView, StorageReclaimView,
+    StorageRowView, StorageSelectionView, StorageSessionView, StorageShown, StorageStoreView,
+    StorageTotalView,
+};
 pub use timeline::{
     BlobFacts, BlobStateKind, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
     MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile, RowImage, RowKind,
     SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TimelineRow,
-    TimelineUpdate, ToolFacts, ToolKindView, ToolState,
+    ToolFacts, ToolKindView, ToolState,
 };
+pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageSpanView};
+pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};
 pub use workdir::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
-    WorkdirEntryRow, WorkdirLine, WorkdirLineKind, WorkdirPaneKind, WorkdirPushRow, WorkdirScreen,
-    WorkdirTextUpdate,
+    WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
+    WorkdirPaneKind, WorkdirPushRow, WorkdirScreen, WorkdirShown,
 };
+pub use worktrees::{
+    WorktreeRepoView, WorktreeSessionView, WorktreeTagView, WorktreeView, WorktreesIntent,
+    WorktreesShown,
+};
+
+/// A count as the contract carries it.
+pub fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}

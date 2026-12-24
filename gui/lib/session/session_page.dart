@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/page_channel.dart';
+import 'package:skywave_gui/session/agent_pickers.dart';
 import 'package:skywave_gui/session/agent_settings.dart';
-import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
 import 'package:skywave_gui/session/ask_strip.dart';
 import 'package:skywave_gui/session/background_work.dart';
@@ -11,16 +14,20 @@ import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/context_picker.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/session/now_strip.dart';
+import 'package:skywave_gui/session/pick_rule.dart';
+import 'package:skywave_gui/session/reader_page.dart';
 import 'package:skywave_gui/sessions/create_dialog.dart';
 import 'package:skywave_gui/sessions/rename_dialog.dart';
 import 'package:skywave_gui/session/search_bar.dart';
-import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/session/session_panel.dart';
-import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_view.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
+import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
+import 'package:skywave_gui/workdir/opening.dart';
+
+typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 
 /// The open session: its header (back, title, approvals), a bar under it
 /// while the link connects, the view tabs ([_ViewTabs]: Chat, Shell,
@@ -29,10 +36,21 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// timeline, the shell runs or the app screen), the Now strip
 /// ([NowStripView]: the agent's state, its step and Stop, or the approval
 /// or question it waits on) in every view, and the composer; the rename
-/// prompt over it while open. A tap on the title opens the session panel
+/// dialog over it while open. A tap on the title opens the session panel
 /// ([SessionPanel]): a sheet, or beside the page on a window wide enough,
 /// where a header button shows and hides it. The Now strip's background
 /// count opens the background work alone, in a sheet on every width.
+///
+/// The session's name and place, what the panel says of it and does to it,
+/// its contexts and background work, the view shown with its tabs or the
+/// subagent's header, the Now strip with what the agent asks, how the agent
+/// is set, the composer, the timeline's rows and its search come and go by
+/// [channel], the shell runs and the app screen too. What a row action asks of Dart (copy, open a file, scroll to a
+/// row) it does once, and says its note under the row. A session and its
+/// subagents' views, each a page of its own, share the channel: the one
+/// [onTop] opens it on its view, and covers it once covered, so Rust knows
+/// the session is out of view. A subagent's page is a route of Dart's: Open
+/// on a row or a task asks [onSubagent] for it, and back closes it.
 ///
 /// Desktop keys, as in the TUI: Ctrl+X interrupts (unless text is
 /// selected: then it cuts; in the Shell tab it stops the shell), Ctrl+F
@@ -41,61 +59,139 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// search, leaves the composer, or goes back.
 class SessionPage extends StatefulWidget {
   const SessionPage({
-    required this.screen,
-    required this.timeline,
-    required this.send,
-    this.shell,
-    this.appScreen,
-    this.search,
+    required this.channel,
+    required this.onTop,
+    required this.link,
+    required this.sessionId,
+    required this.subagent,
+    required this.onBack,
+    required this.onGone,
+    required this.onOpenSession,
+    required this.onSubagent,
+    required this.onSearch,
+    required this.onDetails,
+    required this.onWorkdir,
+    required this.onCrop,
+    this.hit,
+    this.onHitTaken,
     super.key,
   });
 
-  final SessionScreen screen;
-  final TimelineHolder timeline;
-  final SendIntent send;
+  final SessionChannel channel;
 
-  /// The app's shell holder; without one the page keeps its own.
-  final ShellHolder? shell;
+  /// Nothing covers the page.
+  final bool onTop;
+  final AppBarLink link;
 
-  /// The app's app-screen holder; without one the page keeps its own.
-  final AppScreenHolder? appScreen;
+  final String sessionId;
 
-  /// The app's search holder; without one the page has no search.
-  final SearchHolder? search;
+  /// The `Agent` call of the subagent whose page this is; null on the
+  /// session's own.
+  final String? subagent;
+
+  /// Goes back: out of a subagent's page, or out of the session.
+  final VoidCallback onBack;
+
+  /// Closes the session's pages: Rust said this device no longer holds it.
+  final VoidCallback onGone;
+
+  /// Opens another session's page: one Rust named for the page to open, or
+  /// that of a moved context.
+  final ValueChanged<String> onOpenSession;
+
+  /// Opens the page of the subagent that the `Agent` call started, over this
+  /// one.
+  final ValueChanged<String> onSubagent;
+
+  /// Opens the search page, scoped to this session.
+  final VoidCallback onSearch;
+
+  /// Opens the session's info page.
+  final VoidCallback onDetails;
+
+  /// Opens the session's workdir page.
+  final VoidCallback onWorkdir;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
+
+  /// The search page hit to open the session at: the page's next `Open`
+  /// carries it, then hands it to [onHitTaken].
+  final SessionHit? hit;
+  final ValueChanged<SessionHit>? onHitTaken;
 
   @override
   State<SessionPage> createState() => _SessionPageState();
 }
 
 class _SessionPageState extends State<SessionPage> {
+  /// The openings of the session page in this run of the app.
+  static int _visits = 0;
+
+  /// Names this page's last `Open`, and its `Close`; null before the first.
+  /// Each `Open` has its own: the page under a closed subagent's opens again
+  /// before the closed one's `Close` comes.
+  int? _visit;
+
+  late final StreamSubscription<SessionShown> _subscription;
+
+  /// The last page Rust sent, for this widget and for its sheets, which stay
+  /// open across updates; [_page] once it is this session's.
+  final _shown = ValueNotifier<SessionShownPage?>(null);
+
+  /// Why the last intent failed, shown until the user's next one: on the
+  /// page, and on a sheet of its while one is open, which would cover it.
+  final _failure = ValueNotifier<String?>(null);
+
+  /// The session whose new name is asked for, as it was then.
+  SessionShownPage? _renaming;
+
   final _timelineView = GlobalKey<TimelineViewState>();
   final _composerFocus = FocusNode(debugLabel: 'composer');
   final _searchFocus = FocusNode(debugLabel: 'search');
-  SearchHolder? _ownSearch;
 
-  /// The search holder this page listens to, and whether its search was open
-  /// at the last change.
-  SearchHolder? _listened;
-  bool _searchOpen = false;
-  ShellHolder? _ownShell;
-  AppScreenHolder? _ownAppScreen;
+  /// The hit an `Open` carried last, so the next one does not again.
+  SessionHit? _hitSent;
 
-  SearchHolder get _search => widget.search ?? (_ownSearch ??= SearchHolder());
+  /// The number of the row effect carried out last since the last `Open`.
+  int? _effectDone;
 
-  ShellHolder get _shellRuns => widget.shell ?? (_ownShell ??= ShellHolder());
+  /// The last session Rust named for the page to open, opened already. Each
+  /// one named is another, so it is never opened twice.
+  String? _opened;
 
-  AppScreenHolder get _appScreenHolder =>
-      widget.appScreen ?? (_ownAppScreen ??= AppScreenHolder());
+  String get _sessionId => widget.sessionId;
 
-  SessionScreen get _screen => widget.screen;
+  /// What Rust last said of this session; null before it answers.
+  SessionShownPage? get _page => _pageOf(_sessionId);
 
-  bool get _shell => _screen.view == SessionViewKind.shell;
+  SessionShownPage? _pageOf(String sessionId) => switch (_shown.value) {
+    final shown? when shown.sessionId == sessionId => shown,
+    _ => null,
+  };
 
-  bool get _chat => _screen.view == SessionViewKind.chat;
+  /// The tab shown; a subagent's page has its timeline only. Null before Rust
+  /// answers.
+  SessionViewKind? get _view => widget.subagent != null
+      ? SessionViewKind.chat
+      : switch (_page?.shown) {
+          ShownViewSession(:final view) => view,
+          _ => null,
+        };
 
-  /// The screen for the session panel's sheet, which stays open across
-  /// updates.
-  late final _work = ValueNotifier<SessionScreen>(widget.screen);
+  bool get _shell => _view == SessionViewKind.shell;
+
+  bool get _chat => _view == SessionViewKind.chat;
+
+  /// The subagent [page] is of; null for the session's own view.
+  static SubagentHeaderView? _subagentOf(SessionShownPage? page) =>
+      switch (page?.shown) {
+        ShownViewSubagent(:final subagent) => subagent,
+        _ => null,
+      };
+
+  /// The session for the page's sheets, which stay open across updates.
+  late final _work = ValueNotifier<String>(widget.sessionId);
 
   /// Whether the session panel shows beside the page, on a window it fits
   /// beside. Held here only: each session page opens with it shown.
@@ -104,28 +200,118 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void initState() {
     super.initState();
-    _listenToSearch();
-    // The hub sends the session with its open search: it is open at mount.
-    if (_searchOpen) _focusTimelineAfterFrame();
+    _subscription = widget.channel.shown.listen(_onShown);
+    widget.channel.epoch.addListener(_open);
+    _open();
   }
 
-  /// Listens to the search this page shows, as it is now: a search that
-  /// opens hands the keyboard to the timeline, for n/N.
-  void _listenToSearch() {
-    final search = _search;
-    if (identical(search, _listened)) return;
-    _listened?.removeListener(_onSearchChanged);
-    _listened = search;
-    _searchOpen = search.search?.open ?? false;
-    search.addListener(_onSearchChanged);
+  /// Opens the channel on this session, if the page is on top. A covered page
+  /// does it once it is back there.
+  void _open() {
+    if (!widget.onTop) return;
+    final visit = _visit = ++_visits;
+    final hit = identical(widget.hit, _hitSent) ? null : widget.hit;
+    _effectDone = null;
+    widget.channel.send(
+      SessionIntentOpen(
+        epoch: widget.channel.epoch.value,
+        visit: visit,
+        sessionId: _sessionId,
+        subagent: widget.subagent,
+        hit: hit,
+      ),
+    );
+    if (hit != null) {
+      _hitSent = hit;
+      widget.onHitTaken?.call(hit);
+    }
   }
 
-  void _onSearchChanged() {
-    final open = _search.search?.open ?? false;
-    if (open == _searchOpen) return;
-    _searchOpen = open;
-    if (open) _focusTimelineAfterFrame();
+  void _onShown(SessionShown shown) {
+    switch (shown) {
+      case SessionShownFailed(:final message):
+        if (widget.onTop) setState(() => _failure.value = message);
+      case SessionShownGone(:final sessionId):
+        if (sessionId == _sessionId) widget.onGone();
+      case final SessionShownPage page:
+        if (page.sessionId != _sessionId) return;
+        // Of the session's other page: this one is covered by it, or going.
+        if (_subagentOf(page)?.call != widget.subagent) return;
+        final before = _page;
+        setState(() => _shown.value = page);
+        // A search that opens hands the keyboard to the timeline, for n/N.
+        if (page.search != null && before?.search == null) {
+          _focusTimelineAfterFrame();
+        }
+        _carryOut(page.rowEffect);
+        _openNamed(page.openedId);
+    }
   }
+
+  /// Sends the switch [intent] makes of what the user picked, if anything.
+  Future<void> _switch<T extends Object>(
+    Future<T?> picking,
+    SessionIntent Function(T picked) intent,
+  ) async {
+    final picked = await picking;
+    if (picked != null) _send(intent(picked));
+  }
+
+  void _send(SessionIntent intent) {
+    // The page may go while a dialog of its is open.
+    if (!mounted) return;
+    // Not each keystroke rebuilds the page: only one that clears a failure.
+    if (_failure.value != null) setState(() => _failure.value = null);
+    widget.channel.send(intent);
+  }
+
+  /// Does what a row action asks of Dart, once per number: copies, opens the
+  /// file, or brings the row into view once it is laid out. A note needs
+  /// nothing done: it shows under its row.
+  void _carryOut(RowEffectView? effect) {
+    if (effect == null || effect.number == _effectDone) return;
+    _effectDone = effect.number;
+    switch (effect.kind) {
+      case RowEffectKindCopy(:final text):
+        unawaited(Clipboard.setData(ClipboardData(text: text)));
+      case RowEffectKindOpen(:final path):
+        unawaited(_openFile(path));
+      case RowEffectKindReveal():
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _timelineView.currentState?.reveal(effect.key);
+        });
+      case _:
+    }
+  }
+
+  /// Opens the session Rust named, once: New session here's, or that of a
+  /// context this page moved.
+  void _openNamed(String? sessionId) {
+    if (sessionId == null || sessionId == _opened) return;
+    _opened = sessionId;
+    widget.onOpenSession(sessionId);
+  }
+
+  Future<void> _openFile(String path) async {
+    try {
+      await openTextFile(path);
+    } on Exception catch (error) {
+      if (mounted) {
+        setState(() => _failure.value = 'Cannot open the file: $error');
+      }
+    }
+  }
+
+  /// The note of the user's last row action, by the row it was asked on.
+  static ({String key, String text})? _rowNote(SessionShownPage? page) =>
+      switch (page?.rowEffect) {
+        RowEffectView(:final key, kind: RowEffectKindCopy(:final note)) ||
+        RowEffectView(
+          :final key,
+          kind: RowEffectKindNote(:final note),
+        ) => (key: key, text: note),
+        _ => null,
+      };
 
   /// Hands the keyboard to the timeline after the frame: the bar that just
   /// opened is in the tree then.
@@ -138,73 +324,62 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void didUpdateWidget(SessionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _listenToSearch();
-    // After the frame: the sheet rebuilds from this, not during our build.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _work.value = widget.screen;
-    });
-    _announceRefusals(oldWidget.screen);
-  }
-
-  /// What the agent or server refused, in words, for each thing this page
-  /// asks of it: an interrupt, a mode, a model, the safety check.
-  static List<String?> _refusalsOf(SessionScreen screen) => [
-    screen.interruptRefusal,
-    screen.agent.modeRefusal,
-    screen.agent.modelRefusal,
-    screen.safetyCheck.refusal,
-  ];
-
-  /// Says each refusal that arrived since [before] once, in a snack bar;
-  /// its control keeps it afterwards. Those already there when the page
-  /// opened, or another session was shown, were not news here.
-  void _announceRefusals(SessionScreen before) {
-    if (before.sessionId != _screen.sessionId) return;
-    // A page kept under a subagent's is the same session's: the top one
-    // says it.
-    if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
-    final was = _refusalsOf(before);
-    final now = _refusalsOf(_screen);
-    final news = [
-      for (var i = 0; i < now.length; i++)
-        if (now[i] case final refusal? when refusal != was[i]) refusal,
-    ];
-    if (news.isEmpty) return;
-    // Not mid-build: the messenger above rebuilds to show it.
+    final moved = widget.sessionId != oldWidget.sessionId;
+    // The rename goes with what it was asked over.
+    if (moved || !widget.onTop) _renaming = null;
+    final hit =
+        widget.onTop && widget.hit != null && !identical(widget.hit, _hitSent);
+    // Covered, the session is out of view: Rust hears it by the cover.
+    if (!widget.onTop && oldWidget.onTop) _close(covered: true);
+    if (moved || (widget.onTop && !oldWidget.onTop) || hit) _open();
+    // After the frame: the sheet rebuilds from these, not during our build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      for (final refusal in news) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(refusal), showCloseIcon: true),
-        );
-      }
+      _work.value = widget.sessionId;
+      if (moved) setState(() => _failure.value = null);
     });
+  }
+
+  /// Ends the page's last visit, if one is open: [covered] by another page,
+  /// or gone.
+  void _close({required bool covered}) {
+    if (_visit case final visit?) {
+      widget.channel.send(
+        covered
+            ? SessionIntentCover(visit: visit)
+            : SessionIntentClose(visit: visit),
+      );
+    }
+    _visit = null;
   }
 
   @override
   void dispose() {
+    widget.channel.epoch.removeListener(_open);
+    _close(covered: false);
+    unawaited(_subscription.cancel());
+    _shown.dispose();
+    _failure.dispose();
     _composerFocus.dispose();
     _searchFocus.dispose();
-    _listened?.removeListener(_onSearchChanged);
-    _ownSearch?.dispose();
-    _ownShell?.dispose();
-    _ownAppScreen?.dispose();
     _work.dispose();
     super.dispose();
   }
 
   /// Runs [go], after a confirmation naming what it ends when the agent has
-  /// background work an action that stops it would end or pause.
+  /// background work an action that stops it would end or pause. Nothing
+  /// before Rust has said whether it has.
   Future<void> _stopping(
     String Function(StopHeadings) heading,
     String action,
     VoidCallback go,
   ) async {
-    if (_screen.stopWarning case final warning?) {
+    final work = _page?.work;
+    if (work == null) return;
+    if (work.stopWarning case final warning?) {
       final ok = await confirmStop(
         context,
-        heading: heading(_screen.stopHeadings),
+        heading: heading(work.stopHeadings),
         warning: warning,
         action: action,
       );
@@ -213,18 +388,19 @@ class _SessionPageState extends State<SessionPage> {
     go();
   }
 
-  /// Stops the task of the subagent shown, once confirmed.
+  /// Stops the task of the subagent shown, once confirmed. Nothing before
+  /// Rust has worded the question.
   Future<void> _stopSubagent(SubagentHeaderView subagent, String task) async {
+    final page = _page;
+    if (page == null) return;
     final ok = await confirmStop(
       context,
-      heading: _screen.stopHeadings.stopTask,
+      heading: page.work.stopHeadings.stopTask,
       warning: subagent.title,
       action: 'Stop subagent',
     );
-    if (!ok || !mounted) return;
-    widget.send.act(
-      ActionIntentStopTask(sessionId: _screen.sessionId, taskId: task),
-    );
+    if (!ok) return;
+    _send(SessionIntentStopTask(sessionId: page.sessionId, taskId: task));
   }
 
   /// The Now strip's Stop: interrupts the turn, or stops the task of the
@@ -234,27 +410,36 @@ class _SessionPageState extends State<SessionPage> {
       case StopTargetInterrupt():
         _interrupt();
       case StopTargetTask(:final taskId):
-        if (_screen.subagent case final subagent?) {
+        if (_subagentOf(_page) case final subagent?) {
           _stopSubagent(subagent, taskId);
         }
     }
   }
 
-  /// Interrupts the agent's turn, if it has one and no interrupt from
-  /// here is already on its way.
+  /// Interrupts the agent's turn, if Rust says there is one to interrupt.
   void _interrupt() {
-    if (!_screen.canInterrupt || _screen.interruptBusy) return;
-    widget.send.act(ActionIntentInterrupt(sessionId: _screen.sessionId));
+    final page = _page;
+    if (page == null || !page.now.canInterrupt) return;
+    _send(SessionIntentInterrupt(sessionId: page.sessionId));
   }
 
-  /// The session panel over [screen]; [onLeave] closes its sheet.
-  Widget _panel(SessionScreen screen, {VoidCallback? onLeave}) {
+  /// The session panel over [page]; [onLeave] closes its sheet.
+  Widget _panel(SessionShownPage page, {VoidCallback? onLeave}) {
     return SessionPanel(
-      screen: screen,
-      send: widget.send,
+      page: page,
+      sendSession: _send,
+      onRename: () => setState(() => _renaming = page),
       stopping: _stopping,
       // The page's context: a sheet's is gone once it closes.
-      onPickContext: () => pickContext(context, screen, widget.send),
+      onPickContext: () => pickContext(
+        context,
+        page,
+        sendSession: _send,
+        openSession: widget.onOpenSession,
+      ),
+      onDetails: widget.onDetails,
+      onWorkdir: widget.onWorkdir,
+      onSubagent: widget.onSubagent,
       onLeave: onLeave,
     );
   }
@@ -262,44 +447,66 @@ class _SessionPageState extends State<SessionPage> {
   /// Shows [view], a tab; the Shell tab hands the keyboard to its
   /// composer, to type a command.
   void _showView(SessionViewKind view) {
-    widget.send(GuiIntentShowView(sessionId: _screen.sessionId, view: view));
+    _send(SessionIntentShowView(sessionId: _sessionId, view: view));
     if (view == SessionViewKind.shell) _composerFocus.requestFocus();
   }
 
   /// Opens the session panel: beside the page where it fits, else as a
-  /// sheet that follows the screen while open.
+  /// sheet that follows the page while open.
   void _openPanel() {
     if (fitsSidePanel(context)) {
       setState(() => _panelOpen = true);
       return;
     }
-    _openSheet((screen, leave) => _panel(screen, onLeave: leave));
+    _openSheet((page, leave) => _panel(page, onLeave: leave));
   }
 
   /// Opens the background work alone, as the Now strip's count asks: a
   /// sheet on every width, the side panel's other sections being no
   /// answer to the count.
   void _openWork() => _openSheet(
-    (screen, leave) =>
-        BackgroundWorkSheet(screen: screen, send: widget.send, onLeave: leave),
-  );
-
-  /// Opens the agent settings in a sheet; a setting's dialog opens over
-  /// the page once it closes.
-  void _openAgentSettings() => _openSheet(
-    (screen, leave) => AgentSettingsSheet(
-      screen: screen,
-      send: widget.send,
-      // The page's context: a sheet's is gone once it closes.
-      page: context,
+    (page, leave) => BackgroundWorkSheet(
+      page: page,
+      sendSession: _send,
+      onSubagent: widget.onSubagent,
       onLeave: leave,
     ),
   );
 
-  /// Opens a sheet built by [build] from the live screen, so it follows
-  /// the screen while open; the callback it gets closes it.
+  /// Opens the agent settings in a sheet; a setting's dialog opens over
+  /// the page once it closes, and its switch is for the session it opened on.
+  void _openAgentSettings() => _openSheet((page, leave) {
+    final SessionShownPage(:sessionId, :agent, :safetyCheck) = page;
+    // The page's context: a sheet's is gone once it closes.
+    return AgentSettingsSheet(
+      settings: page,
+      onMode: () => _switch(
+        pickMode(context, agent),
+        (mode) => SessionIntentSetMode(sessionId: sessionId, mode: mode),
+      ),
+      onModel: () => _switch(
+        pickModel(context, agent),
+        (model) => SessionIntentSetModel(sessionId: sessionId, model: model),
+      ),
+      onEffort: () => _switch(
+        pickEffort(context, agent),
+        (effort) =>
+            SessionIntentSetEffort(sessionId: sessionId, effort: effort),
+      ),
+      onSafetyCheck: () => _switch(
+        pickSafetyCheck(context, safetyCheck),
+        (on) => SessionIntentSetSafetyCheck(sessionId: sessionId, on: on),
+      ),
+      page: context,
+      onLeave: leave,
+    );
+  });
+
+  /// Opens a sheet built by [build] from what Rust last said of the session
+  /// on screen, so it follows both while open; empty until Rust has answered.
+  /// The callback [build] gets closes it.
   void _openSheet(
-    Widget Function(SessionScreen screen, VoidCallback leave) build,
+    Widget Function(SessionShownPage page, VoidCallback leave) build,
   ) {
     showModalBottomSheet<void>(
       context: context,
@@ -310,31 +517,37 @@ class _SessionPageState extends State<SessionPage> {
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(sheet).height * 0.85,
           ),
-          child: ValueListenableBuilder<SessionScreen>(
-            valueListenable: _work,
-            builder: (_, screen, _) =>
-                build(screen, () => Navigator.of(sheet).pop()),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([_work, _shown, _failure]),
+            builder: (_, _) => switch (_pageOf(_work.value)) {
+              final page? => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_failure.value case final failure?)
+                    FailureNote(message: failure),
+                  Flexible(child: build(page, () => Navigator.of(sheet).pop())),
+                ],
+              ),
+              null => const SizedBox.shrink(),
+            },
           ),
         ),
       ),
     );
   }
 
-  /// Opens the search page, scoped to this session.
-  void _openSearch() =>
-      widget.send.act(ActionIntentOpenSearch(sessionId: _screen.sessionId));
-
   /// The ask the agent waits on, one at a time: its id, and the timeline
   /// row of its call when the timeline has it. An approval and a question
-  /// never wait together (`SessionScreen.question`).
-  static ({String id, String? callKey})? _asked(SessionScreen screen) =>
-      switch ((screen.approval, screen.question)) {
-        (final approval?, _) => (
+  /// never wait together.
+  static ({String id, String? callKey})? _asked(SessionShownPage? page) =>
+      switch (page?.ask) {
+        AskViewApproval(:final approval) => (
           id: approval.approvalId,
-          callKey: approval.gatedKey,
+          callKey: approval.callKey,
         ),
-        (_, final question?) => (
-          id: question.approvalId,
+        AskViewQuestion(:final question) => (
+          id: question.questionId,
           callKey: question.callKey,
         ),
         _ => null,
@@ -345,29 +558,100 @@ class _SessionPageState extends State<SessionPage> {
   String? _shownAsk;
 
   /// The row Show in chat revealed, while its ask waits.
-  String? get _highlight => switch (_asked(_screen)) {
+  String? get _highlight => switch (_asked(_page)) {
     (:final id, :final callKey) when id == _shownAsk => callKey,
     _ => null,
   };
 
   /// The ask the Now strip shows, if the agent waits on one.
-  Widget? _ask(SessionScreen screen) {
-    final asked = _asked(screen);
-    if (asked == null) return null;
+  Widget? _ask(SessionShownPage? page) {
+    final asked = _asked(page);
+    if (page == null || asked == null) return null;
     final key = asked.callKey;
     final onShowCall = key == null ? null : () => _showAsked(asked.id, key);
-    if (screen.approval case final approval?) {
-      return ApprovalAskView(
+    final sessionId = page.sessionId;
+    return switch (page.ask) {
+      AskViewApproval(:final approval) => ApprovalAskView(
         approval: approval,
-        sessionId: screen.sessionId,
-        send: widget.send,
+        onResolve: (decision) => _resolve(sessionId, asked.id, decision),
+        onAlways: () => _approveAlways(sessionId, approval),
+        onTrust: () => _trust(sessionId, approval),
+        onDownload: (blob) => _send(
+          SessionIntentDownloadBlob(sessionId: sessionId, blobId: blob),
+        ),
+        onOpenFull: (blob) =>
+            _send(SessionIntentOpenFull(sessionId: sessionId, blobId: blob)),
         onShowCall: onShowCall,
-      );
-    }
-    return QuestionAskView(
-      question: screen.question!,
-      send: widget.send,
-      onShowCall: onShowCall,
+      ),
+      AskViewQuestion(:final question) => QuestionAskView(
+        question: question,
+        onPick: (part, option, {required on}) => _send(
+          SessionIntentPick(
+            sessionId: sessionId,
+            questionId: asked.id,
+            part: part,
+            option: option,
+            on: on,
+          ),
+        ),
+        onWrite: (part, text) => _send(
+          SessionIntentWriteAnswer(
+            sessionId: sessionId,
+            questionId: asked.id,
+            part: part,
+            rev: question.parts[part].own.rev,
+            text: text,
+          ),
+        ),
+        onSend: () => _send(
+          SessionIntentSendAnswers(sessionId: sessionId, questionId: asked.id),
+        ),
+        onDecline: () => _resolve(sessionId, asked.id, DecisionView.deny),
+        onShowCall: onShowCall,
+      ),
+      _ => null,
+    };
+  }
+
+  void _resolve(
+    String sessionId,
+    String approvalId,
+    DecisionView decision, {
+    int? rule,
+  }) => _send(
+    SessionIntentResolve(
+      sessionId: sessionId,
+      approvalId: approvalId,
+      decision: decision,
+      rule: rule,
+    ),
+  );
+
+  /// Approves with the one rule offered, or with the one picked from several.
+  Future<void> _approveAlways(
+    String sessionId,
+    SessionApprovalView approval,
+  ) async {
+    final rules = approval.rules;
+    final rule = rules.length == 1 ? 0 : await pickRule(context, rules);
+    if (rule == null) return;
+    _resolve(sessionId, approval.approvalId, DecisionView.approve, rule: rule);
+  }
+
+  /// Trusts the prefixes the user keeps, and approves.
+  Future<void> _trust(String sessionId, SessionApprovalView approval) async {
+    final rules = await askTrustCommand(
+      context,
+      approval.commands,
+      confirmLabel: 'Trust and approve',
+    );
+    if (rules == null || rules.isEmpty) return;
+    _send(
+      SessionIntentTrustAndApprove(
+        sessionId: sessionId,
+        approvalId: approval.approvalId,
+        rules: rules,
+      ),
     );
   }
 
@@ -377,12 +661,10 @@ class _SessionPageState extends State<SessionPage> {
     _showCall(key);
   }
 
-  /// Reveals the call an ask waits on, expanded: the hub unfolds the run
-  /// of steps it is folded into, and the reveal waits for its row.
-  void _showCall(String key) {
-    _timelineView.currentState?.reveal(key);
-    widget.send(GuiIntentShowCall(key: key));
-  }
+  /// Reveals the call an ask waits on, expanded: Rust unfolds the run of
+  /// steps it is folded into, and its answer's row effect scrolls to it.
+  void _showCall(String key) =>
+      _send(SessionIntentShowCall(sessionId: _sessionId, key: key));
 
   /// Text is selected in the focused field: Ctrl+X cuts it there.
   bool get _textSelected {
@@ -412,7 +694,7 @@ class _SessionPageState extends State<SessionPage> {
     if (ctrl && key == LogicalKeyboardKey.keyX) {
       if (_textSelected) return KeyEventResult.ignored;
       if (_shell) {
-        widget.send(GuiIntentStopShell(sessionId: _screen.sessionId));
+        _send(SessionIntentStopShell(sessionId: _sessionId));
       } else {
         _interrupt();
       }
@@ -427,7 +709,7 @@ class _SessionPageState extends State<SessionPage> {
       return KeyEventResult.ignored;
     }
     if (ctrl && key == LogicalKeyboardKey.keyF) {
-      _openSearch();
+      widget.onSearch();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.pageUp ||
@@ -436,13 +718,12 @@ class _SessionPageState extends State<SessionPage> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
-      final search = _search.search;
-      if (search != null && search.open) {
-        widget.send(const GuiIntentSearchClose());
+      if (_page?.search != null) {
+        _send(SessionIntentCloseSearch(sessionId: _sessionId));
       } else if (_composerFocus.hasFocus) {
         timeline?.focusNode.requestFocus();
       } else {
-        widget.send.act(const ActionIntentBack());
+        widget.onBack();
       }
       return KeyEventResult.handled;
     }
@@ -450,35 +731,28 @@ class _SessionPageState extends State<SessionPage> {
   }
 
   /// Ctrl+Shift+A approves and Ctrl+Shift+D denies the approval in the
-  /// Now strip; with none, Ctrl+Shift+D declines the question. Core drops
-  /// a second answer to the same approval.
+  /// Now strip; with none, Ctrl+Shift+D declines the question. Rust drops a
+  /// second answer.
   void _answer({required bool approve}) {
-    final screen = _screen;
-    if (screen.approval case final approval? when approval.canAnswer) {
-      widget.send.act(
-        ActionIntentResolveApproval(
-          approvalId: approval.approvalId,
-          decision: approve ? DecisionView.approve : DecisionView.deny,
-        ),
-      );
-      return;
-    }
-    if (approve) return;
-    if (screen.question case final question? when question.canAnswer) {
-      widget.send.act(
-        ActionIntentResolveApproval(
-          approvalId: question.approvalId,
-          decision: DecisionView.deny,
-        ),
-      );
+    final page = _page;
+    if (page == null) return;
+    switch (page.ask) {
+      case AskViewApproval(:final approval) when approval.canAnswer:
+        _resolve(
+          page.sessionId,
+          approval.approvalId,
+          approve ? DecisionView.approve : DecisionView.deny,
+        );
+      case AskViewQuestion(:final question) when question.canAnswer && !approve:
+        _resolve(page.sessionId, question.questionId, DecisionView.deny);
+      case _:
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final screen = _screen;
     final theme = Theme.of(context);
-    final renamePrompt = screen.renamePrompt;
+    final shown = _page;
     final compact = isCompact(context);
     final side = fitsSidePanel(context);
 
@@ -492,9 +766,7 @@ class _SessionPageState extends State<SessionPage> {
           child: Row(
             children: [
               const SizedBox(width: 4),
-              BackButton(
-                onPressed: () => widget.send.act(const ActionIntentBack()),
-              ),
+              BackButton(onPressed: widget.onBack),
               const SizedBox(width: 4),
               Expanded(
                 child: InkWell(
@@ -502,13 +774,14 @@ class _SessionPageState extends State<SessionPage> {
                   borderRadius: BorderRadius.circular(8),
                   onTap: _openPanel,
                   child: _Title(
-                    screen: screen,
+                    frame: shown?.frame,
+                    subagent: _subagentOf(shown),
                     compact: compact,
-                    send: widget.send,
+                    link: widget.link,
                   ),
                 ),
               ),
-              ApprovalsButton(send: widget.send),
+              ApprovalsButton(link: widget.link),
               if (side)
                 IconButton(
                   tooltip: 'Session panel',
@@ -521,7 +794,7 @@ class _SessionPageState extends State<SessionPage> {
             ],
           ),
         ),
-        flexibleSpace: const LinkProgress(),
+        flexibleSpace: LinkProgress(link: widget.link),
       ),
       body: Column(
         children: [
@@ -535,13 +808,19 @@ class _SessionPageState extends State<SessionPage> {
             child: LayoutBuilder(
               builder: (context, constraints) => Column(
                 children: [
-                  if (screen.tabs.isNotEmpty)
-                    _ViewTabs(
-                      screen: screen,
-                      onShow: _showView,
-                      onSearch: _openSearch,
-                    ),
-                  if (screen.archivedLabel case final archived?)
+                  // Its height is kept until Rust answers: nothing under it
+                  // moves then.
+                  if (widget.subagent == null)
+                    switch (shown?.shown) {
+                      ShownViewSession(:final view, :final tabs) => _ViewTabs(
+                        view: view,
+                        tabs: tabs,
+                        onShow: _showView,
+                        onSearch: widget.onSearch,
+                      ),
+                      _ => const SizedBox(height: viewTabsHeight),
+                    },
+                  if (shown?.frame.archivedLabel case final archived?)
                     Material(
                       color: theme.colorScheme.secondaryContainer,
                       child: Padding(
@@ -569,7 +848,7 @@ class _SessionPageState extends State<SessionPage> {
                         ),
                       ),
                     ),
-                  if (screen.viewingHint case final hint?)
+                  if (shown?.contexts.viewingHint case final hint?)
                     Material(
                       color: theme.colorScheme.tertiaryContainer,
                       child: Padding(
@@ -597,42 +876,56 @@ class _SessionPageState extends State<SessionPage> {
                         ),
                       ),
                     ),
-                  ListenableBuilder(
-                    listenable: _search,
-                    builder: (context, _) {
-                      final search = _search.search;
-                      // The timeline's: kept, not shown, over another view.
-                      if (search == null || !search.open || !_chat) {
-                        return const SizedBox.shrink();
-                      }
-                      return SessionSearchBar(
-                        search: search,
-                        send: widget.send,
-                        focusNode: _searchFocus,
-                        onEdit: _openSearch,
-                      );
-                    },
-                  ),
+                  // The timeline's: kept, not shown, over another view.
+                  if (shown?.search case final search? when _chat)
+                    SessionSearchBar(
+                      search: search,
+                      onStep: (older) => _send(
+                        SessionIntentStepSearch(
+                          sessionId: _sessionId,
+                          older: older,
+                        ),
+                      ),
+                      onClose: () => _send(
+                        SessionIntentCloseSearch(sessionId: _sessionId),
+                      ),
+                      focusNode: _searchFocus,
+                      onEdit: widget.onSearch,
+                    ),
                   Expanded(
-                    child: switch (screen.view) {
+                    child: switch (_view) {
                       SessionViewKind.chat => TimelineView(
                         key: _timelineView,
-                        sessionId: screen.sessionId,
-                        timeline: widget.timeline,
-                        search: _search,
-                        send: widget.send,
+                        sessionId: _sessionId,
+                        rows: shown?.rows,
+                        search: shown?.search,
+                        subagent: widget.subagent,
+                        sendSession: _send,
+                        onRead: (key) => showReader(
+                          context,
+                          shown: _shown,
+                          rowKey: key,
+                          sendSession: _send,
+                        ),
+                        note: _rowNote(shown),
+                        onSubagent: widget.onSubagent,
+                        onCrop: widget.onCrop,
                         highlight: _highlight,
                       ),
                       SessionViewKind.shell => ShellView(
-                        sessionId: screen.sessionId,
-                        shell: _shellRuns,
-                        send: widget.send,
+                        link: widget.link,
+                        sessionId: _sessionId,
+                        runs: shown?.shell ?? const [],
+                        shown: _shown,
+                        sendSession: _send,
+                        onCrop: widget.onCrop,
                       ),
                       SessionViewKind.screen => AppScreenView(
-                        sessionId: screen.sessionId,
-                        holder: _appScreenHolder,
-                        send: widget.send,
+                        sessionId: _sessionId,
+                        pane: shown?.appScreen,
+                        sendSession: _send,
                       ),
+                      null => const SizedBox.shrink(),
                     },
                   ),
                   ConstrainedBox(
@@ -641,12 +934,13 @@ class _SessionPageState extends State<SessionPage> {
                     ),
                     child: _Column(
                       child: NowStripView(
-                        now: screen.now,
+                        now: shown?.now,
                         onStop: _stopNow,
                         onBackground: _openWork,
-                        onRetry: () =>
-                            widget.send.act(const ActionIntentRetryNow()),
-                        ask: _ask(screen),
+                        onRetry: () => _send(
+                          SessionIntentRetryLink(sessionId: _sessionId),
+                        ),
+                        ask: _ask(shown),
                       ),
                     ),
                   ),
@@ -654,24 +948,29 @@ class _SessionPageState extends State<SessionPage> {
               ),
             ),
           ),
+          if (_failure.value case final failure?)
+            _Column(child: FailureNote(message: failure)),
           ColoredBox(
             color: theme.colorScheme.surfaceContainer,
             child: _Column(
               child: Composer(
-                sessionId: screen.sessionId,
-                composer: screen.composer,
-                send: widget.send,
-                snippets: screen.snippets,
+                sessionId: _sessionId,
+                composer: shown?.composer,
+                attachments: shown?.attachments,
+                sendPage: _send,
                 focusNode: _composerFocus,
                 // What is typed now waits for the turn, which waits on
                 // the answer: it does not answer the ask.
-                hint: _asked(screen) == null
+                hint: _asked(shown) == null
                     ? null
                     : 'Message for after this turn',
-                settings: AgentSettingsPill(
-                  screen: screen,
-                  onPressed: _openAgentSettings,
-                ),
+                settings: switch (shown) {
+                  final settings? => AgentSettingsPill(
+                    settings: settings,
+                    onPressed: _openAgentSettings,
+                  ),
+                  null => null,
+                },
               ),
             ),
           ),
@@ -700,23 +999,46 @@ class _SessionPageState extends State<SessionPage> {
                   ),
                   child: Material(
                     type: MaterialType.transparency,
-                    child: SafeArea(left: false, child: _panel(screen)),
+                    child: SafeArea(
+                      left: false,
+                      child: shown == null
+                          ? const SizedBox.shrink()
+                          : _panel(shown),
+                    ),
                   ),
                 ),
             ],
           ),
         ),
-        if (renamePrompt != null)
+        if (_renaming case final renaming?)
           Positioned.fill(
             child: RenameDialog(
-              key: ValueKey(renamePrompt.sessionId),
-              prompt: renamePrompt,
-              send: widget.send,
+              key: ValueKey(renaming.sessionId),
+              initial: renaming.frame.renameInitial,
+              onSubmit: (name) {
+                setState(() => _renaming = null);
+                _send(
+                  SessionIntentRename(
+                    sessionId: renaming.sessionId,
+                    name: name,
+                  ),
+                );
+              },
+              onCancel: () => setState(() => _renaming = null),
             ),
           ),
-        if (screen.create case final create?)
+        if (shown?.recreate case final recreate?)
           Positioned.fill(
-            child: CreateDialog(prompt: create, send: widget.send),
+            child: CreateDialog(
+              prompt: recreate,
+              failure: _failure.value,
+              send: (intent) => _send(
+                SessionIntentRecreate(
+                  sessionId: shown!.sessionId,
+                  intent: intent,
+                ),
+              ),
+            ),
           ),
       ],
     );
@@ -750,12 +1072,14 @@ const viewTabsHeight = 40.0;
 /// tab is left out: there is nothing to switch to.
 class _ViewTabs extends StatelessWidget {
   const _ViewTabs({
-    required this.screen,
+    required this.view,
+    required this.tabs,
     required this.onShow,
     required this.onSearch,
   });
 
-  final SessionScreen screen;
+  final SessionViewKind view;
+  final List<ViewTab> tabs;
   final ValueChanged<SessionViewKind> onShow;
   final VoidCallback onSearch;
 
@@ -787,23 +1111,23 @@ class _ViewTabs extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
             child: Row(
               children: [
-                if (screen.tabs.length > 1)
+                if (tabs.length > 1)
                   SegmentedButton<SessionViewKind>(
                     key: const Key('view-tabs'),
                     showSelectedIcon: false,
                     segments: [
-                      for (final tab in screen.tabs)
+                      for (final tab in tabs)
                         ButtonSegment(
                           value: tab.kind,
                           icon: Icon(_icon(tab.kind), size: 18),
                           label: Text(tab.label),
                         ),
                     ],
-                    selected: {screen.view},
+                    selected: {view},
                     onSelectionChanged: (selected) => onShow(selected.first),
                   ),
                 const Spacer(),
-                if (screen.view == SessionViewKind.chat)
+                if (view == SessionViewKind.chat)
                   IconButton(
                     tooltip: 'Search (Ctrl+F)',
                     onPressed: onSearch,
@@ -821,23 +1145,26 @@ class _ViewTabs extends StatelessWidget {
 /// The header's title: the session's name with its rename on the way,
 /// then the workdir, or the link's status line while the link is on its
 /// way back; in a subagent's view, the subagent's title with how it
-/// stands, then where it is (`work › outer`). The agent's state is on the
-/// Now strip.
+/// stands, then where it is (`work › outer`). Blank before Rust has named the
+/// session. The agent's state is on the Now strip.
 class _Title extends StatelessWidget {
   const _Title({
-    required this.screen,
+    required this.frame,
+    required this.subagent,
     required this.compact,
-    required this.send,
+    required this.link,
   });
 
-  final SessionScreen screen;
+  final SessionFrameView? frame;
+
+  /// The subagent whose view this is; null in the session's own.
+  final SubagentHeaderView? subagent;
 
   /// Under the title the workdir's last component, not its path: the
   /// session panel shows the path whole.
   final bool compact;
 
-  /// For the link's status line.
-  final SendIntent send;
+  final AppBarLink link;
 
   /// The toolbar's height: the standard one, or taller when the text
   /// scale makes the title's two lines and a margin (8) need more.
@@ -848,13 +1175,12 @@ class _Title extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
-    final rename = screen.rename;
     final sub = theme.textTheme.labelMedium?.copyWith(color: colors.muted);
-    final subagent = screen.subagent;
+    final subagent = this.subagent;
     final under =
-        subagent?.trail ?? (compact ? screen.workdirName : screen.workdir);
+        subagent?.trail ?? (compact ? frame?.workdirName : frame?.workdir);
     return LinkTitle(
-      send: send,
+      link: link,
       // Retry lives in the Now strip while offline: one home for it.
       offersRetry: false,
       subtitle: under == null
@@ -869,7 +1195,7 @@ class _Title extends StatelessWidget {
         children: [
           Flexible(
             child: Text(
-              subagent?.title ?? screen.title,
+              subagent?.title ?? frame?.title ?? '',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleMedium,
@@ -883,13 +1209,13 @@ class _Title extends StatelessWidget {
                 subagent.live ? ToolState.running : ToolState.done,
               ),
             ),
-          ] else if (screen.renameLabel case final label?) ...[
+          ] else if (frame?.rename case final rename?) ...[
             const SizedBox(width: 8),
             StateBadge(
-              label: label,
-              color: rename == null
-                  ? colors.muted
-                  : colors.outgoing(rename.state),
+              label: rename.label,
+              color: rename.failed
+                  ? theme.colorScheme.error
+                  : theme.colorScheme.primary,
             ),
           ],
         ],

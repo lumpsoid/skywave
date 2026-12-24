@@ -1,42 +1,49 @@
 //! The hub task: boots the core on `Boot`, then runs one `select!` loop
-//! that owns the core, the [`Head`], the dispatcher's results and the
-//! Dart receivers, until `main` tells it to stop. One task, so everything
-//! it owns changes one step at a time, without locks. It decides nothing:
-//! each arm hands its input to the head and carries out what comes back.
+//! that owns the core and the Dart receivers,
+//! until `main` tells it to stop. One task, so everything it owns changes
+//! one step at a time, without locks. It decides nothing: the app's moves
+//! go to [`Awake`], and it carries out what comes back.
+//!
+//! The pages run beside it, on the `worker` thread; the loop only tells that
+//! thread what the lifecycle decided.
 //!
 //! A panic in the task (an index out of range, an overflow: clippy denies
-//! only the explicit kinds), in opening the core, on the dispatch thread or
-//! on the core's own threads ([`skywave_core::Core::on_failure`]) is caught
+//! only the explicit kinds), in opening the core, on the worker's thread or
+//! in the sync engine is caught
 //! where it happens: the core is closed, Dart gets `HubFailed`,
 //! and the task waits for the next `Boot` to open the core again with a
-//! fresh head. Intents Dart sent before it saw `HubFailed` never reach that
-//! head ([`Gate`]). Off screen with the background service holding the
+//! fresh worker. Intents Dart sent before it saw `HubFailed` never reach
+//! that worker: each page channel waits for an `Open` of the new epoch
+//! ([`Failures`]). Off screen with the background service holding the
 //! link, nobody would see the Restart page, so the hub reopens the core
 //! itself, once ([`Recovery`]).
 
-use std::future::{Future, poll_fn};
+use std::convert::Infallible;
+use std::future::{Future, pending, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::task::Poll;
+use std::time::Duration;
 
 use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
-use skywave_core::SessionId;
-use skywave_core::search::SessionsFound;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
-use tokio::time::{Instant as TokioInstant, sleep_until};
+use tokio::time::sleep;
 
-use crate::attach::{Prepared, prepare_attachment};
 use crate::boot::{self, Running};
-use crate::dispatcher::Report;
-use crate::head::{Clock, Head, Out};
-use crate::lifecycle::{Awake, Holder};
-use crate::notify;
+use crate::lifecycle::{Awake, Call, Holder, Moved};
 use crate::panics::panic_message;
-use crate::prefs;
 use crate::signals::{
-    Boot, Booted, GuiIntent, HubFailed, NotifyKind, PlatformEffect, ScreenUpdate, ScreenView,
+    AlertShown, ApprovalsIntent, Boot, CropIntent, HubFailed, LifecycleIntent, LinkIntent,
+    NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, SearchIntent,
+    ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
+    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
+use crate::worker::Request;
+use crate::worker::forward::forward;
+
+/// How often "N min ago" on a page is brought up to date.
+const AGES_TICK: Duration = Duration::from_secs(60);
 
 /// Waits for `Boot` and opens the core, answering `Booted`, or
 /// `BootFailed` and waiting for the next `Boot`; then runs the loop. After
@@ -47,16 +54,16 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
     let mut stop = Stop::new(stop);
     // rinf keeps one receiver per signal type: these, handed on to the
     // loop, are the only ones. Intents sent before the loop are queued.
-    let boot = Boot::get_dart_signal_receiver();
-    let intents = GuiIntent::get_dart_signal_receiver();
-    let mut gate = Gate::default();
+    let ins = LoopIntents::receivers();
+    let pages = PageIntents::receivers();
+    let mut failures = Failures::default();
     let mut recovery = Recovery::default();
     // A core the hub reopened itself after a failure.
     let mut reopened = None;
     loop {
         let hub = match reopened.take() {
             Some(hub) => hub,
-            None => match catching(open_on_boot(&boot, &mut stop)).await {
+            None => match catching(open_on_boot(&ins.boot, &mut stop)).await {
                 Ok(None) => return,
                 Ok(Some((hub, booted))) => {
                     recovery.boot = Some(booted);
@@ -64,16 +71,128 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
                 }
                 Err(message) => {
                     tracing::error!("hub panicked while booting: {message}");
-                    gate.failed(message).send_signal_to_dart();
+                    failures.failed(message).send_signal_to_dart();
                     continue;
                 }
             },
         };
-        match serve(hub, &boot, &intents, &mut gate, &mut recovery, &mut stop).await {
+        match serve(hub, &ins, &pages, failures.epoch, &mut recovery, &mut stop).await {
             Served::Stopped => return,
-            Served::Failed(message) => gate.failed(message).send_signal_to_dart(),
+            Served::Failed(message) => failures.failed(message).send_signal_to_dart(),
         }
         reopened = recover(&mut recovery).await;
+    }
+}
+
+/// The Dart channels the loop takes itself, one field each.
+struct LoopIntents {
+    boot: SignalReceiver<DartSignalPack<Boot>>,
+    lifecycle: SignalReceiver<DartSignalPack<LifecycleIntent>>,
+}
+
+impl LoopIntents {
+    fn receivers() -> LoopIntents {
+        LoopIntents {
+            boot: Boot::get_dart_signal_receiver(),
+            lifecycle: LifecycleIntent::get_dart_signal_receiver(),
+        }
+    }
+}
+
+/// The Dart channels of the pages, one field each.
+struct PageIntents {
+    approvals: SignalReceiver<DartSignalPack<ApprovalsIntent>>,
+    crop: SignalReceiver<DartSignalPack<CropIntent>>,
+    link: SignalReceiver<DartSignalPack<LinkIntent>>,
+    notifications: SignalReceiver<DartSignalPack<NotificationsIntent>>,
+    pairing: SignalReceiver<DartSignalPack<PairingIntent>>,
+    search: SignalReceiver<DartSignalPack<SearchIntent>>,
+    server_addresses: SignalReceiver<DartSignalPack<ServerAddressesIntent>>,
+    session: SignalReceiver<DartSignalPack<SessionIntent>>,
+    session_info: SignalReceiver<DartSignalPack<SessionInfoIntent>>,
+    sessions: SignalReceiver<DartSignalPack<SessionsIntent>>,
+    settings: SignalReceiver<DartSignalPack<SettingsIntent>>,
+    storage: SignalReceiver<DartSignalPack<StorageIntent>>,
+    usage: SignalReceiver<DartSignalPack<UsageIntent>>,
+    usage_limits: SignalReceiver<DartSignalPack<UsageLimitsIntent>>,
+    workdir: SignalReceiver<DartSignalPack<WorkdirIntent>>,
+    worktrees: SignalReceiver<DartSignalPack<WorktreesIntent>>,
+}
+
+impl PageIntents {
+    fn receivers() -> PageIntents {
+        PageIntents {
+            approvals: ApprovalsIntent::get_dart_signal_receiver(),
+            crop: CropIntent::get_dart_signal_receiver(),
+            link: LinkIntent::get_dart_signal_receiver(),
+            notifications: NotificationsIntent::get_dart_signal_receiver(),
+            pairing: PairingIntent::get_dart_signal_receiver(),
+            search: SearchIntent::get_dart_signal_receiver(),
+            server_addresses: ServerAddressesIntent::get_dart_signal_receiver(),
+            session: SessionIntent::get_dart_signal_receiver(),
+            session_info: SessionInfoIntent::get_dart_signal_receiver(),
+            sessions: SessionsIntent::get_dart_signal_receiver(),
+            settings: SettingsIntent::get_dart_signal_receiver(),
+            storage: StorageIntent::get_dart_signal_receiver(),
+            usage: UsageIntent::get_dart_signal_receiver(),
+            usage_limits: UsageLimitsIntent::get_dart_signal_receiver(),
+            workdir: WorkdirIntent::get_dart_signal_receiver(),
+            worktrees: WorktreesIntent::get_dart_signal_receiver(),
+        }
+    }
+
+    /// Forwards every channel to `worker`, from each page's first `Open` of
+    /// `epoch` on. Never ends: that the worker is gone is the loop's to say.
+    async fn forward(&self, epoch: u32, worker: UnboundedSender<Request>) -> Infallible {
+        tokio::join!(
+            forward(&self.approvals, epoch, worker.clone(), Request::Approvals),
+            forward(&self.crop, epoch, worker.clone(), Request::Crop),
+            forward(&self.link, epoch, worker.clone(), Request::Link),
+            forward(
+                &self.notifications,
+                epoch,
+                worker.clone(),
+                Request::Notifications
+            ),
+            forward(&self.pairing, epoch, worker.clone(), Request::Pairing),
+            forward(&self.search, epoch, worker.clone(), Request::Search),
+            forward(
+                &self.server_addresses,
+                epoch,
+                worker.clone(),
+                Request::ServerAddresses
+            ),
+            forward(&self.session, epoch, worker.clone(), Request::Session),
+            forward(
+                &self.session_info,
+                epoch,
+                worker.clone(),
+                Request::SessionInfo
+            ),
+            forward(&self.sessions, epoch, worker.clone(), Request::Sessions),
+            forward(&self.settings, epoch, worker.clone(), Request::Settings),
+            forward(&self.storage, epoch, worker.clone(), Request::Storage),
+            forward(&self.usage, epoch, worker.clone(), Request::Usage),
+            forward(
+                &self.usage_limits,
+                epoch,
+                worker.clone(),
+                Request::UsageLimits
+            ),
+            forward(&self.workdir, epoch, worker.clone(), Request::Workdir),
+            forward(&self.worktrees, epoch, worker, Request::Worktrees),
+        );
+        pending().await
+    }
+}
+
+/// Tells `worker` once a minute that time passed, for the ages on screen.
+/// Never ends: that the worker is gone is the loop's to say.
+async fn tick(worker: UnboundedSender<Request>) -> Infallible {
+    loop {
+        sleep(AGES_TICK).await;
+        // The loop hears of a worker that is gone by itself.
+        let _ = worker.send(Request::Tick);
     }
 }
 
@@ -88,8 +207,8 @@ pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
 struct Recovery {
     /// The `Boot` that opened the core last; a restart opens it again.
     boot: Option<Boot>,
-    /// The holders after the running head's last step, and the ones the
-    /// next head starts with.
+    /// The holders after the running loop's last step, and the ones the
+    /// next loop starts with.
     holders: Awake,
     /// The hub restarted itself since the app was last on screen.
     restarted: bool,
@@ -107,7 +226,7 @@ enum Recover {
 }
 
 impl Recovery {
-    /// The running head's holders after a whole step: on screen, the next
+    /// The running loop's holders after a whole step: on screen, the next
     /// failure may restart again.
     fn stepped(&mut self, holders: Awake) {
         if holders.holds(Holder::Visible) {
@@ -116,7 +235,7 @@ impl Recovery {
         self.holders = holders;
     }
 
-    /// The hub failed. A restarted head starts with the holders the failed
+    /// The hub failed. A restarted loop starts with the holders the failed
     /// one had; any other starts on screen, as Dart's `Boot` follows the
     /// user's tap.
     fn failed(&mut self) -> Recover {
@@ -149,7 +268,7 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
     tracing::warn!("hub failed off screen while the service holds the link: reopening the core");
     match catching(boot::open(boot)).await {
         Ok(Ok(hub)) => {
-            Booted.send_signal_to_dart();
+            booted(&hub);
             Some(hub)
         }
         Ok(Err(failed)) => {
@@ -170,14 +289,19 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
     }
 }
 
+/// The notification saying the hub stopped off screen: negative, apart from
+/// every session's (`NotificationId` is positive), and not -1, the background
+/// service's (`StayConnectedService.NOTIFICATION_ID`).
+const STOPPED: i32 = -2;
+
 /// Stops the background service, whose notification would claim a link
 /// that is gone, and says the hub stopped. The Restart page waits for the
 /// user; a successful boot takes the notification down.
 fn give_up() {
     tracing::error!("hub failed off screen again: stopping the background service");
     PlatformEffect::BackgroundService { run: false }.send_signal_to_dart();
-    PlatformEffect::Notify {
-        id: notify::STOPPED,
+    AlertShown::Post {
+        id: STOPPED,
         title: "Skywave stopped".to_owned(),
         body: "An internal error stopped it in the background. Open it to restart.".to_owned(),
         session_id: None,
@@ -186,42 +310,22 @@ fn give_up() {
     .send_signal_to_dart();
 }
 
-/// Which intents reach the head. Dart sends intents and `Boot` on separate
-/// channels, so only the intents themselves can say which head they were
-/// for: after `HubFailed`, Dart answers with `HubFailedSeen` of its epoch,
-/// and every intent queued before that marker is dropped.
+/// The hub's failures in this process. Each page's channel drops what Dart
+/// sent before it saw the last one: its intents until an `Open` of this
+/// epoch.
 #[derive(Debug, Default)]
-struct Gate {
+struct Failures {
     /// Failures so far in this process; the last one's is the epoch.
     epoch: u32,
-    /// The last failure's marker has not arrived yet.
-    closed: bool,
 }
 
-impl Gate {
-    /// The hub failed with `message`: what Dart is told, under a new epoch,
-    /// and intents are dropped until Dart answers it.
+impl Failures {
+    /// The hub failed with `message`: what Dart is told, under a new epoch.
     fn failed(&mut self, message: String) -> HubFailed {
         self.epoch = self.epoch.wrapping_add(1);
-        self.closed = true;
         HubFailed {
             message,
             epoch: self.epoch,
-        }
-    }
-
-    /// Whether `intent` goes to the head. A marker never does; the last
-    /// failure's opens the gate (an older one, overtaken by a second
-    /// failure, does not).
-    fn admit(&mut self, intent: &GuiIntent) -> bool {
-        match intent {
-            GuiIntent::HubFailedSeen { epoch } => {
-                if *epoch == self.epoch {
-                    self.closed = false;
-                }
-                false
-            }
-            _ => !self.closed,
         }
     }
 }
@@ -267,10 +371,10 @@ async fn open_on_boot(
                 let again = Boot { reset_replica: false, ..asked.clone() };
                 match boot::open(asked).await {
                     Ok(running) => {
-                        Booted.send_signal_to_dart();
+                        booted(&running);
                         // Up if the hub gave up off screen; the user has
                         // restarted it now.
-                        PlatformEffect::Dismiss { id: notify::STOPPED }.send_signal_to_dart();
+                        AlertShown::Dismiss { id: STOPPED }.send_signal_to_dart();
                         return Some((running, again));
                     }
                     Err(failed) => {
@@ -283,6 +387,12 @@ async fn open_on_boot(
     }
 }
 
+/// Has the worker tell Dart that the core is open, with the page to start
+/// on.
+fn booted(hub: &Running) {
+    hub.worker.send(Request::Booted);
+}
+
 /// How serving an open core ended.
 enum Served {
     Stopped,
@@ -291,26 +401,35 @@ enum Served {
 }
 
 /// Runs the loop over `hub` until `stop` fires, then closes the core. A
-/// panic, in the loop, on the dispatch thread or on the core's own threads, ends the loop where it
-/// happens, and the core is closed all the same: actions dispatched before
-/// it are applied (on the dispatch thread, those before the one that
-/// panicked), but nothing is asked of the head, so the stop's last draft
-/// save and read mark are not made. Closing releases the core's slot and
-/// data dir, so the next `Boot` opens it again.
+/// panic, in the loop, on the worker's thread or in the sync engine, ends
+/// the loop where it happens, and the core is closed all the same, but a
+/// worker that panicked makes no last draft save or read mark. Closing releases the core's slot and data dir, so the next `Boot`
+/// opens it again.
 async fn serve(
     mut hub: Running,
-    boot: &SignalReceiver<DartSignalPack<Boot>>,
-    intents: &SignalReceiver<DartSignalPack<GuiIntent>>,
-    gate: &mut Gate,
+    ins: &LoopIntents,
+    pages: &PageIntents,
+    epoch: u32,
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Served {
-    let ran = catching(run(&mut hub, boot, intents, gate, recovery, stop)).await;
+    // Their clones of the worker's queue go with them, which `close` waits
+    // for.
+    let forwarding = pages.forward(epoch, hub.worker.queue());
+    let ticking = tick(hub.worker.queue());
+    let ran = catching(async {
+        tokio::select! {
+            ran = run(&mut hub, ins, recovery, stop) => ran,
+            never = forwarding => match never {},
+            never = ticking => match never {},
+        }
+    })
+    .await;
     hub.close();
     match ran {
         Ok(Ok(())) => Served::Stopped,
         Ok(Err(message)) => {
-            tracing::error!("hub's dispatch thread or core failed: {message}");
+            tracing::error!("hub's worker or sync engine failed: {message}");
             Served::Failed(message)
         }
         Err(message) => {
@@ -320,105 +439,84 @@ async fn serve(
     }
 }
 
-/// An intent as the log says it. Image bytes stand as a count: a paste's
-/// megabytes do not go into the log.
-fn intent_summary(intent: &GuiIntent) -> String {
-    match intent {
-        GuiIntent::AttachImageBytes {
-            session_id,
-            bytes,
-            mime,
-        } => format!(
-            "AttachImageBytes {{ session_id: {session_id:?}, bytes: {} bytes, mime: {mime:?} }}",
-            bytes.len()
-        ),
-        other => format!("{other:?}"),
-    }
-}
-
-/// The loop. `Err`: the dispatch thread or the core's own threads failed,
-/// with this message.
+/// The loop. `Err`: the worker or the sync engine failed, with this
+/// message.
 async fn run(
     hub: &mut Running,
-    boot: &SignalReceiver<DartSignalPack<Boot>>,
-    intents: &SignalReceiver<DartSignalPack<GuiIntent>>,
-    gate: &mut Gate,
+    ins: &LoopIntents,
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Result<(), String> {
-    let mut head = Head::holding(hub.prefs, recovery.holders);
-    head.set_data_dir(hub.data_dir.clone());
-    recovery.stepped(*head.awake());
-    let mut shown = None;
-    // Attachments prepared off this task answer here, in the order they finish.
-    let (prepared_tx, mut prepared) = unbounded_channel();
-    // Searches run off this task answer here.
-    let (searched_tx, mut searched) = unbounded_channel();
+    // A restarted hub starts with the holders the failed one had.
+    let mut awake = recovery.holders;
+    recovery.stepped(awake);
+    // The worker starts on screen; a restarted hub may start away.
+    let mut on_screen = true;
+    tell_worker(hub, &mut on_screen, &awake);
     loop {
-        // Read afresh each turn: what is due changes with every step.
-        let wake = head.next_wake(Clock::read()).map(TokioInstant::from_std);
-        let outs = tokio::select! {
+        tokio::select! {
             () = stop.fired() => break,
             // Dart lost its state (a retry racing the answer): the core is
             // open already, so it is not opened again.
-            Some(_) = boot.recv() => {
-                Booted.send_signal_to_dart();
-                continue;
+            Some(_) = ins.boot.recv() => booted(hub),
+            Some(pack) = ins.lifecycle.recv() => {
+                let calls = lifecycle_calls(&mut awake, pack.message);
+                make_calls(calls, hub);
             }
-            Some(pack) = intents.recv() => {
-                if !gate.admit(&pack.message) {
-                    tracing::debug!(
-                        intent = %intent_summary(&pack.message),
-                        "intent for a failed hub dropped"
-                    );
-                    continue;
-                }
-                head.on_intent(pack.message, Clock::read())
-            }
-            Some(mut view) = hub.views.recv() => {
-                // Snapshots are whole: only the newest waiting one matters.
-                while let Ok(newer) = hub.views.try_recv() {
-                    view = newer;
-                }
-                head.on_view(view, Clock::read())
-            }
-            // The channel closes only when the dispatch thread ends, which
-            // while the hub runs means it panicked: then no action is
-            // applied any more, so the hub fails rather than carry on.
-            report = hub.results.recv() => match report {
-                Some(Report::Done(done)) => head.on_dispatched(done, Clock::read()),
-                Some(Report::Panicked { message, .. }) => return Err(message),
-                None => return Err("the dispatch thread ended".to_owned()),
-            },
-            // The core's engine or delivery thread panicked: sync or
-            // snapshots may have stopped for good. Closed only with the
-            // core, so this branch then just goes quiet.
+            // The sync engine panicked: sync may have stopped for good.
+            // Closed only with the core, so this branch then just goes
+            // quiet.
             Ok(message) = &mut hub.failed => return Err(message),
-            Some((session_id, result)) = prepared.recv() => {
-                head.on_prepared(session_id, result, Clock::read())
-            }
-            Some((asked, found)) = searched.recv() => {
-                head.on_searched(asked, found, Clock::read())
-            }
-            () = sleep_until(wake.unwrap_or_else(TokioInstant::now)), if wake.is_some() => {
-                head.on_wake(Clock::read())
-            }
+            // The worker panicked: no page of its answers any more. Its
+            // thread ends otherwise only once the loop has.
+            Ok(message) = &mut hub.worker_failed => return Err(message),
         };
         #[cfg(test)]
         tests::panic_if_asked();
-        perform(outs, hub, &mut shown, &prepared_tx, &searched_tx);
-        recovery.stepped(*head.awake());
+        recovery.stepped(awake);
+        tell_worker(hub, &mut on_screen, &awake);
     }
-    // The one way out of the loop: the unsaved draft and read mark are
-    // queued now, and closing applies everything queued before shutdown.
-    perform(
-        head.on_stop(Clock::read()),
-        hub,
-        &mut shown,
-        &prepared_tx,
-        &searched_tx,
-    );
+    // The one way out of the loop: closing stops the worker, which saves the
+    // unsaved draft and marks what was seen read.
     Ok(())
+}
+
+/// What `intent`, a report from Dart or Kotlin, makes `awake` call.
+fn lifecycle_calls(awake: &mut Awake, intent: LifecycleIntent) -> Vec<Call> {
+    match intent {
+        LifecycleIntent::Backgrounded => awake.moved(Moved::Backgrounded),
+        LifecycleIntent::Foregrounded => awake.moved(Moved::Foregrounded),
+        LifecycleIntent::BackgroundService { running } => awake.service(running),
+    }
+}
+
+/// Makes `calls` in order: suspend and resume to the engine (neither
+/// blocks: each only flips its flag), a retry to the worker, the replica's
+/// one writer.
+fn make_calls(calls: Vec<Call>, hub: &Running) {
+    for call in calls {
+        match call {
+            Call::Suspend => {
+                tracing::info!("nothing holds the link: suspending the engine");
+                hub.engine.suspend();
+            }
+            Call::Resume => {
+                tracing::info!("the link is held again: resuming the engine");
+                hub.engine.resume();
+            }
+            Call::RetryNow => hub.worker.send(Request::RetryNow),
+        }
+    }
+}
+
+/// Tells the worker when the app came on screen or left it, by the
+/// holders. `told` is what the worker knows.
+fn tell_worker(hub: &Running, told: &mut bool, awake: &Awake) {
+    let on_screen = awake.holds(Holder::Visible);
+    if on_screen != *told {
+        hub.worker.send(Request::OnScreen(on_screen));
+        *told = on_screen;
+    }
 }
 
 /// Runs `work`, turning a panic in it into the panic's message. The future
@@ -436,119 +534,18 @@ async fn catching<T>(work: impl Future<Output = T>) -> Result<T, String> {
     .await
 }
 
-/// Carries out a step's outputs in order: signals to Dart, actions to the
-/// dispatcher, suspend and resume to the core (neither blocks: each only
-/// flips the engine's flag), preferences to their file (a failed write is
-/// logged: the head keeps the choice until the hub stops), images to prepare
-/// (on a blocking thread, the result sent to `prepared`), searches (off the
-/// task too, the answer sent to `searched`).
-fn perform(
-    outs: Vec<Out>,
-    hub: &Running,
-    shown: &mut Option<&'static str>,
-    prepared: &UnboundedSender<(SessionId, Result<Prepared, String>)>,
-    searched: &UnboundedSender<(u64, SessionsFound)>,
-) {
-    for out in outs {
-        match out {
-            Out::Link(update) => update.send_signal_to_dart(),
-            Out::Screen(update) => {
-                let kind = screen_kind(&update);
-                if *shown != Some(kind) {
-                    tracing::info!(screen = kind, "screen update");
-                    *shown = Some(kind);
-                }
-                update.send_signal_to_dart();
-            }
-            Out::Timeline(update) => update.send_signal_to_dart(),
-            Out::Shell(update) => update.send_signal_to_dart(),
-            Out::AppScreen(update) => update.send_signal_to_dart(),
-            Out::Search(update) => update.send_signal_to_dart(),
-            Out::CropLines(update) => update.send_signal_to_dart(),
-            Out::WorkdirText(update) => update.send_signal_to_dart(),
-            Out::Effect(effect) => effect.send_signal_to_dart(),
-            Out::Dispatch(tag, action) => {
-                tracing::debug!(tag, ?action, "dispatch");
-                hub.dispatcher.send(tag, action);
-            }
-            Out::Prepare { session_id, source } => {
-                let (data_dir, done) = (hub.data_dir.clone(), prepared.clone());
-                tokio::spawn(async move {
-                    let result =
-                        tokio::task::spawn_blocking(move || prepare_attachment(&data_dir, source))
-                            .await
-                            .unwrap_or_else(|err| {
-                                Err(format!("the attachment could not be prepared: {err}"))
-                            });
-                    // Nothing waits for the answer once the loop has ended.
-                    let _ = done.send((session_id, result));
-                });
-            }
-            Out::SearchSessions {
-                asked,
-                query,
-                scope,
-            } => {
-                let (core, done) = (hub.core.clone(), searched.clone());
-                tokio::spawn(async move {
-                    let found = tokio::task::spawn_blocking(move || core.search(&query, scope))
-                        .await
-                        .unwrap_or_else(|err| {
-                            tracing::error!("the search could not run: {err}");
-                            SessionsFound::default()
-                        });
-                    // Nothing waits for the answer once the loop has ended.
-                    let _ = done.send((asked, found));
-                });
-            }
-            Out::Suspend => {
-                tracing::info!("app backgrounded: suspending the engine");
-                hub.core.suspend();
-            }
-            Out::Resume => {
-                tracing::info!("app foregrounded: resuming the engine");
-                hub.core.resume();
-            }
-            Out::SavePrefs(prefs) => {
-                if let Err(err) = prefs::save(&hub.prefs_path, &prefs) {
-                    tracing::warn!(path = %hub.prefs_path.display(), "cannot save the preferences: {err}");
-                }
-            }
-        }
-    }
-}
-
-fn screen_kind(update: &ScreenUpdate) -> &'static str {
-    match update.screen {
-        ScreenView::Pairing { .. } => "pairing",
-        ScreenView::SessionList { .. } => "session list",
-        ScreenView::Session { .. } => "session",
-        ScreenView::Settings { .. } => "settings",
-        ScreenView::ServerAddresses { .. } => "server addresses",
-        ScreenView::Usage { .. } => "usage",
-        ScreenView::Storage { .. } => "storage",
-        ScreenView::Worktrees { .. } => "worktrees",
-        ScreenView::Search { .. } => "search",
-        ScreenView::Approvals { .. } => "approvals",
-        ScreenView::UsageLimits { .. } => "usage limits",
-        ScreenView::SessionInfo { .. } => "session info",
-        ScreenView::Workdir { .. } => "workdir",
-        ScreenView::Crop { .. } => "crop",
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use std::cell::Cell;
     use std::path::Path;
-    use std::time::Duration;
 
-    use skywave_core::Action;
+    use tokio::sync::mpsc::unbounded_channel;
+    use tokio::time::Instant as TokioInstant;
 
     use super::*;
-    use crate::dispatcher::Dispatcher;
     use crate::lifecycle::{Moved, Target};
+    use crate::worker::probe::ProbeIntent;
 
     /// A phone's holders off screen, with the service holding the link or not.
     fn away(service: bool) -> Awake {
@@ -582,7 +579,7 @@ mod tests {
             assert_eq!(
                 recovery.holders,
                 Awake::default(),
-                "the next head starts on screen"
+                "the next loop starts on screen"
             );
         }
     }
@@ -598,10 +595,10 @@ mod tests {
         assert_eq!(
             recovery.holders,
             away(true),
-            "the restarted head starts away"
+            "the restarted loop starts away"
         );
 
-        // The restarted head fails again, before or after a step off screen.
+        // The restarted loop fails again, before or after a step off screen.
         recovery.stepped(recovery.holders);
         assert!(matches!(recovery.failed(), Recover::GiveUp));
         assert_eq!(recovery.holders, Awake::default());
@@ -624,22 +621,21 @@ mod tests {
         assert!(matches!(recovery.failed(), Recover::GiveUp));
     }
 
-    /// The whole path: a head off screen under the service panics, and the
-    /// hub reopens the core without a `Boot`, its head starting away.
+    /// The whole path: a loop off screen under the service panics, and the
+    /// hub reopens the core without a `Boot`, its loop starting away.
     #[tokio::test(flavor = "current_thread")]
     async fn a_hub_failing_off_screen_under_the_service_reopens_the_core_itself() {
         let dir = tempfile::tempdir().unwrap();
-        let boot = Boot::get_dart_signal_receiver();
-        let intents = GuiIntent::get_dart_signal_receiver();
+        let (_dart, ins) = one_step_waiting();
         let (_running, never) = oneshot::channel();
         let mut stop = Stop::new(never);
+        let pages = PageIntents::receivers();
         let mut recovery = booted_once(dir.path());
         recovery.holders = away(true);
 
-        let mut gate = Gate::default();
         let hub = reopen(dir.path()).await;
         PANIC_NEXT_STEP.with(|asked| asked.set(true));
-        let served = serve(hub, &boot, &intents, &mut gate, &mut recovery, &mut stop).await;
+        let served = serve(hub, &ins, &pages, 0, &mut recovery, &mut stop).await;
         assert!(matches!(served, Served::Failed(_)));
 
         let hub = tokio::time::timeout(Duration::from_secs(10), recover(&mut recovery))
@@ -648,12 +644,12 @@ mod tests {
             .expect("the core reopened");
         assert_eq!(recovery.holders, away(true));
         let mut stop = stopped();
-        let served = serve(hub, &boot, &intents, &mut gate, &mut recovery, &mut stop).await;
+        let served = serve(hub, &ins, &pages, 0, &mut recovery, &mut stop).await;
         assert!(matches!(served, Served::Stopped));
     }
 
     thread_local! {
-        /// Makes the hub's next step panic, after the head has taken its
+        /// Makes the hub's next step panic, after the loop has taken its
         /// input: the test's own thread, as a current-thread runtime runs
         /// the loop on it.
         static PANIC_NEXT_STEP: Cell<bool> = const { Cell::new(false) };
@@ -663,6 +659,20 @@ mod tests {
         if PANIC_NEXT_STEP.with(|asked| asked.replace(false)) {
             panic!("injected panic");
         }
+    }
+
+    /// The loop's own channels, with Dart's ends to keep them open, and one
+    /// report waiting on them for the loop to step on: the service runs,
+    /// which a phone it holds the link of knew already.
+    fn one_step_waiting() -> (impl Sized, LoopIntents) {
+        let (boot_dart, boot) = rinf::signal_channel();
+        let (lifecycle_dart, lifecycle) = rinf::signal_channel();
+        lifecycle_dart.send(DartSignalPack {
+            message: LifecycleIntent::BackgroundService { running: true },
+            binary: Vec::new(),
+        });
+        let ins = LoopIntents { boot, lifecycle };
+        ((boot_dart, lifecycle_dart), ins)
     }
 
     fn boot_in(dir: &Path) -> Boot {
@@ -685,20 +695,18 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_panicking_step_fails_the_hub_and_a_reboot_opens_the_core() {
         let dir = tempfile::tempdir().unwrap();
-        let boot = Boot::get_dart_signal_receiver();
-        let intents = GuiIntent::get_dart_signal_receiver();
+        let (_dart, ins) = one_step_waiting();
         let (_running, never) = oneshot::channel();
         let mut stop = Stop::new(never);
 
-        // The core's first snapshot is the step that panics.
+        // The lifecycle report waiting is the step that panics.
         let hub = reopen(dir.path()).await;
         PANIC_NEXT_STEP.with(|asked| asked.set(true));
-        let mut gate = Gate::default();
         let Served::Failed(message) = serve(
             hub,
-            &boot,
-            &intents,
-            &mut gate,
+            &ins,
+            &PageIntents::receivers(),
+            0,
             &mut Recovery::default(),
             &mut stop,
         )
@@ -714,9 +722,9 @@ mod tests {
         assert!(matches!(
             serve(
                 hub,
-                &boot,
-                &intents,
-                &mut gate,
+                &ins,
+                &PageIntents::receivers(),
+                0,
                 &mut Recovery::default(),
                 &mut stopped()
             )
@@ -733,60 +741,41 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_panicking_dispatch_fails_the_hub_and_a_reboot_opens_the_core() {
+    async fn a_panicking_worker_fails_the_hub_and_a_reboot_opens_the_core() {
         let dir = tempfile::tempdir().unwrap();
-        let boot = Boot::get_dart_signal_receiver();
-        let intents = GuiIntent::get_dart_signal_receiver();
+        let ins = LoopIntents::receivers();
         let (_running, never) = oneshot::channel();
         let mut stop = Stop::new(never);
 
-        // The dispatch thread's next action panics.
-        let mut hub = reopen(dir.path()).await;
-        let (reports_tx, reports) = tokio::sync::mpsc::unbounded_channel();
-        let panicking = Dispatcher::start_with(reports_tx, |_| panic!("dispatch blew up")).unwrap();
-        std::mem::replace(&mut hub.dispatcher, panicking).stop();
-        hub.results = reports;
-        hub.dispatcher.send(1, Action::RetryNow);
+        let hub = reopen(dir.path()).await;
+        hub.worker.send(Request::Probe(ProbeIntent::Panic));
 
         let served = tokio::time::timeout(
             Duration::from_secs(10),
             serve(
                 hub,
-                &boot,
-                &intents,
-                &mut Gate::default(),
+                &ins,
+                &PageIntents::receivers(),
+                0,
                 &mut Recovery::default(),
                 &mut stop,
             ),
         )
         .await
-        .expect("the hub noticed the dispatch thread's panic");
+        .expect("the hub noticed the worker's panic");
         let Served::Failed(message) = served else {
             panic!("the hub stopped without failing");
         };
-        assert_eq!(message, "dispatch blew up");
+        assert_eq!(message, "a page blew up");
 
         // Closed as after any panic: the core opens again at once.
-        let hub = reopen(dir.path()).await;
-        assert!(matches!(
-            serve(
-                hub,
-                &boot,
-                &intents,
-                &mut Gate::default(),
-                &mut Recovery::default(),
-                &mut stopped()
-            )
-            .await,
-            Served::Stopped
-        ));
+        reopen(dir.path()).await.close();
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_failed_core_fails_the_hub_and_a_reboot_opens_the_core() {
         let dir = tempfile::tempdir().unwrap();
-        let boot = Boot::get_dart_signal_receiver();
-        let intents = GuiIntent::get_dart_signal_receiver();
+        let ins = LoopIntents::receivers();
         let (_running, never) = oneshot::channel();
         let mut stop = Stop::new(never);
 
@@ -802,9 +791,9 @@ mod tests {
             Duration::from_secs(10),
             serve(
                 hub,
-                &boot,
-                &intents,
-                &mut Gate::default(),
+                &ins,
+                &PageIntents::receivers(),
+                0,
                 &mut Recovery::default(),
                 &mut stop,
             ),
@@ -822,9 +811,9 @@ mod tests {
         assert!(matches!(
             serve(
                 hub,
-                &boot,
-                &intents,
-                &mut Gate::default(),
+                &ins,
+                &PageIntents::receivers(),
+                0,
                 &mut Recovery::default(),
                 &mut stopped()
             )
@@ -839,75 +828,122 @@ mod tests {
         boot::tests::PANIC_WHILE_OPENING.with(|asked| asked.set(true));
         let caught = catching(boot::open(boot_in(dir.path()))).await;
         assert_eq!(caught.err().unwrap(), "injected panic while opening");
-        // The core, its dispatcher and its engine were closed before the
+        // The core, its engine and its worker were closed before the
         // slot was released: the data dir is not "in use".
         reopen(dir.path()).await.close();
     }
 
-    /// The head's preferences go to `<boot.dir>/skywave-gui.json`, outside
-    /// the core's data dir, and the next boot reads them; a write that
-    /// fails is logged, not fatal.
     #[tokio::test(flavor = "current_thread")]
-    async fn saved_preferences_land_beside_the_data_and_a_failed_write_is_not_fatal() {
-        let dir = tempfile::tempdir().unwrap();
-        let hub = reopen(dir.path()).await;
-        let on = prefs::Prefs {
-            stay_connected: true,
-            plain_list: true,
-            ..prefs::Prefs::default()
+    async fn a_page_intent_reaches_the_worker_from_an_open_of_the_epoch_on() {
+        let (_workdir_dart, workdir) = rinf::signal_channel();
+        let (dart, worktrees) = rinf::signal_channel();
+        // Silent, and they hold up no other page's.
+        let (_approvals_dart, approvals) = rinf::signal_channel();
+        let (_crop_dart, crop) = rinf::signal_channel();
+        let (_link_dart, link) = rinf::signal_channel();
+        let (_notifications_dart, notifications) = rinf::signal_channel();
+        let (_pairing_dart, pairing) = rinf::signal_channel();
+        let (_search_dart, search) = rinf::signal_channel();
+        let (_server_addresses_dart, server_addresses) = rinf::signal_channel();
+        let (_session_dart, session) = rinf::signal_channel();
+        let (_session_info_dart, session_info) = rinf::signal_channel();
+        let (_sessions_dart, sessions) = rinf::signal_channel();
+        let (_settings_dart, settings) = rinf::signal_channel();
+        let (_storage_dart, storage) = rinf::signal_channel();
+        let (_usage_dart, usage) = rinf::signal_channel();
+        let (_usage_limits_dart, usage_limits) = rinf::signal_channel();
+        let open = WorktreesIntent::Open { epoch: 1, visit: 2 };
+        for message in [
+            WorktreesIntent::Open { epoch: 0, visit: 1 },
+            WorktreesIntent::Refresh,
+            open.clone(),
+            WorktreesIntent::Refresh,
+        ] {
+            dart.send(DartSignalPack {
+                message,
+                binary: Vec::new(),
+            });
+        }
+        let pages = PageIntents {
+            approvals,
+            crop,
+            link,
+            notifications,
+            pairing,
+            search,
+            server_addresses,
+            session,
+            session_info,
+            sessions,
+            settings,
+            storage,
+            usage,
+            usage_limits,
+            workdir,
+            worktrees,
         };
-        let (prepared, _) = unbounded_channel();
-        let (searched, _) = unbounded_channel();
-        perform(
-            vec![Out::SavePrefs(on)],
-            &hub,
-            &mut None,
-            &prepared,
-            &searched,
-        );
-        let file = dir.path().join("skywave-gui.json");
-        assert!(file.is_file());
-        assert!(
-            !dir.path()
-                .join(boot::DATA_DIR)
-                .join("skywave-gui.json")
-                .exists()
-        );
-        hub.close();
-        let hub = reopen(dir.path()).await;
-        assert_eq!(hub.prefs, on);
+        let (queue, mut requests) = unbounded_channel();
+        tokio::select! {
+            biased;
+            never = pages.forward(1, queue) => match never {},
+            // Polled only once the forward waits for more.
+            () = std::future::ready(()) => {}
+        }
+        for expected in [open, WorktreesIntent::Refresh] {
+            let request = requests.try_recv().unwrap();
+            assert!(
+                matches!(&request, Request::Worktrees(intent) if *intent == expected),
+                "{request:?}"
+            );
+        }
+        assert!(requests.try_recv().is_err());
+    }
 
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap();
-        std::fs::write(file.join("x"), b"").unwrap();
-        perform(
-            vec![Out::SavePrefs(on)],
-            &hub,
-            &mut None,
-            &prepared,
-            &searched,
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn the_worker_hears_of_every_minute() {
+        let (queue, mut requests) = unbounded_channel();
+        let start = TokioInstant::now();
+        for minute in 1..=2 {
+            tokio::select! {
+                never = tick(queue.clone()) => match never {},
+                request = requests.recv() => {
+                    assert!(matches!(request, Some(Request::Tick)), "{request:?}");
+                }
+            }
+            assert_eq!(start.elapsed(), AGES_TICK * minute);
+        }
+    }
+
+    /// Each report reaches its holder; what that calls is `Awake`'s.
+    #[test]
+    fn a_lifecycle_report_moves_its_holder() {
+        let mut awake = Awake::new(Target::Mobile);
+        assert_eq!(
+            lifecycle_calls(&mut awake, LifecycleIntent::Backgrounded),
+            [Call::Suspend]
         );
-        hub.close();
+        assert!(!awake.holds(Holder::Visible));
+        assert_eq!(
+            lifecycle_calls(
+                &mut awake,
+                LifecycleIntent::BackgroundService { running: true }
+            ),
+            [Call::Resume, Call::RetryNow]
+        );
+        assert!(awake.holds(Holder::Service));
+        assert_eq!(
+            lifecycle_calls(&mut awake, LifecycleIntent::Foregrounded),
+            [Call::RetryNow]
+        );
+        assert!(awake.holds(Holder::Visible));
     }
 
     #[test]
-    fn intents_sent_before_dart_saw_the_failure_are_dropped() {
-        let mut gate = Gate::default();
-        // Before any failure everything goes through, markers excepted.
-        assert!(gate.admit(&GuiIntent::AppReady));
-        assert!(!gate.admit(&GuiIntent::HubFailedSeen { epoch: 0 }));
-
-        assert_eq!(gate.failed("first".into()).epoch, 1);
-        assert!(!gate.admit(&GuiIntent::AppForegrounded));
-        // A second failure before Dart answered the first: the first's
-        // marker does not open the gate.
-        assert_eq!(gate.failed("second".into()).epoch, 2);
-        assert!(!gate.admit(&GuiIntent::HubFailedSeen { epoch: 1 }));
-        assert!(!gate.admit(&GuiIntent::AppBackgrounded));
-        // The last one's does, and what follows it is for the new head.
-        assert!(!gate.admit(&GuiIntent::HubFailedSeen { epoch: 2 }));
-        assert!(gate.admit(&GuiIntent::AppReady));
-        assert!(gate.admit(&GuiIntent::AppBackgrounded));
+    fn each_failure_counts_a_new_epoch() {
+        let mut failures = Failures::default();
+        assert_eq!(failures.failed("first".into()).epoch, 1);
+        assert_eq!(failures.failed("second".into()).epoch, 2);
+        assert_eq!(failures.epoch, 2);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -926,22 +962,5 @@ mod tests {
         let caught = catching(async { panic!("index {} out of range", 3) }).await;
         assert_eq!(caught.err().unwrap(), "index 3 out of range");
         assert_eq!(catching(async { 7 }).await.unwrap(), 7);
-    }
-
-    #[test]
-    fn a_dropped_image_intent_logs_its_size_not_its_bytes() {
-        let paste = GuiIntent::AttachImageBytes {
-            session_id: "s".into(),
-            bytes: vec![7; 1_000_000],
-            mime: "image/png".into(),
-        };
-        let summary = intent_summary(&paste);
-        assert!(summary.len() < 200, "{summary}");
-        assert!(summary.contains("1000000 bytes"), "{summary}");
-        // Control: any other intent is logged as it always was.
-        assert_eq!(
-            intent_summary(&GuiIntent::AppReady),
-            format!("{:?}", GuiIntent::AppReady)
-        );
     }
 }

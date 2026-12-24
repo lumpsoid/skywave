@@ -6,34 +6,33 @@ import 'package:rinf/rinf.dart';
 import 'package:skywave_gui/boot/boot_failure_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
 import 'package:skywave_gui/boot/startup_page.dart';
-import 'package:skywave_gui/holders.dart';
-import 'package:skywave_gui/intents.dart';
-import 'package:skywave_gui/link/link_banner.dart';
-import 'package:skywave_gui/link/link_status.dart';
+import 'package:skywave_gui/home/page_channels.dart';
+import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/screen/screen_navigator.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The app: the startup page until Rust has booted, its failure with a Retry (a
-/// Restart after the hub crashed), or the app itself. Holders are created in `main` and passed down from here.
-/// Each time Rust answers `Booted`, [AppReady] asks it to send everything
-/// again, so a rebuilt widget tree starts whole.
+/// Restart after the hub crashed), or the app itself. Its pages ([routes])
+/// and their channels are created in `main` and passed down from here.
+/// Each time Rust answers `Booted`, the page it names goes at the bottom of
+/// the stack (`RouteStack.start`).
 class SkywaveApp extends StatefulWidget {
   const SkywaveApp({
     required this.boot,
-    required this.holders,
-    required this.send,
-    this.messenger,
+    required this.routes,
+    required this.channels,
+    required this.reportLifecycle,
     this.finalize = finalizeRust,
     this.onReattach,
     super.key,
   });
 
   final BootHolder boot;
-  final Holders holders;
-  final SendIntent send;
+  final RouteStack routes;
+  final PageChannels channels;
 
-  /// Where effects show snackbars.
-  final GlobalKey<ScaffoldMessengerState>? messenger;
+  /// Hands where the app went to Rust, on its own channel; tests record it.
+  final void Function(LifecycleIntent intent) reportLifecycle;
 
   /// Stops Rust, which closes the core. Tests replace it.
   final VoidCallback finalize;
@@ -71,8 +70,8 @@ class _SkywaveAppState extends State<SkywaveApp> {
       // means on this platform. Pausing always passes through hidden (also
       // before a detach), and resuming through shown or, after a detach,
       // through [_reattached], so each move is reported once.
-      onHide: () => widget.send(const GuiIntentAppBackgrounded()),
-      onShow: () => widget.send(const GuiIntentAppForegrounded()),
+      onHide: () => widget.reportLifecycle(const LifecycleIntentBackgrounded()),
+      onShow: () => widget.reportLifecycle(const LifecycleIntentForegrounded()),
     );
   }
 
@@ -81,13 +80,15 @@ class _SkywaveAppState extends State<SkywaveApp> {
   void _reattached() {
     if (!_detached) return;
     _detached = false;
-    widget.send(const GuiIntentAppForegrounded());
+    widget.reportLifecycle(const LifecycleIntentForegrounded());
     widget.onReattach?.call();
   }
 
-  /// Booted: ask Rust for the whole state.
+  /// Booted: the page it starts on goes at the bottom of the stack.
   void _ready() {
-    if (widget.boot.status is BootReady) widget.send(const GuiIntentAppReady());
+    if (widget.boot.status case BootReady(:final start)) {
+      widget.routes.start(start);
+    }
   }
 
   /// Stops Rust, which closes the core; blocks until it has.
@@ -108,12 +109,8 @@ class _SkywaveAppState extends State<SkywaveApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Skywave',
-      scaffoldMessengerKey: widget.messenger,
       theme: skywaveTheme(Brightness.light),
       darkTheme: skywaveTheme(Brightness.dark),
-      // Over the root navigator, so a dialog's app bar finds the link too.
-      builder: (context, child) =>
-          LinkScope(holder: widget.holders.link, child: child!),
       home: ListenableBuilder(
         listenable: widget.boot,
         builder: (context, _) => switch (widget.boot.status) {
@@ -127,9 +124,9 @@ class _SkywaveAppState extends State<SkywaveApp> {
                   ? () => unawaited(widget.boot.boot(resetReplica: true))
                   : null,
             ),
-          BootReady() => LinkShortcuts(
-            send: widget.send,
-            child: ScreenNavigator(holders: widget.holders, send: widget.send),
+          BootReady() => ScreenNavigator(
+            routes: widget.routes,
+            channels: widget.channels,
           ),
         },
       ),

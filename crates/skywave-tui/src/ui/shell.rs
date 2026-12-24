@@ -16,7 +16,6 @@ use ratatui::layout::Rect;
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use skywave_core::{BlobId, BlobState, BlobView, SessionView, ShellEnd, ShellRun, ShellRunState};
 use skywave_present::blob_actions::pending_note;
 use skywave_present::format::{
     blob_size, bytes, outgoing_label, queued_label, shell_end_label, shell_took, when_marker,
@@ -25,6 +24,9 @@ use skywave_present::output::{
     OUTPUT_SHOW_BYTES, WholeOutput, lines_before, output_text, whole_output,
 };
 use skywave_present::sections::change_note;
+use skywave_replica::{
+    BlobId, BlobState, BlobView, SessionView, ShellEnd, ShellRun, ShellRunState,
+};
 
 use super::outgoing_badge;
 use skywave_present::text::clean;

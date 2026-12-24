@@ -2,9 +2,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use skywave_core::{Core, CoreError};
-use skywave_tui::Notify;
+use skywave_replica::{Core, CoreError};
+use skywave_replica_https::HttpsConnector;
+use skywave_sync::EngineConfig;
+use skywave_tui::client::OpenError;
 use skywave_tui::notify::VAR as NOTIFY_VAR;
+use skywave_tui::{Client, Notify};
 
 /// Skywave terminal client.
 #[derive(Parser)]
@@ -67,9 +70,11 @@ fn main() -> ExitCode {
             data_dir.display()
         );
     }
-    let core = match Core::open(&data_dir) {
-        Ok(core) => core,
-        Err(err @ CoreError::ReplicaUnreadable { .. }) => {
+    let config = EngineConfig::new(HttpsConnector::default());
+    let (events, beside) = std::sync::mpsc::channel();
+    let client = match Client::open(&data_dir, config, events) {
+        Ok(client) => client,
+        Err(err @ OpenError::Core(CoreError::ReplicaUnreadable { .. })) => {
             eprintln!("skywave-tui: opening {}: {err}", data_dir.display());
             eprintln!(
                 "skywave-tui: run again with --reset-replica to sync it again from the server \
@@ -82,7 +87,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match skywave_tui::run(&core, notify) {
+    match skywave_tui::run(client.core(), beside, notify) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("skywave-tui: {err}");

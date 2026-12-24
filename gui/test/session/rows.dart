@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/session/search_holder.dart';
 import 'package:skywave_gui/session/session_page.dart';
-import 'package:skywave_gui/session/shell_holder.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+
+import '../fakes.dart';
 
 /// A row of any kind, plain unless told otherwise.
 TimelineRow anyRow(
@@ -23,6 +24,7 @@ TimelineRow anyRow(
   List<SectionView> sections = const [],
   List<MarkdownBlock> markdown = const [],
   bool readable = false,
+  int? readerSection,
   List<RowImage> images = const [],
   List<RowFile> files = const [],
   bool canResendReplacing = false,
@@ -40,6 +42,7 @@ TimelineRow anyRow(
   text: text,
   markdown: markdown,
   readable: readable,
+  readerSection: readerSection,
   mark: mark,
   timeLabel: timeLabel,
   turnStart: turnStart,
@@ -95,15 +98,64 @@ SectionView lines(
   cutShort: cutShort,
 );
 
-const composerAt1 = ComposerView(
-  text: '',
-  cursorUtf16: 0,
-  rev: 1,
-  mode: ComposerModeView.agent,
+const noAttachments = AttachmentsView(
   images: [],
   files: [],
   preparing: 0,
+  refusals: [],
+);
+
+/// A composer holding [text], its field filled at [rev], its cursor at the
+/// end unless [cursor] says otherwise. It can be sent when it holds more than
+/// blanks, unless [canSend] says otherwise.
+ComposerScreenView composerWith({
+  String text = '',
+  int? cursor,
+  int rev = 1,
+  ComposerModeView mode = ComposerModeView.agent,
+  String? historyLabel,
+  HistorySearchView? historySearch,
+  String? toLabel,
+  ShellPromptView? prompt,
+  bool microphone = false,
+  ComposerTranscription? transcription,
+  List<SnippetView> snippets = const [],
+  bool? canSend,
+  String? sendNote,
+  String? unsavedNote,
+}) => ComposerScreenView(
+  mode: mode,
+  text: text,
+  cursorUtf16: cursor ?? text.length,
+  rev: rev,
+  historyLabel: historyLabel,
+  historySearch: historySearch,
+  toLabel: toLabel,
+  prompt: prompt,
+  microphone: microphone,
+  transcription: transcription,
+  snippets: snippets,
+  canSend: canSend ?? text.trim().isNotEmpty,
+  sendNote: sendNote,
+  unsavedNote: unsavedNote,
+);
+
+/// An empty agent composer, its field filled at rev 1.
+const blankComposer = ComposerScreenView(
+  mode: ComposerModeView.agent,
+  text: '',
+  cursorUtf16: 0,
+  rev: 1,
+  historyLabel: null,
+  historySearch: null,
+  toLabel: null,
+  prompt: null,
   microphone: false,
+  transcription: null,
+  snippets: [],
+  canSend: false,
+  sendNote: null,
+  unsavedNote: null,
 );
 
 ModeOption _mode(
@@ -115,6 +167,7 @@ ModeOption _mode(
   mode: mode,
   label: label,
   detail: '$label detail',
+  unasked: confirm,
   needsConfirmation: confirm,
   current: current,
   pending: false,
@@ -169,6 +222,281 @@ final askAgent = AgentSettingsView(
   ],
 );
 
+/// The safety check off, with no switch on its way.
+const safetyCheckOff = SafetyCheckView(
+  label: 'safety check off',
+  turnOn: true,
+  on: false,
+  pending: false,
+);
+
+/// The header and panel of a session named `work`, active, its agent up.
+SessionFrameView frameWith({
+  String title = 'work',
+  String renameInitial = 'work',
+  NoteView? rename,
+  String? archivedLabel,
+  bool canCreateHere = true,
+  bool canStop = true,
+  String? stopLabel,
+  List<InfoFieldView> usage = const [],
+  List<String> rules = const [],
+  String? rulesLabel,
+}) => SessionFrameView(
+  title: title,
+  renameInitial: renameInitial,
+  rename: rename,
+  workdir: '/home/me/skywave',
+  workdirName: 'skywave',
+  archived: archivedLabel != null,
+  archivedLabel: archivedLabel,
+  canCreateHere: canCreateHere,
+  canStop: canStop,
+  stopLabel: stopLabel,
+  usage: usage,
+  rules: rules,
+  rulesLabel: rulesLabel,
+);
+
+/// A context that neither moves nor has moved, unless told otherwise; a switch
+/// and a view of it are offered as for one that is not the current.
+ContextRow contextRow(
+  String id,
+  String label, {
+  bool current = false,
+  bool? canView,
+  String? movedTo,
+  String? movedLabel,
+  bool canMove = false,
+  String? moveRefusal,
+  String? moveWarning,
+  bool canDiscardMove = false,
+}) => ContextRow(
+  contextId: id,
+  label: label,
+  current: current,
+  movedToSessionId: movedTo,
+  movedLabel: movedLabel,
+  canSwitch: !current && movedTo == null,
+  canView: canView ?? !current,
+  canMove: canMove,
+  moveRefusal: moveRefusal,
+  moveWarning: moveWarning,
+  canDiscardMove: canDiscardMove,
+);
+
+/// The session's contexts: the first one alone and empty, unless told
+/// otherwise.
+ContextsView contextsWith({
+  List<ContextRow>? rows,
+  bool canStart = false,
+  String startLabel = 'This context is empty',
+  String? switchLabel,
+  String? viewingHint,
+}) {
+  final all = rows ?? [contextRow('c1', 'start', current: true)];
+  return ContextsView(
+    rows: all,
+    currentLabel: all.where((row) => row.current).firstOrNull?.label,
+    canStart: canStart,
+    startLabel: startLabel,
+    switchLabel: switchLabel,
+    viewingHint: viewingHint,
+  );
+}
+
+/// The agent's background work, none unless given.
+BackgroundWorkView workWith({
+  String? label,
+  List<TaskRow> tasks = const [],
+  List<LoopRow> loops = const [],
+  String? stopWarning,
+}) => BackgroundWorkView(
+  label: label,
+  tasks: tasks,
+  loops: loops,
+  loopsNote: loops.isEmpty
+      ? null
+      : 'Loops as of the last turn; ask the agent to end one.',
+  emptyLabel: 'Nothing is running in the background.',
+  stopWarning: stopWarning,
+  stopHeadings: const StopHeadings(
+    stopAgent: 'Stop the agent?',
+    newContext: 'Start a new context?',
+    switchContext: 'Switch context?',
+    stopTask: 'Stop this subagent?',
+  ),
+);
+
+/// Rust's side of the session page's channel: it answers each `Open` with
+/// [frame], [shown], [contexts], [now], [ask], [attachments], [composer],
+/// [work], [agent], [safetyCheck], [rows], [search], [shell], [appScreen],
+/// [rowEffect] and [recreate] once the frame that sent it is over, and records
+/// what the page [sent].
+class FakeSession {
+  FakeSession({
+    SessionFrameView? frame,
+    ShownView? shown,
+    ContextsView? contexts,
+    NowStrip? now,
+    this.ask,
+    this.attachments = noAttachments,
+    this.composer = blankComposer,
+    BackgroundWorkView? work,
+    AgentSettingsView? agent,
+    this.safetyCheck = safetyCheckOff,
+    this.rows = const [],
+    this.search,
+    this.shell = const [],
+    this.appScreen,
+    this.rowEffect,
+    this.recreate,
+  }) : frame = frame ?? frameWith(),
+       shown = shown ?? tabsWith(),
+       contexts = contexts ?? contextsWith(),
+       now = now ?? nowWith(),
+       work = work ?? workWith(),
+       agent = agent ?? askAgent;
+
+  SessionFrameView frame;
+  ShownView shown;
+  ContextsView contexts;
+  NowStrip now;
+
+  /// Set, then [show], to change what the agent waits on.
+  AskView? ask;
+  AttachmentsView attachments;
+  ComposerScreenView composer;
+  BackgroundWorkView work;
+  AgentSettingsView agent;
+  SafetyCheckView safetyCheck;
+  List<TimelineRow> rows;
+
+  /// Set, then [show], to open, step or close the search.
+  TimelineSearchView? search;
+
+  /// The Shell tab's runs, oldest first.
+  List<ShellRunView> shell;
+
+  /// The app screen, while it is the view shown.
+  ScreenPaneView? appScreen;
+
+  /// Set, then [show], to ask something of Dart once.
+  RowEffectView? rowEffect;
+
+  /// The prompt that recreates the refused session, while it is open.
+  CreatePrompt? recreate;
+
+  /// Set, then [show], to name a session for Dart to open.
+  String? openedId;
+
+  /// False for a Rust that has not answered `Open` yet; [show] still does.
+  bool answers = true;
+
+  final sent = <SessionIntent>[];
+  final epoch = ValueNotifier(0);
+  final _shown = StreamController<SessionShown>.broadcast(sync: true);
+
+  late final channel = SessionChannel(
+    shown: _shown.stream,
+    send: _onSent,
+    epoch: epoch,
+  );
+
+  /// What the user asked for: all but the page's own `Open`, `Close` and `Cover`,
+  /// the `DraftEdited` of each keystroke and the timeline's `Following` (those
+  /// are in [sent], [edits] and [following]).
+  List<SessionIntent> get asked => [
+    for (final intent in sent)
+      if (intent is! SessionIntentOpen &&
+          intent is! SessionIntentClose &&
+          intent is! SessionIntentCover &&
+          intent is! SessionIntentDraftEdited &&
+          intent is! SessionIntentFollowing)
+        intent,
+  ];
+
+  /// What the composer's field reported, in order.
+  List<SessionIntentDraftEdited> get edits =>
+      sent.whereType<SessionIntentDraftEdited>().toList();
+
+  /// What the timeline reported of its newest row being on screen, in order.
+  List<SessionIntentFollowing> get following =>
+      sent.whereType<SessionIntentFollowing>().toList();
+
+  void _onSent(SessionIntent intent) {
+    sent.add(intent);
+    if (!answers) return;
+    if (intent case SessionIntentOpen(:final sessionId)) {
+      scheduleMicrotask(() => _show(sessionId));
+    }
+  }
+
+  /// Sends the page as it changes; what is not given stays.
+  void show({
+    SessionFrameView? frame,
+    ShownView? shown,
+    ContextsView? contexts,
+    NowStrip? now,
+    AttachmentsView? attachments,
+    ComposerScreenView? composer,
+    BackgroundWorkView? work,
+    AgentSettingsView? agent,
+    SafetyCheckView? safetyCheck,
+    List<TimelineRow>? rows,
+    List<ShellRunView>? shell,
+    ScreenPaneView? appScreen,
+    String sessionId = 's1',
+  }) {
+    this.frame = frame ?? this.frame;
+    this.shown = shown ?? this.shown;
+    this.contexts = contexts ?? this.contexts;
+    this.now = now ?? this.now;
+    this.attachments = attachments ?? this.attachments;
+    this.composer = composer ?? this.composer;
+    this.work = work ?? this.work;
+    this.agent = agent ?? this.agent;
+    this.safetyCheck = safetyCheck ?? this.safetyCheck;
+    this.rows = rows ?? this.rows;
+    this.shell = shell ?? this.shell;
+    this.appScreen = appScreen ?? this.appScreen;
+    _show(sessionId);
+  }
+
+  void fail(String message) => _shown.add(SessionShownFailed(message: message));
+
+  /// Rust says this device no longer holds [sessionId].
+  void gone([String sessionId = 's1']) =>
+      _shown.add(SessionShownGone(sessionId: sessionId));
+
+  /// Sends [shown] as it is, as Rust would after decoding it.
+  void send(SessionShown shown) => _shown.add(shown);
+
+  void _show(String sessionId) => _shown.add(page(sessionId: sessionId));
+
+  /// The page as [show] would send it now.
+  SessionShownPage page({String sessionId = 's1'}) => SessionShownPage(
+    sessionId: sessionId,
+    frame: frame,
+    shown: shown,
+    contexts: contexts,
+    now: now,
+    ask: ask,
+    attachments: attachments,
+    composer: composer,
+    work: work,
+    agent: agent,
+    safetyCheck: safetyCheck,
+    rows: rows,
+    search: search,
+    shell: shell,
+    appScreen: appScreen,
+    rowEffect: rowEffect,
+    recreate: recreate,
+    openedId: openedId,
+  );
+}
+
 const _badges = {
   AgentState.idle: 'idle',
   AgentState.working: 'working',
@@ -177,166 +505,147 @@ const _badges = {
   AgentState.stopped: 'stopped',
 };
 
-/// A session screen, idle unless told otherwise: a working agent's bar
-/// runs, so a test showing one pumps rather than settles. Its view is the
-/// composer's mode's unless [view] says (the hub's rule), and its tabs
-/// follow [shellEnabled] and [screenEnabled]; none in a subagent's view.
-SessionScreen screenWith({
-  ComposerView composer = composerAt1,
-  List<SnippetView> snippets = const [],
-  ApprovalPanel? approval,
-  QuestionPanel? question,
-  List<InfoFieldView> usage = const [],
-  RenamePrompt? renamePrompt,
-  String? archivedLabel,
-  AgentSettingsView? agent,
-  SafetyCheckView? safetyCheck,
-  AgentState state = AgentState.idle,
-  bool canInterrupt = true,
-  bool interruptBusy = false,
-  String? interruptRefusal,
-  bool canClear = false,
-  bool shellEnabled = false,
-  bool screenEnabled = false,
-  SessionViewKind? view,
-  List<ContextRow> contexts = const [
-    ContextRow(contextId: 'c1', label: 'start', current: true, canMove: false),
-  ],
-  String contextId = 'c1',
-  String? viewingId,
-  String? viewingHint,
-  String? clearLabel,
-  String? switchLabel,
-  String? workLabel,
-  String? stopWarning,
-  List<TaskRow> tasks = const [],
-  List<ScheduleRow> schedules = const [],
-  SubagentHeaderView? subagent,
-  NowStep? step,
-  String? usageLabel,
-  NowOffline? offline,
-}) => SessionScreen(
-  sessionId: 's1',
-  title: 'work',
-  workdir: '/home/me/skywave',
-  workdirName: 'skywave',
-  state: state,
-  badgeLabel: _badges[state]!,
-  now: nowWith(
-    state: state,
-    canInterrupt: canInterrupt,
-    interruptBusy: interruptBusy,
-    interruptRefusal: interruptRefusal,
-    subagent: subagent,
-    tasks: tasks,
-    workLabel: workLabel,
-    step: step,
-    usageLabel: usageLabel,
-    offline: offline,
-  ),
-  canInterrupt: canInterrupt,
-  interruptBusy: interruptBusy,
-  // The hub words it as the strip's Stop does.
-  interruptRefusal: interruptRefusal == null
-      ? null
-      : 'Stop failed: $interruptRefusal',
-  canClear: canClear,
-  workLabel: workLabel,
-  stopWarning: stopWarning,
-  stopHeadings: const StopHeadings(
-    stopAgent: 'Stop the agent?',
-    newContext: 'Start a new context?',
-    switchContext: 'Switch context?',
-    moveContext: 'Move this context to a new session?',
-    stopTask: 'Stop this subagent?',
-  ),
-  tasks: tasks,
-  schedules: schedules,
-  loopsNote: schedules.isEmpty
-      ? null
-      : 'Loops as of the last turn; ask the agent to end one.',
-  workEmptyLabel: 'Nothing is running in the background.',
-  contexts: contexts,
-  contextId: contextId,
-  viewingId: viewingId,
-  viewingHint: viewingHint,
-  clearLabel: clearLabel,
-  switchLabel: switchLabel,
-  rules: const [],
-  agent: agent ?? askAgent,
-  safetyCheck:
-      safetyCheck ??
-      const SafetyCheckView(
-        label: 'safety check off',
-        turnOn: true,
-        on: false,
-        pending: false,
-      ),
-  usage: usage,
-  composer: composer,
-  snippets: snippets,
-  approval: approval,
-  question: question,
-  subagent: subagent,
-  renamePrompt: renamePrompt,
-  archivedLabel: archivedLabel,
-  view: subagent != null
-      ? SessionViewKind.chat
-      : view ??
-            (composer.mode == ComposerModeView.shell
-                ? SessionViewKind.shell
-                : SessionViewKind.chat),
+/// A page whose agent waits on [approval].
+FakeSession asking(SessionApprovalView approval) =>
+    FakeSession(ask: AskViewApproval(approval: approval));
+
+SessionApprovalView approvalWith({
+  String? from,
+  String? callKey,
+  String tool = 'Bash',
+  String title = r'$ rm -rf build',
+  String? detail,
+  SectionView? preview,
+  String? askedLabel,
+  String? lost,
+  List<String> rules = const [],
+  List<List<String>> commands = const [],
+  GivenAnswerView? answer,
+}) => SessionApprovalView(
+  approvalId: 'a1',
+  from: from,
+  callKey: callKey,
+  tool: tool,
+  title: title,
+  detail: detail,
+  preview: preview,
+  askedLabel: askedLabel,
+  lost: lost,
+  canAnswer: answer == null,
+  rules: rules,
+  alwaysLabel: switch (rules) {
+    [] => null,
+    [final rule] => 'Always allow $rule',
+    _ => 'Always allow…',
+  },
+  commands: commands,
+  answer: answer,
+);
+
+/// The session's own view on [view], with Shell and Screen offered as the
+/// server's; Shell too while it is on, as Rust does.
+ShownViewSession tabsWith({
+  SessionViewKind view = SessionViewKind.chat,
+  bool shell = false,
+  bool screen = false,
+}) => ShownViewSession(
+  view: view,
   tabs: [
-    if (subagent == null) ...[
-      const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
-      if (shellEnabled || composer.mode == ComposerModeView.shell)
-        const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
-      if (screenEnabled)
-        const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
-    ],
+    const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
+    if (shell || view == SessionViewKind.shell)
+      const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
+    if (screen) const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
   ],
 );
 
-/// The session page over [timeline], [shell] and [search], recording what
-/// it sends.
-Future<void> pumpSession(
+/// A subagent's own view, headed by [header].
+ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
+    ShownViewSubagent(subagent: header);
+
+/// The session page of [sessionId] (with [subagent], that subagent's page),
+/// recording, in [onOpenSession], the sessions it opens, and returns Rust's
+/// side, which records what the page asked for and answers with [timeline]'s
+/// rows and [search] (given, they replace [session]'s). A
+/// test that changes what the page's channel shows gives its own [session];
+/// the page listens to the one it was mounted with. Without one Rust answers with [composer] (blank by
+/// default), on the tab of its mode, as Rust does; with one, [composer] (if
+/// given) replaces the session's.
+Future<FakeSession> pumpSession(
   WidgetTester tester, {
-  required SessionScreen screen,
-  required TimelineHolder timeline,
-  required List<GuiIntent> sent,
-  SearchHolder? search,
-  ShellHolder? shell,
+  required String sessionId,
+  ValueChanged<String>? onOpenSession,
+  String? subagent,
+  VoidCallback? onBack,
+  VoidCallback? onGone,
+  ValueChanged<String>? onSubagent,
+  List<TimelineRow>? timeline,
+  FakeSession? session,
+  ComposerScreenView? composer,
+  TimelineSearchView? search,
+  SessionHit? hit,
+  VoidCallback? onSearch,
+  VoidCallback? onDetails,
+  VoidCallback? onWorkdir,
+  void Function(BlobTargetView target)? onCrop,
 }) async {
+  final from =
+      session ??
+      FakeSession(
+        composer: composer ?? blankComposer,
+        shown: tabsWith(
+          view: composer?.mode == ComposerModeView.shell
+              ? SessionViewKind.shell
+              : SessionViewKind.chat,
+        ),
+      );
+  if (timeline != null) from.rows = timeline;
+  if (search != null) from.search = search;
+  if (composer != null && session != null) {
+    // A page already on this session takes it now, as from Rust.
+    session.show(composer: composer);
+  }
   await tester.pumpWidget(
     MaterialApp(
       home: SessionPage(
-        screen: screen,
-        timeline: timeline,
-        shell: shell,
-        search: search,
-        send: sent.add,
+        // Another session's channel is another page.
+        key: ObjectKey(from),
+        channel: from.channel,
+        onTop: true,
+        link: silentLink(),
+        sessionId: sessionId,
+        subagent: subagent,
+        hit: hit,
+        onBack: onBack ?? () {},
+        onGone: onGone ?? () {},
+        onOpenSession: onOpenSession ?? (_) {},
+        onSubagent: onSubagent ?? (_) {},
+        onSearch: onSearch ?? () {},
+        onDetails: onDetails ?? () {},
+        onWorkdir: onWorkdir ?? () {},
+        onCrop: onCrop ?? (_) {},
       ),
     ),
   );
   await tester.pumpAndSettle();
+  return from;
 }
 
-/// The Now strip the hub builds for a screen like [screenWith]'s: Stop
-/// while there is a turn to interrupt (or, in a background subagent's
-/// view, its task to stop), the background count while there are tasks.
+/// The Now strip, idle unless told otherwise: Stop while there is a turn to
+/// interrupt (or the shown subagent's [task] to stop).
 NowStrip nowWith({
   AgentState state = AgentState.idle,
   bool canInterrupt = true,
   bool interruptBusy = false,
   String? interruptRefusal,
-  SubagentHeaderView? subagent,
-  List<TaskRow> tasks = const [],
-  String? workLabel,
+  String? task,
+  NowBackground? background,
   NowStep? step,
   String? usageLabel,
   NowOffline? offline,
 }) {
-  final task = subagent?.taskId;
+  final refusal = interruptRefusal == null
+      ? null
+      : 'Stop failed: $interruptRefusal';
   final NowStop? stop;
   if (task != null) {
     stop = NowStop(
@@ -348,14 +657,9 @@ NowStrip nowWith({
   } else if (canInterrupt || interruptBusy) {
     stop = NowStop(
       target: const StopTargetInterrupt(),
-      label: interruptBusy
-          ? 'Stopping…'
-          : interruptRefusal == null
-          ? 'Stop'
-          : 'Stop failed: $interruptRefusal',
-      keyHint: interruptBusy || interruptRefusal != null ? null : 'Ctrl+X',
+      label: interruptBusy ? 'Stopping…' : refusal ?? 'Stop',
       busy: interruptBusy,
-      refused: interruptRefusal != null,
+      refused: refusal != null,
     );
   } else {
     stop = null;
@@ -365,10 +669,10 @@ NowStrip nowWith({
     stateLabel: 'agent ${_badges[state]}',
     step: step,
     usageLabel: usageLabel,
-    background: tasks.isEmpty
-        ? null
-        : NowBackground(count: tasks.length, label: workLabel ?? ''),
+    background: background,
     stop: stop,
+    canInterrupt: canInterrupt && !interruptBusy,
+    interruptRefusal: refusal,
     offline: offline,
   );
 }
@@ -377,8 +681,6 @@ NowStrip nowWith({
 /// with [queued] of this session's messages waiting.
 NowOffline offlineWith({int queued = 0, bool canRetry = true}) => NowOffline(
   label: 'Offline · server unreachable',
-  queued: queued,
   queuedLabel: queued == 0 ? null : '$queued queued',
-  retryLabel: 'Retry the link now',
   canRetry: canRetry,
 );

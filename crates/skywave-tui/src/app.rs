@@ -1,4 +1,4 @@
-//! Head-side state: the latest [`ViewState`] from the core plus presentation
+//! Head-side state: the latest [`Snapshot`] of the core plus presentation
 //! state the core does not care about (form buffers, focus, the help
 //! overlay, list selection). Keys become core [`Action`]s here; nothing in
 //! this module decides anything about pairing, sync or delivery (D2).
@@ -10,14 +10,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use skywave_core::search::BlobText;
-use skywave_core::{
-    Action, AgentView, ApprovalId, BlobId, BlobPolicy, BlobState, BlobView, CallId, CommandId,
-    Completion, ComposerMode, ContextId, ConversationItem, ConversationPicker, CoreError, Decision,
-    Entry, Link, ListKind, Outgoing, PairUri, PairingView, PendingSession, Question, Route,
-    RunWhen, Screen, Seq, ServerAddress, SessionId, SessionListView, SessionRow, SessionView,
-    ShellRun, ShellRunState, TaskId, TimelineItem, ToolOutcome, ViewState, parse_pair_uri,
-};
 use skywave_present::blob_actions::{entry_target, run_target};
 use skywave_present::format::{
     BackgroundRow, StopAction, background_rows, bytes, mode_needs_confirmation, move_refusal,
@@ -36,10 +28,19 @@ use skywave_present::sections::{
 };
 use skywave_present::storage::{Grouping as StorageGrouping, row_target, rows as storage_rows};
 use skywave_present::usage::{Grouping, Span};
+use skywave_replica::searched_text;
+use skywave_replica::{
+    Action, AgentView, ApprovalId, BlobId, BlobPolicy, BlobState, BlobView, CallId, CommandId,
+    Completion, ComposerMode, ContextId, ConversationItem, ConversationPicker, CoreError, Decision,
+    Entry, Link, ListKind, Outgoing, PairUri, PairingView, PendingSession, Question, Route,
+    RunWhen, Screen, Seq, ServerAddress, SessionId, SessionListView, SessionRow, SessionView,
+    ShellRun, ShellRunState, TaskId, TimelineItem, ToolOutcome, parse_pair_uri,
+};
 
 use crate::clipboard::{Clip, CopyError};
 use crate::composer::Composer;
 use crate::notify;
+use crate::snapshot::Snapshot;
 use crate::ui::TimelineCache;
 
 mod blob;
@@ -979,13 +980,13 @@ impl Search {
 
     /// Edits the query and finds its matches again.
     fn edit(&mut self, view: &SessionView, edit: impl FnOnce(&mut String)) {
-        self.search.edit(view, edit, BlobText::read);
+        self.search.edit(&view.timeline, edit, searched_text);
         self.pin = false;
     }
 
     /// Finds the matches in a new snapshot; see [`TimelineSearch::refresh`].
     fn refresh(&mut self, view: &SessionView, old: Option<usize>) {
-        self.search.refresh(view, old, BlobText::read);
+        self.search.refresh(&view.timeline, old, searched_text);
     }
 }
 
@@ -1457,10 +1458,10 @@ pub struct UiState {
     /// What the notice adds once [`UiState::copy`] is sent, e.g. that it
     /// was only a run's kept tail ([`WholeOutput::copy_note`]).
     pub copy_note: Option<String>,
-    /// Watches the core's [`alerts`](skywave_core::Attention::alerts)
+    /// Watches the core's [`alerts`](skywave_replica::Attention::alerts)
     /// count; the first snapshot's needs no alert.
     pub alerts: AlertWatcher,
-    /// Watches the core's [`shell_alerts`](skywave_core::Attention::shell_alerts)
+    /// Watches the core's [`shell_alerts`](skywave_replica::Attention::shell_alerts)
     /// count from 0: a run that finished before the first snapshot is news.
     pub shell_alerts: ShellAlertWatcher,
     /// An alert for the event loop to send ([`App::take_alert`]), as the
@@ -1483,12 +1484,12 @@ pub struct UiState {
 /// The TUI's state: the core's latest snapshot plus [`UiState`].
 #[derive(Debug, Clone)]
 pub struct App {
-    view: ViewState,
+    view: Snapshot,
     ui: UiState,
 }
 
 impl App {
-    pub fn new(view: ViewState) -> App {
+    pub fn new(view: Snapshot) -> App {
         let mut app = App {
             view: view.clone(),
             ui: UiState {
@@ -1530,7 +1531,7 @@ impl App {
         app
     }
 
-    pub fn view(&self) -> &ViewState {
+    pub fn view(&self) -> &Snapshot {
         &self.view
     }
 
@@ -1539,7 +1540,7 @@ impl App {
     }
 
     /// Takes a new snapshot from the core.
-    pub fn set_view(&mut self, mut view: ViewState) {
+    pub fn set_view(&mut self, mut view: Snapshot) {
         if let Screen::Session(session) = &mut view.screen {
             self.ui.conversation_only.narrow(session);
         }
@@ -1576,10 +1577,10 @@ impl App {
             .and_then(|list| self.selected_index(list));
         let old_item = self
             .session()
-            .and_then(|(view, ui)| find(view, ui.shown.selected?));
+            .and_then(|(view, ui)| find(&view.timeline, ui.shown.selected?));
         let old_match = self
             .session()
-            .and_then(|(view, ui)| find(view, ui.shown.search.as_ref()?.current?));
+            .and_then(|(view, ui)| find(&view.timeline, ui.shown.search.as_ref()?.current?));
         // The question goes with the screen it was asked on.
         if std::mem::discriminant(&self.view.screen) != std::mem::discriminant(&view.screen) {
             self.ui.confirm = None;
@@ -1616,7 +1617,7 @@ impl App {
 
     /// Alerts, and says in the footer, that a long shell run of this
     /// device's finished, when `view` counts a new one.
-    fn observe_shell_alerts(&mut self, view: &ViewState) {
+    fn observe_shell_alerts(&mut self, view: &Snapshot) {
         if let Some(notice) = self.ui.shell_alerts.observe(&view.attention) {
             self.ui.notice = Some(notice.notice());
             self.ui.alert = Some(notify::shell_message(&notice.notice()));
@@ -1899,7 +1900,10 @@ impl App {
         let Some(session) = self.ui.session.as_mut().filter(|s| s.id == view.id) else {
             return Vec::new();
         };
-        session.shown.fetch.due(view, &session.shown.expanded)
+        session
+            .shown
+            .fetch
+            .due(&view.timeline, &session.shown.expanded)
     }
 
     /// Records the outcome of dispatching an [`App::expanded_fetches`]
@@ -2248,12 +2252,7 @@ impl App {
                 KeyCode::Char('r') => Some(Action::RefreshUsageLimits),
                 _ => None,
             },
-            Screen::ServerAddresses(_) => match key.code {
-                KeyCode::Char('q') => self.quit(),
-                KeyCode::Esc => Some(Action::Back),
-                _ => None,
-            },
-            Screen::Worktrees(_) | Screen::Approvals(_) | Screen::Search(_) => match key.code {
+            Screen::Approvals(_) => match key.code {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Esc => Some(Action::Back),
                 _ => None,
@@ -2425,6 +2424,7 @@ impl App {
                 None
             }
             KeyCode::Enter => item.map(|item| Action::CreateSession {
+                session_id: SessionId::new(),
                 workdir: item.workdir.clone(),
                 conversation: Some(item.id.clone()),
                 worktree: None,
@@ -2503,6 +2503,7 @@ impl App {
                     });
                 }
                 return Some(Action::CreateSession {
+                    session_id: SessionId::new(),
                     conversation: None,
                     workdir: create.text.clone(),
                     worktree: None,
@@ -2535,6 +2536,7 @@ impl App {
             KeyCode::Enter => {
                 prompt.submitted = true;
                 return Some(Action::CreateSession {
+                    session_id: SessionId::new(),
                     workdir: prompt.workdir.clone().unwrap_or_default(),
                     conversation: Some(prompt.text.clone()),
                     worktree: None,
@@ -2649,7 +2651,7 @@ impl App {
                 session.composer.edited = true;
                 return None;
             }
-            KeyCode::Char('x') if ctrl && shell => return shell_stop(view),
+            KeyCode::Char('x') if ctrl && shell => return shell_stop(view.id, &view.shell),
             KeyCode::Char('x') if ctrl => {
                 return Some(Action::Interrupt {
                     session_id: view.id,
@@ -2874,7 +2876,10 @@ impl App {
                     .and_then(wanted_blob)
                     .map(|blob| Action::DownloadBlob(blob.id)),
                 KeyCode::Char(c @ ('y' | 'Y')) => {
-                    let item = session.shown.selected.and_then(|key| find(view, key));
+                    let item = session
+                        .shown
+                        .selected
+                        .and_then(|key| find(&view.timeline, key));
                     let item = item.map(|index| &view.timeline[index]);
                     let content = if c == 'y' {
                         item.and_then(main_content)
@@ -3020,7 +3025,7 @@ impl App {
     }
 
     /// Re-pairing starts from the address the device is paired with.
-    fn prefill(&mut self, view: &ViewState) {
+    fn prefill(&mut self, view: &Snapshot) {
         if let Screen::Pairing(PairingView {
             paired: Some(info), ..
         }) = &view.screen
@@ -3196,7 +3201,7 @@ impl SessionUi {
         let Some(key) = self.shown.selected else {
             return;
         };
-        let index = find(view, key).or_else(|| {
+        let index = find(&view.timeline, key).or_else(|| {
             let old = old?;
             let after =
                 (old..view.timeline.len()).find(|&i| selectable(&view.timeline[i]).is_some());
@@ -3211,7 +3216,7 @@ impl SessionUi {
     /// gone stays, for the renderer to fall back from.
     fn keep_scroll(&mut self, view: &SessionView) {
         if let Some(anchor) = &mut self.shown.scroll
-            && let Some(index) = find(view, anchor.key)
+            && let Some(index) = find(&view.timeline, anchor.key)
         {
             anchor.key = ItemKey::of(&view.timeline[index]);
         }
@@ -3353,7 +3358,7 @@ impl SessionUi {
         let Some(search) = &mut self.shown.search else {
             return;
         };
-        let Some(jump) = search.search.jump(view, older, from) else {
+        let Some(jump) = search.search.jump(&view.timeline, older, from) else {
             return;
         };
         let hidden = jump.expand.map(|seq| self.shown.expanded.insert(seq));
@@ -3381,7 +3386,7 @@ impl SessionUi {
     fn search_from(&self, view: &SessionView) -> usize {
         self.shown
             .selected
-            .and_then(|key| find(view, key))
+            .and_then(|key| find(&view.timeline, key))
             .or_else(|| {
                 let geometry = self.shown.geometry.borrow();
                 let bottom = geometry.top(self.shown.scroll) + geometry.height;

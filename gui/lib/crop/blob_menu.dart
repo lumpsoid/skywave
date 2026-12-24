@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Asks [question] before something that can't be undone; true only when
@@ -33,23 +32,28 @@ Future<bool> confirmIrreversible(
 enum _BlobChoice { crop, delete }
 
 /// What may be done to an output kept as a blob, as Rust's [target] says:
-/// a menu offering Crop (opens the crop page) and Delete (asks first),
-/// or, while this device's own delete or crop of it is pending, how that
-/// stands with a Discard while it can still be taken back.
+/// a menu offering Crop and Delete (asks first), or, while this device's own
+/// delete or crop of it is pending, how that stands with a Discard while it
+/// can still be taken back.
 class BlobMenu extends StatelessWidget {
   const BlobMenu({
     required this.target,
-    required this.send,
-    this.beforeCrop,
+    required this.onCrop,
+    required this.onDelete,
+    required this.onDiscard,
     super.key,
   });
 
   final BlobTargetView target;
-  final SendIntent send;
 
-  /// Run before the crop page opens: e.g. closing a dialog over the
-  /// session, which would cover the page.
-  final VoidCallback? beforeCrop;
+  /// Crop was picked: opens the crop page on [target].
+  final void Function(BlobTargetView target) onCrop;
+
+  /// The user confirmed deleting this blob.
+  final void Function(String blobId) onDelete;
+
+  /// Takes back the pending delete or crop this command is.
+  final void Function(String commandId) onDiscard;
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +76,7 @@ class BlobMenu extends StatelessWidget {
                 visualDensity: VisualDensity.compact,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              onPressed: () => send.act(ActionIntentDiscard(commandId: id)),
+              onPressed: () => onDiscard(id),
               child: const Text('Discard'),
             ),
         ],
@@ -108,15 +112,7 @@ class BlobMenu extends StatelessWidget {
       onSelected: (choice) async {
         switch (choice) {
           case _BlobChoice.crop:
-            beforeCrop?.call();
-            send.act(
-              ActionIntentOpenCrop(
-                blobId: target.blobId,
-                sessionId: target.sessionId,
-                holds: target.holds,
-                title: target.title,
-              ),
-            );
+            onCrop(target);
           case _BlobChoice.delete:
             if (question == null) return;
             final yes = await confirmIrreversible(
@@ -124,7 +120,7 @@ class BlobMenu extends StatelessWidget {
               question: question,
               action: 'Delete',
             );
-            if (yes) send.act(ActionIntentDeleteBlob(blobId: target.blobId));
+            if (yes) onDelete(target.blobId);
         }
       },
     );

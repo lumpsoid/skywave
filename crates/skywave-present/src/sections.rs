@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use skywave_core::{
+use skywave_replica::{
     ApprovalPrompt, BlobChange, BlobState, BlobView, BodyFormat, BodyView, CommandId, Delivery,
     DeviceRef, Entry, FullView, ImportedEntry, Outgoing, Query, Seq, SessionView, TimelineItem,
     ToolKind, ToolOutcome, ToolView,
@@ -62,16 +62,13 @@ pub fn selectable(item: &TimelineItem) -> Option<ItemKey> {
 
 /// The timeline index of the item `key` names. A pending message that is
 /// gone is found as the logged message it became.
-pub fn find(view: &SessionView, key: ItemKey) -> Option<usize> {
-    let here = view
-        .timeline
-        .iter()
-        .position(|item| ItemKey::of(item) == key);
+pub fn find(timeline: &[TimelineItem], key: ItemKey) -> Option<usize> {
+    let here = timeline.iter().position(|item| ItemKey::of(item) == key);
     here.or_else(|| {
         let ItemKey::Pending(command) = key else {
             return None;
         };
-        view.timeline.iter().position(|item| {
+        timeline.iter().position(|item| {
             matches!(
                 item,
                 TimelineItem::Logged {
@@ -107,7 +104,7 @@ pub fn discardable(view: &SessionView, selected: Option<ItemKey>) -> Option<(Com
 }
 
 /// The pending message `selected` names, if the core lets
-/// [`Action::EditQueued`](skywave_core::Action::EditQueued) take it back
+/// [`Action::EditQueued`](skywave_replica::Action::EditQueued) take it back
 /// into the draft; a switch never goes back.
 pub fn editable(view: &SessionView, selected: Option<ItemKey>) -> Option<CommandId> {
     let Some(ItemKey::Pending(id)) = selected else {
@@ -522,6 +519,69 @@ pub fn tool_sections(view: &ToolView) -> Vec<Section<'_>> {
     out
 }
 
+/// The lines of some content; a final line break ends the last line, it
+/// does not start one. Nothing for empty content.
+pub fn content_lines(text: &str) -> Vec<&str> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+/// While collapsed: how many more lines there are, `… +12 lines`. Where
+/// the blob behind them stands is its label, not the note.
+pub fn more_note(section: &Section, preview: usize, shown: usize) -> Option<String> {
+    let whole = section
+        .lines
+        .map_or(preview, |lines| lines as usize)
+        .max(preview);
+    let rest = whole.checked_sub(shown).filter(|&rest| rest > 0)?;
+    Some(format!(
+        "… +{rest} {}",
+        if rest == 1 { "line" } else { "lines" }
+    ))
+}
+
+/// What a line of a section is, for its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineStyle {
+    Plain,
+    /// A diff's `+` line.
+    Added,
+    /// A diff's `-` line.
+    Removed,
+    /// A diff's `+++`/`---` line.
+    FileHeader,
+    /// A diff's `@@` line.
+    Hunk,
+    /// What a failed tool said.
+    Error,
+}
+
+/// A content line's colour: diff lines by their sign, an error's all red.
+pub fn line_style(section: &Section, line: &str) -> LineStyle {
+    if section.error {
+        return LineStyle::Error;
+    }
+    if section.format != BodyFormat::Diff {
+        return LineStyle::Plain;
+    }
+    if line.starts_with("+++") || line.starts_with("---") {
+        LineStyle::FileHeader
+    } else if line.starts_with('+') {
+        LineStyle::Added
+    } else if line.starts_with('-') {
+        LineStyle::Removed
+    } else if line.starts_with("@@") {
+        LineStyle::Hunk
+    } else {
+        LineStyle::Plain
+    }
+}
+
 /// Kinds whose content is a file's lines.
 fn is_file(kind: ToolKind) -> bool {
     matches!(kind, ToolKind::FileWrite | ToolKind::FileRead)
@@ -762,7 +822,7 @@ fn tool_call_content(view: &ToolView) -> Content {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use skywave_core::{BlobId, CallId, Pause};
+    use skywave_replica::{BlobId, CallId, Pause};
 
     use super::*;
 
@@ -815,7 +875,7 @@ mod tests {
                 parent: None,
                 seq: Seq(1),
                 at: Utc::now(),
-                context: skywave_core::ContextId::first_of(skywave_core::SessionId::new()),
+                context: skywave_replica::ContextId::first_of(skywave_replica::SessionId::new()),
                 entry: Entry::Tool(Box::new(view.clone())),
             }),
             Some(Content::Text("x".into()))
@@ -847,10 +907,10 @@ mod tests {
             })
         };
         let gated = |view: ToolView, asked: Option<FullView>| ToolView {
-            approval: Some(skywave_core::ToolApproval {
-                id: skywave_core::ApprovalId::new(),
+            approval: Some(skywave_replica::ToolApproval {
+                id: skywave_replica::ApprovalId::new(),
                 question: false,
-                status: skywave_core::ApprovalStatus::Pending,
+                status: skywave_replica::ApprovalStatus::Pending,
                 answer: None,
                 input: asked,
             }),
@@ -899,7 +959,7 @@ mod tests {
 
     fn device(name: &str, me: bool) -> DeviceRef {
         DeviceRef {
-            id: skywave_core::DeviceId::new(),
+            id: skywave_replica::DeviceId::new(),
             name: Some(name.into()),
             me,
         }
@@ -1017,7 +1077,7 @@ mod tests {
             parent: None,
             seq: Seq(1),
             at: Utc::now(),
-            context: skywave_core::ContextId::first_of(skywave_core::SessionId::new()),
+            context: skywave_replica::ContextId::first_of(skywave_replica::SessionId::new()),
             entry,
         };
 
@@ -1056,7 +1116,7 @@ mod tests {
             parent: None,
             seq: Seq(1),
             at: Utc::now(),
-            context: skywave_core::ContextId::first_of(skywave_core::SessionId::new()),
+            context: skywave_replica::ContextId::first_of(skywave_replica::SessionId::new()),
             entry,
         };
         let agent = |full| Entry::AgentMessage {

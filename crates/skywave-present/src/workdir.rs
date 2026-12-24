@@ -4,11 +4,11 @@
 //! Plain strings, no styling; a head colours and lays them out.
 
 use chrono::{DateTime, Utc};
-use skywave_core::{
+use skywave_proto::{Commit, CommitLog, LogResult, limits};
+use skywave_replica::{
     ChangeSet, ChangedFile, ChangesResult, DiffBody, DirEntry, EntryKind, FileBody, FileChange,
     FileResult, LinkTarget, ListResult, WorkdirFetch,
 };
-use skywave_proto::{Commit, CommitLog, LogResult, limits};
 
 use crate::format;
 

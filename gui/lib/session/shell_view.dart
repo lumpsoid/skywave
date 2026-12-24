@@ -1,15 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/crop/blob_menu.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
-import 'package:skywave_gui/session/shell_holder.dart';
 import 'package:skywave_gui/session/shell_output.dart';
 import 'package:skywave_gui/session/snippets.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
-
-/// Most lines of a run's tail shown in its card.
-const shellTailLines = 8;
 
 /// The session's shell runs, oldest first and the newest at the bottom, as
 /// a terminal reads; shown in place of the timeline in shell mode. Each
@@ -17,63 +14,74 @@ const shellTailLines = 8;
 /// back its Edit and Discard.
 class ShellView extends StatelessWidget {
   const ShellView({
+    required this.link,
     required this.sessionId,
-    required this.shell,
-    required this.send,
+    required this.runs,
+    required this.shown,
+    required this.sendSession,
+    required this.onCrop,
     super.key,
   });
 
+  /// For the app bar of a run's whole output.
+  final AppBarLink link;
+
   final String sessionId;
-  final ShellHolder shell;
-  final SendIntent send;
+
+  /// As the session page carries them, oldest first.
+  final List<ShellRunView> runs;
+
+  /// The session page as Rust last sent it, which a run's whole output
+  /// follows.
+  final ValueListenable<SessionShownPage?> shown;
+  final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   @override
   Widget build(BuildContext context) {
     final colors = SkyColors.of(context);
-    return ListenableBuilder(
-      listenable: shell,
-      builder: (context, _) {
-        final runs = shell.runs;
-        if (runs.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                'No shell commands yet. Each runs on its own in the '
-                "session's workdir, in turn with the messages.",
-                textAlign: TextAlign.center,
-                style: TextStyle(color: colors.muted),
-              ),
-            ),
-          );
-        }
-        return Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: timelineMaxWidth),
-            child: ListView.builder(
-              // Newest at the bottom, where the list starts.
-              reverse: true,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: runs.length,
-              findChildIndexCallback: (key) {
-                final at = runs.indexWhere((run) => ValueKey(run.key) == key);
-                return at < 0 ? null : runs.length - 1 - at;
-              },
-              itemBuilder: (context, index) {
-                final run = runs[runs.length - 1 - index];
-                return ShellRunTile(
-                  key: ValueKey(run.key),
-                  sessionId: sessionId,
-                  run: run,
-                  shell: shell,
-                  send: send,
-                );
-              },
-            ),
+    if (runs.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'No shell commands yet. Each runs on its own in the '
+            "session's workdir, in turn with the messages.",
+            textAlign: TextAlign.center,
+            style: TextStyle(color: colors.muted),
           ),
-        );
-      },
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: timelineMaxWidth),
+        child: ListView.builder(
+          // Newest at the bottom, where the list starts.
+          reverse: true,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          itemCount: runs.length,
+          findChildIndexCallback: (key) {
+            final at = runs.indexWhere((run) => ValueKey(run.key) == key);
+            return at < 0 ? null : runs.length - 1 - at;
+          },
+          itemBuilder: (context, index) {
+            final run = runs[runs.length - 1 - index];
+            return ShellRunTile(
+              link: link,
+              key: ValueKey(run.key),
+              sessionId: sessionId,
+              run: run,
+              shown: shown,
+              sendSession: sendSession,
+              onCrop: onCrop,
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -83,19 +91,27 @@ class ShellView extends StatelessWidget {
 /// button. "Show all" opens its whole output in the app ([showShellOutput]).
 class ShellRunTile extends StatelessWidget {
   const ShellRunTile({
+    required this.link,
     required this.sessionId,
     required this.run,
-    required this.shell,
-    required this.send,
+    required this.shown,
+    required this.sendSession,
+    required this.onCrop,
     super.key,
   });
 
+  /// For the app bar of the run's whole output.
+  final AppBarLink link;
+
   final String sessionId;
-  final ShellRunRow run;
+  final ShellRunView run;
 
   /// Where the open output view reads the run from.
-  final ShellHolder shell;
-  final SendIntent send;
+  final ValueListenable<SessionShownPage?> shown;
+  final ValueChanged<SessionIntent> sendSession;
+
+  /// Opens the crop page on an output.
+  final void Function(BlobTargetView target) onCrop;
 
   @override
   Widget build(BuildContext context) {
@@ -106,12 +122,6 @@ class ShellRunTile extends StatelessWidget {
       fontFamilyFallback: monoFallback,
     );
     final state = colors.shellRun(run.state);
-    final tail = run.tail.isEmpty ? <String>[] : run.tail.split('\n');
-    final shown = tail.length > shellTailLines
-        ? tail.sublist(tail.length - shellTailLines)
-        : tail;
-    final hidden =
-        (run.lines > tail.length ? run.lines : tail.length) - shown.length;
     final output = run.output;
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -141,9 +151,10 @@ class ShellRunTile extends StatelessWidget {
                   onPressed: () async {
                     final name = await askSnippetName(context);
                     if (name != null) {
-                      send(
-                        GuiIntentSaveShellCommand(
-                          command: run.command,
+                      sendSession(
+                        SessionIntentSaveShellCommand(
+                          sessionId: sessionId,
+                          runId: run.key,
                           name: name,
                         ),
                       );
@@ -155,8 +166,8 @@ class ShellRunTile extends StatelessWidget {
                   IconButton(
                     tooltip: 'Stop this run',
                     visualDensity: VisualDensity.compact,
-                    onPressed: () => send(
-                      GuiIntentStopShellRun(
+                    onPressed: () => sendSession(
+                      SessionIntentStopShellRun(
                         sessionId: sessionId,
                         runId: run.key,
                       ),
@@ -183,22 +194,22 @@ class ShellRunTile extends StatelessWidget {
                   ),
               ],
             ),
-            if (hidden > 0)
+            if (run.tailNote case final note?)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
-                  '… $hidden earlier lines',
+                  note,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: colors.muted,
                   ),
                 ),
               ),
-            if (shown.isNotEmpty)
+            if (run.tail.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4, right: 8),
-                child: SelectableText(shown.join('\n'), style: mono),
+                child: SelectableText(run.tail, style: mono),
               ),
-            if (output != null || tail.isNotEmpty)
+            if (output != null || run.tail.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Row(
@@ -223,21 +234,36 @@ class ShellRunTile extends StatelessWidget {
                     ),
                     if (output != null && output.canDownload)
                       TextButton(
-                        onPressed: () => send.act(
-                          ActionIntentDownloadBlob(blobId: output.blobId),
+                        onPressed: () => sendSession(
+                          SessionIntentDownloadBlob(
+                            sessionId: sessionId,
+                            blobId: output.blobId,
+                          ),
                         ),
                         child: const Text('Download'),
                       ),
                     if (run.target case final target?)
-                      BlobMenu(target: target, send: send),
+                      BlobMenu(
+                        target: target,
+                        onCrop: onCrop,
+                        onDelete: (blobId) => sendSession(
+                          SessionIntentDeleteBlob(
+                            sessionId: sessionId,
+                            blobId: blobId,
+                          ),
+                        ),
+                        onDiscard: _discard,
+                      ),
                     TextButton(
                       key: Key('shell-show-${run.key}'),
                       onPressed: () => showShellOutput(
                         context,
                         sessionId: sessionId,
                         runKey: run.key,
-                        shell: shell,
-                        send: send,
+                        shown: shown,
+                        link: link,
+                        sendSession: sendSession,
+                        onCrop: onCrop,
                       ),
                       child: const Text('Show all'),
                     ),
@@ -249,13 +275,16 @@ class ShellRunTile extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
-                    onPressed: () =>
-                        send.act(ActionIntentEditQueued(commandId: run.key)),
+                    onPressed: () => sendSession(
+                      SessionIntentEditQueued(
+                        sessionId: sessionId,
+                        commandId: run.key,
+                      ),
+                    ),
                     child: const Text('Edit'),
                   ),
                   TextButton(
-                    onPressed: () =>
-                        send.act(ActionIntentDiscard(commandId: run.key)),
+                    onPressed: () => _discard(run.key),
                     child: const Text('Discard'),
                   ),
                 ],
@@ -265,4 +294,8 @@ class ShellRunTile extends StatelessWidget {
       ),
     );
   }
+
+  void _discard(String commandId) => sendSession(
+    SessionIntentDiscard(sessionId: sessionId, commandId: commandId),
+  );
 }

@@ -1,6 +1,6 @@
 //! Head-side policies every head drives the same way, as clock-free
 //! controllers: none reads the clock or does I/O. Time comes in as `now`;
-//! each says what to do (core [`Action`](skywave_core::Action)s to
+//! each says what to do (core [`Action`](skywave_replica::Action)s to
 //! dispatch, an alert, text to show) and, where it waits on time, when to
 //! wake it next (`next_wake`), so a terminal loop's timeout and a hub's
 //! single timer arm both work from it.
@@ -54,7 +54,7 @@ pub use search::{Jump, TimelineSearch, partial_label};
 pub use shell::shell_stop;
 pub use workdir_picker::{WorkdirPicker, choosable};
 
-use skywave_core::{
+use skywave_replica::{
     AgentWork, Answer, ApprovalPrompt, Outgoing, PendingSession, QuestionPrompt, SessionListView,
 };
 
@@ -104,7 +104,7 @@ pub fn looks_like_pair_uri(text: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::{
+    use skywave_replica::{
         CommandId, ContextId, DeviceId, DeviceRef, Entry, Seq, SessionId, SessionState,
         SessionView, TimelineItem,
     };
@@ -113,7 +113,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_stop_is_worth_confirming_for_activity_only() {
-        use skywave_core::{BackgroundTask, Schedule, ScheduleId, TaskId, TaskKind};
+        use skywave_replica::{BackgroundTask, Schedule, ScheduleId, TaskId, TaskKind};
         let task = |ambient| BackgroundTask {
             call: None,
             id: TaskId("t".into()),
@@ -159,6 +159,7 @@ pub(crate) mod tests {
             workdir: None,
             state: SessionState::Idle,
             creating: None,
+            covered: false,
             timeline,
             pending_approval: None,
             pending_question: None,
@@ -178,7 +179,7 @@ pub(crate) mod tests {
             stop: None,
             work: Default::default(),
             task_stops: Vec::new(),
-            mode: skywave_core::ComposerMode::Agent,
+            mode: skywave_replica::ComposerMode::Agent,
             draft: None,
             draft_images: Vec::new(),
             draft_files: Vec::new(),

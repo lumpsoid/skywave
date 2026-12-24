@@ -1,27 +1,28 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/sessions/session_list_page.dart';
+import 'package:skywave_gui/sessions/create_dialog.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
-
-ScreenViewSessionList withPrompt(CreatePrompt? create) => ScreenViewSessionList(
-  kind: ListKindView.active,
-  title: 'Sessions',
-  rows: const [],
-  plain: false,
-  creating: const [],
-  create: create,
-);
 
 const _field = Key('create-workdir');
 
 void main() {
-  late List<GuiIntent> sent;
+  late List<CreatePromptIntent> sent;
 
-  Future<void> pump(WidgetTester tester, CreatePrompt? create) async {
+  Future<void> pump(
+    WidgetTester tester,
+    CreatePrompt prompt, {
+    VoidCallback? onPickConversation,
+    String? failure,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SessionListPage(screen: withPrompt(create), send: sent.add),
+        home: CreateDialog(
+          prompt: prompt,
+          send: sent.add,
+          onPickConversation: onPickConversation,
+          failure: failure,
+        ),
       ),
     );
     await tester.pump();
@@ -34,7 +35,7 @@ void main() {
       tester,
       const CreatePrompt(
         input: '',
-        inputRev: 0,
+        inputRev: 4,
         conversation: '',
         worktree: '',
       ),
@@ -44,10 +45,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     expect(sent, [
-      const GuiIntentCompletionTyped(input: '/srv/'),
-      const GuiIntentCompletionComplete(),
-      const GuiIntentCompletionAccept(),
-      const GuiIntentCompletionCancel(),
+      const CreatePromptIntentWorkdirTyped(rev: 4, workdir: '/srv/'),
+      const CreatePromptIntentComplete(),
+      const CreatePromptIntentAccept(),
+      const CreatePromptIntentCancel(),
     ]);
   });
 
@@ -58,7 +59,7 @@ void main() {
       tester,
       const CreatePrompt(
         input: '',
-        inputRev: 0,
+        inputRev: 4,
         conversation: '',
         worktree: '',
       ),
@@ -70,8 +71,8 @@ void main() {
     await tester.enterText(find.byKey(const Key('create-conversation')), 'abc');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     expect(sent, [
-      const GuiIntentCreateConversationTyped(conversation: 'abc'),
-      const GuiIntentCompletionAccept(),
+      const CreatePromptIntentConversationTyped(rev: 4, conversation: 'abc'),
+      const CreatePromptIntentAccept(),
     ]);
   });
 
@@ -82,7 +83,7 @@ void main() {
       tester,
       const CreatePrompt(
         input: '',
-        inputRev: 0,
+        inputRev: 4,
         conversation: '',
         worktree: '',
       ),
@@ -91,8 +92,8 @@ void main() {
     await tester.enterText(find.byKey(const Key('create-worktree')), 'feat/x');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     expect(sent, [
-      const GuiIntentCreateWorktreeTyped(worktree: 'feat/x'),
-      const GuiIntentCompletionAccept(),
+      const CreatePromptIntentWorktreeTyped(rev: 4, worktree: 'feat/x'),
+      const CreatePromptIntentAccept(),
     ]);
   });
 
@@ -131,9 +132,9 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.tap(find.text('/srv/two'));
     expect(sent, [
-      const GuiIntentCompletionMove(up: false),
-      const GuiIntentCompletionMove(up: true),
-      const GuiIntentCompletionPick(index: 1),
+      const CreatePromptIntentMove(up: false),
+      const CreatePromptIntentMove(up: true),
+      const CreatePromptIntentEnter(path: '/srv/two'),
     ]);
   });
 
@@ -182,9 +183,7 @@ void main() {
     expect(texts(), ['/srv/one/', 'sess-9', 'feat/x']);
   });
 
-  testWidgets('an empty listing says so; the dialog goes when Rust closes it', (
-    tester,
-  ) async {
+  testWidgets('an empty listing says so', (tester) async {
     await pump(
       tester,
       const CreatePrompt(
@@ -202,8 +201,6 @@ void main() {
       ),
     );
     expect(find.text('no matching directories'), findsOneWidget);
-    await pump(tester, null);
-    expect(find.byKey(_field), findsNothing);
   });
 
   testWidgets('the dialog keeps its size while the list changes', (
@@ -213,7 +210,7 @@ void main() {
     CandidateView row(int i) =>
         CandidateView(path: '/srv/d$i', label: 'd$i', recent: false);
     final sizes = <Size>[];
-    Future<void> show(CompletionPopup? popup) async {
+    Future<void> show(CompletionPopup? popup, {String? problem}) async {
       await pump(
         tester,
         CreatePrompt(
@@ -221,6 +218,7 @@ void main() {
           inputRev: 1,
           conversation: '',
           worktree: '',
+          workdirProblem: problem,
           popup: popup,
         ),
       );
@@ -266,7 +264,9 @@ void main() {
         statusLabel: 'more not shown · keep typing',
       ),
     );
-    expect(sizes, hasLength(7));
+    await show(null, problem: 'Enter a directory.');
+    expect(find.text('Enter a directory.'), findsOneWidget);
+    expect(sizes, hasLength(8));
     expect(sizes, everyElement(sizes.first));
   });
 
@@ -365,7 +365,7 @@ void main() {
     );
     expect(dimmed(), findsNothing);
     await tester.tap(find.text('one'));
-    expect(sent, [const GuiIntentCompletionPick(index: 0)]);
+    expect(sent, [const CreatePromptIntentEnter(path: '/srv/one')]);
   });
 
   testWidgets('rows show their label', (tester) async {
@@ -416,5 +416,40 @@ void main() {
     await showPopup(selected: 0, statusLabel: 'offline · recent only');
     expect(find.text('offline · recent only'), findsOneWidget);
     expect(find.textContaining('Esc unselect'), findsNothing);
+  });
+
+  testWidgets('a conversation is picked only where the page offers it', (
+    tester,
+  ) async {
+    const prompt = CreatePrompt(
+      input: '',
+      inputRev: 1,
+      conversation: '',
+      worktree: '',
+    );
+    const button = Key('create-pick-conversation');
+    await pump(tester, prompt);
+    expect(find.byKey(button), findsNothing);
+
+    var picks = 0;
+    await pump(tester, prompt, onPickConversation: () => picks++);
+    await tester.tap(find.byKey(button));
+    expect(picks, 1);
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('a failure shows in the dialog', (tester) async {
+    await pump(
+      tester,
+      const CreatePrompt(
+        input: '/srv',
+        inputRev: 1,
+        conversation: '',
+        worktree: '',
+      ),
+      failure: 'The session was not created.',
+    );
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    expect(find.text('The session was not created.'), findsOneWidget);
   });
 }

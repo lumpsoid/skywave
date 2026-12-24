@@ -18,14 +18,14 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
-use skywave_core::{
-    Backoff, Core, EngineConfig, Jitter, Link, Screen, Store, TransportConfig, ViewState,
-};
 use skywave_proto::{
     Event, EventKind, Question, QuestionAnswer, QuestionOption, Seq, SessionState,
 };
+use skywave_replica::{Backoff, Link, Screen, Store};
+use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
-use skywave_tui::{App, ui};
+use skywave_tui::{App, Client, ClientEvent, Snapshot, ui};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
 use skywaved::identity::ServerIdentity;
 use skywaved::pairing;
@@ -148,8 +148,12 @@ impl Drop for Daemon {
 /// minus the terminal.
 struct Tui {
     dir: TempDir,
-    core: Core,
-    views: mpsc::UnboundedReceiver<ViewState>,
+    client: Client,
+    /// What the threads beside the core said, as `run` hears it.
+    events: mpsc::UnboundedReceiver<ClientEvent>,
+    /// What [`Core::changes`](skywave_replica::Core::changes) said when the
+    /// app last read the core.
+    changes: u64,
     app: App,
 }
 
@@ -165,53 +169,52 @@ impl Tui {
             device_name: Some(name.into()),
             ..config()
         };
-        let core = Core::open_with(dir.path(), config).unwrap();
-        let (tx, views) = mpsc::unbounded_channel();
-        core.subscribe(move |view| {
-            let _ = tx.send(view);
+        let (sent, beside) = std::sync::mpsc::channel();
+        let client = Client::open(dir.path(), config, sent).unwrap();
+        // On a thread of its own, as in `run`; it ends with the client.
+        let (tx, events) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for event in beside {
+                if tx.send(event).is_err() {
+                    return;
+                }
+            }
         });
-        let app = App::new(core.view());
+        let core = client.core();
+        let changes = core.changes();
+        let app = App::new(Snapshot::read(core));
         let mut tui = Tui {
             dir,
-            core,
-            views,
+            client,
+            events,
+            changes,
             app,
         };
-        tui.settle();
+        tui.refresh();
         tui
     }
 
-    /// Takes every snapshot already pushed.
-    fn pump(&mut self) {
-        while let Ok(view) = self.views.try_recv() {
-            self.app.set_view(view);
+    /// Hears what the threads beside the core said so far, then reads the
+    /// core if it changed, as the event loop does after each message.
+    fn refresh(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            self.heard(event);
         }
+        skywave_tui::refresh(&mut self.app, self.client.core(), &mut self.changes);
     }
 
-    /// Takes snapshots until the app shows what the core did when called:
-    /// the delivery thread hands them on shortly after a change, and a
-    /// user types slower than that.
-    fn settle(&mut self) {
-        let target = self.core.view();
-        let deadline = std::time::Instant::now() + SOON;
-        loop {
-            self.pump();
-            if *self.app.view() == target || *self.app.view() == self.core.view() {
-                return;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the snapshot never arrived"
-            );
-            std::thread::sleep(Duration::from_millis(1));
+    fn heard(&self, event: ClientEvent) {
+        match event {
+            ClientEvent::Synced => {}
+            ClientEvent::Failed(message) => panic!("the client failed: {message}"),
         }
     }
 
     /// A key press; its action goes to the core, as the event loop does.
     fn key_event(&mut self, key: KeyEvent) {
-        self.pump();
-        skywave_tui::handle_key(&mut self.app, &self.core, key);
-        self.settle();
+        self.refresh();
+        skywave_tui::handle_key(&mut self.app, self.client.core(), key);
+        self.refresh();
     }
 
     fn key(&mut self, code: KeyCode) {
@@ -249,13 +252,13 @@ impl Tui {
     async fn wait(&mut self, what: &str, done: impl Fn(&App, &str) -> bool) -> String {
         let deadline = tokio::time::Instant::now() + SOON;
         loop {
-            self.pump();
+            self.refresh();
             let screen = self.screen();
             if done(&self.app, &screen) {
                 return screen;
             }
-            match tokio::time::timeout_at(deadline, self.views.recv()).await {
-                Ok(Some(view)) => self.app.set_view(view),
+            match tokio::time::timeout_at(deadline, self.events.recv()).await {
+                Ok(Some(event)) => self.heard(event),
                 Ok(None) => panic!("core gone"),
                 Err(_) => panic!("timed out waiting for {what}; screen:\n{screen}"),
             }
@@ -301,20 +304,19 @@ impl Tui {
 /// Fast retries, short long-polls, small batches.
 fn config() -> EngineConfig {
     EngineConfig {
-        transport: TransportConfig {
-            connect_timeout: SOON,
-            request_timeout: SOON,
-            ..TransportConfig::default()
-        },
         wait_secs: 1,
         limit: Some(7),
         backoff: Backoff {
             base: Duration::from_millis(20),
             cap: Duration::from_millis(200),
-            jitter: Jitter::random(),
         },
+        jitter: Jitter::random(),
         device_name: Some("tui test".into()),
-        ..EngineConfig::default()
+        ..EngineConfig::new(HttpsConnector::new(TransportConfig {
+            connect_timeout: SOON,
+            request_timeout: SOON,
+            ..TransportConfig::default()
+        }))
     }
 }
 

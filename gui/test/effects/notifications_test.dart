@@ -7,13 +7,19 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 class FakePlugin extends Fake implements FlutterLocalNotificationsPlugin {
   final done = <String>[];
 
+  /// What the plugin calls when a notification is tapped.
+  DidReceiveNotificationResponseCallback? tapped;
+
   @override
   Future<bool?> initialize({
     required InitializationSettings settings,
     DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
     DidReceiveBackgroundNotificationResponseCallback?
     onDidReceiveBackgroundNotificationResponse,
-  }) async => true;
+  }) async {
+    tapped = onDidReceiveNotificationResponse;
+    return true;
+  }
 
   @override
   Future<NotificationAppLaunchDetails?>
@@ -38,7 +44,10 @@ class FakePlugin extends Fake implements FlutterLocalNotificationsPlugin {
 void main() {
   test('show and dismiss go to the plugin under the id Rust gave', () async {
     final plugin = FakePlugin();
-    final notifications = SystemNotifications((GuiIntent _) {}, plugin: plugin);
+    final notifications = SystemNotifications(
+      onOpenSession: (_) {},
+      plugin: plugin,
+    );
     await notifications.init();
     await notifications.show(
       id: 4,
@@ -63,9 +72,32 @@ void main() {
     ]);
   });
 
+  test('a tap opens the session the notification names', () async {
+    final plugin = FakePlugin();
+    final opened = <String>[];
+    final notifications = SystemNotifications(
+      onOpenSession: opened.add,
+      plugin: plugin,
+    );
+    await notifications.init();
+    for (final payload in ['sa', null]) {
+      plugin.tapped!(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotification,
+          payload: payload,
+        ),
+      );
+    }
+    expect(opened, ['sa'], reason: 'one without a session opens nothing');
+  });
+
   test('each kind of notice goes to its channel', () async {
     final plugin = FakePlugin();
-    final notifications = SystemNotifications((GuiIntent _) {}, plugin: plugin);
+    final notifications = SystemNotifications(
+      onOpenSession: (_) {},
+      plugin: plugin,
+    );
     await notifications.init();
     for (final kind in NotifyKind.values) {
       await notifications.show(id: 1, title: 'a', body: kind.name, kind: kind);
@@ -81,7 +113,10 @@ void main() {
 
   test('nothing reaches the plugin before it is set up', () async {
     final plugin = FakePlugin();
-    final notifications = SystemNotifications((GuiIntent _) {}, plugin: plugin);
+    final notifications = SystemNotifications(
+      onOpenSession: (_) {},
+      plugin: plugin,
+    );
     await notifications.show(
       id: 4,
       title: 'a',

@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Where boot stands, as Rust last reported it.
@@ -16,9 +15,12 @@ final class BootPending extends BootStatus {
   const BootPending();
 }
 
-/// Rust opened the core and runs the hub task.
+/// Rust opened the core and runs the hub task; [start] is the page at the
+/// bottom of the app's stack.
 final class BootReady extends BootStatus {
-  const BootReady();
+  const BootReady(this.start);
+
+  final StartPageView start;
 }
 
 /// Rust could not open the core, or its hub stopped; [message] says why.
@@ -39,10 +41,6 @@ final class BootError extends BootStatus {
 
 /// Whether Rust has booted. Created at start, lives for the app's lifetime.
 class BootHolder extends ChangeNotifier {
-  /// [send] carries the answer to [HubFailed]; tests record it.
-  BootHolder({this._send = sendToRust});
-
-  final SendIntent _send;
   StreamSubscription<void>? _booted;
   StreamSubscription<void>? _failed;
   StreamSubscription<void>? _crashed;
@@ -50,9 +48,16 @@ class BootHolder extends ChangeNotifier {
   BootStatus get status => _status;
   BootStatus _status = const BootPending();
 
+  /// The epoch of the last [HubFailed], 0 before any: what each page's
+  /// `Open` carries.
+  ValueListenable<int> get epoch => _epoch;
+  final _epoch = ValueNotifier<int>(0);
+
   /// Subscribes to Rust's answers, then sends the first [Boot].
   Future<void> connect() async {
-    _booted = Booted.rustSignalStream.listen((_) => booted());
+    _booted = Booted.rustSignalStream.listen(
+      (pack) => booted(pack.message.start),
+    );
     _failed = BootFailed.rustSignalStream.listen(
       (pack) => fail(pack.message.message, unreadable: pack.message.unreadable),
     );
@@ -79,21 +84,21 @@ class BootHolder extends ChangeNotifier {
     }
   }
 
-  /// Rust answered [Booted].
-  void booted() => _set(const BootReady());
+  /// Rust answered [Booted], starting on [start].
+  void booted(StartPageView start) => _set(BootReady(start));
 
   /// Shows [message] instead of the startup page.
   void fail(String message, {bool unreadable = false}) =>
       _set(BootError(message, unreadable: unreadable));
 
   /// Rust answered [HubFailed]: its hub panicked with [panic] and closed
-  /// the core; nothing sent reaches it until the next [Boot]. Answers at
-  /// once with the failure's [epoch], before anything else is sent: Rust
-  /// drops every intent sent before that answer, as meant for the hub that
-  /// failed. Off screen with the background service running, Rust reopens
+  /// the core; nothing sent reaches it until the next [Boot]. Each page's
+  /// `Open` carries [epoch] from then on: Rust drops a page's intents until
+  /// an `Open` of the failure's epoch, as meant for the hub that failed.
+  /// Off screen with the background service running, Rust reopens
   /// the core itself and answers [Booted] (or [BootFailed]) unasked.
   void crashed(String panic, {required int epoch}) {
-    _send(GuiIntentHubFailedSeen(epoch: epoch));
+    _epoch.value = epoch;
     _set(
       BootError(
         'Skywave stopped after an internal error: $panic',
@@ -112,6 +117,7 @@ class BootHolder extends ChangeNotifier {
     unawaited(_booted?.cancel());
     unawaited(_failed?.cancel());
     unawaited(_crashed?.cancel());
+    _epoch.dispose();
     super.dispose();
   }
 }

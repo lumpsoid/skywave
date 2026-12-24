@@ -1,28 +1,29 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/link/link_holder.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 const url = 'https://claude.ai/oauth/authorize?code=true&state=abc';
 
-/// The login as the hub maps it (`agent_login_view`): the flags follow the
-/// state, the lines are `flow_lines`' words, the button `start_label`'s.
-AgentLoginView login(
+/// The login as Rust sends it: the flags follow the state.
+LoginPanelView login(
   LoginFlowState state,
   List<String> lines, {
   bool offered = true,
   bool loggedOut = false,
   String? url,
-}) => AgentLoginView(
-  canLogIn: offered,
+}) => LoginPanelView(
+  offered: offered,
   startLabel: switch (state) {
     LoginFlowState.failed => 'Start again',
     _ when loggedOut => 'Log in',
     _ => 'Renew',
   },
-  loggedOut: loggedOut,
   state: state,
   url: url,
   lines: lines,
@@ -35,51 +36,61 @@ AgentLoginView login(
   canDismiss: state != LoginFlowState.idle,
 );
 
-Widget settings(
-  AgentLoginView? login,
-  List<GuiIntent> sent, {
-  String? restorationScopeId,
-}) => MaterialApp(
-  restorationScopeId: restorationScopeId,
-  home: SettingsPage(
-    screen: ScreenViewSettings(
-      blobPolicy: BlobPolicyView.onDemand,
-      blobPolicyLabel: "A tool's blob downloads when you expand it.",
-      server: 'srv:7443',
-      device: 'dev-1',
-      agentLogin: 'expires in 12 days · 2026-11-21',
-      login: login,
-      notifications: NotificationsView(
-        all: true,
-        approvals: true,
-        idle: true,
-        shell: true,
-      ),
-      safetyRules: const [],
-      defaultModes: const [],
-      defaultModeLabel: "the agent's own",
-      defaultSafetyCheck: false,
-      version: '0.1.0 (abc1234)',
-    ),
-    link: LinkHolder(),
-    send: sent.add,
-    onNotifications: () {},
-  ),
-);
-
 void main() {
-  late List<GuiIntent> sent;
+  late StreamController<SettingsShown> shown;
+  late List<SettingsIntent> asked;
 
-  setUp(() => sent = []);
+  setUp(() {
+    shown = StreamController.broadcast(sync: true);
+    asked = [];
+  });
+  tearDown(() => unawaited(shown.close()));
 
-  Future<void> show(WidgetTester tester, AgentLoginView? login) async {
+  /// What the page sent, its openings and closings left out.
+  List<SettingsIntent> sent() => [
+    for (final intent in asked)
+      if (intent is! SettingsIntentOpen && intent is! SettingsIntentClose)
+        intent,
+  ];
+
+  Future<void> show(
+    WidgetTester tester,
+    LoginPanelView login, {
+    String? restorationScopeId,
+  }) async {
     // Tall enough that the whole page, the login in the Server section,
     // is built.
     tester.view
       ..physicalSize = const Size(800, 2000)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(settings(login, sent));
+    await tester.pumpWidget(
+      MaterialApp(
+        restorationScopeId: restorationScopeId,
+        home: SettingsPage(
+          channel: SettingsChannel(
+            shown: shown.stream,
+            send: asked.add,
+            epoch: ValueNotifier(0),
+          ),
+          link: silentLink(),
+          onBack: () {},
+          onNotifications: () {},
+          onRepair: () {},
+          onServerAddresses: () {},
+          onStorage: () {},
+          onUsage: () {},
+        ),
+      ),
+    );
+    shown.add(
+      settingsShown(
+        server: 'srv:7443',
+        loginExpiry: 'expires in 12 days · 2026-11-21',
+        login: login,
+      ),
+    );
+    await tester.pump();
   }
 
   final logIn = find.byKey(const Key('agent-log-in'));
@@ -100,7 +111,7 @@ void main() {
     expect(find.text('Renew'), findsOneWidget, reason: 'logged in');
     expect(find.text('Close'), findsNothing);
     await tester.tap(logIn);
-    expect(sent, [const GuiIntentAct(action: ActionIntentStartAgentLogin())]);
+    expect(sent(), [const SettingsIntentStartLogin()]);
   });
 
   testWidgets('a logged-out agent says so under the tile', (tester) async {
@@ -120,7 +131,7 @@ void main() {
     expect(enabled(tester, logIn), isFalse);
     expect(code, findsNothing);
     await tester.tap(find.text('Close'));
-    expect(sent, [const GuiIntentAct(action: ActionIntentDismissAgentLogin())]);
+    expect(sent(), [const SettingsIntentDismissLogin()]);
   });
 
   testWidgets('an open login shows the URL to copy or open, and the code '
@@ -158,15 +169,11 @@ void main() {
     expect(copied, [url]);
 
     await tester.enterText(code, '  abc#def  ');
-    expect(sent, isEmpty, reason: 'typing sends nothing, no draft');
+    expect(sent(), isEmpty, reason: 'typing sends nothing, no draft');
     await tester.tap(find.text('Send code'));
     await tester.pump();
-    expect(sent, [
-      const GuiIntentAct(
-        action: ActionIntentFinishAgentLogin(
-          code: PastedCode(text: '  abc#def  '),
-        ),
-      ),
+    expect(sent(), [
+      const SettingsIntentFinishLogin(code: PastedCode(text: '  abc#def  ')),
     ]);
     expect(find.text('  abc#def  '), findsOneWidget, reason: 'not yet sent');
 
@@ -255,7 +262,7 @@ void main() {
     expect(code, findsNothing);
     expect(find.text('Renew'), findsOneWidget, reason: 'renew early');
     await tester.tap(find.text('Close'));
-    expect(sent, [const GuiIntentAct(action: ActionIntentDismissAgentLogin())]);
+    expect(sent(), [const SettingsIntentDismissLogin()]);
   });
 
   for (final reason in [
@@ -273,7 +280,7 @@ void main() {
       expect(code, findsNothing);
       expect(find.text('Start again'), findsOneWidget);
       await tester.tap(logIn);
-      expect(sent, [const GuiIntentAct(action: ActionIntentStartAgentLogin())]);
+      expect(sent(), [const SettingsIntentStartLogin()]);
     });
   }
 
@@ -290,17 +297,13 @@ void main() {
     );
     expect(code, findsNothing);
     await tester.tap(find.text('Retry'));
-    expect(sent, [const GuiIntentAct(action: ActionIntentRetryAgentLogin())]);
+    expect(sent(), [const SettingsIntentRetryLogin()]);
   });
 
   testWidgets('the paste field keeps nothing a keyboard or restoration '
       'could store', (tester) async {
-    tester.view
-      ..physicalSize = const Size(800, 1400)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
     final open = login(LoginFlowState.open, [], url: url);
-    await tester.pumpWidget(settings(open, sent, restorationScopeId: 'app'));
+    await show(tester, open, restorationScopeId: 'app');
     final field = tester.widget<TextField>(code);
     expect(field.restorationId, isNull);
     expect(field.autocorrect, isFalse);
@@ -312,32 +315,43 @@ void main() {
     await tester.enterText(code, 'secret-code');
     expect(find.text('secret-code'), findsOneWidget);
     await tester.restartAndRestore();
+    await show(tester, open, restorationScopeId: 'app');
     expect(find.text('secret-code'), findsNothing);
     expect(code, findsOneWidget, reason: 'the field is back, empty');
-    expect(sent, isEmpty);
+    expect(sent(), isEmpty);
   });
 
   testWidgets('leaving Settings drops the code; staying keeps it', (
     tester,
   ) async {
-    tester.view
-      ..physicalSize = const Size(800, 1400)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
     final open = login(LoginFlowState.open, [], url: url);
-    await tester.pumpWidget(settings(open, sent));
+    await show(tester, open);
     await tester.enterText(code, 'secret-code');
 
-    // A new screen update for Settings rebuilds it: the code stays.
-    await tester.pumpWidget(
-      settings(login(LoginFlowState.open, ['steps'], url: url), sent),
-    );
+    // New settings rebuild the page: the code stays.
+    await show(tester, login(LoginFlowState.open, ['steps'], url: url));
     expect(find.text('secret-code'), findsOneWidget);
 
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
-    await tester.pumpWidget(settings(open, sent));
+    await show(tester, open);
     expect(code, findsOneWidget);
     expect(find.text('secret-code'), findsNothing);
-    expect(sent, isEmpty, reason: 'leaving does not dismiss');
+    expect(sent(), isEmpty, reason: 'leaving does not dismiss');
+  });
+
+  testWidgets('a URL that does not open says so on the page, and the code '
+      'being pasted stays', (tester) async {
+    const bad = 'https://[not-a-url';
+    await show(tester, login(LoginFlowState.open, [], url: bad));
+    await tester.enterText(code, 'abc');
+    await tester.tap(find.byTooltip('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not open $bad'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('abc'), findsOneWidget);
+
+    await tester.tap(find.text('Send code'));
+    await tester.pump();
+    expect(find.text('Could not open $bad'), findsNothing);
   });
 }

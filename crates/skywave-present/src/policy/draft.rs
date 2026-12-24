@@ -4,8 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use skywave_core::{Action, ComposerMode, RunWhen, SessionId, SessionView};
 use skywave_proto::limits;
+use skywave_replica::{Action, ComposerMode, RunWhen, SessionId, SessionView};
 
 use crate::format;
 
@@ -42,11 +42,22 @@ pub struct DraftSaver {
 impl DraftSaver {
     /// The saver for `view`, whose composer starts as the core's draft.
     pub fn new(view: &SessionView) -> DraftSaver {
+        DraftSaver::at(view.id, view.draft_rev)
+    }
+
+    /// The saver for session `session_id`, whose composer starts as the
+    /// core's draft at `draft_rev` ([`SessionView::draft_rev`]).
+    pub fn at(session_id: SessionId, draft_rev: u64) -> DraftSaver {
         DraftSaver {
-            session_id: view.id,
-            draft_rev: view.draft_rev,
+            session_id,
+            draft_rev,
             dirty_since: None,
         }
+    }
+
+    /// The core's [`SessionView::draft_rev`] the composer was filled at.
+    pub fn draft_rev(&self) -> u64 {
+        self.draft_rev
     }
 
     /// The composer's text or cursor changed at `now`.
@@ -64,10 +75,15 @@ impl DraftSaver {
     /// head then refills its composer from [`SessionView::draft`] (or
     /// [`SessionView::shell_draft`]), and what it showed counts as saved.
     pub fn refill(&mut self, view: &SessionView) -> bool {
-        if view.draft_rev == self.draft_rev {
+        self.refill_at(view.draft_rev)
+    }
+
+    /// As [`DraftSaver::refill`], for the core's `draft_rev` as it is now.
+    pub fn refill_at(&mut self, draft_rev: u64) -> bool {
+        if draft_rev == self.draft_rev {
             return false;
         }
-        self.draft_rev = view.draft_rev;
+        self.draft_rev = draft_rev;
         self.dirty_since = None;
         true
     }

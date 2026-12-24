@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
+import 'package:skywave_gui/ui/failure_note.dart';
 
 /// The conversations the server's agent keeps, in a sheet over the
 /// new-session prompt, to continue one in a new session. Built from state
@@ -17,11 +17,19 @@ class ConversationPicker extends StatefulWidget {
   const ConversationPicker({
     required this.picker,
     required this.send,
+    required this.onOpenSession,
+    this.failure,
     super.key,
   });
 
   final ConversationsView picker;
-  final SendIntent send;
+  final void Function(SessionsIntent intent) send;
+
+  /// Opens the session a listed conversation already runs in.
+  final void Function(String sessionId) onOpenSession;
+
+  /// Why the last intent failed.
+  final String? failure;
 
   @override
   State<ConversationPicker> createState() => _ConversationPickerState();
@@ -46,10 +54,10 @@ class _ConversationPickerState extends State<ConversationPicker> {
     super.dispose();
   }
 
-  SendIntent get send => widget.send;
+  void Function(SessionsIntent intent) get send => widget.send;
   ConversationsView get picker => widget.picker;
 
-  void _close() => send(const GuiIntentConversationsClose());
+  void _close() => send(const SessionsIntentConversationsClose());
 
   @override
   Widget build(BuildContext context) {
@@ -103,8 +111,9 @@ class _ConversationPickerState extends State<ConversationPicker> {
                               IconButton(
                                 tooltip: 'List again',
                                 icon: const Icon(Icons.refresh),
-                                onPressed: () =>
-                                    send(const GuiIntentConversationsOpen()),
+                                onPressed: () => send(
+                                  const SessionsIntentConversationsOpen(),
+                                ),
                               ),
                               IconButton(
                                 tooltip: 'Close',
@@ -114,6 +123,8 @@ class _ConversationPickerState extends State<ConversationPicker> {
                             ],
                           ),
                         ),
+                        if (widget.failure case final failure?)
+                          FailureNote(message: failure),
                         if (picker.statusLabel case final status?)
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -137,7 +148,12 @@ class _ConversationPickerState extends State<ConversationPicker> {
                             itemCount: picker.rows.length,
                             itemBuilder: (context, i) => _ConversationTile(
                               row: picker.rows[i],
-                              send: send,
+                              onOpenSession: widget.onOpenSession,
+                              onPick: () => send(
+                                SessionsIntentConversationPick(
+                                  conversationId: picker.rows[i].conversationId,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -165,10 +181,15 @@ class _ConversationPickerState extends State<ConversationPicker> {
 }
 
 class _ConversationTile extends StatelessWidget {
-  const _ConversationTile({required this.row, required this.send});
+  const _ConversationTile({
+    required this.row,
+    required this.onPick,
+    required this.onOpenSession,
+  });
 
   final ConversationRowView row;
-  final SendIntent send;
+  final VoidCallback onPick;
+  final void Function(String sessionId) onOpenSession;
 
   @override
   Widget build(BuildContext context) {
@@ -193,14 +214,12 @@ class _ConversationTile extends StatelessWidget {
       ),
       trailing: switch (row.sessionId) {
         final session? => TextButton(
-          onPressed: () =>
-              send.act(ActionIntentOpenSession(sessionId: session)),
+          onPressed: () => onOpenSession(session),
           child: const Text('Open'),
         ),
         null => null,
       },
-      onTap: () =>
-          send(GuiIntentConversationPick(conversationId: row.conversationId)),
+      onTap: onPick,
     );
   }
 }

@@ -1,0 +1,31 @@
+[package]
+name = "skywave-sync"
+description = "Skywave sync engine: keeps the device's replica in step with the server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+skywave-proto.workspace = true
+skywave-replica.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread"] }
+tracing.workspace = true
+
+[dev-dependencies]
+skywave-replica = { workspace = true, features = ["fakes"] }
+# The tests in tests/ run over the real connection and a real server.
+skywave-replica-https.workspace = true
+skywave-testkit = { path = "../skywave-testkit" }
+skywaved = { path = "../skywaved" }
+bytes.workspace = true
+# Screen shots for the fake adb.
+image.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
+uuid.workspace = true

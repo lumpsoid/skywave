@@ -1,36 +1,37 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
-import 'package:skywave_gui/session/timeline_holder.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Opens an agent message over the session at the window's full width, selectable, with an outline of its headings; back returns to the timeline where it was.
 Future<void> showReader(
   BuildContext context, {
-  required TimelineHolder timeline,
+  required ValueListenable<SessionShownPage?> shown,
   required String rowKey,
-  required SendIntent send,
+  required ValueChanged<SessionIntent> sendSession,
 }) => showDialog<void>(
   context: context,
   builder: (_) => Dialog.fullscreen(
-    child: ReaderView(timeline: timeline, rowKey: rowKey, send: send),
+    child: ReaderView(shown: shown, rowKey: rowKey, sendSession: sendSession),
   ),
 );
 
-/// Follows the row as the hub updates it: an expanded long message shows whole.
+/// Follows the row as the session page sends it: an expanded long message
+/// shows whole, the section Rust names.
 class ReaderView extends StatefulWidget {
   const ReaderView({
-    required this.timeline,
+    required this.shown,
     required this.rowKey,
-    required this.send,
+    required this.sendSession,
     super.key,
   });
 
-  final TimelineHolder timeline;
+  /// The session page as Rust last sent it.
+  final ValueListenable<SessionShownPage?> shown;
   final String rowKey;
-  final SendIntent send;
+  final ValueChanged<SessionIntent> sendSession;
 
   @override
   State<ReaderView> createState() => _ReaderViewState();
@@ -48,24 +49,39 @@ class _ReaderViewState extends State<ReaderView> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.timeline,
-      builder: (context, _) {
-        final index = widget.timeline.indexOf(widget.rowKey);
-        return _page(context, index < 0 ? null : widget.timeline.rows[index]);
+    return ValueListenableBuilder(
+      valueListenable: widget.shown,
+      builder: (context, page, _) {
+        final row = page?.rows
+            .where((row) => row.key == widget.rowKey)
+            .firstOrNull;
+        final note = switch (page?.rowEffect) {
+          RowEffectView(:final key, kind: RowEffectKindCopy(:final note)) ||
+          RowEffectView(
+            :final key,
+            kind: RowEffectKindNote(:final note),
+          ) when key == widget.rowKey => note,
+          _ => null,
+        };
+        return _page(context, page?.sessionId, row, note);
       },
     );
   }
 
-  Widget _page(BuildContext context, TimelineRow? row) {
-    // The whole message comes on its section once the hub expands it; until
-    // then the row holds only the head of a long one.
-    final whole = row?.sections
-        .where((section) => section.markdown.isNotEmpty)
-        .firstOrNull
-        ?.markdown;
+  Widget _page(
+    BuildContext context,
+    String? sessionId,
+    TimelineRow? row,
+    String? note,
+  ) {
+    // The whole message comes on the section Rust names once it is expanded;
+    // until then the row holds only the head of a long one.
+    final section = row?.readerSection;
+    final whole = row == null || section == null
+        ? null
+        : row.sections.elementAtOrNull(section)?.markdown;
     final blocks = whole ?? row?.markdown ?? const <MarkdownBlock>[];
-    final partial = row != null && whole == null && row.expandable;
+    final partial = row != null && section == null && row.expandable;
     final headings = [
       for (final (index, block) in blocks.indexed)
         if (block.kind case MarkdownKindHeading(:final level, :final spans))
@@ -79,6 +95,23 @@ class _ReaderViewState extends State<ReaderView> {
       appBar: AppBar(
         leading: const CloseButton(),
         title: Text(row?.author ?? 'Message'),
+        // What the last Copy came to, beside the button, until the next intent.
+        bottom: note == null
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(24),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      note,
+                      key: const Key('reader-note'),
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                ),
+              ),
         actions: [
           if (headings.isNotEmpty)
             PopupMenuButton<int>(
@@ -101,15 +134,19 @@ class _ReaderViewState extends State<ReaderView> {
           IconButton(
             tooltip: 'Copy message',
             icon: const Icon(Icons.copy),
-            onPressed: row == null
+            onPressed: row == null || sessionId == null
                 ? null
-                : () => widget.send(
-                    GuiIntentCopy(key: widget.rowKey, what: CopyWhat.main),
+                : () => widget.sendSession(
+                    SessionIntentCopy(
+                      sessionId: sessionId,
+                      key: widget.rowKey,
+                      what: CopyWhat.main,
+                    ),
                   ),
           ),
         ],
       ),
-      body: row == null
+      body: row == null || sessionId == null
           ? const Center(child: Text('This message is gone.'))
           : SelectionArea(
               child: Scrollbar(
@@ -143,8 +180,11 @@ class _ReaderViewState extends State<ReaderView> {
                               ),
                               TextButton(
                                 key: const Key('reader-read-all'),
-                                onPressed: () => widget.send(
-                                  GuiIntentExpandItem(key: widget.rowKey),
+                                onPressed: () => widget.sendSession(
+                                  SessionIntentExpandItem(
+                                    sessionId: sessionId,
+                                    key: widget.rowKey,
+                                  ),
                                 ),
                                 child: const Text('Read it all'),
                               ),

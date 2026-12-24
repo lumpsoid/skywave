@@ -4,10 +4,10 @@
 //! device knows it, so the server never applies it to a screen that has
 //! moved on; when [`input`] gives none, the head tells the user to aim again.
 
-use skywave_core::{
+use skywave_replica::{
     Action, AppCapture, AppScreenView, BlobState, CommandId, FailReason, FullView, Outgoing,
     RejectReason, ScreenAction, ScreenDevice, ScreenKey, ScreenOutcome, ScreenRequest,
-    ScreenRequestState, ScreenShot, SessionView,
+    ScreenRequestState, ScreenShot, SessionId,
 };
 
 use crate::format::{count, percent, reject_reason};
@@ -37,14 +37,14 @@ pub enum Input {
 }
 
 /// Asks the server which devices are attached.
-pub fn devices(view: &SessionView) -> Action {
-    screen(view, ScreenAction::Devices)
+pub fn devices(session: SessionId) -> Action {
+    screen(session, ScreenAction::Devices)
 }
 
 /// Asks the server for a capture of `device`'s screen.
-pub fn capture(view: &SessionView, device: &str) -> Action {
+pub fn capture(session: SessionId, device: &str) -> Action {
     screen(
-        view,
+        session,
         ScreenAction::Capture {
             device: device.to_owned(),
             full: false,
@@ -52,10 +52,17 @@ pub fn capture(view: &SessionView, device: &str) -> Action {
     )
 }
 
-/// The input aimed at `aim` on `device`, or `None` when `aim` is not the
-/// device's latest capture here, a point is off the image, or text is blank.
-pub fn input(view: &SessionView, device: &str, aim: CommandId, input: Input) -> Option<Action> {
-    let capture = view.app_screen.latest(device)?;
+/// The input aimed at `aim` on `device` in `session`, whose app screen is
+/// `app`, or `None` when `aim` is not the device's latest capture here, a
+/// point is off the image, or text is blank.
+pub fn input(
+    session: SessionId,
+    app: &AppScreenView,
+    device: &str,
+    aim: CommandId,
+    input: Input,
+) -> Option<Action> {
+    let capture = app.latest(device)?;
     if capture.capture != aim {
         return None;
     }
@@ -81,7 +88,7 @@ pub fn input(view: &SessionView, device: &str, aim: CommandId, input: Input) -> 
         Input::Key(key) => ScreenAction::Key { device, aim, key },
         Input::Tap { .. } | Input::Swipe { .. } | Input::Text(_) => return None,
     };
-    Some(screen(view, action))
+    Some(screen(session, action))
 }
 
 /// The device the screen shows first: the first listed in state "device",
@@ -233,10 +240,10 @@ fn outcome_label(outcome: &ScreenOutcome) -> String {
     }
 }
 
-/// A screen action sent in `view`'s session.
-fn screen(view: &SessionView, action: ScreenAction) -> Action {
+/// A screen action sent in `session`.
+fn screen(session: SessionId, action: ScreenAction) -> Action {
     Action::Screen {
-        session_id: view.id,
+        session_id: session,
         action,
     }
 }
@@ -255,7 +262,7 @@ fn cut(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use skywave_core::{CaptureFormat, DeviceId, DeviceRef};
+    use skywave_replica::{CaptureFormat, DeviceId, DeviceRef, SessionView};
 
     use super::*;
     use crate::policy::tests::session;
@@ -306,18 +313,36 @@ mod tests {
         let (c1, c2) = (CommandId::new(), CommandId::new());
         let view = view_with(vec![capture_of("emulator-5554", c2)]);
         assert!(matches!(
-            input(&view, "emulator-5554", c2, Input::Tap { x: 10, y: 20 }),
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                c2,
+                Input::Tap { x: 10, y: 20 }
+            ),
             Some(Action::Screen {
                 action: ScreenAction::Tap { .. },
                 ..
             })
         ));
         assert_eq!(
-            input(&view, "emulator-5554", c1, Input::Tap { x: 10, y: 20 }),
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                c1,
+                Input::Tap { x: 10, y: 20 }
+            ),
             None
         );
         assert_eq!(
-            input(&view, "emulator-9999", c2, Input::Tap { x: 10, y: 20 }),
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-9999",
+                c2,
+                Input::Tap { x: 10, y: 20 }
+            ),
             None
         );
     }
@@ -327,14 +352,35 @@ mod tests {
         let aim = CommandId::new();
         let view = view_with(vec![capture_of("emulator-5554", aim)]);
         assert_eq!(
-            input(&view, "emulator-5554", aim, Input::Tap { x: 1080, y: 0 }),
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                aim,
+                Input::Tap { x: 1080, y: 0 }
+            ),
             None
         );
         assert_eq!(
-            input(&view, "emulator-5554", aim, Input::Tap { x: 0, y: 2400 }),
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                aim,
+                Input::Tap { x: 0, y: 2400 }
+            ),
             None
         );
-        assert!(input(&view, "emulator-5554", aim, Input::Tap { x: 1079, y: 2399 }).is_some());
+        assert!(
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                aim,
+                Input::Tap { x: 1079, y: 2399 }
+            )
+            .is_some()
+        );
     }
 
     #[test]
@@ -342,14 +388,35 @@ mod tests {
         let aim = CommandId::new();
         let view = view_with(vec![capture_of("emulator-5554", aim)]);
         assert_eq!(
-            input(&view, "emulator-5554", aim, Input::Text(String::new())),
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                aim,
+                Input::Text(String::new())
+            ),
             None
         );
         assert_eq!(
-            input(&view, "emulator-5554", aim, Input::Text(" \t ".to_owned())),
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                aim,
+                Input::Text(" \t ".to_owned())
+            ),
             None
         );
-        assert!(input(&view, "emulator-5554", aim, Input::Text(" hi ".to_owned())).is_some());
+        assert!(
+            input(
+                view.id,
+                &view.app_screen,
+                "emulator-5554",
+                aim,
+                Input::Text(" hi ".to_owned())
+            )
+            .is_some()
+        );
     }
 
     #[test]
@@ -363,7 +430,7 @@ mod tests {
             to_y: 4,
         };
         assert!(matches!(
-            input(&view, "emulator-5554", aim, swipe),
+            input(view.id, &view.app_screen, "emulator-5554", aim, swipe),
             Some(Action::Screen {
                 action: ScreenAction::Swipe { duration_ms, .. },
                 ..

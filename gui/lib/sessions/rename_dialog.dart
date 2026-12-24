@@ -1,32 +1,34 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:skywave_gui/intents.dart';
 import 'package:skywave_gui/screen/readable_width.dart';
-import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// The rename prompt, over a list row or the open session. It shows while
-/// Rust's `RenamePrompt` is set and goes once Rust clears it (the core took
-/// the rename, or it was cancelled). Blank restores the default title.
+/// Asks for a session's name, starting from [initial], over the session list
+/// or the open session. The page showing it takes it away on [onSubmit] and
+/// [onCancel]. Blank restores the default title.
 class RenameDialog extends StatefulWidget {
-  const RenameDialog({required this.prompt, required this.send, super.key});
+  const RenameDialog({
+    required this.initial,
+    required this.onSubmit,
+    required this.onCancel,
+    super.key,
+  });
 
-  final RenamePrompt prompt;
-  final SendIntent send;
+  final String initial;
+  final void Function(String name) onSubmit;
+  final VoidCallback onCancel;
 
   @override
   State<RenameDialog> createState() => _RenameDialogState();
 }
 
 class _RenameDialogState extends State<RenameDialog> {
-  late final _name = TextEditingController(text: widget.prompt.initial)
+  late final _name = TextEditingController(text: widget.initial)
     ..selection = TextSelection(
       baseOffset: 0,
-      extentOffset: widget.prompt.initial.length,
+      extentOffset: widget.initial.length,
     );
 
-  void _submit() => widget.send(GuiIntentRenameSubmit(name: _name.text));
-
-  void _cancel() => widget.send(const GuiIntentRenameCancel());
+  void _submit() => widget.onSubmit(_name.text);
 
   @override
   void dispose() {
@@ -38,9 +40,11 @@ class _RenameDialogState extends State<RenameDialog> {
   Widget build(BuildContext context) {
     return StateDialog(
       label: 'Cancel rename',
-      onDismiss: _cancel,
+      onDismiss: widget.onCancel,
       child: CallbackShortcuts(
-        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _cancel},
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): widget.onCancel,
+        },
         child: AlertDialog(
           title: const Text('Rename session'),
           content: SizedBox(
@@ -57,7 +61,7 @@ class _RenameDialogState extends State<RenameDialog> {
             ),
           ),
           actions: [
-            TextButton(onPressed: _cancel, child: const Text('Cancel')),
+            TextButton(onPressed: widget.onCancel, child: const Text('Cancel')),
             FilledButton(onPressed: _submit, child: const Text('Rename')),
           ],
         ),
