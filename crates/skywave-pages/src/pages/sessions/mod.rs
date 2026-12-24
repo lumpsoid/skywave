@@ -407,9 +407,21 @@ where
         Ok(self.answer(modules.core, modules.preferences, now))
     }
 
-    /// The screen after the replica changed or time passed. `None` while
-    /// closed, and when it is the one already shown: a working agent changes
-    /// the replica all the time, and its row seldom.
+    /// Follows the replica's change: an open prompt, paired again, lists its
+    /// directories anew and keeps its highlight on a row that can be taken.
+    /// Nothing while closed.
+    pub fn follow(&mut self, core: &Core) {
+        if let State::Open(opened) = &mut self.state
+            && let Some(prompt) = &mut opened.prompt
+        {
+            prompt.follow(core, &mut self.counters);
+        }
+    }
+
+    /// The screen after the replica changed or time passed, as
+    /// [`SessionsPage::follow`] left the page. `None` while closed, and when
+    /// it is the one already shown: a working agent changes the replica all
+    /// the time, and its row seldom. Asks for nothing.
     pub fn synced(
         &mut self,
         core: &Core,
@@ -419,9 +431,6 @@ where
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        if let Some(prompt) = &mut opened.prompt {
-            prompt.synced(core, &mut self.counters);
-        }
         let screen = screen(
             core,
             preferences,
@@ -648,7 +657,10 @@ mod tests {
                 .unwrap()
         }
 
+        /// What the worker does after the replica changed: the page follows
+        /// the change, then answers with its screen if that changed.
         pub(super) fn synced(&mut self) -> Option<SessionsScreen> {
+            self.page.follow(&self.core);
             self.page.synced(&self.core, &self.preferences, self.now)
         }
 

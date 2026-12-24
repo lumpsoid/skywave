@@ -456,8 +456,7 @@ impl Worker {
         self.seen_changes = Some(changes);
         if changed {
             followers.replica_changed();
-            workdir::follow(shared, &mut pages.workdir);
-            session::follow(shared, &mut pages.session, now);
+            follow::changed(shared, pages, now);
         }
         outs.extend(follow::refresh(followers, shared, pages, clock));
         if changed {

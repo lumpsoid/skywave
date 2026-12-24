@@ -449,9 +449,10 @@ impl Prompt {
             .settle(self.fields.workdir(), completion.as_ref());
     }
 
-    /// The replica changed. Paired again, maybe with another server, the
-    /// directories are asked for anew and the picker closes.
-    pub(super) fn synced(&mut self, core: &Core, counters: &mut Counters) {
+    /// Follows the replica's change: paired again, maybe with another server,
+    /// the directories are asked for anew and the picker closes; the
+    /// highlight stays on a row that can be taken.
+    pub(super) fn follow(&mut self, core: &Core, counters: &mut Counters) {
         let device = device(core);
         if device != self.device {
             self.device = device;
@@ -1006,5 +1007,24 @@ mod tests {
         assert_eq!(prompt.workdir, "/srv/");
         assert_eq!(prompt.conversations, None);
         assert!(paths(&prompt).is_empty(), "{prompt:?}");
+    }
+
+    #[test]
+    fn a_synced_screen_asks_for_nothing_and_the_follow_asks() {
+        let mut f = Fixture::new();
+        f.prompted();
+        f.types("/srv/");
+        f.lists(&["api"]);
+        f.seam
+            .pairing_succeeded(&"other:7443".parse().unwrap(), credentials(DeviceId::new()))
+            .unwrap();
+        f.seam.set_link(PairedLink::Online { latency_ms: 5 });
+        let _ = f.reads(SessionsPage::synced);
+        assert_eq!(f.asked_dir(), None);
+        f.reads(|page, core, _, _| page.follow(core));
+        assert!(
+            f.asked_dir().is_some(),
+            "the directories are asked for anew"
+        );
     }
 }

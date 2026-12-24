@@ -179,21 +179,27 @@ impl WorktreesPage {
         Some(opened.screen(&core.worktree_sessions()))
     }
 
-    /// The screen after the replica changed. A worktree removed since the
-    /// last look, by any device, asks for the list again, even while one is
-    /// asked for: that answer may be from before the removal. `None` while
-    /// closed.
-    pub fn synced(&mut self, core: &Core) -> Option<WorktreesScreen> {
+    /// Follows the replica's change: a worktree removed since the last look,
+    /// by any device, asks for the list again, even while one is asked for:
+    /// that answer may be from before the removal. Nothing while closed.
+    pub fn follow(&mut self, core: &Core) {
         let State::Open(opened) = &mut self.state else {
-            return None;
+            return;
         };
-        let sessions = core.worktree_sessions();
-        let gone = removed(&sessions);
+        let gone = removed(&core.worktree_sessions());
         if !gone.is_subset(&opened.gone) {
             opened.status = ask(&mut self.last_req, core);
         }
         opened.gone = gone;
-        Some(opened.screen(&sessions))
+    }
+
+    /// The screen after the replica changed, as [`WorktreesPage::follow`]
+    /// left the page. `None` while closed. Asks for nothing.
+    pub fn synced(&self, core: &Core) -> Option<WorktreesScreen> {
+        let State::Open(opened) = &self.state else {
+            return None;
+        };
+        Some(opened.screen(&core.worktree_sessions()))
     }
 }
 
@@ -362,7 +368,10 @@ mod tests {
             self.page.listed(req, result, &self.core)
         }
 
+        /// What the worker does after the replica changed: the page follows
+        /// the change, then answers with its screen.
         fn synced(&mut self) -> Option<WorktreesScreen> {
+            self.page.follow(&self.core);
             self.page.synced(&self.core)
         }
 
@@ -630,6 +639,23 @@ mod tests {
         let screen = f.synced().unwrap();
         assert_eq!(f.asked().len(), 1);
         assert_eq!(screen.repos[0].worktrees[0].remove, None);
+    }
+
+    #[test]
+    fn a_synced_screen_asks_for_nothing_and_the_follow_asks() {
+        let mut f = Fixture::new();
+        let session = f.session_in("feat-x");
+        f.open_listing(&[FEAT_X]);
+        f.log(
+            session,
+            EventKind::WorktreeRemoved {
+                by: DeviceId::new(),
+            },
+        );
+        assert!(f.page.synced(&f.core).is_some());
+        assert!(f.asked().is_empty());
+        f.page.follow(&f.core);
+        assert_eq!(f.asked().len(), 1);
     }
 
     #[test]

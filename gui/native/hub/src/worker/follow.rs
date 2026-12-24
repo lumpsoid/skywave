@@ -1,6 +1,8 @@
 //! The one list of cross-page links (`ARCH-CORE-HEAD.md` C8): when a request
 //! on one page changes what another shows, it is here and nowhere else.
 
+use std::time::Instant;
+
 use skywave_replica::{OwnerRequest, PageAnswer, SyncReport};
 
 use crate::signals::{
@@ -667,6 +669,20 @@ fn replica_wide() -> Followers {
     }
 }
 
+/// Has every page that follows the replica's change by asking or writing do
+/// so, after a request that changed it and before [`refresh`]: the workdir
+/// asks for a file's content and opens what came, the session page takes the
+/// draft and asks for its rows' downloads, the worktrees and storage pages ask
+/// again for what a removal or deletion made stale, and the session list's
+/// prompt, paired again, lists anew. A closed page does nothing.
+pub(crate) fn changed(shared: &mut Shared, pages: &mut Pages, now: Instant) {
+    workdir::follow(shared, &mut pages.workdir);
+    session::follow(shared, &mut pages.session, now);
+    worktrees::follow(shared, &mut pages.worktrees);
+    storage::follow(shared, &mut pages.storage);
+    sessions::follow(shared, &mut pages.sessions);
+}
+
 /// The screens of `followers`, as they stand. A closed page has none. Only
 /// reads: a page that follows a change by asking for more did so before, in
 /// its own `follow` the worker calls.
@@ -830,6 +846,10 @@ mod tests {
             hit: None,
         };
         synced.worker.answer(Request::Session(open));
+        let open = WorktreesIntent::Open { epoch: 0, visit: 1 };
+        synced.worker.answer(Request::Worktrees(open));
+        let open = StorageIntent::Open { epoch: 0, visit: 1 };
+        synced.worker.answer(Request::Storage(open));
         let seam = synced.replica.core.seam();
         let asked = EventKind::ApprovalRequested {
             id: ApprovalId::new(),

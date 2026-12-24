@@ -180,8 +180,14 @@ fn listed(
     answer(screen).into_iter().collect()
 }
 
+/// Has the page follow the replica's change: an open prompt, paired again,
+/// lists its directories anew. Before the follows.
+pub(crate) fn follow(shared: &Shared, page: &mut SessionsPage) {
+    page.follow(&shared.core);
+}
+
 /// The list if the replica's change, or the time passed, changed it. `None`
-/// while closed.
+/// while closed. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut SessionsPage, clock: Clock) -> Option<Out> {
     if !page.is_open() {
         return None;

@@ -2570,11 +2570,15 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   Preferences` where it writes them), so the signature shows the write; a read
   takes `&Core` (and `&Preferences`) as plain parameters. The worker lends
   them from its `Shared` per call. A page that follows a replica change by
-  writing does it in its own `follow`, which the worker calls after the change
-  and before the follows: the workdir page asks for a file's content, the
-  session page saves the draft it leaves, asks for the downloads its expanded
-  rows need and reads the blob heads and shell outputs they show. So every
-  `synced` only reads, and `follow::refresh` takes `&Shared`. `Core` stays
+  writing or asking does it in its own `follow`, which the worker calls after
+  the change and before the follows, all from `follow::changed`: the workdir
+  page asks for a file's content, the session page saves the draft it leaves,
+  asks for the downloads its expanded rows need and reads the blob heads and
+  shell outputs they show, the worktrees page asks for the list again after a
+  removal, the storage page for the reports after a blob is deleted or
+  cropped, and the session list's prompt, paired again, lists its directories
+  anew. `request` takes `&self`, so `&Core` alone would not stop a `synced`
+  from asking: none does, and `follow::refresh` takes `&Shared`. `Core` stays
   `Clone` with a lock inside, for the TUI's inbox thread.
 - **Navigation** (D72): Dart's `RouteStack` (`gui/lib/home/route_stack.dart`)
   holds the app's pages, and `ScreenNavigator` draws them. Dart opens and

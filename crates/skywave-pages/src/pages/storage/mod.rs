@@ -380,19 +380,24 @@ impl StoragePage {
         self.take(core, |storage| storage.device_reclaim_failed(req, error))
     }
 
-    /// The screen after the replica changed. A blob of the report deleted or
-    /// cropped since the last look, by any device, asks for the reports again:
-    /// they are from before that. `None` while closed, and when the screen is
-    /// the one already shown.
-    pub fn synced(&mut self, core: &Core) -> Option<StorageScreen> {
+    /// Follows the replica's change: a blob of the report deleted or cropped
+    /// since the last look, by any device, asks for the reports again: they
+    /// are from before that. Nothing while closed.
+    pub fn follow(&mut self, core: &Core) {
         let State::Open(opened) = &mut self.state else {
-            return None;
+            return;
         };
         let gone = core.storage_view(&self.storage).gone;
         if !gone.is_subset(&opened.gone) {
             request(core, self.storage.refresh(core.online()));
         }
         opened.gone = gone;
+    }
+
+    /// The screen after the replica changed, as [`StoragePage::follow`] left
+    /// the page. `None` while closed, and when the screen is the one already
+    /// shown. Asks for nothing.
+    pub fn synced(&mut self, core: &Core) -> Option<StorageScreen> {
         self.changed(core)
     }
 
@@ -407,7 +412,7 @@ impl StoragePage {
     }
 
     /// Lets `storage` take an answer. A new report can still list a blob that
-    /// is gone; it counts as seen, or `synced` would ask again for ever.
+    /// is gone; it counts as seen, or `follow` would ask again for ever.
     fn take(&mut self, core: &Core, answer: impl FnOnce(&mut Storage)) -> Option<StorageScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
@@ -701,6 +706,13 @@ mod tests {
             )
         }
 
+        /// What the worker does after the replica changed: the page follows
+        /// the change, then answers with its screen if that changed.
+        fn synced(&mut self) -> Option<StorageScreen> {
+            self.page.follow(&self.core);
+            self.page.synced(&self.core)
+        }
+
         /// The ids of the two reports asked for: the server's, this device's.
         fn both_asked(&self) -> (u64, u64) {
             match self.asked()[..] {
@@ -797,7 +809,7 @@ mod tests {
             ]
         );
         assert!(screen.rows[0].session.unwrap().opens);
-        assert_eq!(f.call(|page, modules| page.synced(modules.core)), None);
+        assert_eq!(f.synced(), None);
     }
 
     #[test]
@@ -901,12 +913,14 @@ mod tests {
                 by: DeviceId::new(),
             },
         );
-        f.call(|page, modules| page.synced(modules.core));
+        let _ = f.call(|page, modules| page.synced(modules.core));
+        assert_eq!(f.asked(), [], "the screen asks for nothing");
+        f.call(|page, modules| page.follow(modules.core));
         let (req, _) = f.both_asked();
         // The new report still lists it, and that asks for nothing.
         let stale = report(&[session], &[blob]);
         f.call(|page, modules| page.reported(req, Ok(stale), modules.core));
-        f.call(|page, modules| page.synced(modules.core));
+        f.synced();
         assert_eq!(f.asked(), []);
     }
 
@@ -1018,7 +1032,7 @@ mod tests {
         f.asked();
         f.page.close(2);
         assert_eq!(f.call(|page, modules| page.refresh(modules.core)), None);
-        assert_eq!(f.call(|page, modules| page.synced(modules.core)), None);
+        assert_eq!(f.synced(), None);
         assert_eq!(f.asked(), []);
     }
 }

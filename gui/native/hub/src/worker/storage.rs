@@ -120,8 +120,14 @@ pub(crate) fn reclaim_step(shared: &Shared, page: &mut StoragePage, req: u64) ->
     outs(page.reclaim_step(req, &shared.core))
 }
 
+/// Has the page follow the replica's change: a blob of its report gone since
+/// its last look asks for the reports again. Before the follows.
+pub(crate) fn follow(shared: &Shared, page: &mut StoragePage) {
+    page.follow(&shared.core);
+}
+
 /// The storage screen after the replica changed, for a follow; `None` while
-/// closed.
+/// closed. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut StoragePage) -> Option<Out> {
     page.synced(&shared.core).map(shown).map(Out::Storage)
 }

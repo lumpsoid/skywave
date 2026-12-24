@@ -68,8 +68,14 @@ pub(crate) fn listed(
     screen.map(shown).map(Out::Worktrees).into_iter().collect()
 }
 
+/// Has the page follow the replica's change: a worktree removed since its
+/// last look asks for the list again. Before the follows.
+pub(crate) fn follow(shared: &Shared, page: &mut WorktreesPage) {
+    page.follow(&shared.core);
+}
+
 /// The worktrees screen after the replica changed, for a follow; `None` while
-/// closed.
+/// closed. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut WorktreesPage) -> Option<Out> {
     page.synced(&shared.core).map(shown).map(Out::Worktrees)
 }
