@@ -224,12 +224,13 @@ mod tests {
             reason: "daemon restarted".into(),
         };
         let outs = synced.worker.answer(linked(logged(session, 3, cancelled)));
+        // The page, then its notification taken down (the agent, waiting no
+        // more, may go idle and post one of its own).
+        assert_eq!(outs.first(), Some(&empty()), "{outs:?}");
         assert!(
-            matches!(
-                &outs[..],
-                [list, Out::Alert(crate::signals::AlertShown::Dismiss { .. })] if *list == empty()
-            ),
-            "the page, then its notification taken down: {outs:?}"
+            outs.iter()
+                .any(|out| matches!(out, Out::Alert(crate::signals::AlertShown::Dismiss { .. }))),
+            "{outs:?}"
         );
         assert_eq!(synced.worker.answer(next_request()), [], "nothing new");
     }

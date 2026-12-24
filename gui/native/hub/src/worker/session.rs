@@ -2876,9 +2876,18 @@ mod tests {
             command_id,
         };
         let message = SessionPageError::NotEdited.to_string();
+        let outs = answer(&mut synced, edit);
         assert_eq!(
-            answer(&mut synced, edit),
-            [Out::Session(SessionShown::Failed { message })]
+            outs.first(),
+            Some(&Out::Session(SessionShown::Failed { message }))
+        );
+        // A refused write resyncs the replica, which counts as a change: the
+        // page may follow it with its screen, which keeps the failure shown.
+        assert!(
+            outs[1..]
+                .iter()
+                .all(|out| matches!(out, Out::Session(SessionShown::Page { .. }))),
+            "{outs:?}"
         );
         assert_eq!(queued(&synced).len(), 1, "still on its way");
     }
