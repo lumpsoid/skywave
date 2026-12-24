@@ -29,10 +29,11 @@ use skywave_proto::{
 };
 use skywave_replica::{
     Action, Backoff, BlobBody, BlobChange, BlobDownload, BlobPolicy, BlobState, BlobStatus,
-    BoxFuture, Connector, Core, DeviceRef, Entry, ExpectedRun, FullView, Identity, Link, PairError,
-    Paired, Screen, Seam, ServerAddress, Store, TimelineItem, Transport, TransportError, blob_dir,
+    BoxFuture, Connector, Core, DeviceRef, Entry, ExpectedRun, FullView, Identity, Link,
+    LinkEndpoints, LinkOnly, PairError, Paired, Screen, Seam, ServerAddress, Store, TimelineItem,
+    Transport, TransportError, blob_dir,
 };
-use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::Rng;
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript, Step};
@@ -397,7 +398,7 @@ struct Spy {
     dropped: Arc<Mutex<Vec<BlobId>>>,
     /// The newest transport the engine built, to send commands the core
     /// has no action for yet.
-    transport: Arc<Mutex<Option<Arc<dyn Transport>>>>,
+    transport: Arc<Mutex<Option<Arc<HttpsTransport>>>>,
 }
 
 impl Spy {
@@ -447,71 +448,70 @@ fn https() -> HttpsConnector {
 }
 
 impl Connector for Spy {
+    type Transport = LinkOnly<Spied>;
+
     fn connect(
         &self,
         address: &ServerAddress,
         identity: &dyn Identity,
         run: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
+    ) -> Result<Arc<LinkOnly<Spied>>, TransportError> {
         let inner = https().connect(address, identity, run)?;
         *self.transport.lock().unwrap() = Some(inner.clone());
-        Ok(Arc::new(Spied {
+        Ok(Arc::new(LinkOnly(Spied {
             inner,
             spy: self.clone(),
-        }))
+        })))
     }
 
-    fn pair<'a>(
-        &'a self,
-        address: &'a ServerAddress,
-        code: &'a str,
-        fingerprint: &'a str,
-        device_name: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        Box::pin(async move { https().pair(address, code, fingerprint, device_name).await })
+    async fn pair(
+        &self,
+        address: &ServerAddress,
+        code: &str,
+        fingerprint: &str,
+        device_name: &str,
+    ) -> Result<Paired, PairError> {
+        https().pair(address, code, fingerprint, device_name).await
     }
 }
 
+/// Serves the link's endpoints from the real server, noting every blob
+/// request; no other endpoint.
 struct Spied {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     spy: Spy,
 }
 
-impl Transport for Spied {
-    fn hello(
+impl LinkEndpoints for Spied {
+    async fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        self.inner.hello(since)
+    ) -> Result<HelloResponse, TransportError> {
+        self.inner.hello(since).await
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-        self.inner.send_command(command)
+    async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+        self.inner.send_command(command).await
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-        self.inner.events(query)
+    async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+        self.inner.events(query).await
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        Box::pin(async move {
-            self.spy.froms.lock().unwrap().push(from);
-            self.spy.ids.lock().unwrap().push(id);
-            let mut download = self.inner.blob(id, from).await?;
-            if let Some(flowing) = &self.spy.flowing {
-                download.body = Box::new(Held {
-                    inner: download.body,
-                    flowing: flowing.clone(),
-                    chunks: 0,
-                    id,
-                    dropped: self.spy.dropped.clone(),
-                });
-            }
-            Ok(download)
-        })
+    async fn blob(&self, id: BlobId, from: u64) -> Result<BlobDownload, TransportError> {
+        self.spy.froms.lock().unwrap().push(from);
+        self.spy.ids.lock().unwrap().push(id);
+        let mut download = self.inner.blob(id, from).await?;
+        if let Some(flowing) = &self.spy.flowing {
+            download.body = Box::new(Held {
+                inner: download.body,
+                flowing: flowing.clone(),
+                chunks: 0,
+                id,
+                dropped: self.spy.dropped.clone(),
+            });
+        }
+        Ok(download)
     }
 }
 
@@ -565,9 +565,9 @@ impl Client {
             },
             jitter: Jitter::random(),
             device_name: Some("blob test".into()),
-            ..EngineConfig::new(spy.clone())
+            ..EngineConfig::default()
         };
-        let (core, running) = Running::open(dir, config);
+        let (core, running) = Running::open(dir, spy.clone(), config);
         let views = running.views();
         Client {
             seam: core.seam(),

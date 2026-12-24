@@ -177,7 +177,7 @@ impl Tui {
             ..config()
         };
         let (sent, beside) = std::sync::mpsc::channel();
-        let client = Client::open(dir.path(), config, sent).unwrap();
+        let client = Client::open(dir.path(), https(), config, sent).unwrap();
         // On a thread of its own, as in `run`; it ends with the client.
         let (tx, events) = mpsc::unbounded_channel();
         std::thread::spawn(move || {
@@ -319,12 +319,17 @@ fn config() -> EngineConfig {
         },
         jitter: Jitter::random(),
         device_name: Some("tui test".into()),
-        ..EngineConfig::new(HttpsConnector::new(TransportConfig {
-            connect_timeout: SOON,
-            request_timeout: SOON,
-            ..TransportConfig::default()
-        }))
+        ..EngineConfig::default()
     }
+}
+
+/// The real way to a server, with short timeouts.
+fn https() -> HttpsConnector {
+    HttpsConnector::new(TransportConfig {
+        connect_timeout: SOON,
+        request_timeout: SOON,
+        ..TransportConfig::default()
+    })
 }
 
 fn ctrl(c: char) -> KeyEvent {

@@ -173,7 +173,7 @@ use skywave_replica::identity::Identity;
 use skywave_replica::model::{
     BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, PendingCrop, ServerAddress,
 };
-use skywave_replica::transport::{ExpectedRun, Transport, TransportError};
+use skywave_replica::transport::{Connector, ExpectedRun, Transport, TransportError};
 use skywave_replica::view::BlobId;
 use skywave_replica::{
     BlobAnswer, BlobAsk, LinkServer, OpenedBlob, SyncReport, blob_dir, part_path, remove_blob_files,
@@ -540,10 +540,34 @@ pub(crate) struct BlobCtx {
     queue: Arc<BlobQueue>,
 }
 
-/// Downloads queued blobs until stopped: two of any kind at a time, plus
-/// one the user asked for.
-pub(crate) async fn run_downloader(ctx: BlobCtx) -> Infallible {
-    let transport = OnceCell::new();
+/// The downloader's own transport, which its connector builds on first use
+/// and every worker shares.
+struct OwnTransport<'a, C: Connector> {
+    connector: &'a C,
+    built: OnceCell<Arc<C::Transport>>,
+}
+
+impl<C: Connector> OwnTransport<'_, C> {
+    /// The transport, built now unless it was already.
+    async fn get(&self, ctx: &BlobCtx) -> Result<&C::Transport, TransportError> {
+        let built = self
+            .built
+            .get_or_try_init(|| async {
+                self.connector
+                    .connect(&ctx.address, ctx.identity.as_ref(), &ctx.run)
+            })
+            .await?;
+        Ok(built)
+    }
+}
+
+/// Downloads queued blobs, over a transport `connector` builds, until
+/// stopped: two of any kind at a time, plus one the user asked for.
+pub(crate) async fn run_downloader(ctx: BlobCtx, connector: &impl Connector) -> Infallible {
+    let transport = OwnTransport {
+        connector,
+        built: OnceCell::new(),
+    };
     let (never, _, _) = tokio::join!(
         worker(&ctx, &transport, Slot::Any),
         worker(&ctx, &transport, Slot::Any),
@@ -554,7 +578,11 @@ pub(crate) async fn run_downloader(ctx: BlobCtx) -> Infallible {
 
 /// Takes one blob after the other and does with it what [`Queue::first`]
 /// says.
-async fn worker(ctx: &BlobCtx, transport: &OnceCell<Arc<dyn Transport>>, slot: Slot) -> Infallible {
+async fn worker(
+    ctx: &BlobCtx,
+    transport: &OwnTransport<'_, impl Connector>,
+    slot: Slot,
+) -> Infallible {
     loop {
         let mut claim = ctx.queue.next(slot).await;
         let facts = ctx.replica.facts(BlobAsk::Facts(claim.item.id)).await;
@@ -574,7 +602,7 @@ async fn worker(ctx: &BlobCtx, transport: &OnceCell<Arc<dyn Transport>>, slot: S
 /// [`Tries::failed`] decides what each failure means.
 async fn download(
     ctx: &BlobCtx,
-    transport: &OnceCell<Arc<dyn Transport>>,
+    transport: &OwnTransport<'_, impl Connector>,
     slot: Slot,
     mut claim: Claim<'_>,
 ) {
@@ -744,7 +772,7 @@ async fn make_crop(ctx: &BlobCtx, crop: PendingCrop) -> Result<(), FetchError> {
 /// got; checking and completing a whole file is never cut short.
 async fn fetch(
     ctx: &BlobCtx,
-    transport: &OnceCell<Arc<dyn Transport>>,
+    transport: &OwnTransport<'_, impl Connector>,
     item: &Queued,
     lease_out: &mut Option<BlobLease>,
     progressed: &mut bool,
@@ -789,13 +817,7 @@ async fn fetch(
         return complete(ctx, id, lease, &part, &done, &record).await;
     }
 
-    let transport = transport
-        .get_or_try_init(|| async {
-            ctx.config
-                .connector
-                .connect(&ctx.address, ctx.identity.as_ref(), &ctx.run)
-        })
-        .await?;
+    let transport = transport.get(ctx).await?;
     // Dropped first, here and below: a blob dropped meanwhile takes no
     // more bytes, however fast they come.
     let asked = tokio::select! {
@@ -986,6 +1008,7 @@ mod tests {
     };
 
     use super::*;
+    use skywave_replica::LinkEndpoints;
     use skywave_replica::identity::PairedCredentials;
     use skywave_replica::transport::{BlobBody, BlobDownload, BoxFuture};
     use skywave_replica::view::{
@@ -1043,60 +1066,51 @@ mod tests {
         }
     }
 
-    impl Transport for BlobServer {
-        fn hello(
+    impl LinkEndpoints for BlobServer {
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        ) -> Result<HelloResponse, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn send_command<'a>(
-            &'a self,
-            _command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        async fn send_command(&self, _command: &Command) -> Result<CommandResult, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn events(&self, _query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        async fn events(&self, _query: EventsQuery) -> Result<EventBatch, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn blob(
-            &self,
-            id: ProtoBlobId,
-            from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async move {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                let hold = self.held.lock().unwrap().get(&id).copied();
-                match hold {
-                    Some(Hold::Stall) => return std::future::pending().await,
-                    Some(Hold::Offline) => return Err(TransportError::Io("offline".into())),
-                    None => {}
-                }
-                self.froms.lock().unwrap().push(from);
-                if let Some(hook) = self.on_blob.lock().unwrap().take() {
-                    hook();
-                }
-                let rest = &self.content[from as usize..];
-                let mut chunks: VecDeque<_> = rest
-                    .chunks(self.chunk)
-                    .map(|c| Ok(Bytes::copy_from_slice(c)))
-                    .collect();
-                if let Some(after) = self.break_after.lock().unwrap().take() {
-                    chunks.truncate(after);
-                    chunks.push_back(Err(TransportError::Io("cut".into())));
-                }
-                Ok(BlobDownload {
-                    offset: from,
-                    total: self.total,
-                    body: Box::new(Chunks {
-                        chunks,
-                        served: 0,
-                        mid_body: self.mid_body.lock().unwrap().take(),
-                    }),
-                })
+        async fn blob(&self, id: ProtoBlobId, from: u64) -> Result<BlobDownload, TransportError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let hold = self.held.lock().unwrap().get(&id).copied();
+            match hold {
+                Some(Hold::Stall) => return std::future::pending().await,
+                Some(Hold::Offline) => return Err(TransportError::Io("offline".into())),
+                None => {}
+            }
+            self.froms.lock().unwrap().push(from);
+            if let Some(hook) = self.on_blob.lock().unwrap().take() {
+                hook();
+            }
+            let rest = &self.content[from as usize..];
+            let mut chunks: VecDeque<_> = rest
+                .chunks(self.chunk)
+                .map(|c| Ok(Bytes::copy_from_slice(c)))
+                .collect();
+            if let Some(after) = self.break_after.lock().unwrap().take() {
+                chunks.truncate(after);
+                chunks.push_back(Err(TransportError::Io("cut".into())));
+            }
+            Ok(BlobDownload {
+                offset: from,
+                total: self.total,
+                body: Box::new(Chunks {
+                    chunks,
+                    served: 0,
+                    mid_body: self.mid_body.lock().unwrap().take(),
+                }),
             })
         }
     }
@@ -1254,18 +1268,25 @@ mod tests {
             }
         }
 
-        fn ctx(&self) -> BlobCtx {
-            self.ctx_backing_off(Duration::from_millis(1), Duration::from_millis(5))
+        /// The downloader over this fixture's server.
+        fn downloader(&self) -> impl Future<Output = Infallible> + Send + 'static {
+            self.downloader_backing_off(Duration::from_millis(1), Duration::from_millis(5))
+        }
+
+        fn downloader_backing_off(
+            &self,
+            base: Duration,
+            cap: Duration,
+        ) -> impl Future<Output = Infallible> + Send + 'static {
+            let ctx = self.ctx_backing_off(base, cap);
+            let connector = FakeConnector::link(self.server.clone());
+            async move { run_downloader(ctx, &connector).await }
         }
 
         fn ctx_backing_off(&self, base: Duration, cap: Duration) -> BlobCtx {
-            let server = self.server.clone();
             let config = EngineConfig {
                 backoff: Backoff { base, cap },
                 jitter: Jitter::fixed(1.0),
-                connector: FakeConnector::answering(move || {
-                    Ok(server.clone() as Arc<dyn Transport>)
-                }),
                 ..EngineConfig::default()
             };
             self.downloads.ctx(
@@ -1282,7 +1303,7 @@ mod tests {
 
         /// Runs the downloader until the blob's status satisfies `done`.
         async fn run_until(&self, done: impl Fn(&BlobStatus) -> bool) {
-            let downloader = tokio::spawn(run_downloader(self.ctx()));
+            let downloader = tokio::spawn(self.downloader());
             tokio::time::timeout(Duration::from_secs(10), async {
                 while !done(&self.status()) || !lock(&self.queue.queue).held().is_empty() {
                     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1400,7 +1421,7 @@ mod tests {
             let held = self.held_blobs(3, 2, hold);
             self.queue.set_policy(BlobPolicy::Eager, &[]);
             self.queue.registered(&held);
-            let downloader = tokio::spawn(run_downloader(self.ctx()));
+            let downloader = tokio::spawn(self.downloader());
             tokio::time::timeout(Duration::from_secs(10), async {
                 while lock(&self.queue.queue).held().len() < 2
                     || self.server.calls.load(Ordering::SeqCst) < 2
@@ -1503,7 +1524,7 @@ mod tests {
         let f = Fixture::new(bytes.len() as u64, bytes.clone(), bytes.len() as u64);
         let (crop, made) = f.held_and_cropped(3, &[LineSpan { first: 2, count: 5 }]);
         f.queue.want(crop.into);
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         f.until_crop_ended(crop).await;
         f.queue.local_crops(&[crop]);
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -1533,7 +1554,7 @@ mod tests {
         f.queue.set_policy(BlobPolicy::Eager, &[]);
         f.queue.registered(&held);
         let minute = Duration::from_secs(60);
-        let downloader = tokio::spawn(run_downloader(f.ctx_backing_off(minute, minute)));
+        let downloader = tokio::spawn(f.downloader_backing_off(minute, minute));
         tokio::time::timeout(Duration::from_secs(10), async {
             while lock(&f.queue.queue).held().len() < 2 || f.server.calls.load(Ordering::SeqCst) < 2
             {
@@ -1585,7 +1606,7 @@ mod tests {
         };
         std::fs::write(&path, bytes.to_ascii_uppercase()).unwrap();
         f.queue.local_crops(&[crop]);
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         f.until_crop_ended(crop).await;
         downloader.abort();
 
@@ -1722,7 +1743,7 @@ mod tests {
         *f.server.break_after.lock().unwrap() = Some(2);
         lock(&FULL_REPLICA).push((f.blob.id, 0));
         f.queue.want(f.blob.id);
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("paused", || f.paused_idle()).await;
         assert!(f.takes_nothing().await);
         assert_eq!(f.server.calls.load(Ordering::SeqCst), 1, "not retried");
@@ -1754,7 +1775,7 @@ mod tests {
             late: true,
         });
         f.queue.want(f.blob.id);
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("paused", || f.paused_idle()).await;
         downloader.abort();
         let _ = downloader.await;
@@ -1783,7 +1804,7 @@ mod tests {
         fill_disk(f.blob.id, 2500);
         f.queue
             .set_policy(BlobPolicy::Eager, &f.seam.blobs().unwrap());
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("paused", || f.paused_idle()).await;
 
         let kept = BlobStatus::Downloading {
@@ -1835,7 +1856,7 @@ mod tests {
         let f = Fixture::new(5000, content(5000), 5000);
         fill_disk(f.blob.id, 2500);
         f.queue.want(f.blob.id);
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("paused", || f.paused_idle()).await;
         assert_eq!(waiting(&f.queue), [(f.blob.id, true)]);
 
@@ -1918,7 +1939,7 @@ mod tests {
         let promised = ContentHash::of(b"other content");
         let mut f = Fixture::hashed(5000, promised, content(5000), 5000);
         f.queue.want(f.blob.id);
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         tokio::time::timeout(Duration::from_secs(10), async {
             while f.server.calls.load(Ordering::SeqCst) < 2
                 || !lock(&f.queue.queue).held().is_empty()
@@ -2144,7 +2165,7 @@ mod tests {
                 .unwrap();
         }));
         f.queue.want(f.blob.id);
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         tokio::time::timeout(Duration::from_secs(10), async {
             while f.server.calls.load(Ordering::SeqCst) == 0
                 || !lock(&f.queue.queue).held().is_empty()
@@ -2261,7 +2282,7 @@ mod tests {
             assert_eq!(downloads, [again.id]);
             queue.want(again.id);
         }));
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         let status = || f.seam.blob(blob.id).unwrap().map(|b| b.status);
         tokio::time::timeout(Duration::from_secs(10), async {
             while !matches!(status(), Some(BlobStatus::Available { .. }))
@@ -2323,7 +2344,7 @@ mod tests {
         f.queue.set_policy(BlobPolicy::Eager, &[]);
         f.queue.registered(&[f.blob.id]);
         let hour = Duration::from_secs(3600);
-        let downloader = tokio::spawn(run_downloader(f.ctx_backing_off(hour, hour)));
+        let downloader = tokio::spawn(f.downloader_backing_off(hour, hour));
         tokio::time::timeout(Duration::from_secs(10), async {
             while f.server.calls.load(Ordering::SeqCst) < 1 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -2537,7 +2558,7 @@ mod tests {
         f.queue
             .set_policy(BlobPolicy::Eager, &f.seam.blobs().unwrap());
         f.on_demand_mid_body();
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("stopped", || f.stopped_idle()).await;
         let stopped = BlobStatus::Stopped {
             got: 2000,
@@ -2588,7 +2609,7 @@ mod tests {
         let f = Fixture::new(5000, content(5000), 5000);
         f.queue.want(f.blob.id);
         f.cancel_mid_body();
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("stopped", || f.stopped_idle()).await;
         let BlobStatus::Stopped { got, path } = f.status() else {
             panic!("expected Stopped, got {:?}", f.status())
@@ -2616,7 +2637,7 @@ mod tests {
         f.queue
             .set_policy(BlobPolicy::Eager, &f.seam.blobs().unwrap());
         f.cancel_mid_body();
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("stopped", || f.stopped_idle()).await;
         assert!(waiting(&f.queue).is_empty(), "not queued again");
         assert!(f.takes_nothing().await);
@@ -2649,9 +2670,9 @@ mod tests {
             server.held.lock().unwrap().insert(id, Hold::Offline);
         }));
         f.queue.want(id);
-        let downloader = tokio::spawn(run_downloader(
-            f.ctx_backing_off(Duration::from_secs(60), Duration::from_secs(60)),
-        ));
+        let downloader = tokio::spawn(
+            f.downloader_backing_off(Duration::from_secs(60), Duration::from_secs(60)),
+        );
         // The second try, on the Wanted worker, fails too: it is then in
         // its wait.
         until("retrying offline", || {
@@ -2683,7 +2704,7 @@ mod tests {
         }));
         f.queue
             .set_policy(BlobPolicy::Eager, &f.seam.blobs().unwrap());
-        let downloader = tokio::spawn(run_downloader(f.ctx()));
+        let downloader = tokio::spawn(f.downloader());
         until("retrying offline", || {
             f.server.calls.load(Ordering::SeqCst) >= 3
         })

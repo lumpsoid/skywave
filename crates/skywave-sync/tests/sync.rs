@@ -23,15 +23,19 @@ use std::time::Duration;
 
 use chrono::Utc;
 use skywave_proto::{
-    BlobId, Command, CommandId, CommandKind, CommandResult, ConversationsResult, Event, EventBatch,
-    EventKind, EventsQuery, HelloResponse, RejectReason, Seq, SessionId, SessionState,
+    BlobId, ChangesResult, Command, CommandId, CommandKind, CommandResult, ContentHash,
+    ConversationsResult, DirsResult, Event, EventBatch, EventKind, EventsQuery, FileResult,
+    HelloResponse, ListResult, LogResult, LoginFinish, LoginFinishResult, LoginStartResult,
+    RejectReason, Seq, SessionId, SessionState, StorageReport, TranscribeRequest, TranscribeResult,
+    UploadResult, UsageLimitsResult, WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Core, Decision, Entry, FailReason,
-    Link, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing, PendingChange, Route, Screen,
-    SessionRow, TimelineItem, Transport, TransportError,
+    Action, ApprovalStatus, BlobDownload, BlobStatus, Core, Decision, Entry, FailReason, Link,
+    LinkEndpoints, LinkOnly, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing,
+    PendingChange, Route, Screen, SessionRow, StagedUpload, TimelineItem, Transport,
+    TransportError, UploadFile,
 };
-use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
 use skywave_sync::EngineConfig;
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
@@ -343,9 +347,9 @@ async fn dropped_link_catches_up_without_gaps() {
     assert_same_log(&daemon.events(), &client.local_events());
 }
 
-/// Counts every request made through the wrapped transport.
+/// Counts every request made through the wrapped transport, as it is made.
 struct Counting {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     calls: Arc<AtomicUsize>,
 }
 
@@ -355,29 +359,36 @@ impl Counting {
     }
 }
 
-impl Transport for Counting {
+impl LinkEndpoints for Counting {
     fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
+    ) -> impl Future<Output = Result<HelloResponse, TransportError>> + Send {
         self.tick();
         self.inner.hello(since)
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
+    fn send_command(
+        &self,
+        command: &Command,
+    ) -> impl Future<Output = Result<CommandResult, TransportError>> + Send {
         self.tick();
         self.inner.send_command(command)
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
+    fn events(
+        &self,
+        query: EventsQuery,
+    ) -> impl Future<Output = Result<EventBatch, TransportError>> + Send {
         self.tick();
         self.inner.events(query)
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
+    fn blob(
+        &self,
+        id: BlobId,
+        from: u64,
+    ) -> impl Future<Output = Result<BlobDownload, TransportError>> + Send {
         self.tick();
         self.inner.blob(id, from)
     }
@@ -391,15 +402,15 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
     let proxy = proxy(&daemon).await;
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
-    let mut client = Client::open(EngineConfig {
-        connector: wrapping(transport(), move |inner| {
-            Arc::new(Counting {
+    let mut client = Client::open_via(
+        wrapping(transport(), move |inner| {
+            LinkOnly(Counting {
                 inner,
                 calls: counter.clone(),
             })
         }),
-        ..config()
-    });
+        config(),
+    );
     daemon.pair(&mut client, &proxy.address()).await;
     let device = client.seam.pairing().unwrap().credentials.device_id;
 
@@ -1511,44 +1522,39 @@ async fn the_shell_flag_from_hello_is_kept_for_offline() {
 /// `hold` first waits for a permit of its semaphore. Everything else goes
 /// to the real server.
 struct ServerErrorFor {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     text: &'static str,
     sends: Arc<AtomicUsize>,
     hold: Option<(usize, Arc<tokio::sync::Semaphore>)>,
 }
 
-impl Transport for ServerErrorFor {
-    fn hello(
+impl LinkEndpoints for ServerErrorFor {
+    async fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        self.inner.hello(since)
+    ) -> Result<HelloResponse, TransportError> {
+        self.inner.hello(since).await
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
+    async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
         if !matches!(&command.kind, CommandKind::SendMessage { text, .. } if text == self.text) {
-            return self.inner.send_command(command);
+            return self.inner.send_command(command).await;
         }
-        Box::pin(async move {
-            let n = self.sends.fetch_add(1, Ordering::SeqCst) + 1;
-            if let Some((at, gate)) = &self.hold
-                && n == *at
-            {
-                gate.acquire().await.unwrap().forget();
-            }
-            Err(TransportError::BadStatus(503))
-        })
+        let n = self.sends.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some((at, gate)) = &self.hold
+            && n == *at
+        {
+            gate.acquire().await.unwrap().forget();
+        }
+        Err(TransportError::BadStatus(503))
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-        self.inner.events(query)
+    async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+        self.inner.events(query).await
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        self.inner.blob(id, from)
+    async fn blob(&self, id: BlobId, from: u64) -> Result<BlobDownload, TransportError> {
+        self.inner.blob(id, from).await
     }
 }
 
@@ -1559,17 +1565,17 @@ fn server_error_for(
     sends: Arc<AtomicUsize>,
     hold: Option<(usize, Arc<tokio::sync::Semaphore>)>,
 ) -> Client {
-    Client::open(EngineConfig {
-        connector: wrapping(transport(), move |inner| {
-            Arc::new(ServerErrorFor {
+    Client::open_via(
+        wrapping(transport(), move |inner| {
+            LinkOnly(ServerErrorFor {
                 inner,
                 text,
                 sends: sends.clone(),
                 hold: hold.clone(),
             })
         }),
-        ..config()
-    })
+        config(),
+    )
 }
 
 /// The pending item for the command `id` in `session`'s timeline, as
@@ -1979,15 +1985,17 @@ async fn a_restart_with_the_whole_log_carries_on() {
 /// long-poll waits as long as the server lets it: the one in flight stays
 /// on the server it reached while the next request goes wherever the proxy
 /// points.
-fn fresh_connections() -> EngineConfig {
-    EngineConfig {
-        wait_secs: 60,
-        connector: Arc::new(HttpsConnector::new(TransportConfig {
+fn fresh_connections() -> Client {
+    Client::open_via(
+        HttpsConnector::new(TransportConfig {
             max_idle: 0,
             ..transport()
-        })),
-        ..config()
-    }
+        }),
+        EngineConfig {
+            wait_secs: 60,
+            ..config()
+        },
+    )
 }
 
 /// Queues a session the device creates, without waiting for it, and
@@ -2013,7 +2021,7 @@ async fn a_command_reaching_a_rolled_back_run_is_refused_and_the_link_stops() {
     let agent = FakeAgent::new(FakeScript::new());
     let old = Daemon::start(agent.clone()).await;
     let proxy = proxy(&old).await;
-    let mut client = Client::open(fresh_connections());
+    let mut client = fresh_connections();
     old.pair(&mut client, &proxy.address()).await;
     client.create_session(&old).await;
     old.settle(&[&client], SOON).await;
@@ -2059,7 +2067,7 @@ async fn a_command_reaching_a_restarted_run_is_sent_again_after_its_hello() {
     let agent = FakeAgent::new(FakeScript::new());
     let old = Daemon::start(agent.clone()).await;
     let proxy = proxy(&old).await;
-    let mut client = Client::open(fresh_connections());
+    let mut client = fresh_connections();
     old.pair(&mut client, &proxy.address()).await;
     client.create_session(&old).await;
     old.settle(&[&client], SOON).await;
@@ -2118,10 +2126,11 @@ impl PollHold {
     }
 }
 
-/// Passes everything on, noting how every blob download and conversation
-/// listing went, and holding long-polls as `polls` says.
+/// Passes the link's endpoints and conversation listings on, noting how
+/// every blob download and conversation listing went, and holding
+/// long-polls as `polls` says. It serves no other endpoint.
 struct Answered {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     answers: Arc<Answers>,
     polls: Arc<PollHold>,
 }
@@ -2134,45 +2143,108 @@ impl Answered {
 }
 
 impl Transport for Answered {
-    fn hello(
+    async fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        self.inner.hello(since)
+    ) -> Result<HelloResponse, TransportError> {
+        self.inner.hello(since).await
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-        self.inner.send_command(command)
+    async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+        self.inner.send_command(command).await
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-        Box::pin(async move {
-            let mut released = self.polls.hold.subscribe();
-            if *released.borrow_and_update() {
-                self.polls.held.send_modify(|n| *n += 1);
-                let _ = released.wait_for(|hold| !*hold).await;
-            }
-            self.inner.events(query).await
-        })
+    async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+        let mut released = self.polls.hold.subscribe();
+        if *released.borrow_and_update() {
+            self.polls.held.send_modify(|n| *n += 1);
+            let _ = released.wait_for(|hold| !*hold).await;
+        }
+        self.inner.events(query).await
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        Box::pin(async move {
-            let result = self.inner.blob(id, from).await;
-            self.note("blob", &result);
-            result
-        })
+    async fn blob(&self, id: BlobId, from: u64) -> Result<BlobDownload, TransportError> {
+        let result = self.inner.blob(id, from).await;
+        self.note("blob", &result);
+        result
     }
 
-    fn list_conversations(&self) -> BoxFuture<'_, Result<ConversationsResult, TransportError>> {
-        Box::pin(async move {
-            let result = self.inner.list_conversations().await;
-            self.note("conversations", &result);
-            result
-        })
+    async fn list_conversations(&self) -> Result<ConversationsResult, TransportError> {
+        let result = self.inner.list_conversations().await;
+        self.note("conversations", &result);
+        result
+    }
+
+    async fn list_dirs(&self, _: &str) -> Result<DirsResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn storage_report(&self) -> Result<StorageReport, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn storage_reclaim(&self) -> Result<StorageReport, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn worktrees(&self) -> Result<WorktreeList, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn usage_limits(&self) -> Result<UsageLimitsResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn login_start(&self) -> Result<LoginStartResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn login_finish(&self, _: &LoginFinish) -> Result<LoginFinishResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn transcribe(&self, _: &TranscribeRequest) -> Result<TranscribeResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_changes(&self, _: &WorkdirQuery) -> Result<ChangesResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_log(&self, _: &WorkdirQuery) -> Result<LogResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_list(&self, _: &WorkdirQuery) -> Result<ListResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_file(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_download(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn attachment_staged(&self, _: ContentHash) -> Result<StagedUpload, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn upload_attachment(
+        &self,
+        _: ContentHash,
+        _: UploadFile,
+        _: u64,
+    ) -> Result<UploadResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn write_workdir_file(
+        &self,
+        _: &WriteFileRequest,
+    ) -> Result<WriteFileResult, TransportError> {
+        Err(TransportError::NotFound)
     }
 }
 
@@ -2222,16 +2294,14 @@ async fn blobs_and_listings_follow_the_run_the_link_expects() {
         max_idle: 0,
         ..transport()
     };
-    let mut client = Client::open(EngineConfig {
-        connector: wrapping(fresh, move |inner| {
-            Arc::new(Answered {
-                inner,
-                answers: noted.clone(),
-                polls: holding.clone(),
-            })
+    let mut client = Client::open_via(
+        wrapping(fresh, move |inner| Answered {
+            inner,
+            answers: noted.clone(),
+            polls: holding.clone(),
         }),
-        ..config()
-    });
+        config(),
+    );
     old.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&old).await;
     let idle = |events: &[Event]| {

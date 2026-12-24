@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{Core, CoreError, OwnerRequest, SyncInbox, SyncReport};
+use skywave_replica::{Connector, Core, CoreError, OwnerRequest, SyncInbox, SyncReport};
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 
 /// How long closing waits for engine work in the middle of a step.
@@ -65,11 +65,12 @@ pub struct Client {
 }
 
 impl Client {
-    /// Opens the core over `data_dir` and starts its engine, tuned by
-    /// `config`. Each report the owner writes, and what panics beside the
-    /// core, is sent to `events`.
+    /// Opens the core over `data_dir` and starts its engine, reaching the
+    /// server through `connector` and tuned by `config`. Each report the
+    /// owner writes, and what panics beside the core, is sent to `events`.
     pub fn open(
         data_dir: &Path,
+        connector: impl Connector + 'static,
         config: EngineConfig,
         events: Sender<ClientEvent>,
     ) -> Result<Client, OpenError> {
@@ -102,6 +103,7 @@ impl Client {
         let reported = client.to_owner.clone();
         let engine = SyncEngine::start(
             start,
+            connector,
             config,
             waiting,
             move |report| drop(reported.send(ToOwner::Report(report))),

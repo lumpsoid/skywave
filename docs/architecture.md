@@ -1088,14 +1088,17 @@ with, and the owner hands it to `SyncInbox::serve`.
 The head runs what goes beside the core, and stops it before
 `Core::close`:
 
-- The sync engine of `skywave-sync`, `SyncEngine::start(start, config,
-  requests, reports, failed)`, on a tokio runtime of its own. `Core::open` returns what it starts
+- The sync engine of `skywave-sync`, `SyncEngine::start(start, connector,
+  config, requests, reports, failed)`, on a tokio runtime of its own. `Core::open` returns what it starts
   from as plain values (`EngineStart`: the data dir, the paired server, the
   blobs to download), and `engine_requests()` makes the queue that carries the
   core's `Request`s to it. The engine holds no handle to the core. The
-  `Connector` in its config is its only way to a server: it builds each
+  `Connector` it is started with is its only way to a server: it builds each
   `Transport` and pairs. The real one is `HttpsConnector`, in
-  `skywave-replica-https`.
+  `skywave-replica-https`, and the only one that ships, so both traits are
+  dispatched statically and every endpoint is required (no default answers);
+  tests use the fakes behind the replica's `fakes` feature (`LinkOnly`,
+  `Offline`).
 - The `SyncInbox`, which writes what the engine reports: the GUI hub's worker
   runs it (see **The worker**), the TUI a thread of its own (`Client`), which
   tells the TUI's loop after each report it wrote (`ClientEvent::Synced`).

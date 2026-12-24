@@ -8,7 +8,7 @@
     reason = "an integration test: a failed step fails the test"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -17,8 +17,8 @@ use chrono::{TimeZone, Utc};
 use skywave_proto::{
     BlobId, ChangesResult, Command, CommandId, CommandKind, CommandResult, ContentHash, ContextId,
     ConversationsResult, DirEntry, DirsResult, EntryKind, EventKind, EventsQuery, FileBody,
-    FileResult, HelloResponse, ListResult, LogResult, OutsideConversation, PROTOCOL_VERSION, Seq,
-    SessionId, UploadResult, WorkdirQuery, WriteFileRequest, WriteFileResult,
+    FileResult, ListResult, LogResult, OutsideConversation, PROTOCOL_VERSION, Seq, SessionId,
+    UploadResult, WorkdirQuery, WriteFileRequest, WriteFileResult,
 };
 use skywave_replica::{
     Action, BlobDownload, Core, ExpectedRun, Identity, PairError, PairedCredentials, Pairing,
@@ -203,7 +203,7 @@ async fn pair_then_talk_to_the_server_until_revoked() {
     assert_eq!(address, fx.addr);
     assert_eq!(seam.pairing().as_deref(), Some(&stored));
 
-    let transport: Arc<dyn Transport> =
+    let transport: Arc<HttpsTransport> =
         Arc::new(HttpsTransport::new(&address, &stored, config(), ExpectedRun::default()).unwrap());
     let hello = transport.hello(None).await.unwrap();
     assert_eq!(hello.device_id, stored.device_id());
@@ -349,79 +349,6 @@ async fn pair_then_talk_to_the_server_until_revoked() {
     assert_eq!(
         transport.list_dirs("").await.unwrap_err(),
         TransportError::Revoked
-    );
-}
-
-/// A transport implementing only the required calls, as one for an older
-/// server would.
-struct Old;
-
-impl Transport for Old {
-    fn hello(
-        &self,
-        _: Option<skywave_proto::RunId>,
-    ) -> skywave_replica::BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        unimplemented!()
-    }
-    fn send_command<'a>(
-        &'a self,
-        _: &'a Command,
-    ) -> skywave_replica::BoxFuture<'a, Result<CommandResult, TransportError>> {
-        unimplemented!()
-    }
-    fn events(
-        &self,
-        _: EventsQuery,
-    ) -> skywave_replica::BoxFuture<'_, Result<skywave_proto::EventBatch, TransportError>> {
-        unimplemented!()
-    }
-    fn blob(
-        &self,
-        _: BlobId,
-        _: u64,
-    ) -> skywave_replica::BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        unimplemented!()
-    }
-}
-
-/// A transport that cannot list directories, like an older server without
-/// `GET /v1/dirs` (404), answers `NotFound`: completion falls back to
-/// recent workdirs.
-#[tokio::test]
-async fn list_dirs_defaults_to_not_found() {
-    assert_eq!(Old.list_dirs("/").await, Err(TransportError::NotFound));
-}
-
-/// A transport that cannot list conversations answers `NotFound`, as a
-/// server without `GET /v1/conversations` would.
-#[tokio::test]
-async fn list_conversations_defaults_to_not_found() {
-    assert_eq!(
-        Old.list_conversations().await,
-        Err(TransportError::NotFound)
-    );
-}
-
-/// A transport that cannot stage attachments answers `NotFound`, as a
-/// server without `/v1/attachments` would.
-#[tokio::test]
-async fn attachment_calls_default_to_not_found() {
-    let sha = ContentHash::of(b"image");
-    assert_eq!(
-        Old.attachment_staged(sha).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(
-        Old.upload_attachment(
-            sha,
-            UploadFile {
-                path: PathBuf::new(),
-                len: 0,
-            },
-            0
-        )
-        .await,
-        Err(TransportError::NotFound)
     );
 }
 
@@ -1016,50 +943,6 @@ async fn a_connect_slower_than_the_connect_timeout_times_out() {
     let err = transport.hello(None).await.unwrap_err();
     assert_eq!(err, TransportError::Timeout);
     assert!(started.elapsed() < LATE, "{:?}", started.elapsed());
-}
-
-/// A transport that cannot read workdirs answers `NotFound`, as a server
-/// without the endpoints would.
-#[tokio::test]
-async fn workdir_reads_default_to_not_found() {
-    let query = WorkdirQuery {
-        session: SessionId::new(),
-        path: "src".into(),
-    };
-    assert_eq!(
-        Old.workdir_changes(&query).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(Old.workdir_log(&query).await, Err(TransportError::NotFound));
-    assert_eq!(
-        Old.workdir_list(&query).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(
-        Old.workdir_file(&query).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(
-        Old.workdir_download(&query).await,
-        Err(TransportError::NotFound)
-    );
-    let write = WriteFileRequest {
-        session: query.session,
-        path: "notes.txt".into(),
-        content: ContentHash::of(b"hello\n"),
-        replace: None,
-    };
-    assert_eq!(
-        Old.write_workdir_file(&write).await,
-        Err(TransportError::NotFound)
-    );
-}
-
-/// A transport that cannot read the worktree list answers `NotFound`, as a
-/// server without `GET /v1/worktrees` would.
-#[tokio::test]
-async fn worktrees_defaults_to_not_found() {
-    assert_eq!(Old.worktrees().await, Err(TransportError::NotFound));
 }
 
 /// The three workdir reads against a real server with a paired device,

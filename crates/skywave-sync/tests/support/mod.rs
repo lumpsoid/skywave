@@ -22,11 +22,11 @@ use skywave_proto::{
     SessionOrigin,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, Backoff, BoxFuture, Connector, Core, DeviceId, DeviceRef, Entry,
-    ExpectedRun, Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, Paired, Screen,
-    Seam, ServerAddress, SessionRow, SessionView, TimelineItem, Transport, TransportError,
+    Action, ApprovalStatus, Backoff, Connector, Core, DeviceId, DeviceRef, Entry, ExpectedRun,
+    Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, Paired, Screen, Seam,
+    ServerAddress, SessionRow, SessionView, TimelineItem, Transport, TransportError,
 };
-use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::{LinkProxy, Rng};
 use skywaved::agent::fake::{FakeAgent, FakeOutside};
@@ -412,14 +412,31 @@ pub(crate) struct Client {
 }
 
 impl Client {
+    /// A core whose engine reaches the server over HTTPS with short
+    /// timeouts ([`transport`]).
     pub(crate) fn open(config: EngineConfig) -> Client {
-        Client::open_in(tempfile::tempdir().unwrap(), config)
+        Client::open_via(https(), config)
+    }
+
+    /// A core whose engine reaches the server through `connector`.
+    pub(crate) fn open_via(connector: impl Connector + 'static, config: EngineConfig) -> Client {
+        Client::open_in_via(tempfile::tempdir().unwrap(), connector, config)
     }
 
     /// A core over the data dir a [`stop`](Client::stop)ped one left: a
     /// cold start.
     pub(crate) fn open_in(dir: TempDir, config: EngineConfig) -> Client {
-        let (core, running) = Running::open(dir.path(), config);
+        Client::open_in_via(dir, https(), config)
+    }
+
+    /// [`open_in`](Client::open_in), the engine reaching the server
+    /// through `connector`.
+    pub(crate) fn open_in_via(
+        dir: TempDir,
+        connector: impl Connector + 'static,
+        config: EngineConfig,
+    ) -> Client {
+        let (core, running) = Running::open(dir.path(), connector, config);
         let views = running.views();
         Client {
             dir,
@@ -673,6 +690,11 @@ pub(crate) fn transport() -> TransportConfig {
     }
 }
 
+/// The real way to a server with short timeouts ([`transport`]).
+pub(crate) fn https() -> HttpsConnector {
+    HttpsConnector::new(transport())
+}
+
 /// The real way to a server, with each transport it builds wrapped by `wrap`.
 pub(crate) struct Wrapping<W> {
     https: HttpsConnector,
@@ -680,37 +702,45 @@ pub(crate) struct Wrapping<W> {
 }
 
 /// An [`HttpsConnector`] over `config` whose transports go through `wrap`.
-pub(crate) fn wrapping<W>(config: TransportConfig, wrap: W) -> Arc<dyn Connector>
+pub(crate) fn wrapping<W, T>(config: TransportConfig, wrap: W) -> Wrapping<W>
 where
-    W: Fn(Arc<dyn Transport>) -> Arc<dyn Transport> + Send + Sync + 'static,
+    W: Fn(Arc<HttpsTransport>) -> T + Send + Sync + 'static,
+    T: Transport + 'static,
 {
-    Arc::new(Wrapping {
+    Wrapping {
         https: HttpsConnector::new(config),
         wrap,
-    })
+    }
 }
 
-impl<W> Connector for Wrapping<W>
+impl<W, T> Connector for Wrapping<W>
 where
-    W: Fn(Arc<dyn Transport>) -> Arc<dyn Transport> + Send + Sync,
+    W: Fn(Arc<HttpsTransport>) -> T + Send + Sync,
+    T: Transport + 'static,
 {
+    type Transport = T;
+
     fn connect(
         &self,
         address: &ServerAddress,
         identity: &dyn Identity,
         run: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
-        Ok((self.wrap)(self.https.connect(address, identity, run)?))
+    ) -> Result<Arc<T>, TransportError> {
+        Ok(Arc::new((self.wrap)(
+            self.https.connect(address, identity, run)?,
+        )))
     }
 
-    fn pair<'a>(
-        &'a self,
-        address: &'a ServerAddress,
-        code: &'a str,
-        fingerprint: &'a str,
-        device_name: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        self.https.pair(address, code, fingerprint, device_name)
+    async fn pair(
+        &self,
+        address: &ServerAddress,
+        code: &str,
+        fingerprint: &str,
+        device_name: &str,
+    ) -> Result<Paired, PairError> {
+        self.https
+            .pair(address, code, fingerprint, device_name)
+            .await
     }
 }
 
@@ -725,7 +755,7 @@ pub(crate) fn config() -> EngineConfig {
         },
         jitter: Jitter::random(),
         device_name: Some("sync test".into()),
-        ..EngineConfig::new(HttpsConnector::new(transport()))
+        ..EngineConfig::default()
     }
 }
 

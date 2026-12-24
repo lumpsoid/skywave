@@ -69,6 +69,8 @@ pub use engine::downloads::{BlobFacts, BlobQueueChange};
 pub use engine::link::WALL_CHECK;
 pub use engine::outbox::MAX_SERVER_ERRORS;
 pub use engine::search::Query;
+#[cfg(feature = "fakes")]
+pub use fakes::{LinkEndpoints, LinkOnly, NoTransport, Offline};
 pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
 pub use lines::LineIndex;
 pub use lock::LockError;

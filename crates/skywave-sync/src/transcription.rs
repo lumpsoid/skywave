@@ -18,7 +18,7 @@ use crate::sync::{EngineConfig, hash_file, upload_resuming};
 /// recording that cannot be read ends it too. A cancel sent on `cancelled`
 /// ends it with `None`; a dropped sender is no cancel.
 pub(crate) async fn transcribe_recording(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     path: &Path,
     config: &EngineConfig,
     cancelled: oneshot::Receiver<()>,
@@ -37,7 +37,7 @@ pub(crate) async fn transcribe_recording(
 
 /// Carries out the steps of one transcription until it is over.
 async fn settle(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     path: &Path,
     config: &EngineConfig,
 ) -> Result<TranscribeResult, TransportError> {
@@ -76,7 +76,7 @@ async fn settle(
 
 /// Uploads the recording at `path`, unless the server holds it.
 async fn stage(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     path: &Path,
     audio: ContentHash,
     len: u64,

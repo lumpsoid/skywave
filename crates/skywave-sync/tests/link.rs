@@ -27,7 +27,6 @@
 mod support;
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -717,14 +716,14 @@ async fn offline_compose_drains_over_a_lossy_link() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon, seed).await;
-    let mut client = Client::open(EngineConfig {
-        connector: Arc::new(HttpsConnector::new(TransportConfig {
+    let mut client = Client::open_via(
+        HttpsConnector::new(TransportConfig {
             connect_timeout: ms(800),
             request_timeout: Duration::from_secs(5),
             ..TransportConfig::default()
-        })),
-        ..config()
-    });
+        }),
+        config(),
+    );
     daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
     proxy.set_profile(lossy());

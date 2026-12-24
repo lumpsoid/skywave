@@ -16,40 +16,13 @@
 mod support;
 
 use std::path::Path;
-use std::sync::Arc;
 
 use skywave_replica::{
-    Action, BlobState, BoxFuture, ChangedFile, ChangesResult, Connector, DiffBody, ExpectedRun,
-    FileChange, Identity, PairError, Paired, Screen, ServerAddress, Transport, TransportError,
+    Action, BlobState, ChangedFile, ChangesResult, DiffBody, FileChange, Offline, Screen,
     WorkdirBody, WorkdirFetch, WorkdirPane, WorkdirView,
 };
-use skywave_sync::EngineConfig;
 use skywaved::agent::fake::{FakeAgent, FakeScript};
 use support::{Client, Daemon, Shown, config};
-
-/// No server to reach.
-struct Offline;
-
-impl Connector for Offline {
-    fn connect(
-        &self,
-        _: &ServerAddress,
-        _: &dyn Identity,
-        _: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
-        Err(TransportError::Unreachable("no network".into()))
-    }
-
-    fn pair<'a>(
-        &'a self,
-        _: &'a ServerAddress,
-        _: &'a str,
-        _: &'a str,
-        _: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        Box::pin(async { Err(PairError::Unreachable("no network".into())) })
-    }
-}
 
 /// Runs git for test setup in `dir`, immune to the user's config.
 fn git(dir: &Path, args: &[&str]) {
@@ -182,13 +155,7 @@ async fn workdir_reads_on_request_and_shows_what_it_read_while_suspended() {
     // Restarted with no server to reach: the replica alone shows the
     // stored diff and its downloaded blob, and nothing is asked.
     let dir = client.stop();
-    let mut client = Client::open_in(
-        dir,
-        EngineConfig {
-            connector: Arc::new(Offline),
-            ..config()
-        },
-    );
+    let mut client = Client::open_in_via(dir, Offline, config());
     client.dispatch(Action::OpenWorkdir {
         session_id: session,
     });

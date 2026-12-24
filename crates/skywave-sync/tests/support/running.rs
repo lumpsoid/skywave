@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{Attention, Core, Link, OwnerRequest, Screen, SyncInbox, SyncReport};
+use skywave_replica::{
+    Attention, Connector, Core, Link, OwnerRequest, Screen, SyncInbox, SyncReport,
+};
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 use tokio::sync::watch;
 
@@ -52,7 +54,11 @@ pub(crate) struct Running {
 }
 
 impl Running {
-    pub(crate) fn open(dir: &Path, config: EngineConfig) -> (Core, Running) {
+    pub(crate) fn open(
+        dir: &Path,
+        connector: impl Connector + 'static,
+        config: EngineConfig,
+    ) -> (Core, Running) {
         let (requests, waiting) = engine_requests();
         let (to_owner, told) = mpsc::channel();
         let asked = to_owner.clone();
@@ -87,6 +93,7 @@ impl Running {
         });
         let engine = SyncEngine::start(
             start,
+            connector,
             config,
             waiting,
             {

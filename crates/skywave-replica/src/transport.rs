@@ -2,11 +2,7 @@
 //! trait and its typed errors, and the [`Connector`] that builds one or
 //! pairs. The crate `skywave-replica-https` implements both; QUIC or SSE can
 //! replace it behind these traits.
-//!
-//! The traits are object-safe (`Arc<dyn Transport>`), so the sync engine and
-//! the link harness can wrap or inject one.
 
-use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -26,7 +22,8 @@ use crate::model::ServerAddress;
 use crate::pairing::{PairError, Paired};
 use crate::view::{LinkFailure, LinkRejection};
 
-/// A boxed, sendable future, so [`Transport`] stays object-safe.
+/// A boxed, sendable future. It exists so [`BlobBody`] stays object-safe:
+/// a transport picks a blob's body at run time (as received, or decoded).
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The run of the server the replica is synced with, as every request of
@@ -82,9 +79,12 @@ pub const USAGE_LIMITS_TIMEOUT: Duration = Duration::from_secs(25);
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The way to a server. A boundary: the real one, in `skywave-replica-https`,
-/// needs the network. A head opens the core with one; tests and the link
-/// harness wrap or replace it.
+/// needs the network. A head starts the sync engine with one; tests wrap
+/// or replace it.
 pub trait Connector: Send + Sync {
+    /// What [`connect`](Connector::connect) builds.
+    type Transport: Transport + 'static;
+
     /// The [`Transport`] to the server at `address` for `identity`, naming
     /// the run `run` holds on every request. Built without connecting: an
     /// error says the identity can't be used. One that ignores `run` leaves
@@ -94,24 +94,18 @@ pub trait Connector: Send + Sync {
         address: &ServerAddress,
         identity: &dyn Identity,
         run: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError>;
+    ) -> Result<Arc<Self::Transport>, TransportError>;
 
     /// Pairs with the server at `address` using the one-time `code`, trusting
     /// it only if its CA has `fingerprint`; both as the user typed them,
     /// checked before anything touches the network. Stores nothing.
-    fn pair<'a>(
-        &'a self,
-        address: &'a ServerAddress,
-        code: &'a str,
-        fingerprint: &'a str,
-        device_name: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>>;
-}
-
-impl fmt::Debug for dyn Connector {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Connector")
-    }
+    fn pair(
+        &self,
+        address: &ServerAddress,
+        code: &str,
+        fingerprint: &str,
+        device_name: &str,
+    ) -> impl Future<Output = Result<Paired, PairError>> + Send;
 }
 
 /// A device file to upload: the first `len` bytes of `path`, the bytes
@@ -132,201 +126,172 @@ pub enum StagedUpload {
     Missing { held: u64 },
 }
 
-/// The v1 API as seen by a paired device.
+/// The v1 API as seen by a paired device. Every endpoint is required: a
+/// server without one answers [`TransportError::NotFound`], and so does the
+/// implementation that reaches it.
 pub trait Transport: Send + Sync {
     /// `GET /v1/hello`, asking what became of run `since` of the server
     /// ([`HelloQuery`](skywave_proto::HelloQuery)). A server speaking another
     /// protocol version is [`TransportError::ProtocolMismatch`].
-    fn hello(&self, since: Option<RunId>) -> BoxFuture<'_, Result<HelloResponse, TransportError>>;
+    fn hello(
+        &self,
+        since: Option<RunId>,
+    ) -> impl Future<Output = Result<HelloResponse, TransportError>> + Send;
 
     /// `POST /v1/commands`. Resending a command id is safe (the server
     /// returns the original result).
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>>;
+    fn send_command(
+        &self,
+        command: &Command,
+    ) -> impl Future<Output = Result<CommandResult, TransportError>> + Send;
 
     /// `GET /v1/events`: a long-poll when `query.wait` is set. The request
     /// timeout always exceeds the wait.
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>>;
+    fn events(
+        &self,
+        query: EventsQuery,
+    ) -> impl Future<Output = Result<EventBatch, TransportError>> + Send;
 
     /// `GET /v1/blobs/{id}` from byte `from` on (`Range: bytes=<from>-`
     /// when `from > 0`, so an interrupted download resumes). `from` at or
     /// past the end is [`TransportError::RangeNotSatisfiable`].
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>>;
+    fn blob(
+        &self,
+        id: BlobId,
+        from: u64,
+    ) -> impl Future<Output = Result<BlobDownload, TransportError>> + Send;
 
     /// `GET /v1/dirs?dir=`: the subdirectories of `dir` for workdir
     /// completion; an empty `dir` asks for the roots. A server without the
-    /// endpoint answers [`TransportError::NotFound`], which is also what a
-    /// transport that cannot list returns by default.
-    fn list_dirs<'a>(&'a self, dir: &'a str) -> BoxFuture<'a, Result<DirsResult, TransportError>> {
-        let _ = dir;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// endpoint answers [`TransportError::NotFound`].
+    fn list_dirs(
+        &self,
+        dir: &str,
+    ) -> impl Future<Output = Result<DirsResult, TransportError>> + Send;
 
     /// `GET /v1/conversations`: the conversations the server's agent keeps
-    /// for workdirs under the roots, for the conversation picker. Defaults
-    /// to [`TransportError::NotFound`] like
-    /// [`list_dirs`](Transport::list_dirs).
-    fn list_conversations(&self) -> BoxFuture<'_, Result<ConversationsResult, TransportError>> {
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// for workdirs under the roots, for the conversation picker. A server
+    /// without the endpoint answers [`TransportError::NotFound`].
+    fn list_conversations(
+        &self,
+    ) -> impl Future<Output = Result<ConversationsResult, TransportError>> + Send;
 
     /// `GET /v1/storage`: what the server's data takes on its disk, for
-    /// the storage screen. Defaults to [`TransportError::NotFound`] like
-    /// [`list_dirs`](Transport::list_dirs).
-    fn storage_report(&self) -> BoxFuture<'_, Result<StorageReport, TransportError>> {
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// the storage screen. A server without the endpoint answers
+    /// [`TransportError::NotFound`].
+    fn storage_report(&self) -> impl Future<Output = Result<StorageReport, TransportError>> + Send;
 
     /// `POST /v1/storage/reclaim`, which takes no body: compacts the server's
-    /// database and answers its storage report. Defaults to
-    /// [`TransportError::NotFound`] like [`list_dirs`](Transport::list_dirs).
-    fn storage_reclaim(&self) -> BoxFuture<'_, Result<StorageReport, TransportError>> {
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// database and answers its storage report. A server without the
+    /// endpoint answers [`TransportError::NotFound`].
+    fn storage_reclaim(&self)
+    -> impl Future<Output = Result<StorageReport, TransportError>> + Send;
 
     /// `GET /v1/worktrees`: every worktree of the repositories sessions'
-    /// worktrees came from, for the worktrees screen. Defaults to
-    /// [`TransportError::NotFound`] like [`list_dirs`](Transport::list_dirs).
-    fn worktrees(&self) -> BoxFuture<'_, Result<WorktreeList, TransportError>> {
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// worktrees came from, for the worktrees screen. A server without the
+    /// endpoint answers [`TransportError::NotFound`].
+    fn worktrees(&self) -> impl Future<Output = Result<WorktreeList, TransportError>> + Send;
 
     /// `GET /v1/usage-limits`: the usage limits of the account the
-    /// server's agent runs as, for the usage limits page. Defaults to
-    /// [`TransportError::NotFound`] like [`list_dirs`](Transport::list_dirs).
-    fn usage_limits(&self) -> BoxFuture<'_, Result<UsageLimitsResult, TransportError>> {
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// server's agent runs as, for the usage limits page. A server without
+    /// the endpoint answers [`TransportError::NotFound`].
+    fn usage_limits(
+        &self,
+    ) -> impl Future<Output = Result<UsageLimitsResult, TransportError>> + Send;
 
     /// `POST /v1/agent-login/start`: start logging the server's agent in,
-    /// or join the login it has open. Defaults to
-    /// [`TransportError::NotFound`] like [`list_dirs`](Transport::list_dirs).
-    fn login_start(&self) -> BoxFuture<'_, Result<LoginStartResult, TransportError>> {
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// or join the login it has open. A server without the endpoint answers
+    /// [`TransportError::NotFound`].
+    fn login_start(&self) -> impl Future<Output = Result<LoginStartResult, TransportError>> + Send;
 
     /// `POST /v1/agent-login/finish`: the code the login page showed, for
-    /// the flow `finish` names. Defaults to [`TransportError::NotFound`]
-    /// like [`list_dirs`](Transport::list_dirs).
-    fn login_finish<'a>(
-        &'a self,
-        finish: &'a LoginFinish,
-    ) -> BoxFuture<'a, Result<LoginFinishResult, TransportError>> {
-        let _ = finish;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// the flow `finish` names. A server without the endpoint answers
+    /// [`TransportError::NotFound`].
+    fn login_finish(
+        &self,
+        finish: &LoginFinish,
+    ) -> impl Future<Output = Result<LoginFinishResult, TransportError>> + Send;
 
     /// `POST /v1/transcribe`: the words of the staged recording `request`
     /// names (D69). The server answers 503 while it is still transcribing
-    /// past its wait; asking again collects the outcome. Defaults to
-    /// [`TransportError::NotFound`] like [`list_dirs`](Transport::list_dirs).
-    fn transcribe<'a>(
-        &'a self,
-        request: &'a TranscribeRequest,
-    ) -> BoxFuture<'a, Result<TranscribeResult, TransportError>> {
-        let _ = request;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// past its wait; asking again collects the outcome. A server without
+    /// the endpoint answers [`TransportError::NotFound`].
+    fn transcribe(
+        &self,
+        request: &TranscribeRequest,
+    ) -> impl Future<Output = Result<TranscribeResult, TransportError>> + Send;
 
     /// `GET /v1/workdir/changes?session=`: what changed in the session's
     /// workdir. Every domain outcome is an answer; a server without the
-    /// endpoint answers [`TransportError::NotFound`], as does a transport
-    /// that cannot read workdirs by default.
-    fn workdir_changes<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<ChangesResult, TransportError>> {
-        let _ = query;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// endpoint answers [`TransportError::NotFound`].
+    fn workdir_changes(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<ChangesResult, TransportError>> + Send;
 
     /// `GET /v1/workdir/log?session=`: the newest commits of the session's
-    /// workdir `HEAD`. Defaults to [`TransportError::NotFound`] like
-    /// [`workdir_changes`](Transport::workdir_changes).
-    fn workdir_log<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<LogResult, TransportError>> {
-        let _ = query;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// workdir `HEAD`. A server without the endpoint answers
+    /// [`TransportError::NotFound`].
+    fn workdir_log(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<LogResult, TransportError>> + Send;
 
     /// `GET /v1/workdir/list?session=&path=`: one directory of the
-    /// session's workdir. Defaults to [`TransportError::NotFound`] like
-    /// [`workdir_changes`](Transport::workdir_changes).
-    fn workdir_list<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<ListResult, TransportError>> {
-        let _ = query;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// session's workdir. A server without the endpoint answers
+    /// [`TransportError::NotFound`].
+    fn workdir_list(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<ListResult, TransportError>> + Send;
 
     /// `GET /v1/workdir/file?session=&path=`: one file of the session's
-    /// workdir, its content as a blob. Defaults to
-    /// [`TransportError::NotFound`] like
-    /// [`workdir_changes`](Transport::workdir_changes).
-    fn workdir_file<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<FileResult, TransportError>> {
-        let _ = query;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// workdir, its content as a blob. A server without the endpoint
+    /// answers [`TransportError::NotFound`].
+    fn workdir_file(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<FileResult, TransportError>> + Send;
 
     /// `GET /v1/workdir/download?session=&path=`: one file of the session's
-    /// workdir to save, text or binary, its content as a blob. Defaults to
-    /// [`TransportError::NotFound`] like [`workdir_file`](Transport::workdir_file).
-    fn workdir_download<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<FileResult, TransportError>> {
-        let _ = query;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// workdir to save, text or binary, its content as a blob. A server
+    /// without the endpoint answers [`TransportError::NotFound`].
+    fn workdir_download(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<FileResult, TransportError>> + Send;
 
     /// `HEAD /v1/attachments/{sha256}`: whether the server holds a staged
     /// upload with this hash, and how many bytes of an interrupted upload
-    /// of it the server holds otherwise. Defaults to
-    /// [`TransportError::NotFound`] like [`list_dirs`](Transport::list_dirs).
+    /// of it the server holds otherwise. A server without the endpoint
+    /// answers [`TransportError::NotFound`].
     fn attachment_staged(
         &self,
         sha256: ContentHash,
-    ) -> BoxFuture<'_, Result<StagedUpload, TransportError>> {
-        let _ = sha256;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    ) -> impl Future<Output = Result<StagedUpload, TransportError>> + Send;
 
     /// `PUT /v1/attachments/{sha256}`: stage a device file under its hash.
     /// The body is the file's bytes from `from` to its `len`; a `from` above
     /// 0 is sent as [`UPLOAD_OFFSET_HEADER`](skywave_proto::UPLOAD_OFFSET_HEADER)
     /// and must be what the server holds or 0 (a restart), else the answer
     /// is [`UploadResult::OffsetMismatch`]. A refusal is an `Ok`
-    /// [`UploadResult`], not an error. Defaults to [`TransportError::NotFound`]
-    /// like [`list_dirs`](Transport::list_dirs).
+    /// [`UploadResult`], not an error. A server without the endpoint
+    /// answers [`TransportError::NotFound`].
     fn upload_attachment(
         &self,
         sha256: ContentHash,
         file: UploadFile,
         from: u64,
-    ) -> BoxFuture<'_, Result<UploadResult, TransportError>> {
-        let _ = (sha256, file, from);
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    ) -> impl Future<Output = Result<UploadResult, TransportError>> + Send;
 
     /// `POST /v1/workdir/write`: writes a staged upload into the session's
     /// workdir. Every outcome the server decides is an `Ok`
-    /// [`WriteFileResult`]. Defaults to [`TransportError::NotFound`] like
-    /// [`workdir_download`](Transport::workdir_download).
-    fn write_workdir_file<'a>(
-        &'a self,
-        request: &'a WriteFileRequest,
-    ) -> BoxFuture<'a, Result<WriteFileResult, TransportError>> {
-        let _ = request;
-        Box::pin(async { Err(TransportError::NotFound) })
-    }
+    /// [`WriteFileResult`]; a server without the endpoint answers
+    /// [`TransportError::NotFound`].
+    fn write_workdir_file(
+        &self,
+        request: &WriteFileRequest,
+    ) -> impl Future<Output = Result<WriteFileResult, TransportError>> + Send;
 }
 
 /// A blob response whose body is still arriving. Offsets, sizes and chunks

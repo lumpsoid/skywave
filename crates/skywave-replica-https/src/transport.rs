@@ -1357,100 +1357,119 @@ impl BlobBody for TimedBody {
 }
 
 impl Transport for HttpsTransport {
-    fn hello(&self, since: Option<RunId>) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        Box::pin(HttpsTransport::hello(self, since))
+    fn hello(
+        &self,
+        since: Option<RunId>,
+    ) -> impl Future<Output = Result<HelloResponse, TransportError>> + Send {
+        HttpsTransport::hello(self, since)
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-        Box::pin(HttpsTransport::send_command(self, command))
+    fn send_command(
+        &self,
+        command: &Command,
+    ) -> impl Future<Output = Result<CommandResult, TransportError>> + Send {
+        HttpsTransport::send_command(self, command)
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-        Box::pin(HttpsTransport::events(self, query))
+    fn events(
+        &self,
+        query: EventsQuery,
+    ) -> impl Future<Output = Result<EventBatch, TransportError>> + Send {
+        HttpsTransport::events(self, query)
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        Box::pin(HttpsTransport::blob(self, id, from))
+    fn blob(
+        &self,
+        id: BlobId,
+        from: u64,
+    ) -> impl Future<Output = Result<BlobDownload, TransportError>> + Send {
+        HttpsTransport::blob(self, id, from)
     }
 
-    fn list_dirs<'a>(&'a self, dir: &'a str) -> BoxFuture<'a, Result<DirsResult, TransportError>> {
-        Box::pin(HttpsTransport::list_dirs(self, dir))
+    fn list_dirs(
+        &self,
+        dir: &str,
+    ) -> impl Future<Output = Result<DirsResult, TransportError>> + Send {
+        HttpsTransport::list_dirs(self, dir)
     }
 
-    fn list_conversations(&self) -> BoxFuture<'_, Result<ConversationsResult, TransportError>> {
-        Box::pin(HttpsTransport::list_conversations(self))
+    fn list_conversations(
+        &self,
+    ) -> impl Future<Output = Result<ConversationsResult, TransportError>> + Send {
+        HttpsTransport::list_conversations(self)
     }
 
-    fn storage_report(&self) -> BoxFuture<'_, Result<StorageReport, TransportError>> {
-        Box::pin(HttpsTransport::storage_report(self))
+    fn storage_report(&self) -> impl Future<Output = Result<StorageReport, TransportError>> + Send {
+        HttpsTransport::storage_report(self)
     }
 
-    fn storage_reclaim(&self) -> BoxFuture<'_, Result<StorageReport, TransportError>> {
-        Box::pin(HttpsTransport::storage_reclaim(self))
+    fn storage_reclaim(
+        &self,
+    ) -> impl Future<Output = Result<StorageReport, TransportError>> + Send {
+        HttpsTransport::storage_reclaim(self)
     }
 
-    fn worktrees(&self) -> BoxFuture<'_, Result<WorktreeList, TransportError>> {
-        Box::pin(HttpsTransport::worktrees(self))
+    fn worktrees(&self) -> impl Future<Output = Result<WorktreeList, TransportError>> + Send {
+        HttpsTransport::worktrees(self)
     }
 
-    fn usage_limits(&self) -> BoxFuture<'_, Result<UsageLimitsResult, TransportError>> {
-        Box::pin(HttpsTransport::usage_limits(self))
+    fn usage_limits(
+        &self,
+    ) -> impl Future<Output = Result<UsageLimitsResult, TransportError>> + Send {
+        HttpsTransport::usage_limits(self)
     }
 
-    fn login_start(&self) -> BoxFuture<'_, Result<LoginStartResult, TransportError>> {
-        Box::pin(HttpsTransport::login_start(self))
+    fn login_start(&self) -> impl Future<Output = Result<LoginStartResult, TransportError>> + Send {
+        HttpsTransport::login_start(self)
     }
 
-    fn login_finish<'a>(
-        &'a self,
-        finish: &'a LoginFinish,
-    ) -> BoxFuture<'a, Result<LoginFinishResult, TransportError>> {
-        Box::pin(HttpsTransport::login_finish(self, finish))
+    fn login_finish(
+        &self,
+        finish: &LoginFinish,
+    ) -> impl Future<Output = Result<LoginFinishResult, TransportError>> + Send {
+        HttpsTransport::login_finish(self, finish)
     }
 
-    fn workdir_changes<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<ChangesResult, TransportError>> {
-        Box::pin(self.workdir(path::WORKDIR_CHANGES, query))
+    fn workdir_changes(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<ChangesResult, TransportError>> + Send {
+        self.workdir(path::WORKDIR_CHANGES, query)
     }
 
-    fn workdir_log<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<LogResult, TransportError>> {
-        Box::pin(self.workdir(path::WORKDIR_LOG, query))
+    fn workdir_log(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<LogResult, TransportError>> + Send {
+        self.workdir(path::WORKDIR_LOG, query)
     }
 
-    fn workdir_list<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<ListResult, TransportError>> {
-        Box::pin(self.workdir(path::WORKDIR_LIST, query))
+    fn workdir_list(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<ListResult, TransportError>> + Send {
+        self.workdir(path::WORKDIR_LIST, query)
     }
 
-    fn workdir_file<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<FileResult, TransportError>> {
-        Box::pin(self.workdir(path::WORKDIR_FILE, query))
+    fn workdir_file(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<FileResult, TransportError>> + Send {
+        self.workdir(path::WORKDIR_FILE, query)
     }
 
-    fn workdir_download<'a>(
-        &'a self,
-        query: &'a WorkdirQuery,
-    ) -> BoxFuture<'a, Result<FileResult, TransportError>> {
-        Box::pin(self.workdir(path::WORKDIR_DOWNLOAD, query))
+    fn workdir_download(
+        &self,
+        query: &WorkdirQuery,
+    ) -> impl Future<Output = Result<FileResult, TransportError>> + Send {
+        self.workdir(path::WORKDIR_DOWNLOAD, query)
     }
 
     fn attachment_staged(
         &self,
         sha256: ContentHash,
-    ) -> BoxFuture<'_, Result<StagedUpload, TransportError>> {
-        Box::pin(HttpsTransport::attachment_staged(self, sha256))
+    ) -> impl Future<Output = Result<StagedUpload, TransportError>> + Send {
+        HttpsTransport::attachment_staged(self, sha256)
     }
 
     fn upload_attachment(
@@ -1458,22 +1477,22 @@ impl Transport for HttpsTransport {
         sha256: ContentHash,
         file: UploadFile,
         from: u64,
-    ) -> BoxFuture<'_, Result<UploadResult, TransportError>> {
-        Box::pin(HttpsTransport::upload_attachment(self, sha256, file, from))
+    ) -> impl Future<Output = Result<UploadResult, TransportError>> + Send {
+        HttpsTransport::upload_attachment(self, sha256, file, from)
     }
 
-    fn write_workdir_file<'a>(
-        &'a self,
-        request: &'a WriteFileRequest,
-    ) -> BoxFuture<'a, Result<WriteFileResult, TransportError>> {
-        Box::pin(HttpsTransport::write_workdir_file(self, request))
+    fn write_workdir_file(
+        &self,
+        request: &WriteFileRequest,
+    ) -> impl Future<Output = Result<WriteFileResult, TransportError>> + Send {
+        HttpsTransport::write_workdir_file(self, request)
     }
 
-    fn transcribe<'a>(
-        &'a self,
-        request: &'a TranscribeRequest,
-    ) -> BoxFuture<'a, Result<TranscribeResult, TransportError>> {
-        Box::pin(HttpsTransport::transcribe(self, request))
+    fn transcribe(
+        &self,
+        request: &TranscribeRequest,
+    ) -> impl Future<Output = Result<TranscribeResult, TransportError>> + Send {
+        HttpsTransport::transcribe(self, request)
     }
 }
 

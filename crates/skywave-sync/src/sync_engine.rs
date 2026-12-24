@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 
-use skywave_replica::{EngineStart, Request, SyncReport};
+use skywave_replica::{Connector, EngineStart, Request, SyncReport};
 use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -50,8 +50,9 @@ pub struct SyncEngine {
 
 impl SyncEngine {
     /// Starts an engine tuned by `config` from what the core opened with
-    /// ([`Core::open`](skywave_replica::Core::open)). It connects in the background
-    /// once the device is paired.
+    /// ([`Core::open`](skywave_replica::Core::open)). It pairs and reaches the
+    /// server through `connector`, connecting in the background once the
+    /// device is paired.
     ///
     /// Each report goes to `reports`, in order, for the caller to pass to a
     /// [`SyncInbox`](skywave_replica::SyncInbox); until it does, the link waits and no
@@ -64,6 +65,7 @@ impl SyncEngine {
     /// failed and must not block. A shutdown is no failure.
     pub fn start(
         start: EngineStart,
+        connector: impl Connector + 'static,
         config: EngineConfig,
         requests: EngineRequests,
         reports: impl Fn(SyncReport) + Send + Sync + 'static,
@@ -71,7 +73,10 @@ impl SyncEngine {
     ) -> std::io::Result<SyncEngine> {
         let reports = SyncReports::new(reports);
         SyncEngine::running(failed, |tasks, suspended| {
-            Engine::new(start, reports, tasks, config, requests.0, suspended).run()
+            Engine::new(
+                start, reports, tasks, connector, config, requests.0, suspended,
+            )
+            .run()
         })
     }
 
@@ -203,7 +208,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 
     use super::*;
-    use skywave_replica::Core;
+    use skywave_replica::{Core, Offline};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -216,6 +221,7 @@ mod tests {
         let (failing, failed) = channel();
         let engine = SyncEngine::start(
             start,
+            Offline,
             EngineConfig::default(),
             waiting,
             move |report| drop(reported.send(report)),

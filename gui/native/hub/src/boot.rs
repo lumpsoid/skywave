@@ -64,7 +64,7 @@ pub(crate) async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let dir = app_dir.join(DATA_DIR);
     let config = EngineConfig {
         device_name: Some(boot.device_name),
-        ..EngineConfig::new(HttpsConnector::default())
+        ..EngineConfig::default()
     };
     let reset = boot.reset_replica;
     tracing::info!(dir = %dir.display(), reset, "opening the core");
@@ -86,7 +86,14 @@ pub(crate) async fn open(boot: Boot) -> Result<Running, BootFailed> {
         if reset {
             Core::reset_replica(&dir).map_err(cannot_open)?;
         }
-        open_core(&dir, config, reports, owner, engine_failed)
+        open_core(
+            &dir,
+            HttpsConnector::default(),
+            config,
+            reports,
+            owner,
+            engine_failed,
+        )
     })
     .await;
     let (core, engine) = match opened {
@@ -131,10 +138,12 @@ pub(crate) async fn open(boot: Boot) -> Result<Running, BootFailed> {
 }
 
 /// Opens the core over `dir`, asking its owner through `owner`, and starts
-/// its engine, which reports to `reports` and tells `failed` of a panic.
+/// its engine over `connector`, which reports to `reports` and tells
+/// `failed` of a panic.
 /// Fails with what Dart shows.
 fn open_core(
     dir: &Path,
+    connector: HttpsConnector,
     config: EngineConfig,
     reports: impl Fn(SyncReport) + Send + Sync + 'static,
     owner: impl Fn(OwnerRequest) + Send + Sync + 'static,
@@ -143,9 +152,11 @@ fn open_core(
     let (requests, waiting) = engine_requests();
     let (core, start) = Core::open(dir, requests, owner).map_err(cannot_open)?;
     let engine =
-        SyncEngine::start(start, config, waiting, reports, failed).map_err(|err| BootFailed {
-            message: format!("Cannot start the sync engine: {err}"),
-            unreadable: false,
+        SyncEngine::start(start, connector, config, waiting, reports, failed).map_err(|err| {
+            BootFailed {
+                message: format!("Cannot start the sync engine: {err}"),
+                unreadable: false,
+            }
         })?;
     Ok((core, engine))
 }
@@ -298,8 +309,15 @@ pub(crate) mod tests {
     async fn shutdown_from_a_runtime_thread_closes_the_core() {
         let dir = tempfile::tempdir().unwrap();
         let open = || {
-            let config = EngineConfig::new(HttpsConnector::default());
-            let (core, engine) = open_core(dir.path(), config, |_| {}, |_| {}, |_| {}).unwrap();
+            let (core, engine) = open_core(
+                dir.path(),
+                HttpsConnector::default(),
+                EngineConfig::default(),
+                |_| {},
+                |_| {},
+                |_| {},
+            )
+            .unwrap();
             let beside = Beside {
                 engine: Some(engine),
                 ..Beside::default()
