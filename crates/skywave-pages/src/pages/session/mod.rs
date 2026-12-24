@@ -14,6 +14,7 @@ mod effect;
 mod frame;
 mod now;
 mod offers;
+mod recreate;
 mod settings;
 mod shell;
 mod timeline;
@@ -33,6 +34,9 @@ use skywave_replica::{
     SessionAskView, SessionContextsView, SessionFrameView, SessionId, TaskId,
 };
 
+use crate::prompt_fields::PromptFields;
+
+pub use crate::prompt_fields::PromptField;
 use app_screen::ScreenPicks;
 pub use app_screen::{AppScreen, ScreenCaptureView, ScreenDeviceRow, ScreenRequestRow};
 pub use ask::{
@@ -56,6 +60,8 @@ pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
 use frame::{background_work, frame};
 pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
 use now::{can_interrupt, now};
+pub use recreate::Recreate;
+use recreate::recreate_screen;
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
 pub use shell::{ShellRunKind, ShellRunRow};
@@ -101,6 +107,9 @@ pub struct SessionScreen {
     /// What the user's last Copy, Open or Show in chat on a row, or Copy of a
     /// shell run's output, came to, until their next intent on the page.
     pub row_effect: Option<RowEffect>,
+    /// The prompt that recreates the session, while it is open: the server
+    /// refused its create.
+    pub recreate: Option<Recreate>,
 }
 
 /// Why an intent was not carried out.
@@ -231,6 +240,9 @@ pub struct SessionPage {
     app_screen: Option<ScreenPicks>,
     /// What row actions asked of the head while the page is open.
     effects: Effects,
+    /// The last `rev` the recreate prompt's fields were filled at, kept over a
+    /// close, so an edit of an earlier prompt fits no later one.
+    prompt_revs: u32,
 }
 
 #[derive(Debug, Default)]
@@ -243,6 +255,8 @@ enum State {
         session: SessionId,
         /// The user opened the app screen, in place of the timeline or the shell.
         app_screen: bool,
+        /// The prompt that recreates the session, while it is open.
+        recreate: Option<PromptFields>,
         /// The last screen given; `None` while the replica does not hold the
         /// session.
         shown: Box<Option<SessionScreen>>,
@@ -302,6 +316,7 @@ impl SessionPage {
             visit,
             session,
             app_screen,
+            recreate: None,
             shown: Box::new(None),
         };
         self.effects = Effects::default();
@@ -1798,6 +1813,10 @@ impl SessionPage {
             next_rev: self.revs + 1,
             screen_picks,
             row_effect: self.effects.last(),
+            recreate: match &self.state {
+                State::Open { recreate, .. } => recreate.as_ref(),
+                State::Closed => None,
+            },
         };
         look(session, app_screen, page, (rows, search, shell), modules)
     }
@@ -1832,6 +1851,7 @@ struct Looked<'a> {
     next_rev: u32,
     screen_picks: &'a ScreenPicks,
     row_effect: Option<&'a RowEffect>,
+    recreate: Option<&'a PromptFields>,
 }
 
 /// What `slot` holds of `session`'s app screen, in place of another session's,
@@ -1876,6 +1896,7 @@ fn look(
         next_rev,
         screen_picks,
         row_effect,
+        recreate,
     } = page;
     let held = modules.core.draft_attachments(session)?;
     let sendable = Sendable {
@@ -1930,6 +1951,7 @@ fn look(
         shell,
         app_screen,
         row_effect: row_effect.cloned(),
+        recreate: recreate.map(recreate_screen),
     })
 }
 

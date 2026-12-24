@@ -10,5 +10,6 @@
 pub mod link;
 pub mod pages;
 pub mod preferences;
+mod prompt_fields;
 mod text;
 pub mod usage_limits;

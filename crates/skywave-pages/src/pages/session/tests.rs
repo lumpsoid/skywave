@@ -3617,3 +3617,167 @@ fn a_request_on_its_way_is_dismissed_from_the_app_screen() {
     f.discard(request);
     assert_eq!(f.queued(), []);
 }
+
+impl Fixture {
+    /// Queues a session in `/srv/app` continuing `abc-123`, which the server
+    /// refuses, and opens the page on it.
+    fn refused_create(&mut self) -> SessionId {
+        self.core
+            .dispatch(Action::CreateSession {
+                workdir: "/srv/app".into(),
+                conversation: Some("abc-123".into()),
+                worktree: None,
+            })
+            .unwrap();
+        let created = self
+            .queued()
+            .into_iter()
+            .find_map(|kind| match kind {
+                CommandKind::CreateSession { session_id, .. } => Some(session_id),
+                _ => None,
+            })
+            .unwrap();
+        self.undeliverable();
+        self.session = created;
+        self.open();
+        created
+    }
+
+    fn recreate(
+        &mut self,
+        op: impl FnOnce(&mut SessionPage, SessionId, SessionModules<'_>) -> Answer,
+    ) -> Answer {
+        let session = self.session;
+        self.call(|page, modules| op(page, session, modules))
+    }
+
+    fn start_recreate(&mut self) -> Option<Recreate> {
+        let shown = self.recreate(|page, session, modules| page.start_recreate(session, modules));
+        shown.unwrap().unwrap().recreate
+    }
+
+    fn edit_recreate(&mut self, field: PromptField, rev: u32, text: &str) -> Option<Recreate> {
+        let shown = self.recreate(|page, session, modules| {
+            page.edit_recreate(session, field, rev, text, modules)
+        });
+        shown.unwrap().unwrap().recreate
+    }
+}
+
+#[test]
+fn recreate_opens_filled_on_a_refused_create_and_queues_it_again() {
+    let mut f = Fixture::new();
+    let created = f.refused_create();
+    let prompt = f
+        .start_recreate()
+        .expect("the prompt opens on the refused create");
+    assert_eq!(
+        (&*prompt.workdir, &*prompt.conversation, &*prompt.worktree),
+        ("/srv/app", "abc-123", "")
+    );
+    let again = f.start_recreate().unwrap();
+    assert_eq!(again, prompt, "an open prompt stays as it is");
+
+    let edited = f.edit_recreate(PromptField::Worktree, prompt.rev, "  feat/x\u{7}");
+    assert_eq!(edited.unwrap().worktree, "  feat/x");
+    let accepted = f.recreate(|page, session, modules| page.accept_recreate(session, modules));
+    assert_eq!(
+        accepted.unwrap().unwrap().recreate,
+        None,
+        "the prompt closes once taken"
+    );
+    let queued: Vec<_> = f
+        .queued()
+        .into_iter()
+        .filter_map(|kind| match kind {
+            CommandKind::CreateSession {
+                session_id,
+                worktree,
+                ..
+            } => Some((session_id, worktree)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(queued, [(created, Some("  feat/x".into()))]);
+}
+
+#[test]
+fn recreate_opens_only_on_a_refused_create() {
+    let mut f = Fixture::new();
+    f.open();
+    assert_eq!(f.start_recreate(), None, "a session created long ago");
+    f.core
+        .dispatch(Action::CreateSession {
+            workdir: "/srv/app".into(),
+            conversation: None,
+            worktree: None,
+        })
+        .unwrap();
+    let queued = f
+        .queued()
+        .into_iter()
+        .find_map(|kind| match kind {
+            CommandKind::CreateSession { session_id, .. } => Some(session_id),
+            _ => None,
+        })
+        .unwrap();
+    f.session = queued;
+    f.open();
+    assert_eq!(f.start_recreate(), None, "a create still on its way");
+}
+
+#[test]
+fn an_edit_of_an_older_recreate_fill_changes_nothing() {
+    let mut f = Fixture::new();
+    f.refused_create();
+    let first = f.start_recreate().unwrap();
+    let cancelled = f.recreate(|page, session, modules| page.cancel_recreate(session, modules));
+    assert_eq!(cancelled.unwrap().unwrap().recreate, None);
+    let second = f.start_recreate().unwrap();
+    assert!(second.rev > first.rev);
+    let late = f.edit_recreate(PromptField::Workdir, first.rev, "/late");
+    assert_eq!(late.unwrap().workdir, "/srv/app");
+}
+
+#[test]
+fn a_blank_recreate_workdir_is_refused_under_its_field_until_it_is_edited() {
+    let mut f = Fixture::new();
+    f.refused_create();
+    let rev = f.start_recreate().unwrap().rev;
+    f.edit_recreate(PromptField::Workdir, rev, " ");
+    let refused = f.recreate(|page, session, modules| page.accept_recreate(session, modules));
+    let refused = refused.unwrap().unwrap().recreate.unwrap();
+    assert_eq!(
+        refused.workdir_problem.as_deref(),
+        Some("Enter a directory on the server.")
+    );
+    let edited = f.edit_recreate(PromptField::Workdir, rev, "/srv").unwrap();
+    assert_eq!(edited.workdir_problem, None);
+}
+
+#[test]
+fn a_recreate_that_cannot_be_saved_fails_and_keeps_the_prompt() {
+    let mut f = Fixture::new();
+    f.refused_create();
+    let prompt = f.start_recreate().unwrap();
+    f.core.db().refuse_writes().unwrap();
+    let refused = f.recreate(|page, session, modules| page.accept_recreate(session, modules));
+    assert_eq!(
+        refused,
+        Err(SessionPageError::NotCreated {
+            workdir: "/srv/app".into()
+        })
+    );
+    assert_eq!(f.synced(), None, "nothing changed");
+    assert_eq!(f.start_recreate(), Some(prompt), "the prompt stays");
+}
+
+#[test]
+fn a_recreate_prompt_goes_with_its_page() {
+    let mut f = Fixture::new();
+    let created = f.refused_create();
+    f.start_recreate().unwrap();
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    let reopened = f.call(|page, modules| page.open(2, created, Instant::now(), modules));
+    assert_eq!(reopened.unwrap().recreate, None);
+}

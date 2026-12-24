@@ -21,6 +21,8 @@ use skywave_replica::{
     TransportError,
 };
 
+use crate::prompt_fields::{PromptField, PromptFields};
+
 use super::{
     Answer, Counters, SessionsModules, SessionsPage, SessionsPageError, SessionsScreen, State,
     save, wording,
@@ -97,12 +99,7 @@ pub struct OutsideConversation {
 /// The open prompt.
 #[derive(Debug)]
 pub(super) struct Prompt {
-    workdir: String,
-    conversation: String,
-    worktree: String,
-    rev: u32,
-    /// Create found the workdir blank, and it was not edited since.
-    refused_blank: bool,
+    fields: PromptFields,
     /// The highlight among the choosable candidates. The actions it answers
     /// with are for a head whose core completes; here the prompt does.
     picker: WorkdirPicker,
@@ -138,9 +135,9 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Option<SessionsScreen> {
-        if let Some((prompt, counters)) = self.prompt_at(rev) {
-            prompt.workdir = typed(text);
-            prompt.refused_blank = false;
+        if let Some((prompt, counters)) = self.prompt()
+            && prompt.fields.edit(PromptField::Workdir, rev, text)
+        {
             prompt.picker.unhighlight();
             prompt.complete(modules.core, counters);
         }
@@ -156,8 +153,8 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Option<SessionsScreen> {
-        if let Some((prompt, _)) = self.prompt_at(rev) {
-            prompt.conversation = typed(text);
+        if let Some((prompt, _)) = self.prompt() {
+            prompt.fields.edit(PromptField::Conversation, rev, text);
         }
         self.answer(modules, now)
     }
@@ -171,8 +168,8 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Option<SessionsScreen> {
-        if let Some((prompt, _)) = self.prompt_at(rev) {
-            prompt.worktree = typed(text);
+        if let Some((prompt, _)) = self.prompt() {
+            prompt.fields.edit(PromptField::Worktree, rev, text);
         }
         self.answer(modules, now)
     }
@@ -186,7 +183,9 @@ impl SessionsPage {
     ) -> Option<SessionsScreen> {
         if let Some((prompt, counters)) = self.prompt() {
             let completion = modules.core.completion(&prompt.completer);
-            let (next, _) = prompt.picker.complete(&prompt.workdir, completion.as_ref());
+            let (next, _) = prompt
+                .picker
+                .complete(prompt.fields.workdir(), completion.as_ref());
             match next {
                 Some(next) => prompt.fill(next, modules.core, counters),
                 None => prompt.complete(modules.core, counters),
@@ -208,7 +207,9 @@ impl SessionsPage {
                 prompt.picker.up();
             } else {
                 let completion = modules.core.completion(&prompt.completer);
-                prompt.picker.down(&prompt.workdir, completion.as_ref());
+                prompt
+                    .picker
+                    .down(prompt.fields.workdir(), completion.as_ref());
             }
         }
         self.answer(modules, now)
@@ -224,11 +225,11 @@ impl SessionsPage {
     ) -> Option<SessionsScreen> {
         if let Some((prompt, counters)) = self.prompt() {
             let completion = modules.core.completion(&prompt.completer);
-            let at = choosable(&prompt.workdir, completion.as_ref())
+            let workdir = prompt.fields.workdir();
+            let at = choosable(workdir, completion.as_ref())
                 .iter()
                 .position(|candidate| candidate.path == path);
-            let entered =
-                at.and_then(|at| prompt.picker.pick(at, &prompt.workdir, completion.as_ref()));
+            let entered = at.and_then(|at| prompt.picker.pick(at, workdir, completion.as_ref()));
             if let Some((next, _)) = entered {
                 prompt.fill(next, modules.core, counters);
             }
@@ -245,17 +246,17 @@ impl SessionsPage {
             && let Some(prompt) = &mut opened.prompt
         {
             let completion = modules.core.completion(&prompt.completer);
-            let entered = prompt.picker.choose(&prompt.workdir, completion.as_ref());
+            let entered = prompt
+                .picker
+                .choose(prompt.fields.workdir(), completion.as_ref());
             if let Some((next, _)) = entered {
                 prompt.fill(next, modules.core, &mut self.counters);
-            } else if prompt.workdir.trim().is_empty() {
-                prompt.refused_blank = true;
-            } else {
+            } else if let Some(fields) = prompt.fields.accept() {
                 create(
                     modules.core,
-                    prompt.workdir.clone(),
-                    Some(prompt.conversation.clone()),
-                    Some(prompt.worktree.clone()),
+                    fields.workdir,
+                    Some(fields.conversation),
+                    Some(fields.worktree),
                 )?;
                 opened.prompt = None;
             }
@@ -368,21 +369,12 @@ impl SessionsPage {
             State::Closed => None,
         }
     }
-
-    /// The open prompt, if its fields were last filled at `rev`.
-    fn prompt_at(&mut self, rev: u32) -> Option<(&mut Prompt, &mut Counters)> {
-        self.prompt().filter(|(prompt, _)| prompt.rev == rev)
-    }
 }
 
 impl Prompt {
     fn open(core: &Core, counters: &mut Counters) -> Prompt {
         let mut prompt = Prompt {
-            workdir: String::new(),
-            conversation: String::new(),
-            worktree: String::new(),
-            rev: 0,
-            refused_blank: false,
+            fields: PromptFields::filled(0, "", "", ""),
             picker: WorkdirPicker::new(),
             completer: Completer::default(),
             conversations: Conversations::default(),
@@ -395,15 +387,13 @@ impl Prompt {
     /// Writes `workdir` into the field and completes it.
     fn fill(&mut self, workdir: String, core: &Core, counters: &mut Counters) {
         counters.rev += 1;
-        self.rev = counters.rev;
-        self.workdir = workdir;
-        self.refused_blank = false;
+        self.fields.fill_workdir(counters.rev, workdir);
         self.complete(core, counters);
     }
 
     /// Completes the workdir as it is, asking the server where it must.
     fn complete(&mut self, core: &Core, counters: &mut Counters) {
-        let input = self.workdir.clone();
+        let input = self.fields.workdir().to_owned();
         let ask = self
             .completer
             .complete(input, core.online(), &mut counters.req);
@@ -416,7 +406,8 @@ impl Prompt {
     /// Keeps the highlight on a row that can be taken.
     fn settle(&mut self, core: &Core) {
         let completion = core.completion(&self.completer);
-        self.picker.settle(&self.workdir, completion.as_ref());
+        self.picker
+            .settle(self.fields.workdir(), completion.as_ref());
     }
 
     /// The replica changed. Paired again, maybe with another server, the
@@ -435,11 +426,11 @@ impl Prompt {
     pub(super) fn view(&self, core: &Core, now: DateTime<Utc>) -> NewSession {
         let completion = core.completion(&self.completer);
         NewSession {
-            workdir: self.workdir.clone(),
-            rev: self.rev,
-            workdir_problem: self.refused_blank.then(|| wording::NO_WORKDIR.to_owned()),
-            conversation: self.conversation.clone(),
-            worktree: self.worktree.clone(),
+            workdir: self.fields.workdir().to_owned(),
+            rev: self.fields.rev(),
+            workdir_problem: (self.fields.refused_blank()).then(|| wording::NO_WORKDIR.to_owned()),
+            conversation: self.fields.conversation().to_owned(),
+            worktree: self.fields.worktree().to_owned(),
             directories: completion.map(|completion| self.directories(completion, core)),
             conversations: core
                 .conversation_picker(&self.conversations)
@@ -453,7 +444,7 @@ impl Prompt {
         let empty = completion.candidates.is_empty() && !loading;
         Directories {
             highlighted: self.picker.highlighted(),
-            stale: completion.input != self.workdir,
+            stale: completion.input != self.fields.workdir(),
             loading,
             status: status.map(str::to_owned),
             empty: empty.then(|| "no matching directories".to_owned()),
@@ -486,11 +477,6 @@ fn create(
     save(core, action, || SessionsPageError::NotCreated {
         workdir: named,
     })
-}
-
-/// What a field holds of `text`: one line, as pasted text may not be.
-fn typed(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 fn device(core: &Core) -> Option<DeviceId> {
