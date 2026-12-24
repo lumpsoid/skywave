@@ -23,9 +23,6 @@ class FakeEffectSink implements EffectSink {
   void dismiss(int id) => done.add('dismiss $id');
 
   @override
-  void notice(String text) => done.add('notice: $text');
-
-  @override
   void error(String text) => done.add('error: $text');
 
   @override

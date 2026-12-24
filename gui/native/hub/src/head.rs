@@ -8,9 +8,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use skywave_pages::preferences::{NotificationSwitches, Preferences};
-use skywave_present::app_screen::{self as present, Input};
 use skywave_present::policy::{AlertWatcher, IdleWatcher, ReadMarker, ShellAlertWatcher};
-use skywave_replica::{Action, CommandId, Outgoing, Screen, SessionId, SessionView, ViewState};
+use skywave_replica::{Action, Outgoing, Screen, SessionId, SessionView, ViewState};
 
 use crate::dispatcher::{Dispatched, Tag};
 #[cfg(test)]
@@ -18,12 +17,9 @@ use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
 use crate::notify::{Kind, NotificationIds};
 use crate::screen::{RecreateUi, Ui};
-use crate::signals::{
-    AppScreenTextResult, AppScreenUpdate, CreatePromptIntent, GuiIntent, NotifyKind,
-    PlatformEffect, ScreenUpdate,
-};
+use crate::signals::{CreatePromptIntent, GuiIntent, NotifyKind, PlatformEffect, ScreenUpdate};
 
-use crate::{app_screen, intents, screen};
+use crate::{intents, screen};
 
 /// The time a step happens at, monotonic, for the policies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,8 +46,6 @@ impl Clock {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
     Screen(ScreenUpdate),
-    /// The open session's app screen, whole, when it changed (D65).
-    AppScreen(AppScreenUpdate),
     Effect(PlatformEffect),
     /// Hand `action` to the dispatcher with `tag`.
     Dispatch(Tag, Action),
@@ -64,8 +58,6 @@ pub enum Out {
 /// What a dispatched action was for, so its result reaches its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
-    /// Typed text of the app screen, by the GUI's number for it.
-    ScreenText(u32),
     /// The prompt that recreates this refused session.
     Recreate(SessionId),
     /// Anything else; only a failure matters.
@@ -79,9 +71,6 @@ struct SessionHead {
     marker: ReadMarker,
     /// The newest row is on screen (Dart says so).
     following: bool,
-    /// The device the app screen shows, as the user picked it; `None` for
-    /// the default device.
-    app_screen_device: Option<String>,
 }
 
 impl SessionHead {
@@ -90,7 +79,6 @@ impl SessionHead {
             id: view.id,
             marker: ReadMarker::new(view.id),
             following: false,
-            app_screen_device: None,
         }
     }
 
@@ -106,8 +94,6 @@ impl SessionHead {
 #[derive(Debug, Default)]
 struct Sent {
     screen: Option<ScreenUpdate>,
-    /// The app screen last sent, whole.
-    app_screen: Option<AppScreenUpdate>,
 }
 
 /// The preferences the head reads, as the worker last told it. Goes with the
@@ -150,13 +136,6 @@ pub struct Head {
     pending: HashMap<Tag, Purpose>,
     /// Bumped for every value the hub writes into a Dart field.
     revs: u32,
-    /// The answer to the newest typed text of the app screen; `None` while it
-    /// waits. Kept here, not in a session's head: the GUI's number for a send
-    /// is unique while the app runs, so an answer is never mistaken for
-    /// another send's.
-    app_screen_text: Option<AppScreenTextResult>,
-    /// The number of the newest typed text; only its answer is kept.
-    app_screen_text_seq: Option<u32>,
     recreate: Option<RecreateUi>,
     session: Option<SessionHead>,
     sent: Sent,
@@ -284,16 +263,6 @@ impl Head {
         let mut out = Vec::new();
         let purpose = self.pending.remove(&done.tag).unwrap_or(Purpose::Plain);
         match purpose {
-            Purpose::ScreenText(seq) => {
-                // Only the newest send's answer counts; an older one's
-                // result arriving late must not replace it.
-                if self.app_screen_text_seq == Some(seq) {
-                    self.app_screen_text = Some(AppScreenTextResult {
-                        seq,
-                        queued: done.result.is_ok(),
-                    });
-                }
-            }
             Purpose::Recreate(session) => {
                 if done.result.is_ok()
                     && self.recreate.as_ref().is_some_and(|r| r.session == session)
@@ -353,112 +322,6 @@ impl Head {
             GuiIntent::Act { action } => {
                 let action = intents::action(action)?;
                 self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::AppScreenDevices { session_id } => {
-                if self.open_head(&session_id).is_none() {
-                    return Ok(());
-                }
-                let Some(view) = open_session(&self.view) else {
-                    return Ok(());
-                };
-                let action = present::devices(view.id);
-                self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::AppScreenSelect { session_id, serial } => {
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                session.app_screen_device = Some(serial.clone());
-                let Some(view) = open_session(&self.view) else {
-                    return Ok(());
-                };
-                let action = present::capture(view.id, &serial);
-                self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::AppScreenCapture { session_id } => {
-                let Some(session) = self.open_head(&session_id) else {
-                    return Ok(());
-                };
-                let selected = session.app_screen_device.clone();
-                let Some(view) = open_session(&self.view) else {
-                    return Ok(());
-                };
-                let Some(device) = app_screen::shown_device(view, selected.as_deref()) else {
-                    return Ok(());
-                };
-                let action = present::capture(view.id, &device);
-                self.dispatch_user(action, Purpose::Plain, clock, out);
-            }
-            GuiIntent::AppScreenTap {
-                session_id,
-                capture_id,
-                x,
-                y,
-            } => {
-                let input = Input::Tap { x, y };
-                self.app_screen_input(&session_id, &capture_id, input, Purpose::Plain, clock, out)?;
-            }
-            GuiIntent::AppScreenSwipe {
-                session_id,
-                capture_id,
-                from_x,
-                from_y,
-                to_x,
-                to_y,
-            } => {
-                let input = Input::Swipe {
-                    from_x,
-                    from_y,
-                    to_x,
-                    to_y,
-                };
-                self.app_screen_input(&session_id, &capture_id, input, Purpose::Plain, clock, out)?;
-            }
-            GuiIntent::AppScreenText {
-                session_id,
-                capture_id,
-                text,
-                seq,
-            } => {
-                let input = Input::Text(text);
-                let purpose = Purpose::ScreenText(seq);
-                // A new send waits for its own answer; an older one's no
-                // longer counts.
-                self.app_screen_text_seq = Some(seq);
-                self.app_screen_text = None;
-                let dispatched =
-                    self.app_screen_input(&session_id, &capture_id, input, purpose, clock, out);
-                // Not queued: the GUI may send the same text again.
-                if !matches!(dispatched, Ok(true)) {
-                    self.app_screen_text = Some(AppScreenTextResult { seq, queued: false });
-                }
-                dispatched?;
-            }
-            GuiIntent::AppScreenKey {
-                session_id,
-                capture_id,
-                key,
-            } => {
-                let input = Input::Key(key.into());
-                self.app_screen_input(&session_id, &capture_id, input, Purpose::Plain, clock, out)?;
-            }
-            GuiIntent::AppScreenDismiss {
-                session_id,
-                request_id,
-            } => {
-                let request: CommandId = intents::id("request", &request_id)?;
-                if self.open_head(&session_id).is_none() {
-                    return Ok(());
-                }
-                let discardable = open_session(&self.view).is_some_and(|view| {
-                    view.app_screen
-                        .requests
-                        .iter()
-                        .any(|r| r.request == request && r.discardable)
-                });
-                if discardable {
-                    self.dispatch_user(Action::Discard(request), Purpose::Plain, clock, out);
-                }
             }
             GuiIntent::FollowingChanged { following } => {
                 if let Some(session) = &mut self.session {
@@ -573,7 +436,6 @@ impl Head {
         let Some(view) = &self.view else {
             return;
         };
-        let open = open_session(&self.view);
         let ui = Ui {
             recreate: self.recreate.as_ref(),
         };
@@ -581,19 +443,6 @@ impl Head {
         if self.sent.screen.as_ref() != Some(&shown) {
             self.sent.screen = Some(shown.clone());
             out.push(Out::Screen(shown));
-        }
-        // The app screen goes out whole, when it changed; a head with no
-        // session open sends the empty screen.
-        let mut app = match (open, &self.session) {
-            (Some(view), Some(session)) => {
-                app_screen::update(Some(view), session.app_screen_device.as_deref())
-            }
-            _ => app_screen::update(None, None),
-        };
-        app.text_result = self.app_screen_text;
-        if self.sent.app_screen.as_ref() != Some(&app) {
-            self.sent.app_screen = Some(app.clone());
-            out.push(Out::AppScreen(app));
         }
     }
 
@@ -607,62 +456,6 @@ impl Head {
             }
             Some(_) => {}
             None => self.session = None,
-        }
-    }
-
-    /// The open session's head, if `session_id` names it.
-    fn open_head(&mut self, session_id: &str) -> Option<&mut SessionHead> {
-        self.session
-            .as_mut()
-            .filter(|s| s.id.0.to_string() == session_id)
-    }
-
-    /// An input to the app screen's device of the open session, aimed at
-    /// `capture_id`, with `purpose` for its result. An aim that is no longer
-    /// the device's latest capture is said so; blank text types nothing.
-    /// Returns whether it dispatched.
-    fn app_screen_input(
-        &mut self,
-        session_id: &str,
-        capture_id: &str,
-        input: Input,
-        purpose: Purpose,
-        clock: Clock,
-        out: &mut Vec<Out>,
-    ) -> Result<bool, String> {
-        let aim: CommandId = intents::id("capture", capture_id)?;
-        let Some(session) = self.open_head(session_id) else {
-            return Ok(false);
-        };
-        let selected = session.app_screen_device.clone();
-        let blank = matches!(&input, Input::Text(text) if text.trim().is_empty());
-        let Some(view) = open_session(&self.view) else {
-            return Ok(false);
-        };
-        let Some(device) = app_screen::shown_device(view, selected.as_deref()) else {
-            return Ok(false);
-        };
-        match present::input(view.id, &view.app_screen, &device, aim, input) {
-            Some(action) => {
-                self.dispatch_user(action, purpose, clock, out);
-                Ok(true)
-            }
-            None if blank => Ok(false),
-            None => {
-                let text = match view.app_screen.latest(&device) {
-                    None => Some("capture the screen first"),
-                    Some(latest) if latest.capture != aim => {
-                        Some("the screen changed; aim again on the new capture")
-                    }
-                    Some(_) => None,
-                };
-                if let Some(text) = text {
-                    out.push(Out::Effect(PlatformEffect::Notice {
-                        text: text.to_owned(),
-                    }));
-                }
-                Ok(false)
-            }
         }
     }
 

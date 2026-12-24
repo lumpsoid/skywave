@@ -5,8 +5,7 @@
 //!
 //! - [`signals`]: the Dart contract.
 //! - `head`: snapshots, intents and results in; signals and actions out.
-//! - `screen`, `app_screen`, `intents`, `views`: the
-//!   mapping, one feature each.
+//! - `screen`, `intents`, `views`: the mapping, one feature each.
 //! - `notify`: system notification ids, one per session.
 //! - `run`: the hub task's `select!` loop, and catching its panics;
 //!   `boot`, `dispatcher`: opening the core and dispatching to it in order.
@@ -15,7 +14,6 @@
 //! - `lifecycle`: what the app leaving and returning to the screen does to
 //!   the core, per platform.
 
-mod app_screen;
 mod boot;
 mod crop;
 mod delivery;

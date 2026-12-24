@@ -1,7 +1,6 @@
 use rinf::{DartSignal, SignalPiece};
 use serde::Deserialize;
 
-use super::app_screen::AppScreenKeyView;
 use super::session_list::CreatePromptIntent;
 
 /// Everything the GUI tells the hub after boot, in one type: rinf orders
@@ -12,54 +11,10 @@ use super::session_list::CreatePromptIntent;
 /// is answered with `PlatformEffect::Error`, never acted on.
 #[derive(Debug, Clone, PartialEq, Deserialize, DartSignal)]
 pub enum GuiIntent {
-    /// The holders are subscribed: resend the screen and the app screen.
+    /// The holders are subscribed: resend the screen.
     AppReady,
     /// A plain core action.
     Act { action: ActionIntent },
-    /// List the attached devices again.
-    AppScreenDevices { session_id: String },
-    /// Show the device `serial`: its latest capture is asked for.
-    AppScreenSelect { session_id: String, serial: String },
-    /// Capture the shown device's screen again.
-    AppScreenCapture { session_id: String },
-    /// A tap at `x`, `y` of the capture `capture_id` (the update's), in its
-    /// pixels.
-    AppScreenTap {
-        session_id: String,
-        capture_id: String,
-        x: u32,
-        y: u32,
-    },
-    /// A swipe of the capture `capture_id`, in its pixels.
-    AppScreenSwipe {
-        session_id: String,
-        capture_id: String,
-        from_x: u32,
-        from_y: u32,
-        to_x: u32,
-        to_y: u32,
-    },
-    /// Text typed into the capture `capture_id`'s screen; blank types nothing.
-    AppScreenText {
-        session_id: String,
-        capture_id: String,
-        text: String,
-        /// The GUI's number for this send; the hub's answer
-        /// (`AppScreenUpdate::text_result`) carries it.
-        seq: u32,
-    },
-    /// A hardware key pressed on the capture `capture_id`'s screen.
-    AppScreenKey {
-        session_id: String,
-        capture_id: String,
-        key: AppScreenKeyView,
-    },
-    /// Dismiss the open session's app screen request `request_id`, when it
-    /// is refused or stale and the core can take it back.
-    AppScreenDismiss {
-        session_id: String,
-        request_id: String,
-    },
     /// Whether the newest timeline row is on screen; what reaches the
     /// session while it is counts as read.
     FollowingChanged { following: bool },

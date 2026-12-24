@@ -16,7 +16,6 @@ abstract interface class EffectSink {
     String? sessionId,
   });
   void dismiss(int id);
-  void notice(String text);
   void error(String text);
   void backgroundService({required bool run});
 }
@@ -47,8 +46,6 @@ class EffectsListener {
       );
     } else if (effect is PlatformEffectDismiss) {
       sink.dismiss(effect.id);
-    } else if (effect is PlatformEffectNotice) {
-      sink.notice(effect.text);
     } else if (effect is PlatformEffectError) {
       sink.error(effect.text);
     } else if (effect is PlatformEffectBackgroundService) {
@@ -87,9 +84,6 @@ class AppEffectSink implements EffectSink {
 
   @override
   void dismiss(int id) => unawaited(notifications.dismiss(id));
-
-  @override
-  void notice(String text) => _show(text);
 
   @override
   void error(String text) => _show(text, error: true);

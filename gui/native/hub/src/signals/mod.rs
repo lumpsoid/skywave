@@ -4,7 +4,6 @@
 //! `rinf gen` reads every signal type in the crate into one flat namespace,
 //! so names are unique across files and avoid Flutter's own.
 //!
-//! - [`app_screen`]: the open session's app screen, whole (`AppScreenUpdate`).
 //! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
 //!   `ApprovalsShown` out).
 //! - [`boot`]: `Boot` in, `Booted`/`BootFailed` out, `HubFailed` on a
@@ -48,7 +47,6 @@
 //! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
 //!   `WorktreesShown` out).
 
-mod app_screen;
 mod approvals;
 mod boot;
 mod crop;
@@ -72,10 +70,6 @@ mod usage_limits;
 mod workdir;
 mod worktrees;
 
-pub use app_screen::{
-    AppScreenCapture, AppScreenDevice, AppScreenKeyView, AppScreenRow, AppScreenTextResult,
-    AppScreenUpdate,
-};
 pub use approvals::{
     ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
 };
@@ -99,14 +93,14 @@ pub use search::{LineHit, SearchHit, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
-    AgentSettingsView, AskView, AttachmentsView, BackgroundWorkView, ComposerFile, ComposerImage,
-    ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow, ContextsView,
-    CopyWhat, EffortOption, EffortView, GivenAnswerView, HistoryRowView, HistorySearchView,
-    LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep, NowStop, NowStrip,
-    OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView, QuestionPartView,
-    RowEffectKind, RowEffectView, SafetyCheckView, ScreenCaptureView, ScreenDeviceView,
-    ScreenPaneView, ScreenRequestView, SessionApprovalView, SessionFrameView, SessionHit,
-    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
+    AgentSettingsView, AppScreenKeyView, AskView, AttachmentsView, BackgroundWorkView,
+    ComposerFile, ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription,
+    ContextRow, ContextsView, CopyWhat, EffortOption, EffortView, GivenAnswerView, HistoryRowView,
+    HistorySearchView, LoopRow, ModeOption, ModelOption, NowBackground, NowOffline, NowStep,
+    NowStop, NowStrip, OwnAnswerView, PastedImage, PermissionModeView, QuestionChoiceView,
+    QuestionPartView, RowEffectKind, RowEffectView, SafetyCheckView, ScreenCaptureView,
+    ScreenDeviceView, ScreenPaneView, ScreenRequestView, SessionApprovalView, SessionFrameView,
+    SessionHit, SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
     ShellRunKind, ShellRunView, ShownView, SnippetView, StopHeadings, StopTarget,
     SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
 };

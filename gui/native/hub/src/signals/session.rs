@@ -3,7 +3,6 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::app_screen::AppScreenKeyView;
 use super::crop::BlobTargetView;
 use super::intents::DecisionView;
 use super::screen::AgentState;
@@ -638,6 +637,16 @@ pub struct ScreenRequestView {
     pub refused: bool,
     /// `Discard` dismisses it.
     pub discardable: bool,
+}
+
+/// A hardware key the app screen offers (`PressScreenKey`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
+pub enum AppScreenKeyView {
+    Back,
+    Home,
+    Recents,
+    Enter,
+    Delete,
 }
 
 /// Where a run is, for its colour.
