@@ -9,7 +9,7 @@ use crate::dispatcher::{Dispatched, Tag};
 #[cfg(test)]
 use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
-use crate::signals::{GuiIntent, PlatformEffect, ScreenUpdate};
+use crate::signals::{GuiIntent, ScreenUpdate};
 
 use crate::{intents, screen};
 
@@ -17,7 +17,6 @@ use crate::{intents, screen};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
     Screen(ScreenUpdate),
-    Effect(PlatformEffect),
     /// Hand `action` to the dispatcher with `tag`.
     Dispatch(Tag, Action),
     /// Pause the engine's network loops (`SyncEngine::suspend`).
@@ -74,8 +73,10 @@ impl Head {
     /// A GUI intent.
     pub fn on_intent(&mut self, intent: GuiIntent) -> Vec<Out> {
         let mut out = Vec::new();
+        // Dart sends only `Back` this way, which no page shows: a refusal is
+        // logged, and the pages report their own failures (C10).
         if let Err(text) = self.intent(intent, &mut out) {
-            out.push(Out::Effect(PlatformEffect::Error { text }));
+            tracing::warn!(%text, "intent refused");
         }
         self.publish(&mut out);
         out
@@ -84,10 +85,8 @@ impl Head {
     /// The result of a dispatched action.
     pub fn on_dispatched(&mut self, done: Dispatched) -> Vec<Out> {
         let mut out = Vec::new();
-        if let Err(err) = done.result {
-            out.push(Out::Effect(PlatformEffect::Error {
-                text: err.to_string(),
-            }));
+        if let Err(error) = done.result {
+            tracing::warn!(%error, "dispatch failed");
         }
         self.publish(&mut out);
         out

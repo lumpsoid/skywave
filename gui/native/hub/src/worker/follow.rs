@@ -480,6 +480,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::CloseHistorySearch { .. }
             | SessionIntent::CycleCondition { .. }
             | SessionIntent::SaveAsSnippet { .. }
+            | SessionIntent::EditSnippet { .. }
+            | SessionIntent::DeleteSnippet { .. }
             | SessionIntent::SaveSnippet { .. }
             | SessionIntent::StartRecreate { .. }
             | SessionIntent::ExpandItem { .. }

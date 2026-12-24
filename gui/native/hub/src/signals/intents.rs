@@ -6,7 +6,7 @@ use serde::Deserialize;
 /// screen before it comes back).
 ///
 /// Ids and keys are strings as the hub sent them; one that does not parse
-/// is answered with `PlatformEffect::Error`, never acted on.
+/// is logged, never acted on.
 #[derive(Debug, Clone, PartialEq, Deserialize, DartSignal)]
 pub enum GuiIntent {
     /// The holders are subscribed: resend the screen.
@@ -40,15 +40,6 @@ pub enum ActionIntent {
     /// the shell draft, with its condition.
     EditQueued {
         command_id: String,
-    },
-    /// Give a snippet `name` (blank for none) and `text`.
-    EditSnippet {
-        snippet_id: String,
-        name: String,
-        text: String,
-    },
-    DeleteSnippet {
-        snippet_id: String,
     },
     DownloadBlob {
         blob_id: String,

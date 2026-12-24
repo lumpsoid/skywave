@@ -43,7 +43,6 @@ class Composer extends StatefulWidget {
     required this.composer,
     required this.attachments,
     required this.sendPage,
-    required this.manageSnippet,
     this.focusNode,
     this.settings,
     this.hint,
@@ -61,9 +60,6 @@ class Composer extends StatefulWidget {
 
   /// Sends on the session page's channel: everything the composer does.
   final void Function(SessionIntent intent) sendPage;
-
-  /// Edits or deletes a snippet, from the snippet picker.
-  final void Function(ActionIntent action) manageSnippet;
 
   /// Under the field, beside the input menu: how the agent treats the
   /// message (the settings pill). Hidden in shell mode, where it does not
@@ -345,7 +341,6 @@ class ComposerState extends State<Composer> {
     composerBlank: _blank,
     shell: _shell,
     send: widget.sendPage,
-    manage: widget.manageSnippet,
     onInserted: _focus.requestFocus,
   );
 

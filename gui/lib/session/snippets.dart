@@ -11,7 +11,8 @@ Future<String?> askSnippetName(BuildContext context) => showDialog<String>(
 
 /// Lists the snippets as `snippets` holds them now: a tap puts one into
 /// the composer at its cursor (`onInserted` follows), the pencil edits
-/// one, the bin deletes one. While the composer holds text, the first
+/// one, the bin deletes one; each by `send`, so a failure shows on the
+/// session page. While the composer holds text, the first
 /// entry saves it as a snippet. In `shell` mode they are the saved
 /// commands (the hub sends only those), and a long press runs one at
 /// once, leaving the composer as it is.
@@ -21,7 +22,6 @@ Future<void> pickSnippet(
   required ValueNotifier<List<SnippetView>> snippets,
   required bool composerBlank,
   required void Function(SessionIntent intent) send,
-  required void Function(ActionIntent action) manage,
   required VoidCallback onInserted,
   bool shell = false,
 }) async {
@@ -33,7 +33,8 @@ Future<void> pickSnippet(
       snippets: snippets,
       canSave: !composerBlank,
       shell: shell,
-      manage: manage,
+      sessionId: sessionId,
+      send: send,
     ),
   );
   if (!context.mounted) return;
@@ -78,13 +79,15 @@ class _SnippetSheet extends StatelessWidget {
     required this.snippets,
     required this.canSave,
     required this.shell,
-    required this.manage,
+    required this.sessionId,
+    required this.send,
   });
 
   final ValueNotifier<List<SnippetView>> snippets;
   final bool canSave;
   final bool shell;
-  final void Function(ActionIntent action) manage;
+  final String sessionId;
+  final void Function(SessionIntent intent) send;
 
   Future<void> _edit(BuildContext context, SnippetView snippet) async {
     final edited = await showDialog<(String, String)>(
@@ -92,8 +95,9 @@ class _SnippetSheet extends StatelessWidget {
       builder: (context) => _EditDialog(snippet: snippet),
     );
     if (edited case (final name, final text)) {
-      manage(
-        ActionIntentEditSnippet(
+      send(
+        SessionIntentEditSnippet(
+          sessionId: sessionId,
           snippetId: snippet.snippetId,
           name: name,
           text: text,
@@ -185,8 +189,9 @@ class _SnippetSheet extends StatelessWidget {
                       IconButton(
                         tooltip: 'Delete snippet',
                         icon: const Icon(Icons.delete_outline),
-                        onPressed: () => manage(
-                          ActionIntentDeleteSnippet(
+                        onPressed: () => send(
+                          SessionIntentDeleteSnippet(
+                            sessionId: sessionId,
                             snippetId: snippet.snippetId,
                           ),
                         ),

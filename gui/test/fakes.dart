@@ -24,9 +24,6 @@ class FakeEffectSink implements EffectSink, AlertSink {
   void dismiss(int id) => done.add('dismiss $id');
 
   @override
-  void error(String text) => done.add('error: $text');
-
-  @override
   void backgroundService({required bool run}) =>
       done.add('background: ${run ? 'run' : 'stop'}');
 }

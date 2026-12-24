@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:rinf/rinf.dart';
 import 'package:skywave_gui/effects/alerts.dart';
 import 'package:skywave_gui/effects/background_service.dart';
@@ -9,7 +8,6 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Carries out platform effects; one method per [PlatformEffect] variant.
 abstract interface class EffectSink {
-  void error(String text);
   void backgroundService({required bool run});
 }
 
@@ -29,9 +27,7 @@ class EffectsListener {
 
   /// Performs one effect.
   void apply(PlatformEffect effect) {
-    if (effect is PlatformEffectError) {
-      sink.error(effect.text);
-    } else if (effect is PlatformEffectBackgroundService) {
+    if (effect is PlatformEffectBackgroundService) {
       sink.backgroundService(run: effect.run);
     }
   }
@@ -39,12 +35,11 @@ class EffectsListener {
   void dispose() => unawaited(_subscription?.cancel());
 }
 
-/// The app's sink: system notifications, snackbars through
-/// [messenger], and Android's stay-connected service.
+/// The app's sink: system notifications and Android's stay-connected
+/// service.
 class AppEffectSink implements EffectSink, AlertSink {
-  AppEffectSink(this.messenger, this.notifications, this.background);
+  AppEffectSink(this.notifications, this.background);
 
-  final GlobalKey<ScaffoldMessengerState> messenger;
   final SystemNotifications notifications;
   final BackgroundService background;
 
@@ -69,21 +64,6 @@ class AppEffectSink implements EffectSink, AlertSink {
   void dismiss(int id) => unawaited(notifications.dismiss(id));
 
   @override
-  void error(String text) => _show(text, error: true);
-
-  @override
   void backgroundService({required bool run}) =>
       unawaited(run ? background.start() : background.stop());
-
-  void _show(String text, {bool error = false}) {
-    final state = messenger.currentState;
-    if (state == null) return;
-    final colors = Theme.of(state.context).colorScheme;
-    state.showSnackBar(
-      SnackBar(
-        content: Text(text),
-        backgroundColor: error ? colors.error : null,
-      ),
-    );
-  }
 }

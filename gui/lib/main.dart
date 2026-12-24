@@ -38,14 +38,13 @@ Future<void> main() async {
   LicenseRegistry.addLicense(_bundledFontLicense);
   await initializeRust(assignRustSignal);
 
-  final messenger = GlobalKey<ScaffoldMessengerState>();
   late final Holders holders;
   final notifications = SystemNotifications(
     onOpenSession: (sessionId) => holders.routes.openSession(sessionId),
   );
   // Listening before runApp: Kotlin may report the service already.
   final background = BackgroundService(sendToRust)..listen();
-  final sink = AppEffectSink(messenger, notifications, background);
+  final sink = AppEffectSink(notifications, background);
   holders = Holders(effects: sink)..connect();
   AlertsListener(sink).connect();
   // Not awaited: on iOS and macOS it waits for the permission prompt.
@@ -144,7 +143,6 @@ Future<void> main() async {
         ),
       ),
       send: sendToRust,
-      messenger: messenger,
       onReattach: () => unawaited(notifications.openLaunching()),
     ),
   );

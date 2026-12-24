@@ -2173,7 +2173,7 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   (`Request::ReplicaChanged`), changed what it shows.
 - **Signals** of the pages still on the head are per feature: `ScreenUpdate`
   replaces whole; `PlatformEffect` is a command Dart carries out and forgets
-  (notification, a snackbar). The timeline, its search, the reader, the Shell tab's runs, a run's whole
+  (the Android stay-connected service). No failure goes there: each shows on its page (C10). The timeline, its search, the reader, the Shell tab's runs, a run's whole
   output and the app screen draw from the session page's `SessionShown` (`rows`, `search`, `shell`, `app_screen`, `row_effect`, carried out
   once per `number`) and send `SessionIntent`s; a
   search page hit reaches the page with its next `Open`. `Head` holds no row, no search, no shell run and no app screen. The contract is

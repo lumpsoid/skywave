@@ -255,6 +255,20 @@ pub enum SessionIntent {
         session_id: String,
         name: String,
     },
+    /// Give a snippet the composer lists `name` (blank for none) and `text`;
+    /// one no longer listed changes nothing.
+    EditSnippet {
+        session_id: String,
+        snippet_id: String,
+        name: String,
+        text: String,
+    },
+    /// Delete a snippet the composer lists; one no longer listed changes
+    /// nothing.
+    DeleteSnippet {
+        session_id: String,
+        snippet_id: String,
+    },
     /// Transcribe the recording at `path`, a file Dart recorded and hands over:
     /// the core removes it once its transcription ends (D69). Its words come
     /// into the field where the cursor is.

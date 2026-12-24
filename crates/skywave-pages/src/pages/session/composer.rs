@@ -736,6 +736,51 @@ impl SessionPage {
         })
     }
 
+    /// Gives snippet `snippet` the name `name` (blank for none) and the text
+    /// `text`, stored before this returns. One the composer no longer lists
+    /// changes nothing.
+    pub fn edit_snippet(
+        &mut self,
+        session: SessionId,
+        snippet: SnippetId,
+        name: String,
+        text: String,
+        now: Instant,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.follow_composer(now, modules);
+        let found = self.snippet(session, snippet, modules);
+        self.run(session, modules, || {
+            found?;
+            let edit = Action::EditSnippet {
+                id: snippet,
+                name,
+                text,
+            };
+            Some((edit, SessionPageError::SnippetNotEdited))
+        })
+    }
+
+    /// Deletes snippet `snippet`, stored before this returns. One the composer
+    /// no longer lists changes nothing.
+    pub fn delete_snippet(
+        &mut self,
+        session: SessionId,
+        snippet: SnippetId,
+        now: Instant,
+        modules: SessionModules<'_>,
+    ) -> Answer {
+        self.follow_composer(now, modules);
+        let found = self.snippet(session, snippet, modules);
+        self.run(session, modules, || {
+            found?;
+            Some((
+                Action::DeleteSnippet(snippet),
+                SessionPageError::SnippetNotDeleted,
+            ))
+        })
+    }
+
     /// Sends the recording at `recording` to be transcribed, stored before this
     /// returns; its words come into the field where the cursor is once ready.
     /// For a session the page is not open on, the recording is thrown away.

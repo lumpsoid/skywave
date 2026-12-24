@@ -1107,21 +1107,20 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(
-      sent.whereType<GuiIntentAct>().last,
-      const GuiIntentAct(
-        action: ActionIntentEditSnippet(
-          snippetId: 'a',
-          name: '',
-          text: 'run every test',
-        ),
+      session.asked.last,
+      const SessionIntentEditSnippet(
+        sessionId: 's1',
+        snippetId: 'a',
+        name: '',
+        text: 'run every test',
       ),
     );
 
     await tester.tap(byTooltip('Delete snippet').last);
     await tester.pumpAndSettle();
     expect(
-      sent.whereType<GuiIntentAct>().last,
-      const GuiIntentAct(action: ActionIntentDeleteSnippet(snippetId: 'b')),
+      session.asked.last,
+      const SessionIntentDeleteSnippet(sessionId: 's1', snippetId: 'b'),
     );
     // The open sheet follows what Rust sends next.
     session.show(

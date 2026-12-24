@@ -111,30 +111,19 @@ impl Rig {
     }
 }
 
-fn errors(outs: &[Out]) -> Vec<String> {
-    outs.iter()
-        .filter_map(|out| match out {
-            Out::Effect(PlatformEffect::Error { text }) => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 #[test]
-fn a_malformed_id_is_an_error_not_an_action() {
+fn a_malformed_id_is_refused_not_acted_on() {
     let mut rig = Rig::new();
-    let outs = rig.intent(GuiIntent::Act {
+    rig.intent(GuiIntent::Act {
         action: ActionIntent::Discard {
             command_id: "not-a-uuid".into(),
         },
     });
-    assert_eq!(errors(&outs), ["not a command id: \"not-a-uuid\""]);
-    let outs = rig.intent(GuiIntent::Act {
+    rig.intent(GuiIntent::Act {
         action: ActionIntent::DeleteBlob {
             blob_id: "nope".into(),
         },
     });
-    assert_eq!(errors(&outs), ["not a blob id: \"nope\""]);
     assert!(rig.actions.is_empty());
 }
 

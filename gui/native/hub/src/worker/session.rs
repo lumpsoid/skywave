@@ -83,6 +83,8 @@ impl PageIntent for SessionIntent {
             | SessionIntent::InsertSnippet { .. }
             | SessionIntent::RunSnippet { .. }
             | SessionIntent::SaveAsSnippet { .. }
+            | SessionIntent::EditSnippet { .. }
+            | SessionIntent::DeleteSnippet { .. }
             | SessionIntent::Transcribe { .. }
             | SessionIntent::RetryTranscription { .. }
             | SessionIntent::EndTranscription { .. }
@@ -396,6 +398,23 @@ fn screen(
         SessionIntent::SaveAsSnippet { session_id, name } => {
             page.save_as_snippet(session(&session_id)?, name, now, modules)
         }
+        SessionIntent::EditSnippet {
+            session_id,
+            snippet_id,
+            name,
+            text,
+        } => page.edit_snippet(
+            session(&session_id)?,
+            snippet(&snippet_id)?,
+            name,
+            text,
+            now,
+            modules,
+        ),
+        SessionIntent::DeleteSnippet {
+            session_id,
+            snippet_id,
+        } => page.delete_snippet(session(&session_id)?, snippet(&snippet_id)?, now, modules),
         SessionIntent::Transcribe { session_id, path } => {
             page.transcribe(session(&session_id)?, path.into(), now, modules)
         }
@@ -2581,11 +2600,27 @@ mod tests {
         assert_eq!(runs(&synced), ["make", "ls -la"]);
         let insert = SessionIntent::InsertSnippet {
             session_id: id(),
-            snippet_id: snippet.snippet_id,
+            snippet_id: snippet.snippet_id.clone(),
         };
         let shown = composer(&answer(&mut synced, insert)).clone();
         assert_eq!(shown.text.matches("ls -la").count(), 2, "{shown:?}");
         assert!(shown.rev > rev);
+        let edit = SessionIntent::EditSnippet {
+            session_id: id(),
+            snippet_id: snippet.snippet_id.clone(),
+            name: "list".into(),
+            text: "ls -l".into(),
+        };
+        let edited = composer(&answer(&mut synced, edit)).snippets[0].clone();
+        assert_eq!(
+            (edited.label.as_str(), edited.text.as_str()),
+            ("list", "ls -l")
+        );
+        let delete = SessionIntent::DeleteSnippet {
+            session_id: id(),
+            snippet_id: snippet.snippet_id,
+        };
+        assert!(composer(&answer(&mut synced, delete)).snippets.is_empty());
 
         let recall = SessionIntent::Recall {
             session_id: id(),

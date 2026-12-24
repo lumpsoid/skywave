@@ -185,6 +185,12 @@ pub enum SessionPageError {
     NotSent,
     #[error("The snippet was not saved: this device could not store it. Save it again.")]
     SnippetNotSaved,
+    #[error("The snippet was not changed: this device could not store the change. Edit it again.")]
+    SnippetNotEdited,
+    #[error(
+        "The snippet was not deleted: this device could not store the delete. Delete it again."
+    )]
+    SnippetNotDeleted,
     #[error(
         "The recording was not sent to be transcribed: this device could not save that. Try again."
     )]

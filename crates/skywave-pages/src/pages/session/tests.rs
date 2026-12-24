@@ -2291,6 +2291,61 @@ fn a_snippet_is_saved_from_the_composer_and_put_in_at_the_cursor() {
 }
 
 #[test]
+fn a_snippet_is_edited_and_deleted_from_the_composer_and_a_gone_one_changes_nothing() {
+    let mut f = Fixture::new();
+    let rev = f.on_screen().composer.rev;
+    f.type_in(rev, "run the tests", false, Instant::now());
+    let shown = f.composer_after(|page, session, modules| {
+        page.save_as_snippet(session, "tests".into(), Instant::now(), modules)
+    });
+    let tests = shown.snippets[0].id;
+
+    let shown = f.composer_after(|page, session, modules| {
+        page.edit_snippet(
+            session,
+            tests,
+            "all".into(),
+            "run every test".into(),
+            Instant::now(),
+            modules,
+        )
+    });
+    let row = &shown.snippets[0];
+    assert_eq!(
+        (row.name.as_deref(), row.text.as_str()),
+        (Some("all"), "run every test")
+    );
+
+    f.type_in(rev, "commit this", false, Instant::now());
+    f.composer_after(|page, session, modules| {
+        page.save_as_snippet(session, "commit".into(), Instant::now(), modules)
+    });
+    let shown = f.composer_after(|page, session, modules| {
+        page.delete_snippet(session, tests, Instant::now(), modules)
+    });
+    let labels: Vec<_> = shown.snippets.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["commit"]);
+    let commit = shown.snippets[0].id;
+    let gone = f.composer_after(|page, session, modules| {
+        page.edit_snippet(
+            session,
+            tests,
+            String::new(),
+            "back".into(),
+            Instant::now(),
+            modules,
+        )
+    });
+    assert_eq!(gone.snippets.len(), 1, "a gone snippet is not made again");
+
+    f.core.db().refuse_writes().unwrap();
+    let session = f.session;
+    let refused =
+        f.call(|page, modules| page.delete_snippet(session, commit, Instant::now(), modules));
+    assert_eq!(refused, Err(SessionPageError::SnippetNotDeleted));
+}
+
+#[test]
 fn a_saved_shell_command_lists_in_shell_mode_and_runs_as_it_is() {
     let mut f = Fixture::new();
     let rev = f.in_shell().rev;

@@ -985,7 +985,6 @@ class _SessionPageState extends State<SessionPage> {
                 composer: shown?.composer,
                 attachments: shown?.attachments,
                 sendPage: _send,
-                manageSnippet: widget.send.act,
                 focusNode: _composerFocus,
                 // What is typed now waits for the turn, which waits on
                 // the answer: it does not answer the ask.

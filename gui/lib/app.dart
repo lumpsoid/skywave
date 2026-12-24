@@ -22,7 +22,6 @@ class SkywaveApp extends StatefulWidget {
     required this.holders,
     required this.channels,
     required this.send,
-    this.messenger,
     this.finalize = finalizeRust,
     this.onReattach,
     super.key,
@@ -32,9 +31,6 @@ class SkywaveApp extends StatefulWidget {
   final Holders holders;
   final PageChannels channels;
   final SendIntent send;
-
-  /// Where effects show snackbars.
-  final GlobalKey<ScaffoldMessengerState>? messenger;
 
   /// Stops Rust, which closes the core. Tests replace it.
   final VoidCallback finalize;
@@ -109,7 +105,6 @@ class _SkywaveAppState extends State<SkywaveApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Skywave',
-      scaffoldMessengerKey: widget.messenger,
       theme: skywaveTheme(Brightness.light),
       darkTheme: skywaveTheme(Brightness.dark),
       home: ListenableBuilder(

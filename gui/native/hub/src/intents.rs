@@ -11,18 +11,6 @@ pub fn action(intent: ActionIntent) -> Result<Action, String> {
     Ok(match intent {
         ActionIntent::Discard { command_id } => Action::Discard(id("command", &command_id)?),
         ActionIntent::EditQueued { command_id } => Action::EditQueued(id("command", &command_id)?),
-        ActionIntent::EditSnippet {
-            snippet_id,
-            name,
-            text,
-        } => Action::EditSnippet {
-            id: id("snippet", &snippet_id)?,
-            name,
-            text,
-        },
-        ActionIntent::DeleteSnippet { snippet_id } => {
-            Action::DeleteSnippet(id("snippet", &snippet_id)?)
-        }
         ActionIntent::DownloadBlob { blob_id } => Action::DownloadBlob(id("blob", &blob_id)?),
         ActionIntent::DeleteBlob { blob_id } => Action::DeleteBlob(id("blob", &blob_id)?),
         ActionIntent::Back => Action::Back,

@@ -9,12 +9,10 @@ void main() {
   test('each effect reaches its sink method, and nothing is kept', () {
     final sink = FakeEffectSink();
     EffectsListener(sink)
-      ..apply(const PlatformEffectError(text: 'disk full'))
       ..apply(const PlatformEffectBackgroundService(run: true))
       ..apply(const PlatformEffectBackgroundService(run: false));
 
     expect(sink.done, [
-      'error: disk full',
       'background: run',
       'background: stop',
     ]);

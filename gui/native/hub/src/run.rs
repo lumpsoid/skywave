@@ -572,7 +572,6 @@ fn perform(outs: Vec<Out>, hub: &Running, shown: &mut Option<&'static str>) {
                 }
                 update.send_signal_to_dart();
             }
-            Out::Effect(effect) => effect.send_signal_to_dart(),
             Out::Dispatch(tag, action) => {
                 tracing::debug!(tag, ?action, "dispatch");
                 hub.dispatcher.send(tag, action);
