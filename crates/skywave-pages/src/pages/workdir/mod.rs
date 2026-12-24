@@ -52,8 +52,8 @@ pub struct PushProposal {
     pub path: String,
 }
 
-/// Why an intent on the page did nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+/// Why an intent on the page did nothing, or what the head could not do.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkdirPageError {
     #[error("This session is no longer on this device.")]
     Gone,
@@ -61,6 +61,12 @@ pub enum WorkdirPageError {
     Storage,
     #[error("The file was not pushed: enter the path in the workdir to write it to.")]
     NoTarget,
+    /// `reason` is the system's, as the head gave it.
+    #[error("{file} did not open on this device: {reason}")]
+    NotOpened { file: String, reason: String },
+    /// `reason` is the system's, as the head gave it.
+    #[error("{file} was not saved: {reason}. Save it again.")]
+    NotSaved { file: String, reason: String },
 }
 
 /// The shared modules a workdir operation writes, lent for one call. Every
@@ -278,6 +284,22 @@ impl WorkdirPage {
             });
             Ok(())
         })
+    }
+
+    /// The head could not open `file`, a file the screen named, for the
+    /// system's `reason`: answers with why. Changes nothing; `None` while
+    /// closed.
+    pub fn open_failed(&self, file: String, reason: String) -> Option<Answer> {
+        self.is_open()
+            .then_some(Err(WorkdirPageError::NotOpened { file, reason }))
+    }
+
+    /// The head could not save `file`, a download the screen named, for the
+    /// system's `reason`: answers with why. Changes nothing; `None` while
+    /// closed.
+    pub fn save_failed(&self, file: String, reason: String) -> Option<Answer> {
+        self.is_open()
+            .then_some(Err(WorkdirPageError::NotSaved { file, reason }))
     }
 
     /// Pushes the device file `source` into the workdir at `path`. `replace` is

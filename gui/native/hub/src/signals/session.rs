@@ -392,6 +392,12 @@ pub enum SessionIntent {
         session_id: String,
         blob_id: String,
     },
+    /// Dart could not open the file a `row_effect` named, for the system's
+    /// `reason`: answered with `Failed` and why. Sent only on a failure.
+    OpenFailed {
+        session_id: String,
+        reason: String,
+    },
     /// Show in chat the call the ask waits on (its `call_key`): its run of
     /// steps unfolds and it expands, and the answer's `row_effect` names the
     /// row to scroll to.

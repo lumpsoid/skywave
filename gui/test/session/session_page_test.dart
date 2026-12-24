@@ -5462,6 +5462,35 @@ void main() {
       expect(copied, ['hello', 'hello']);
     });
 
+    testWidgets('a file that does not open goes to Rust with the reason', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      final session = await pumpSession(
+        tester,
+        sessionId: 's1',
+        timeline: [anyRow('s:1', RowKind.agentMessage, 'hello')],
+        openText: (source) async {
+          opened.add(source);
+          throw Exception('no viewer');
+        },
+      );
+      session.rowEffect = const RowEffectView(
+        number: 1,
+        key: 's:1',
+        kind: RowEffectKindOpen(path: '/data/blobs/b'),
+      );
+      session.show();
+      await tester.pumpAndSettle();
+      expect(opened, ['/data/blobs/b']);
+      expect(session.asked, [
+        const SessionIntentOpenFailed(
+          sessionId: 's1',
+          reason: 'Exception: no viewer',
+        ),
+      ]);
+    });
+
     testWidgets('a note shows by its row and asks nothing of Dart', (
       tester,
     ) async {

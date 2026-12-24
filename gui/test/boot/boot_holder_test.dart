@@ -166,7 +166,10 @@ void main() {
     await tester.pump();
     expect(find.byType(ScreenNavigator), findsOneWidget);
 
-    holder.crashed('index out of bounds', epoch: 3);
+    holder.crashed(
+      'Skywave stopped after an internal error: index out of bounds',
+      epoch: 3,
+    );
     // Each page's Open carries it from now on, so Rust drops what was sent
     // before.
     expect(holder.epoch.value, 3);

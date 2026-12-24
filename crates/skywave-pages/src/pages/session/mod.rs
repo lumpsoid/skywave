@@ -227,6 +227,9 @@ pub enum SessionPageError {
     InputNotSent,
     #[error("Nothing was typed on the device: this device could not save it. Type it again.")]
     TextNotTyped,
+    /// `reason` is the system's, as the head gave it.
+    #[error("The file did not open on this device: {reason}")]
+    NotOpened { reason: String },
 }
 
 /// The shared modules a session operation writes, lent for one call. Nearly
@@ -1435,6 +1438,16 @@ impl SessionPage {
             self.effects.give(key, kind);
         }
         Ok(self.current(modules.core))
+    }
+
+    /// The head could not open the file a `row_effect` named, for the
+    /// system's `reason`: answers with why while the page shows `session`.
+    /// Changes nothing.
+    pub fn open_failed(&self, session: SessionId, reason: String) -> Answer {
+        match self.shown_on(session) {
+            Some(_) => Err(SessionPageError::NotOpened { reason }),
+            None => Ok(None),
+        }
     }
 
     /// Shows in chat the call that what the agent asks waits on, logged item

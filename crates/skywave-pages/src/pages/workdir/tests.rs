@@ -387,6 +387,25 @@ fn a_picked_file_is_proposed_into_the_last_directory_shown_once() {
 }
 
 #[test]
+fn what_the_head_could_not_do_is_said_while_open() {
+    let mut f = Fixture::new();
+    let failed =
+        |page: &WorkdirPage| page.open_failed("page.html".into(), "no app for this file".into());
+    assert_eq!(failed(&f.page), None, "closed");
+    f.open();
+    let said = |answer: Option<Answer>| answer.unwrap().unwrap_err().to_string();
+    assert_eq!(
+        said(failed(&f.page)),
+        "page.html did not open on this device: no app for this file"
+    );
+    let save = f.page.save_failed("out/c.zip".into(), "disk full".into());
+    assert_eq!(
+        said(save),
+        "out/c.zip was not saved: disk full. Save it again."
+    );
+}
+
+#[test]
 fn a_session_not_here_and_a_closed_page() {
     let mut f = Fixture::new();
     let modules = WorkdirModules { core: &mut f.core };

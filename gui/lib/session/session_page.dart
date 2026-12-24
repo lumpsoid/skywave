@@ -300,9 +300,10 @@ class _SessionPageState extends State<SessionPage> {
     try {
       await widget.openText(path);
     } on Exception catch (error) {
-      if (mounted) {
-        setState(() => _failure.value = 'Cannot open the file: $error');
-      }
+      // Rust words it, and answers with why.
+      _send(
+        SessionIntentOpenFailed(sessionId: widget.sessionId, reason: '$error'),
+      );
     }
   }
 

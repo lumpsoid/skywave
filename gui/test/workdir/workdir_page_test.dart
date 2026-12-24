@@ -663,11 +663,11 @@ void main() {
     expect(find.byType(FailureNote), findsNothing);
   });
 
-  testWidgets('a failed save says why', (tester) async {
+  testWidgets('a failed save goes to Rust with the reason', (tester) async {
     saver = ({required String source, required String name}) async {
       throw Exception('disk full');
     };
-    await pump(
+    final sent = await pump(
       tester,
       screen(
         downloads: const [
@@ -684,10 +684,12 @@ void main() {
     );
     await tester.tap(find.text('Save…'));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Could not save out/c.zip', findRichText: true),
-      findsOneWidget,
-    );
+    expect(sent, [
+      const WorkdirIntentSaveFailed(
+        file: 'out/c.zip',
+        reason: 'Exception: disk full',
+      ),
+    ]);
   });
 
   WorkdirScreen downloaded(String path, String name) => screen(
@@ -719,17 +721,22 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
-  testWidgets('a failed open says why', (tester) async {
+  testWidgets('a failed open goes to Rust with the reason', (tester) async {
     opener = ({required String source, required String name}) async {
       throw Exception('no app for this file');
     };
-    await pump(tester, downloaded('site/index.html', 'index.html'));
+    final sent = await pump(
+      tester,
+      downloaded('site/index.html', 'index.html'),
+    );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Could not open site/index.html', findRichText: true),
-      findsOneWidget,
-    );
+    expect(sent, [
+      const WorkdirIntentOpenFailed(
+        file: 'site/index.html',
+        reason: 'Exception: no app for this file',
+      ),
+    ]);
   });
 
   testWidgets('a picked file goes to Rust, and its proposal is asked once '

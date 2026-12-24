@@ -311,11 +311,12 @@ struct Failures {
 }
 
 impl Failures {
-    /// The hub failed with `message`: what Dart is told, under a new epoch.
+    /// The hub failed with the panic's `message`: what Dart is told, under a
+    /// new epoch.
     fn failed(&mut self, message: String) -> HubFailed {
         self.epoch = self.epoch.wrapping_add(1);
         HubFailed {
-            message,
+            message: format!("Skywave stopped after an internal error: {message}"),
             epoch: self.epoch,
         }
     }
@@ -930,9 +931,14 @@ mod tests {
     }
 
     #[test]
-    fn each_failure_counts_a_new_epoch() {
+    fn each_failure_counts_a_new_epoch_and_says_what_stopped() {
         let mut failures = Failures::default();
-        assert_eq!(failures.failed("first".into()).epoch, 1);
+        let first = failures.failed("first".into());
+        assert_eq!(first.epoch, 1);
+        assert_eq!(
+            first.message,
+            "Skywave stopped after an internal error: first"
+        );
         assert_eq!(failures.failed("second".into()).epoch, 2);
         assert_eq!(failures.epoch, 2);
     }

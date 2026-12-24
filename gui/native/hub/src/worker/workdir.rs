@@ -34,6 +34,8 @@ impl PageIntent for WorkdirIntent {
             | WorkdirIntent::CancelDownload { .. }
             | WorkdirIntent::DownloadBlob { .. }
             | WorkdirIntent::PushPicked { .. }
+            | WorkdirIntent::OpenFailed { .. }
+            | WorkdirIntent::SaveFailed { .. }
             | WorkdirIntent::Push { .. }
             | WorkdirIntent::CancelPush { .. } => None,
         }
@@ -102,6 +104,14 @@ pub(crate) fn handle(
         WorkdirIntent::CancelPush { path } => {
             clock.run(|now| page.cancel_push(path, modules(shared), now).transpose())
         }
+        WorkdirIntent::OpenFailed { file, reason } => page
+            .open_failed(file, reason)
+            .transpose()
+            .map_err(|error| error.to_string()),
+        WorkdirIntent::SaveFailed { file, reason } => page
+            .save_failed(file, reason)
+            .transpose()
+            .map_err(|error| error.to_string()),
     };
     answer(screen).into_iter().collect()
 }
@@ -676,6 +686,22 @@ mod tests {
         assert_eq!(
             answer(&mut synced.worker, blob),
             failed("not a blob id: \"b1\"")
+        );
+        let not_opened = WorkdirIntent::OpenFailed {
+            file: "a.txt".into(),
+            reason: "no app".into(),
+        };
+        assert_eq!(
+            answer(&mut synced.worker, not_opened),
+            failed("a.txt did not open on this device: no app")
+        );
+        let not_saved = WorkdirIntent::SaveFailed {
+            file: "a.txt".into(),
+            reason: "disk full".into(),
+        };
+        assert_eq!(
+            answer(&mut synced.worker, not_saved),
+            failed("a.txt was not saved: disk full. Save it again.")
         );
         assert_eq!(
             answer(&mut synced.worker, open(SessionId::new())),

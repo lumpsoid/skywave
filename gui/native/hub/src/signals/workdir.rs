@@ -52,6 +52,13 @@ pub enum WorkdirIntent {
     },
     /// Stops the push to `path`.
     CancelPush { path: String },
+    /// Dart could not open `file`, as the screen named it, for the system's
+    /// `reason`: answered with `Failed` and why. Sent only on a failure.
+    OpenFailed { file: String, reason: String },
+    /// Dart could not save the download `file`, as the screen named it, for
+    /// the system's `reason`: answered with `Failed` and why. Sent only on a
+    /// failure.
+    SaveFailed { file: String, reason: String },
 }
 
 /// What a session's workdir page shows, or why an intent did nothing.

@@ -3324,6 +3324,13 @@ fn open_full_opens_a_downloaded_blob_and_says_when_it_is_not_here() {
         })
     );
     assert_eq!(f.open_full(BlobId::new()), None, "shown nowhere");
+
+    let failed = |session| f.page.open_failed(session, "no viewer".into());
+    assert_eq!(
+        failed(f.session).unwrap_err().to_string(),
+        "The file did not open on this device: no viewer"
+    );
+    assert_eq!(failed(SessionId::new()), Ok(None), "another session");
 }
 
 #[test]

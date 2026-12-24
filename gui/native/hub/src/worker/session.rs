@@ -101,6 +101,7 @@ impl PageIntent for SessionIntent {
             | SessionIntent::SaveSnippet { .. }
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
+            | SessionIntent::OpenFailed { .. }
             | SessionIntent::ShowCall { .. }
             | SessionIntent::StopShell { .. }
             | SessionIntent::StopShellRun { .. }
@@ -514,6 +515,9 @@ fn screen(
             session_id,
             blob_id,
         } => page.open_full(session(&session_id)?, blob(&blob_id)?, modules),
+        SessionIntent::OpenFailed { session_id, reason } => {
+            page.open_failed(session(&session_id)?, reason)
+        }
         SessionIntent::ShowCall { session_id, key } => {
             let session = session(&session_id)?;
             match rows::logged_item(&key)? {

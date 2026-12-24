@@ -2204,7 +2204,12 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   page's own write (`Followers::replica_changed`).
 - **Signals** of no page: `Booted` names the page the app starts on (C6);
   `PlatformEffect` is a command Dart carries out and forgets
-  (the Android stay-connected service). No failure goes there: each shows on its page (C10). The timeline, its search, the reader, the Shell tab's runs, a run's whole
+  (the Android stay-connected service). No failure goes there: each shows on its page (C10).
+  A page's own effect that fails (a file that does not open or save) goes
+  back to its page as an intent carrying the system's reason, sent only on
+  a failure (`WorkdirIntent::OpenFailed`/`SaveFailed`,
+  `SessionIntent::OpenFailed`), and the page answers `Failed` with its
+  sentence. The timeline, its search, the reader, the Shell tab's runs, a run's whole
   output and the app screen draw from the session page's `SessionShown` (`rows`, `search`, `shell`, `app_screen`, `row_effect`, carried out
   once per `number`) and send `SessionIntent`s; a
   search page hit reaches the page with its next `Open`. The contract is
@@ -2504,7 +2509,7 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   the sync engine; beside it, each page's channel is forwarded to the worker.
   A panic in the hub task is caught around its future (`catch_unwind` per
   poll): the core is closed (queued actions applied, no stop-time draft
-  save), Dart gets `HubFailed` with the panic's message and shows the boot
+  save), Dart gets `HubFailed` with a sentence quoting the panic and shows the boot
   failure page with Restart, which sends `Boot` and opens the core afresh
   with a new worker. A panic part way through opening the core closes
   what was built before the slot is released, so Restart does not find the

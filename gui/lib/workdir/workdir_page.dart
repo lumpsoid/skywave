@@ -148,27 +148,32 @@ class _WorkdirPageState extends State<WorkdirPage> {
     unawaited(
       _try(
         () => widget.files.open(source: file.path, name: file.name),
-        failed: 'Could not open ${file.name}',
+        failed: (reason) =>
+            WorkdirIntentOpenFailed(file: file.name, reason: reason),
       ),
     );
   }
 
-  /// Runs what the user asked of the system; a failure shows on the page.
+  /// Runs what the user asked of the system. A failure goes to Rust as
+  /// [failed] of the system's reason, and Rust answers with why.
   Future<void> _try(
     Future<void> Function() act, {
-    required String failed,
+    required WorkdirIntent Function(String reason) failed,
   }) async {
     try {
       await act();
     } catch (error) {
-      if (mounted) setState(() => _failure = '$failed: $error');
+      _send(failed('$error'));
     }
   }
 
   void _openText(String source, String path) {
     setState(() => _failure = null);
     unawaited(
-      _try(() => widget.files.openText(source), failed: 'Could not open $path'),
+      _try(
+        () => widget.files.openText(source),
+        failed: (reason) => WorkdirIntentOpenFailed(file: path, reason: reason),
+      ),
     );
   }
 
@@ -177,7 +182,8 @@ class _WorkdirPageState extends State<WorkdirPage> {
     unawaited(
       _try(
         () => widget.files.open(source: source, name: row.name),
-        failed: 'Could not open ${row.path}',
+        failed: (reason) =>
+            WorkdirIntentOpenFailed(file: row.path, reason: reason),
       ),
     );
   }
@@ -188,7 +194,8 @@ class _WorkdirPageState extends State<WorkdirPage> {
       // The save dialog closing is the acknowledgement: nothing to dismiss.
       _try(
         () => widget.files.save(source: source, name: row.name),
-        failed: 'Could not save ${row.path}',
+        failed: (reason) =>
+            WorkdirIntentSaveFailed(file: row.path, reason: reason),
       ),
     );
   }

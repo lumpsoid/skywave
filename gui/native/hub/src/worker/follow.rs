@@ -510,6 +510,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::DownloadBlob { .. }
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
+            | SessionIntent::OpenFailed { .. }
             | SessionIntent::ShowCall { .. }
             | SessionIntent::ExpandShellRun { .. }
             | SessionIntent::CollapseShellRun { .. }
@@ -529,6 +530,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | WorkdirIntent::CancelDownload { .. }
             | WorkdirIntent::DownloadBlob { .. }
             | WorkdirIntent::PushPicked { .. }
+            | WorkdirIntent::OpenFailed { .. }
+            | WorkdirIntent::SaveFailed { .. }
             | WorkdirIntent::Push { .. }
             | WorkdirIntent::CancelPush { .. },
         )

@@ -592,6 +592,7 @@ Future<FakeSession> pumpSession(
   VoidCallback? onDetails,
   VoidCallback? onWorkdir,
   void Function(BlobTargetView target)? onCrop,
+  Future<void> Function(String source)? openText,
 }) async {
   final from =
       session ??
@@ -628,7 +629,7 @@ Future<FakeSession> pumpSession(
         onDetails: onDetails ?? () {},
         onWorkdir: onWorkdir ?? () {},
         onCrop: onCrop ?? (_) {},
-        openText: (_) async {},
+        openText: openText ?? (_) async {},
       ),
     ),
   );
