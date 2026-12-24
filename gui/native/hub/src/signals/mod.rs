@@ -4,13 +4,17 @@
 //! `rinf gen` reads every signal type in the crate into one flat namespace,
 //! so names are unique across files and avoid Flutter's own.
 //!
-//! - [`alerts`]: the system notifications to post or take down (`AlertShown`),
-//!   the one signal of no page.
+//! - [`alerts`]: the system notifications to post or take down
+//!   (`AlertShown`), a signal of no page.
 //! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
 //!   `ApprovalsShown` out), and an approval prompt and its answer, here or on
 //!   the session page (`ApprovalPromptView`, `DecisionView`).
+//! - [`background_service`]: what the preferences ask of Android's
+//!   stay-connected service (`BackgroundServiceShown`), a signal of no page.
 //! - [`boot`]: `Boot` in, `Booted` (with the start page)/`BootFailed` out,
 //!   `HubFailed` on a panic.
+//! - [`crop`]: the crop page's own channel (`CropIntent` in, `CropShown` out),
+//!   and the blob a delete or crop names (`BlobTargetView`).
 //! - [`lifecycle`]: the app's moves and the background service's reports
 //!   (`LifecycleIntent`), the one channel in of no page.
 //! - [`link`]: the link page's own channel (`LinkIntent` in, `LinkShown`
@@ -20,11 +24,13 @@
 //!   (`NotificationsIntent` in, `NotificationsShown` out).
 //! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
 //!   `PairingShown` out).
+//! - [`search_page`]: the search page's own channel (`SearchIntent` in,
+//!   `SearchShown` out).
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
 //! - [`session`]: the session page's own channel (`SessionIntent` in,
-//!   `SessionShown` out): all of the page but its timeline, shell runs and app
-//!   screen.
+//!   `SessionShown` out): the whole page, its timeline, shell runs and app
+//!   screen included.
 //! - [`session_info`]: a session's info page's own channel
 //!   (`SessionInfoIntent` in, `SessionInfoShown` out).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
@@ -35,18 +41,12 @@
 //!   `StorageShown` out).
 //! - [`timeline`]: the pieces of the session page's timeline rows, and where
 //!   its search matches in a row's strings (`TimelineHit`).
-//! - [`search_page`]: the search page's own channel (`SearchIntent` in,
-//!   `SearchShown` out).
-//! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
 //! - [`usage`]: the usage page's own channel (`UsageIntent` in, `UsageShown`
 //!   out).
 //! - [`usage_limits`]: the usage limits page's own channel
 //!   (`UsageLimitsIntent` in, `UsageLimitsShown` out).
 //! - [`workdir`]: a session's workdir page's own channel (`WorkdirIntent` in,
 //!   `WorkdirShown` out).
-//! - [`crop`]: the crop page's own channel (`CropIntent` in, `CropShown` out),
-//!   and the blob a delete or crop names (`BlobTargetView`).
-//! - [`effects`]: one-shot platform effects (`PlatformEffect`).
 //! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
 //!   `WorktreesShown` out).
 //!
@@ -60,9 +60,9 @@ use serde::Serialize;
 
 mod alerts;
 mod approvals;
+mod background_service;
 mod boot;
 mod crop;
-mod effects;
 mod lifecycle;
 mod link;
 mod notifications;
@@ -85,12 +85,12 @@ pub use approvals::{
     AlwaysAllowView, AlwaysRule, ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown,
     DecisionView, GivenAnswerView, WaitingApprovalView,
 };
+pub use background_service::BackgroundServiceShown;
 pub use boot::{Boot, BootFailed, Booted, HubFailed, StartPageView};
 pub use crop::{
     BlobTargetView, CropContent, CropIntent, CropLine, CropPresetView, CropScreen, CropShown,
     CropWindow, LineSpanView,
 };
-pub use effects::PlatformEffect;
 pub use lifecycle::LifecycleIntent;
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,

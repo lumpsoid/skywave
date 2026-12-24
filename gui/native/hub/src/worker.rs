@@ -68,9 +68,9 @@ use skywave_pages::preferences::Preferences;
 use skywave_replica::{Action, Core, OwnerRequest, PageAnswer, SessionId, SyncInbox, SyncReport};
 
 use crate::signals::{
-    AlertShown, ApprovalsIntent, ApprovalsShown, Booted, CropIntent, CropShown, LinkIntent,
-    LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
-    PlatformEffect, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
+    AlertShown, ApprovalsIntent, ApprovalsShown, BackgroundServiceShown, Booted, CropIntent,
+    CropShown, LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent,
+    PairingShown, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
     SessionInfoIntent, SessionInfoShown, SessionIntent, SessionShown, SessionsIntent,
     SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, UsageIntent,
     UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent,
@@ -152,8 +152,8 @@ pub(crate) enum Out {
     UsageLimits(UsageLimitsShown),
     Workdir(WorkdirShown),
     Worktrees(WorktreesShown),
-    /// Of no page: the background service.
-    Effect(PlatformEffect),
+    /// Of no page: what the preferences ask of the background service.
+    BackgroundService(BackgroundServiceShown),
     #[cfg(test)]
     Probe(probe::ProbeShown),
     #[cfg(test)]
@@ -182,7 +182,7 @@ impl Out {
             Out::UsageLimits(shown) => shown.send_signal_to_dart(),
             Out::Workdir(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
-            Out::Effect(effect) => effect.send_signal_to_dart(),
+            Out::BackgroundService(shown) => shown.send_signal_to_dart(),
             // No Dart side.
             #[cfg(test)]
             Out::Probe(_) | Out::Echo(_) => {}

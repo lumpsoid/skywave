@@ -1,11 +1,11 @@
 //! The background service behind Stay connected (D21): what the preferences
-//! ask of it, as the effect Dart carries out. What holds the link is
+//! ask of it, as the signal Dart carries out. What holds the link is
 //! Kotlin's report that it runs, never the preference.
 
 use skywave_pages::preferences::ServiceAsk;
 
 use super::{Out, Shared};
-use crate::signals::PlatformEffect;
+use crate::signals::BackgroundServiceShown;
 
 /// What the preferences ask of the service after a boot and on coming back on
 /// screen ([`Preferences::service_on_wake`]). Starting a running service
@@ -22,13 +22,19 @@ pub(crate) fn ask(shared: &Shared) -> Vec<Out> {
         .collect()
 }
 
-/// `ask` as the effect Dart carries out.
+/// `ask` as the signal Dart carries out.
 pub(crate) fn service(ask: ServiceAsk) -> Out {
-    let run = match ask {
-        ServiceAsk::Run => true,
-        ServiceAsk::Stop => false,
-    };
-    Out::Effect(PlatformEffect::BackgroundService { run })
+    Out::BackgroundService(ask.into())
+}
+
+impl From<ServiceAsk> for BackgroundServiceShown {
+    fn from(ask: ServiceAsk) -> Self {
+        let run = match ask {
+            ServiceAsk::Run => true,
+            ServiceAsk::Stop => false,
+        };
+        Self { run }
+    }
 }
 
 #[cfg(test)]

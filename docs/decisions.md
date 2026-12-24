@@ -2214,8 +2214,15 @@ replaces most of D24; each says how.
     `Open` also takes over `AppReady`'s resend (D27).
 - **Notifications** (user decision). An `alerts` concept owns the watchers
   (D64), the preference check and the ids it posted. It runs on every sync,
-  with or without a page open, and sends one `AlertShown`, the only signal
-  that belongs to no page. Dart turns it into a notification or a dismissal.
+  with or without a page open, and sends one `AlertShown`. Dart turns it
+  into a notification or a dismissal.
+- **Signals of no page**, which C2 asks the project to name (coreaudit-15,
+  2026-12-25): `AlertShown`, decided by the `alerts` concept, and
+  `BackgroundServiceShown`, what the preferences ask of Android's
+  stay-connected service (D21); the hub's `run::Recovery` also asks it to
+  stop when it gives up. Dart performs each and keeps nothing. `Booted`,
+  `BootFailed` and `HubFailed` answer the boot and the hub's failures (C6,
+  C7), and `LifecycleIntent` is the one channel in of no page.
 - **The link banner** is a page of its own, `LinkIntent`/`LinkShown`.
 - **Page lifetime.** A page opens and closes with its widget. The widgets of
   the link banner and the session list live as long as the app.

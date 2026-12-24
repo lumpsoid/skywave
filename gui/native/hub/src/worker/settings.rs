@@ -215,7 +215,7 @@ mod tests {
     use super::super::{Request, WallClock, Worker};
     use super::*;
     use crate::signals::{
-        NotificationSwitchView, NotificationsIntent, PermissionModeView, PlatformEffect,
+        BackgroundServiceShown, NotificationSwitchView, NotificationsIntent, PermissionModeView,
     };
 
     const OPEN: SettingsIntent = SettingsIntent::Open { epoch: 0, visit: 1 };
@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(answer(&mut worker, set(true)), [], "closed");
         answer(&mut worker, OPEN);
         let outs = answer(&mut worker, set(true));
-        let run = Out::Effect(PlatformEffect::BackgroundService { run: true });
+        let run = Out::BackgroundService(BackgroundServiceShown { run: true });
         assert_eq!(outs.last(), Some(&run));
         replica.core.db().refuse_writes().unwrap();
         let message = PreferencesError::NotSaved.to_string();

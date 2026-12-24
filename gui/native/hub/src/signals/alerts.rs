@@ -1,8 +1,8 @@
 use rinf::{RustSignal, SignalPiece};
 use serde::Serialize;
 
-/// A system notification to post or take down, the one signal of no page
-/// (D72). Dart performs it and keeps nothing.
+/// A system notification to post or take down, a signal of no page (D72).
+/// Dart performs it and keeps nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
 pub enum AlertShown {
     /// Show notification `id`, replacing one with the same id: one per

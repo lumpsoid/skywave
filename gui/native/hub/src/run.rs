@@ -36,10 +36,10 @@ use crate::boot::{self, Running};
 use crate::lifecycle::{Awake, Call, Holder, Moved};
 use crate::panics::panic_message;
 use crate::signals::{
-    ApprovalsIntent, Boot, CropIntent, HubFailed, LifecycleIntent, LinkIntent, NotificationsIntent,
-    PairingIntent, PlatformEffect, SearchIntent, ServerAddressesIntent, SessionInfoIntent,
-    SessionIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent,
-    WorkdirIntent, WorktreesIntent,
+    ApprovalsIntent, BackgroundServiceShown, Boot, CropIntent, HubFailed, LifecycleIntent,
+    LinkIntent, NotificationsIntent, PairingIntent, SearchIntent, ServerAddressesIntent,
+    SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent,
+    UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 use crate::worker::Request;
 use crate::worker::alerts::shown;
@@ -297,7 +297,7 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
 /// user; a successful boot takes the notification down.
 fn give_up() {
     tracing::error!("hub failed off screen again: stopping the background service");
-    PlatformEffect::BackgroundService { run: false }.send_signal_to_dart();
+    BackgroundServiceShown { run: false }.send_signal_to_dart();
     shown(alerts::stopped()).send_signal_to_dart();
 }
 

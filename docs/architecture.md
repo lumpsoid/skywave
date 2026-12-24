@@ -2205,9 +2205,11 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   `LinkRepair`, which changes only with the notice: a ping rebuilds no page. "Browse local data"
   (`DismissRepair`) hides the notice until the link stops anew. The worker sends it again when a request changed what it shows: sync's, or a
   page's own write (`Followers::replica_changed`).
-- **Signals** of no page: `Booted` names the page the app starts on (C6);
-  `PlatformEffect` is a command Dart carries out and forgets
-  (the Android stay-connected service). No failure goes there: each shows on its page (C10).
+- **Signals** of no page (D72 names them): `Booted` names the page the app starts on (C6);
+  `AlertShown` posts or takes down a system notification (Notifications, below), and
+  `BackgroundServiceShown` asks Android's stay-connected service to run or stop
+  (`worker/stay_connected.rs`, from the preferences). Dart carries out each and keeps nothing.
+  No failure goes there: each shows on its page (C10).
   A page's own effect that fails (a file that does not open or save, the
   login page or a message's link that does not open) goes
   back to its page as an intent carrying the system's reason, sent only on
@@ -2667,7 +2669,7 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   (`skywave_pages::alerts`) owns the watchers, the switch check and the ids.
   The worker runs it after every request that changed the replica, sync's or
   its own (it compares `Core::changes` with the count it last saw, and the
-  first request of a worker always looks), with or without a page open, and sends each answer as `AlertShown`, the one
+  first request of a worker always looks), with or without a page open, and sends each answer as `AlertShown`, a
   signal of no page (`worker/alerts.rs`). `AlertShown::Post` carries a
   `NotifyKind` (`Approval`, `Shell`, `Idle`, `Stopped`), and Dart picks its
   channel in `gui/lib/effects/notifications.dart`: `Approval` and `Stopped` on
