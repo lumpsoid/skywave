@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:skywave_gui/home/app_route.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -13,15 +15,6 @@ class RouteStack extends ChangeNotifier {
 
   /// The pages on which back goes somewhere first, and what it does there.
   final _backInside = <AppRoute, VoidCallback>{};
-
-  /// Which sessions the session list shows: its tab, kept while away from it.
-  ListKindView get sessions => _sessions;
-  ListKindView _sessions = ListKindView.active;
-  set sessions(ListKindView list) {
-    if (list == _sessions) return;
-    _sessions = list;
-    notifyListeners();
-  }
 
   /// Empty until Rust booted, but for a session opened before it.
   List<AppRoute> get routes => _routes;
@@ -152,17 +145,28 @@ class RouteStack extends ChangeNotifier {
   /// While [active], [back] is what back does on [route], in place of
   /// closing it. Only the [back] given last is taken out again: a
   /// page in its exit animation leaves the one that took its place alone.
+  ///
+  /// On the bottom page this decides whether back leaves the app, so a
+  /// change there is told to listeners, after the call: a page that goes
+  /// calls this while the widget tree is locked.
   void setBackInside(
     AppRoute route,
     VoidCallback back, {
     required bool active,
   }) {
+    final had = _backInside.containsKey(route);
     if (active) {
       _backInside[route] = back;
     } else if (_backInside[route] == back) {
       _backInside.remove(route);
     }
+    if (had != _backInside.containsKey(route) && route == _routes.firstOrNull) {
+      scheduleMicrotask(notifyListeners);
+    }
   }
+
+  /// Back on [route] goes somewhere inside it first ([setBackInside]).
+  bool goesBackInside(AppRoute route) => _backInside.containsKey(route);
 
   /// Goes back on [route]: inside it, or out of it.
   void back(AppRoute route) {

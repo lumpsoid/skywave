@@ -24,12 +24,14 @@ use new_session::Prompt;
 pub use new_session::{
     Directories, Directory, NewSession, OutsideConversation, OutsideConversations,
 };
-pub use rows::{Creating, Group, Note, Row, RowState};
+pub use rows::{Creating, DeleteOffer, Group, Note, Row, RowState};
 
 /// What the session list shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionsScreen {
     pub list: ListKind,
+    /// Back shows the active list first ([`SessionsPage::back`]).
+    pub can_go_back: bool,
     /// Laid out as one plain list, not by project.
     pub plain: bool,
     /// Most recently active first.
@@ -103,6 +105,9 @@ pub struct SessionsModules<'a> {
 pub struct SessionsPage {
     state: State,
     counters: Counters,
+    /// The list shown, kept while the page is closed: it opens on the one
+    /// it showed last.
+    list: ListKind,
     /// The id the next New session here gives its session, offered in every
     /// screen; replaced once a create took it.
     next_session: SessionId,
@@ -129,7 +134,6 @@ enum State {
 struct Opened {
     /// The `Open` that showed the page; only its own `Close` ends it.
     visit: u32,
-    list: ListKind,
     /// The open prompt for a new session; only over the active list.
     prompt: Option<Box<Prompt>>,
     /// The screen last answered with.
@@ -147,23 +151,31 @@ impl SessionsPage {
         Self {
             state: State::Closed,
             counters: Counters::default(),
+            list: ListKind::Active,
             next_session,
         }
     }
 
-    /// Opens the page for `visit` on `list`.
+    /// Opens the page for `visit` on the list it showed last, the active one
+    /// at first.
     pub fn open(
         &mut self,
         visit: u32,
-        list: ListKind,
         core: &Core,
         preferences: &Preferences,
         now: i64,
     ) -> SessionsScreen {
-        let screen = screen(core, preferences, list, None, None, self.next_session, now);
+        let screen = screen(
+            core,
+            preferences,
+            self.list,
+            None,
+            None,
+            self.next_session,
+            now,
+        );
         self.state = State::Open(Opened {
             visit,
-            list,
             prompt: None,
             shown: Box::new(screen.clone()),
             opened: None,
@@ -193,12 +205,24 @@ impl SessionsPage {
         now: i64,
     ) -> Option<SessionsScreen> {
         if let State::Open(opened) = &mut self.state {
-            opened.list = list;
+            self.list = list;
             if list != ListKind::Active {
                 opened.prompt = None;
             }
         }
         self.answer(core, preferences, now)
+    }
+
+    /// Goes back to the active list from another; on the active one, changes
+    /// nothing (the screen's `can_go_back` is false there). `None` while
+    /// closed.
+    pub fn back(
+        &mut self,
+        core: &Core,
+        preferences: &Preferences,
+        now: i64,
+    ) -> Option<SessionsScreen> {
+        self.show(ListKind::Active, core, preferences, now)
     }
 
     /// Lays every list out plain, or by project, stored on this device before
@@ -393,7 +417,7 @@ impl SessionsPage {
         let screen = screen(
             core,
             preferences,
-            opened.list,
+            self.list,
             opened.prompt.as_deref(),
             opened.opened,
             self.next_session,
@@ -419,7 +443,7 @@ impl SessionsPage {
         let screen = screen(
             core,
             preferences,
-            opened.list,
+            self.list,
             opened.prompt.as_deref(),
             opened.opened,
             self.next_session,
@@ -484,6 +508,7 @@ fn screen(
     let now = DateTime::<Utc>::from_timestamp(now, 0).unwrap_or_default();
     SessionsScreen {
         list,
+        can_go_back: list != ListKind::Active,
         rows: view
             .sessions
             .iter()
@@ -591,9 +616,15 @@ mod tests {
             self.log(session, EventKind::SessionArchived { archived: true, by });
         }
 
+        /// Opens the page and shows `list` on it.
         pub(super) fn open(&mut self, list: ListKind) -> SessionsScreen {
+            let screen = self.page.open(1, &self.core, &self.preferences, self.now);
+            if list == screen.list {
+                return screen;
+            }
             self.page
-                .open(1, list, &self.core, &self.preferences, self.now)
+                .show(list, &self.core, &self.preferences, self.now)
+                .unwrap()
         }
 
         pub(super) fn synced(&mut self) -> Option<SessionsScreen> {
@@ -668,6 +699,21 @@ mod tests {
         assert_eq!(all.rows.len(), 2);
         assert!(!all.can_create && all.marks_archived);
         assert!(all.rows.iter().all(|row| row.archived == (row.id == old)));
+    }
+
+    #[test]
+    fn the_page_opens_on_the_list_it_showed_last_and_back_shows_the_active_one() {
+        let mut f = Fixture::new();
+        assert!(!f.open(ListKind::Active).can_go_back);
+        assert!(f.open(ListKind::Archived).can_go_back);
+
+        f.page.close(1);
+        let reopened = f.reads(|page, core, prefs, now| page.open(2, core, prefs, now));
+        assert_eq!(reopened.list, ListKind::Archived);
+
+        let back = f.reads(|page, core, prefs, now| page.back(core, prefs, now));
+        let back = back.unwrap();
+        assert_eq!((back.list, back.can_go_back), (ListKind::Active, false));
     }
 
     #[test]
@@ -767,11 +813,14 @@ mod tests {
             failed: false,
         };
         assert_eq!(row.rename, Some(queued));
+        assert_eq!(row.rename_spoken.as_deref(), Some("rename queued"));
 
         f.refuse_command();
-        let refused = f.synced().unwrap().rows[0].rename.clone().unwrap();
+        let row = f.synced().unwrap().rows[0].clone();
+        let refused = row.rename.unwrap();
         assert!(refused.failed);
         assert!(refused.label.starts_with("rename failed: "), "{refused:?}");
+        assert_eq!(row.rename_spoken, Some(refused.label));
     }
 
     #[test]
@@ -779,7 +828,7 @@ mod tests {
         let mut f = Fixture::new();
         let id = f.session("/srv/app.worktrees/x", Some("x"));
         let live = f.open(ListKind::Active).rows[0].clone();
-        assert!(!live.deletable && live.delete_blocked.is_none());
+        assert_eq!(live.delete, DeleteOffer::None);
         let delete = |f: &mut Fixture, from| {
             f.does(|page, m, now| page.delete(id, from, m, now))
                 .unwrap()
@@ -790,19 +839,24 @@ mod tests {
         f.archive(id);
         let row = f.open(ListKind::Archived).rows[0].clone();
         // Its worktree is on disk, so the server would refuse.
-        assert!(row.deletable && !row.deletable_everywhere);
+        assert_eq!(row.delete, DeleteOffer::Offered { everywhere: false });
         assert_eq!(ids(&delete(&mut f, DeleteFrom::Everywhere)), [id]);
         assert_eq!(f.queued(), []);
 
         let by = f.me;
         f.log(id, EventKind::WorktreeRemoved { by });
-        assert!(f.synced().unwrap().rows[0].deletable_everywhere);
+        assert_eq!(
+            f.synced().unwrap().rows[0].delete,
+            DeleteOffer::Offered { everywhere: true }
+        );
         delete(&mut f, DeleteFrom::Everywhere);
         assert_eq!(f.queued(), [CommandKind::DeleteSession { session_id: id }]);
         // Now something waits for it.
         let row = f.open(ListKind::All).rows[0].clone();
-        assert!(!row.deletable);
-        assert!(row.delete_blocked.unwrap().starts_with("cannot delete "));
+        let DeleteOffer::Blocked { reason } = row.delete else {
+            panic!("{:?}", row.delete);
+        };
+        assert!(reason.starts_with("cannot delete "), "{reason}");
     }
 
     #[test]

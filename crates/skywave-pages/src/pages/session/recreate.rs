@@ -12,6 +12,9 @@ use super::{Answer, SessionModules, SessionPage, SessionPageError, State};
 /// What a refused blank workdir says under its field.
 const NO_WORKDIR: &str = "Enter a directory on the server.";
 
+/// The keys under the workdir, which nothing completes.
+const KEYS: &str = "Enter create";
+
 /// What the prompt shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recreate {
@@ -24,6 +27,8 @@ pub struct Recreate {
     pub conversation: String,
     /// The branch of the worktree to run in; blank for none.
     pub worktree: String,
+    /// The line under the workdir: the keys that apply.
+    pub status_line: String,
 }
 
 /// The prompt's operations. Each answers with the screen, `None` while the
@@ -128,6 +133,7 @@ pub(super) fn recreate_screen(fields: &PromptFields) -> Recreate {
         workdir_problem: fields.refused_blank().then(|| NO_WORKDIR.to_owned()),
         conversation: fields.conversation().to_owned(),
         worktree: fields.worktree().to_owned(),
+        status_line: KEYS.to_owned(),
     }
 }
 

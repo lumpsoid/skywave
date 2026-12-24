@@ -693,6 +693,7 @@ fn recreate_prompt(prompt: Recreate) -> CreatePrompt {
         input_rev: prompt.rev,
         workdir_problem: prompt.workdir_problem,
         popup: None,
+        status_line: prompt.status_line,
         conversation: prompt.conversation,
         worktree: prompt.worktree,
     }
@@ -1133,9 +1134,9 @@ mod tests {
     use super::*;
     use crate::signals::{
         AppScreenKeyView, ApprovalPromptView, ApprovalsIntent, DecisionView, EffortView, LineHit,
-        LinkIntent, ListKindView, PermissionModeView, RowEffectKind, RowEffectView, RowKind,
-        ScreenPaneView, SearchHit, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent,
-        ShellRunKind, ShellRunView, TimelineRow, TimelineSearchView,
+        LinkIntent, PermissionModeView, RowEffectKind, RowEffectView, RowKind, ScreenPaneView,
+        SearchHit, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind,
+        ShellRunView, TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -1694,7 +1695,6 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
-                list: ListKindView::Active,
             }));
         answer(&mut synced, open(session));
         let rename = SessionsIntent::Rename {
@@ -1952,7 +1952,6 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
-                list: ListKindView::Active,
             }));
         answer(&mut synced, open(session));
         let session_id = session.0.to_string();
@@ -2395,7 +2394,6 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
-                list: ListKindView::Active,
             }));
         answer(&mut synced, open(session));
         let moves_list = |outs: &[Out]| outs.iter().any(|out| matches!(out, Out::Sessions(_)));

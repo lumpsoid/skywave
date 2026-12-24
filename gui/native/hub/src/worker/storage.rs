@@ -459,6 +459,10 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
+            }));
+        f.synced
+            .worker
+            .answer(Request::Sessions(SessionsIntent::Show {
                 list: ListKindView::Archived,
             }));
         let session_ids = f.session_ids();

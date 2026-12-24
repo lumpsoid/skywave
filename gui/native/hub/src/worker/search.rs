@@ -132,7 +132,7 @@ mod tests {
     use super::super::tests::{Replica, Synced, hello, linked};
     use super::super::{ClockError, Request};
     use super::*;
-    use crate::signals::{ListKindView, SessionsIntent, Utf16Range};
+    use crate::signals::{SessionsIntent, Utf16Range};
 
     fn open(session_id: Option<String>, query: &str) -> SearchIntent {
         SearchIntent::Open {
@@ -255,11 +255,7 @@ mod tests {
         let (mut synced, session) = told();
         let id = session.0.to_string();
         answer(&mut synced, open(Some(id.clone()), ""));
-        let list = SessionsIntent::Open {
-            epoch: 0,
-            visit: 1,
-            list: ListKindView::Active,
-        };
+        let list = SessionsIntent::Open { epoch: 0, visit: 1 };
         synced.worker.answer(Request::Sessions(list));
         let rename = SessionsIntent::Rename {
             session_id: id,

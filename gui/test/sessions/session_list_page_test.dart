@@ -27,18 +27,22 @@ SessionRowView sessionRow(
   title: title ?? 'title $id',
   renameInitial: 'name $id',
   rename: const NoteView(label: 'queued', failed: false),
+  renameSpoken: 'rename queued',
   workdir: hasWorkdir ? '/srv/proj-$id' : null,
   workdirName: hasWorkdir ? 'proj-$id' : null,
   branch: branch,
   state: AgentState.awaitingApproval,
+  marksState: true,
   unread: 3,
   approvalsLabel: '1 approval pending',
   hasDraft: true,
   costLabel: r'$1.27',
   lastActivityLabel: '5 min ago',
-  deletable: deletable,
-  deletableEverywhere: deletableEverywhere,
-  deleteBlockedLabel: blocked,
+  delete: switch ((blocked, deletable)) {
+    (final why?, _) => DeleteOfferViewBlocked(reason: why),
+    (null, true) => DeleteOfferViewOffered(everywhere: deletableEverywhere),
+    (null, false) => const DeleteOfferViewNone(),
+  },
   removable: removable,
   worktreeRemoved: worktreeRemoved,
   archived: archived,
@@ -55,6 +59,7 @@ SessionsShownList list({
   String? openedId,
 }) => SessionsShownList(
   list: kind,
+  canGoBack: kind != ListKindView.active,
   plain: plain,
   rows: rows,
   groups: groups ?? _byWorkdir(rows),
@@ -86,6 +91,7 @@ const _emptyPrompt = CreatePrompt(
   inputRev: 0,
   conversation: '',
   worktree: '',
+  statusLine: '↓ choose · Tab complete · Enter create',
 );
 
 /// Text inside a session row, not a group header with the same words.
@@ -100,7 +106,9 @@ void main() {
   /// The sessions the page opened.
   late List<String> opened;
   late List<SessionsIntent> asked;
-  late List<ListKindView> picked;
+
+  /// What back on the page does while Rust's list offers it.
+  VoidCallback? backInside;
   late int searchOpened;
   late int settingsOpened;
   late int worktreesOpened;
@@ -110,7 +118,7 @@ void main() {
     epoch = ValueNotifier(3);
     opened = [];
     asked = [];
-    picked = [];
+    backInside = null;
     searchOpened = 0;
     settingsOpened = 0;
     worktreesOpened = 0;
@@ -120,30 +128,27 @@ void main() {
     epoch.dispose();
   });
 
-  /// Shows the page on [tab], before Rust answers.
-  Future<void> place(
-    WidgetTester tester, {
-    ListKindView tab = ListKindView.active,
-    bool onTop = true,
-  }) => tester.pumpWidget(
-    MaterialApp(
-      home: SessionListPage(
-        link: silentLink(),
-        channel: SessionsChannel(
-          shown: shown.stream,
-          send: asked.add,
-          epoch: epoch,
+  /// Shows the page, before Rust answers.
+  Future<void> place(WidgetTester tester, {bool onTop = true}) =>
+      tester.pumpWidget(
+        MaterialApp(
+          home: SessionListPage(
+            link: silentLink(),
+            channel: SessionsChannel(
+              shown: shown.stream,
+              send: asked.add,
+              epoch: epoch,
+            ),
+            onBackInside: (back, {required active}) =>
+                backInside = active ? back : null,
+            onTop: onTop,
+            onOpenSession: opened.add,
+            onSearch: () => searchOpened++,
+            onSettings: () => settingsOpened++,
+            onWorktrees: () => worktreesOpened++,
+          ),
         ),
-        list: tab,
-        onList: picked.add,
-        onTop: onTop,
-        onOpenSession: opened.add,
-        onSearch: () => searchOpened++,
-        onSettings: () => settingsOpened++,
-        onWorktrees: () => worktreesOpened++,
-      ),
-    ),
-  );
+      );
 
   Future<void> show(WidgetTester tester, SessionsShown next) async {
     shown.add(next);
@@ -151,11 +156,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Shows the page on the tab of [next], with [next] on it, and drops the
-  /// `Open` or `Show` it sends for that.
+  /// Shows the page with [next] on it, and drops the `Open` it sends for
+  /// that.
   Future<void> pump(WidgetTester tester, SessionsShownList next) async {
     final before = asked.length;
-    await place(tester, tab: next.list);
+    await place(tester);
     asked.length = before;
     await show(tester, next);
   }
@@ -183,18 +188,15 @@ void main() {
     expect(opened.last, 'newer');
   });
 
-  testWidgets('it opens on its tab with the epoch, and again when that '
-      'changes', (tester) async {
-    await place(tester, tab: ListKindView.all);
+  testWidgets('it opens with the epoch, and again when that changes', (
+    tester,
+  ) async {
+    await place(tester);
     final open = asked.single as SessionsIntentOpen;
     expect(open.epoch, 3);
-    expect(open.list, ListKindView.all);
 
     epoch.value = 4;
-    expect(asked, [
-      open,
-      SessionsIntentOpen(epoch: 4, visit: open.visit, list: ListKindView.all),
-    ]);
+    expect(asked, [open, SessionsIntentOpen(epoch: 4, visit: open.visit)]);
   });
 
   testWidgets('it closes the visit it opened, and each visit is another', (
@@ -213,15 +215,15 @@ void main() {
     expect(second.visit, isNot(first.visit));
   });
 
-  testWidgets('another tab asks for its list, the same tab for nothing', (
-    tester,
-  ) async {
-    await place(tester);
-    asked.clear();
-    await place(tester);
-    expect(asked, isEmpty);
-    await place(tester, tab: ListKindView.archived);
-    expect(asked, [const SessionsIntentShow(list: ListKindView.archived)]);
+  testWidgets('it shows the tab of the list Rust sent, and a tap on another '
+      'asks for it', (tester) async {
+    await pump(tester, list(kind: ListKindView.archived));
+    final scope = find.byType(SegmentedButton<ListKindView>);
+    expect(tester.widget<SegmentedButton<ListKindView>>(scope).selected, {
+      ListKindView.archived,
+    });
+    await tester.tap(find.text('All'));
+    expect(asked, [const SessionsIntentShow(list: ListKindView.all)]);
   });
 
   testWidgets('a failure shows above the list until the next intent', (
@@ -254,21 +256,28 @@ void main() {
     await pump(tester, list());
     await show(tester, const SessionsShownFailed(message: 'It broke.'));
     expect(find.text('It broke.'), findsOneWidget);
-    await place(tester, tab: ListKindView.archived);
+    await tester.tap(find.text('Archived'));
+    await tester.pump();
     expect(find.text('It broke.'), findsNothing);
   });
 
-  testWidgets('back is offered on the other tabs and goes to active', (
-    tester,
-  ) async {
+  testWidgets('back is offered where Rust offers it, and asks Rust to go '
+      'back', (tester) async {
     await pump(tester, list());
     expect(find.byType(BackButton), findsNothing);
+    expect(backInside, isNull);
     for (final tab in [ListKindView.archived, ListKindView.all]) {
-      picked.clear();
-      await pump(tester, list(kind: tab));
+      asked.clear();
+      await show(tester, list(kind: tab));
       await tester.tap(find.byType(BackButton));
-      expect(picked, [ListKindView.active], reason: '$tab');
+      backInside!();
+      expect(asked, [
+        const SessionsIntentBack(),
+        const SessionsIntentBack(),
+      ], reason: '$tab');
     }
+    await show(tester, list());
+    expect(backInside, isNull);
     expect(opened, isEmpty);
   });
 
@@ -700,7 +709,8 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('a blocked delete says why and sends nothing', (tester) async {
+  testWidgets('a blocked delete is dimmed with why under it and sends '
+      'nothing', (tester) async {
     const why = 'cannot delete title a yet: answer or cancel first';
     await pump(
       tester,
@@ -711,11 +721,15 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('row-menu-a')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete…'));
-    await tester.pumpAndSettle();
     expect(find.text(why), findsOneWidget);
-    await tester.tap(find.text('OK'));
+    final item = find.ancestor(
+      of: find.text('Delete…'),
+      matching: find.byType(PopupMenuItem<VoidCallback>),
+    );
+    expect(tester.widget<PopupMenuItem<VoidCallback>>(item).enabled, isFalse);
+    await tester.tap(find.text('Delete…'), warnIfMissed: false);
     await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(asked, isEmpty);
   });
 
@@ -740,14 +754,15 @@ void main() {
       expect(find.text('New session'), findsNothing);
 
       await tester.tap(find.text('Active'));
-      expect(picked, [ListKindView.active]);
+      expect(asked, [const SessionsIntentShow(list: ListKindView.active)]);
 
-      await pump(tester, list(rows: [sessionRow('a')]));
+      await show(tester, list(rows: [sessionRow('a')]));
       await tester.tap(find.text('All'));
-      expect(picked, [ListKindView.active, ListKindView.all]);
-      // Its parent keeps the tab: the page asks Rust once that changed.
+      expect(asked, [
+        const SessionsIntentShow(list: ListKindView.active),
+        const SessionsIntentShow(list: ListKindView.all),
+      ]);
       expect(opened, isEmpty);
-      expect(asked, isEmpty);
     },
   );
 
@@ -760,8 +775,10 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await openRename(tester, 'a');
     expect(renameField, findsOneWidget);
-    expect(picked, [ListKindView.archived]);
-    expect(asked, [const SessionsIntentCreateOpen()]);
+    expect(asked, [
+      const SessionsIntentShow(list: ListKindView.archived),
+      const SessionsIntentCreateOpen(),
+    ]);
     expect(settingsOpened, 1);
     expect(opened, isEmpty);
   });
@@ -864,9 +881,8 @@ void main() {
     await pump(tester, list(rows: [sessionRow('a')]));
     await openRename(tester, 'a');
     expect(renameField, findsOneWidget);
-    await place(tester, tab: ListKindView.archived);
+    await show(tester, list(kind: ListKindView.archived));
     expect(renameField, findsNothing);
-    expect(asked, [const SessionsIntentShow(list: ListKindView.archived)]);
   });
 
   testWidgets('the rename dialog goes when the page is covered', (
@@ -898,6 +914,7 @@ void main() {
                 'Enter a directory on the server, or choose one below.',
             conversation: '',
             worktree: '',
+            statusLine: 'offline · recent only',
             popup: CompletionPopup(
               candidates: [
                 CandidateView(
@@ -909,7 +926,6 @@ void main() {
               selected: 0,
               stale: false,
               loading: false,
-              statusLabel: 'offline · recent only',
             ),
           ),
         ),
@@ -930,8 +946,8 @@ void main() {
       hasDraft: false,
       lastActivityLabel: plain.lastActivityLabel,
       importingLabel: 'importing history…',
-      deletable: false,
-      deletableEverywhere: false,
+      marksState: false,
+      delete: const DeleteOfferViewNone(),
       removable: false,
       worktreeRemoved: false,
       archived: false,
@@ -1038,8 +1054,8 @@ void main() {
             error: 'crashed',
             hasDraft: false,
             lastActivityLabel: row.lastActivityLabel,
-            deletable: false,
-            deletableEverywhere: false,
+            marksState: true,
+            delete: const DeleteOfferViewNone(),
             removable: false,
             worktreeRemoved: false,
             archived: false,
@@ -1255,7 +1271,9 @@ void main() {
       expect(asked, [const SessionsIntentRemoveWorktree(sessionId: 'a')]);
     });
 
-    testWidgets('a blocked delete from the sheet says why', (tester) async {
+    testWidgets('a blocked delete in the sheet is dimmed with why under it', (
+      tester,
+    ) async {
       const why = 'cannot delete title a yet: answer or cancel first';
       await phone(
         tester,
@@ -1265,10 +1283,12 @@ void main() {
         ),
       );
       await openSheet(tester);
-      await tapInSheet(tester, 'Delete…');
       expect(find.text(why), findsOneWidget);
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
+      final tile = find.ancestor(
+        of: find.text('Delete…'),
+        matching: find.byType(ListTile),
+      );
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
       expect(asked, isEmpty);
     });
   });

@@ -38,6 +38,7 @@ void main() {
         inputRev: 4,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
       ),
     );
     await tester.enterText(find.byKey(_field), '/srv/');
@@ -62,6 +63,7 @@ void main() {
         inputRev: 4,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
       ),
     );
     expect(
@@ -86,6 +88,7 @@ void main() {
         inputRev: 4,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
       ),
     );
     expect(find.text('New worktree on branch (optional)'), findsOneWidget);
@@ -107,6 +110,7 @@ void main() {
         inputRev: 1,
         conversation: '',
         worktree: '',
+        statusLine: 'more not shown · keep typing',
         popup: CompletionPopup(
           candidates: [
             CandidateView(path: '/srv/one', label: '/srv/one', recent: true),
@@ -115,7 +119,6 @@ void main() {
           selected: 0,
           stale: false,
           loading: false,
-          statusLabel: 'more not shown · keep typing',
         ),
       ),
     );
@@ -148,6 +151,7 @@ void main() {
         inputRev: 0,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
       ),
     );
     await tester.enterText(find.byKey(_field), '/sr');
@@ -160,6 +164,7 @@ void main() {
         inputRev: 0,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
       ),
     );
     List<String> texts() => [
@@ -178,6 +183,7 @@ void main() {
         inputRev: 1,
         conversation: 'sess-9',
         worktree: 'feat/x',
+        statusLine: '↓ choose · Tab complete · Enter create',
       ),
     );
     expect(texts(), ['/srv/one/', 'sess-9', 'feat/x']);
@@ -191,6 +197,7 @@ void main() {
         inputRev: 0,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
         popup: CompletionPopup(
           candidates: [],
           selected: 0,
@@ -218,6 +225,7 @@ void main() {
           inputRev: 1,
           conversation: '',
           worktree: '',
+          statusLine: '↓ choose · Tab complete · Enter create',
           workdirProblem: problem,
           popup: popup,
         ),
@@ -257,12 +265,7 @@ void main() {
       CompletionPopup(candidates: [row(0), row(1)], stale: true, loading: true),
     );
     await show(
-      CompletionPopup(
-        candidates: [row(0)],
-        stale: false,
-        loading: false,
-        statusLabel: 'more not shown · keep typing',
-      ),
+      CompletionPopup(candidates: [row(0)], stale: false, loading: false),
     );
     await show(null, problem: 'Enter a directory.');
     expect(find.text('Enter a directory.'), findsOneWidget);
@@ -283,6 +286,7 @@ void main() {
           inputRev: 1,
           conversation: '',
           worktree: '',
+          statusLine: '↓ choose · Tab complete · Enter create',
           popup: CompletionPopup(
             candidates: candidates,
             stale: false,
@@ -312,6 +316,7 @@ void main() {
         inputRev: 1,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
         popup: CompletionPopup(candidates: [], stale: false, loading: true),
       ),
     );
@@ -323,6 +328,7 @@ void main() {
         inputRev: 1,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
         popup: CompletionPopup(candidates: [], stale: false, loading: false),
       ),
     );
@@ -345,6 +351,7 @@ void main() {
         inputRev: 1,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
         popup: CompletionPopup(candidates: [row], stale: true, loading: true),
       ),
     );
@@ -360,6 +367,7 @@ void main() {
         inputRev: 1,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
         popup: CompletionPopup(candidates: [row], stale: false, loading: false),
       ),
     );
@@ -376,6 +384,7 @@ void main() {
         inputRev: 1,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
         popup: CompletionPopup(
           candidates: [
             CandidateView(path: '/srv/api', label: 'api', recent: false),
@@ -389,31 +398,28 @@ void main() {
     expect(find.text('/srv/api'), findsNothing);
   });
 
-  testWidgets('the hint follows the highlight', (tester) async {
+  testWidgets('the line under the box is the one Rust sends', (tester) async {
     const row = CandidateView(path: '/srv/one', label: 'one', recent: false);
-    Future<void> showPopup({int? selected, String? statusLabel}) => pump(
+    Future<void> showLine(String line) => pump(
       tester,
       CreatePrompt(
         input: '/srv/',
         inputRev: 1,
         conversation: '',
         worktree: '',
-        popup: CompletionPopup(
-          candidates: const [row],
-          selected: selected,
+        statusLine: line,
+        popup: const CompletionPopup(
+          candidates: [row],
+          selected: 0,
           stale: false,
           loading: false,
-          statusLabel: statusLabel,
         ),
       ),
     );
 
-    await showPopup();
-    expect(find.textContaining('Enter create'), findsOneWidget);
-    await showPopup(selected: 0);
-    expect(find.textContaining('Esc unselect'), findsOneWidget);
-    expect(find.textContaining('Enter create'), findsNothing);
-    await showPopup(selected: 0, statusLabel: 'offline · recent only');
+    await showLine('Enter open · Esc unselect');
+    expect(find.text('Enter open · Esc unselect'), findsOneWidget);
+    await showLine('offline · recent only');
     expect(find.text('offline · recent only'), findsOneWidget);
     expect(find.textContaining('Esc unselect'), findsNothing);
   });
@@ -426,6 +432,7 @@ void main() {
       inputRev: 1,
       conversation: '',
       worktree: '',
+      statusLine: '↓ choose · Tab complete · Enter create',
     );
     const button = Key('create-pick-conversation');
     await pump(tester, prompt);
@@ -446,6 +453,7 @@ void main() {
         inputRev: 1,
         conversation: '',
         worktree: '',
+        statusLine: '↓ choose · Tab complete · Enter create',
       ),
       failure: 'The session was not created.',
     );

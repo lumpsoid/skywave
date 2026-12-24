@@ -44,3 +44,10 @@ String usageGroupingLabel(UsageGroupingView grouping) => switch (grouping) {
   UsageGroupingView.workdir => 'By directory',
   UsageGroupingView.model => 'By model',
 };
+
+/// Which sessions the session list shows, as its tab says it.
+String listKindLabel(ListKindView list) => switch (list) {
+  ListKindView.active => 'Active',
+  ListKindView.archived => 'Archived',
+  ListKindView.all => 'All',
+};

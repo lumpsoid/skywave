@@ -8,7 +8,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// One session on the list. A tap opens it; its menu starts a new session
 /// in its workdir, renames, archives or unarchives, removes a removable
 /// session's worktree, and deletes an archived one, from this device or
-/// everywhere, after asking which.
+/// everywhere, after asking which. While an archived one can't be deleted,
+/// Delete… is dimmed with the reason under it.
 /// On a phone the state is an icon whose shape says it without colour,
 /// the title takes two lines, the workdir is its last component and the
 /// menu is a sheet.
@@ -185,16 +186,11 @@ const _worktreeRemovedLabel = 'worktree removed';
 /// "archived" when [markArchived] marks it, its state (unless a marker says
 /// it), the markers, where it works, and its cost and last activity.
 String rowSemanticsLabel(SessionRowView row, {bool markArchived = false}) {
-  final rename = row.rename?.label;
-  final saysState =
-      !(row.state == AgentState.awaitingApproval &&
-          row.approvalsLabel != null) &&
-      !(row.state == AgentState.errored && row.error != null);
   return [
     row.title,
-    if (rename != null) rename.startsWith('rename') ? rename : 'rename $rename',
+    ?row.renameSpoken,
     if (markArchived && row.archived) 'archived',
-    if (saysState) agentStateLabel(row.state),
+    if (!row.marksState) agentStateLabel(row.state),
     ?row.importingLabel,
     if (row.unread > 0) _unreadLabel(row.unread),
     if (row.approvalsLabel case final approvals?) _approvalsLabel(approvals),
@@ -259,12 +255,18 @@ class _RowAction {
     required this.icon,
     required this.title,
     required this.onTap,
+    this.blocked,
     this.destructive = false,
   });
 
   final IconData icon;
   final String title;
-  final VoidCallback onTap;
+
+  /// Null while the action is dimmed: [blocked] says why.
+  final VoidCallback? onTap;
+
+  /// Why it is dimmed, shown under its title.
+  final String? blocked;
 
   /// Drawn in the error colour in the sheet.
   final bool destructive;
@@ -315,13 +317,27 @@ class _RowMenu extends StatelessWidget {
           destructive: true,
           onTap: () => _removeWorktree(context),
         ),
-      if (row.deletable || row.deleteBlockedLabel != null)
-        _RowAction(
-          icon: Icons.delete_forever,
-          title: 'Delete…',
-          destructive: true,
-          onTap: () => _delete(context),
-        ),
+      ...switch (row.delete) {
+        DeleteOfferViewBlocked(:final reason) => [
+          _RowAction(
+            icon: Icons.delete_forever,
+            title: 'Delete…',
+            destructive: true,
+            onTap: null,
+            blocked: reason,
+          ),
+        ],
+        DeleteOfferViewOffered(:final everywhere) => [
+          _RowAction(
+            icon: Icons.delete_forever,
+            title: 'Delete…',
+            destructive: true,
+            onTap: () => _delete(context, everywhere: everywhere),
+          ),
+        ],
+        // `None`: rinf's classes aren't sealed, so this arm stands for it.
+        _ => const <_RowAction>[],
+      },
     ];
     if (isCompact(context)) {
       return IconButton(
@@ -339,9 +355,15 @@ class _RowMenu extends StatelessWidget {
         for (final action in actions)
           PopupMenuItem(
             value: action.onTap,
+            enabled: action.onTap != null,
             child: ListTile(
+              enabled: action.onTap != null,
               leading: Icon(action.icon),
               title: Text(action.title),
+              subtitle: switch (action.blocked) {
+                final blocked? => Text(blocked),
+                null => null,
+              },
             ),
           ),
       ],
@@ -386,19 +408,29 @@ class _RowMenu extends StatelessWidget {
                 const Divider(height: 24),
                 for (final action in actions)
                   ListTile(
+                    enabled: action.onTap != null,
                     leading: Icon(
                       action.icon,
-                      color: action.destructive ? error : null,
+                      color: action.destructive && action.onTap != null
+                          ? error
+                          : null,
                     ),
                     title: Text(
                       action.title,
-                      style: action.destructive
+                      style: action.destructive && action.onTap != null
                           ? TextStyle(color: error)
                           : null,
                     ),
-                    onTap: () {
-                      Navigator.of(sheet).pop();
-                      action.onTap();
+                    subtitle: switch (action.blocked) {
+                      final blocked? => Text(blocked),
+                      null => null,
+                    },
+                    onTap: switch (action.onTap) {
+                      final onTap? => () {
+                        Navigator.of(sheet).pop();
+                        onTap();
+                      },
+                      null => null,
                     },
                   ),
               ],
@@ -409,28 +441,12 @@ class _RowMenu extends StatelessWidget {
     );
   }
 
-  /// Asks where to delete it from; or says why it cannot be deleted yet.
-  void _delete(BuildContext context) {
-    if (row.deleteBlockedLabel case final blocked? when !row.deletable) {
-      showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Cannot delete yet'),
-          content: Text(blocked),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('OK'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+  /// Asks where to delete it from: this device, or [everywhere] too.
+  void _delete(BuildContext context, {required bool everywhere}) {
     confirmDeleteSession(
       context,
       title: row.title,
-      everywhere: row.deletableEverywhere,
+      everywhere: everywhere,
     ).then((scope) {
       if (scope == null) return;
       send(

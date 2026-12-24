@@ -43,6 +43,9 @@ pub struct NewSession {
     pub worktree: String,
     /// `None` while nothing completes the workdir.
     pub directories: Option<Directories>,
+    /// The line under the workdir: the completion's status, else the keys
+    /// that apply to the highlight.
+    pub status_line: String,
     /// The picker, while it is open over the prompt.
     pub conversations: Option<OutsideConversations>,
 }
@@ -57,7 +60,8 @@ pub struct Directories {
     /// none can be taken.
     pub stale: bool,
     pub loading: bool,
-    /// Why there may be more than is shown.
+    /// Why there may be more than is shown; the prompt's `status_line`
+    /// says it.
     pub status: Option<String>,
     /// What a completion without rows says.
     pub empty: Option<String>,
@@ -123,7 +127,7 @@ impl SessionsPage {
         now: i64,
     ) -> Option<SessionsScreen> {
         if let State::Open(opened) = &mut self.state
-            && opened.list == ListKind::Active
+            && self.list == ListKind::Active
             && opened.prompt.is_none()
         {
             let prompt = Prompt::open(core, &mut self.counters);
@@ -454,14 +458,28 @@ impl Prompt {
     }
 
     pub(super) fn view(&self, core: &Core, now: DateTime<Utc>) -> NewSession {
-        let completion = core.completion(&self.completer);
+        let directories = core
+            .completion(&self.completer)
+            .map(|completion| self.directories(completion, core));
+        let status_line = match &directories {
+            Some(Directories {
+                status: Some(status),
+                ..
+            }) => status.clone(),
+            Some(Directories {
+                highlighted: Some(_),
+                ..
+            }) => wording::KEYS_ON_HIGHLIGHT.to_owned(),
+            Some(_) | None => wording::KEYS_TO_CHOOSE.to_owned(),
+        };
         NewSession {
             workdir: self.fields.workdir().to_owned(),
             rev: self.fields.rev(),
             workdir_problem: (self.fields.refused_blank()).then(|| wording::NO_WORKDIR.to_owned()),
             conversation: self.fields.conversation().to_owned(),
             worktree: self.fields.worktree().to_owned(),
-            directories: completion.map(|completion| self.directories(completion, core)),
+            directories,
+            status_line,
             conversations: core
                 .conversation_picker(&self.conversations)
                 .map(|picker| outside_conversations(&picker, core, now)),
@@ -865,9 +883,18 @@ mod tests {
         let mut f = Fixture::new();
         f.session("/srv/app", None);
         f.prompted();
-        assert_eq!(highlighted(&f.prompt(down).unwrap()), Some(0));
+        // The line under the workdir says the completion's status, else the
+        // keys of the highlight.
+        let keys = |prompt: &NewSession, keys: &str| {
+            let status = prompt.directories.as_ref().unwrap().status.clone();
+            assert_eq!(prompt.status_line, status.unwrap_or_else(|| keys.into()));
+        };
+        let down = f.prompt(down).unwrap();
+        assert_eq!(highlighted(&down), Some(0));
+        keys(&down, wording::KEYS_ON_HIGHLIGHT);
         let kept = f.prompt(SessionsPage::cancel_new).unwrap();
         assert_eq!(highlighted(&kept), None);
+        keys(&kept, wording::KEYS_TO_CHOOSE);
         assert_eq!(f.prompt(SessionsPage::cancel_new), None);
         assert_eq!(f.prompt(SessionsPage::cancel_new), None);
     }

@@ -2,9 +2,9 @@
 //! screen to [`SessionsShown`].
 
 use skywave_pages::pages::sessions::{
-    Creating, DeleteFrom, Directories, Directory, Group, NewSession, Note, OutsideConversation,
-    OutsideConversations, Row, RowState, SessionsModules, SessionsPage, SessionsPageError,
-    SessionsScreen,
+    Creating, DeleteFrom, DeleteOffer, Directories, Directory, Group, NewSession, Note,
+    OutsideConversation, OutsideConversations, Row, RowState, SessionsModules, SessionsPage,
+    SessionsPageError, SessionsScreen,
 };
 use skywave_pages::preferences::Preferences;
 use skywave_proto::{ConversationsResult, DirsResult};
@@ -15,8 +15,9 @@ use super::{Clock, Out, Shared};
 use crate::intents;
 use crate::signals::{
     AgentState, CandidateView, CompletionPopup, ConversationRowView, ConversationsView,
-    CreatePrompt, CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView,
-    NoteView, SessionGroupView, SessionRowView, SessionsIntent, SessionsShown, count,
+    CreatePrompt, CreatePromptIntent, CreatingView, DeleteFromView, DeleteOfferView, ListKindView,
+    NewSessionView, NoteView, SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
+    count,
 };
 
 impl PageIntent for SessionsIntent {
@@ -25,6 +26,7 @@ impl PageIntent for SessionsIntent {
             SessionsIntent::Open { epoch, .. } => Some(*epoch),
             SessionsIntent::Close { .. }
             | SessionsIntent::Show { .. }
+            | SessionsIntent::Back
             | SessionsIntent::SetPlain { .. }
             | SessionsIntent::SetArchived { .. }
             | SessionsIntent::Rename { .. }
@@ -67,14 +69,13 @@ fn operate(
     let session = |id: String| intents::id("session", &id);
     let (core, preferences) = (&shared.core, &shared.preferences);
     let answered = match intent {
-        SessionsIntent::Open {
-            epoch: _,
-            visit,
-            list,
-        } => Ok(Some(page.open(visit, list.into(), core, preferences, now))),
+        SessionsIntent::Open { epoch: _, visit } => {
+            Ok(Some(page.open(visit, core, preferences, now)))
+        }
         // `handle` took it.
         SessionsIntent::Close { .. } => Ok(None),
         SessionsIntent::Show { list } => Ok(page.show(list.into(), core, preferences, now)),
+        SessionsIntent::Back => Ok(page.back(core, preferences, now)),
         SessionsIntent::SetPlain { on } => page.set_plain(on, modules(shared), now),
         SessionsIntent::SetArchived {
             session_id,
@@ -207,6 +208,7 @@ fn answer(screen: Result<Option<SessionsScreen>, String>) -> Option<Out> {
 fn shown(screen: SessionsScreen) -> SessionsShown {
     SessionsShown::List {
         list: screen.list.into(),
+        can_go_back: screen.can_go_back,
         plain: screen.plain,
         rows: screen.rows.into_iter().map(row_view).collect(),
         groups: screen.groups.into_iter().map(group_view).collect(),
@@ -227,6 +229,7 @@ fn new_session_view(new: NewSession) -> NewSessionView {
             input_rev: new.rev,
             workdir_problem: new.workdir_problem,
             popup: new.directories.map(popup_view),
+            status_line: new.status_line,
             conversation: new.conversation,
             worktree: new.worktree,
         },
@@ -245,7 +248,6 @@ fn popup_view(directories: Directories) -> CompletionPopup {
         selected: directories.highlighted.map(count),
         stale: directories.stale,
         loading: directories.loading,
-        status_label: directories.status,
         empty_label: directories.empty,
     }
 }
@@ -272,10 +274,12 @@ fn row_view(row: Row) -> SessionRowView {
         title: row.title,
         rename_initial: row.rename_initial,
         rename: row.rename.map(note_view),
+        rename_spoken: row.rename_spoken,
         workdir: row.workdir,
         workdir_name: row.workdir_name,
         branch: row.branch,
         state: row.state.into(),
+        marks_state: row.marks_state,
         error: row.error,
         unread: u32::try_from(row.unread).unwrap_or(u32::MAX),
         approvals_label: row.approvals,
@@ -284,9 +288,7 @@ fn row_view(row: Row) -> SessionRowView {
         last_activity_label: row.last_activity,
         importing_label: row.importing,
         archived: row.archived,
-        deletable: row.deletable,
-        deletable_everywhere: row.deletable_everywhere,
-        delete_blocked_label: row.delete_blocked,
+        delete: row.delete.into(),
         removable: row.removable,
         worktree_removed: row.worktree_removed,
     }
@@ -349,6 +351,16 @@ impl From<ListKind> for ListKindView {
     }
 }
 
+impl From<DeleteOffer> for DeleteOfferView {
+    fn from(offer: DeleteOffer) -> DeleteOfferView {
+        match offer {
+            DeleteOffer::None => DeleteOfferView::None,
+            DeleteOffer::Blocked { reason } => DeleteOfferView::Blocked { reason },
+            DeleteOffer::Offered { everywhere } => DeleteOfferView::Offered { everywhere },
+        }
+    }
+}
+
 impl From<DeleteFromView> for DeleteFrom {
     fn from(from: DeleteFromView) -> DeleteFrom {
         match from {
@@ -374,11 +386,7 @@ mod tests {
     use super::super::tests::{Synced, hello, linked, next_request};
     use super::*;
 
-    const OPEN: SessionsIntent = SessionsIntent::Open {
-        epoch: 0,
-        visit: 1,
-        list: ListKindView::Active,
-    };
+    const OPEN: SessionsIntent = SessionsIntent::Open { epoch: 0, visit: 1 };
 
     /// The session's event `kind`, logged at `seq`, when the test clock
     /// started counting, as the link brings it.
@@ -471,10 +479,12 @@ mod tests {
             last_activity_label: row(&outs).last_activity_label.clone(),
             rename_initial: String::new(),
             rename: None,
+            rename_spoken: None,
             workdir: Some("/srv/app.worktrees/feat-x".into()),
             workdir_name: Some("feat-x".into()),
             branch: Some("feat-x".into()),
             state: AgentState::Idle,
+            marks_state: false,
             error: None,
             unread: 0,
             approvals_label: None,
@@ -482,14 +492,13 @@ mod tests {
             cost_label: None,
             importing_label: None,
             archived: false,
-            deletable: false,
-            deletable_everywhere: false,
-            delete_blocked_label: None,
+            delete: DeleteOfferView::None,
             removable: true,
             worktree_removed: false,
         };
         let shown = SessionsShown::List {
             list: ListKindView::Active,
+            can_go_back: false,
             plain: false,
             rows: vec![row],
             groups: vec![SessionGroupView {
@@ -513,6 +522,7 @@ mod tests {
         };
         let shown = SessionsShown::List {
             list: ListKindView::Archived,
+            can_go_back: true,
             plain: false,
             rows: Vec::new(),
             groups: Vec::new(),
@@ -525,6 +535,17 @@ mod tests {
             next_session_id: next,
         };
         assert_eq!(sessions(&mut synced, archived), [Out::Sessions(shown)]);
+
+        let back = sessions(&mut synced, SessionsIntent::Back);
+        let [
+            Out::Sessions(SessionsShown::List {
+                list, can_go_back, ..
+            }),
+        ] = back.as_slice()
+        else {
+            panic!("{back:?}");
+        };
+        assert_eq!((*list, *can_go_back), (ListKindView::Active, false));
     }
 
     #[test]

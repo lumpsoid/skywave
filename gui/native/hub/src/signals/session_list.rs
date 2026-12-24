@@ -7,27 +7,25 @@ use super::screen::AgentState;
 /// the page is open. The list is open for as long as the app shows.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, DartSignal)]
 pub enum SessionsIntent {
-    /// The page is on screen, on `list`. `epoch` is the last
-    /// `HubFailed::epoch` Dart saw (0 before any). `visit` tells this opening
-    /// from every other of this run of the app.
-    Open {
-        epoch: u32,
-        visit: u32,
-        list: ListKindView,
-    },
+    /// The page is on screen, on the list it showed last. `epoch` is the
+    /// last `HubFailed::epoch` Dart saw (0 before any). `visit` tells this
+    /// opening from every other of this run of the app.
+    Open { epoch: u32, visit: u32 },
     /// The page of `visit` is gone. One that comes after the next `Open`
     /// changes nothing.
     Close { visit: u32 },
     /// Show `list` instead.
     Show { list: ListKindView },
+    /// Back on the page while `can_go_back`: shows the active list.
+    Back,
     /// Lay every list out as one plain list (`on`), or by project.
     SetPlain { on: bool },
     /// Archive the session, or bring it back.
     SetArchived { session_id: String, archived: bool },
     /// Rename the session; a blank `name` restores the default title.
     Rename { session_id: String, name: String },
-    /// Ignored where the row does not offer it (`deletable`,
-    /// `deletable_everywhere`). Ask the user first.
+    /// Ignored where the row's `delete` does not offer it. Ask the user
+    /// first.
     Delete {
         session_id: String,
         from: DeleteFromView,
@@ -105,8 +103,10 @@ pub enum CreatePromptIntent {
 pub enum SessionsShown {
     /// A list, sent whole whenever it changes.
     List {
-        /// The one these rows are of.
+        /// The one these rows are of: the page's tab, kept while away.
         list: ListKindView,
+        /// Back shows the active list first (`Back`).
+        can_go_back: bool,
         /// Lay the rows out as one plain list, not by `groups`.
         plain: bool,
         /// Most recently active first.
@@ -164,12 +164,17 @@ pub struct SessionRowView {
     /// This device's rename on its way, or why it failed; `None` once
     /// settled.
     pub rename: Option<NoteView>,
+    /// What a screen reader says of `rename`: `rename queued`.
+    pub rename_spoken: Option<String>,
     pub workdir: Option<String>,
     /// The workdir's last component, `skywave`, for a narrow list.
     pub workdir_name: Option<String>,
     /// The branch of the git worktree the session runs in.
     pub branch: Option<String>,
     pub state: AgentState,
+    /// A marker says `state` already (`approvals_label`, `error`): a screen
+    /// reader leaves the state out.
+    pub marks_state: bool,
     /// The agent's error, when it errored.
     pub error: Option<String>,
     /// Agent output this device has not seen.
@@ -186,16 +191,23 @@ pub struct SessionRowView {
     /// still arriving; `None` otherwise.
     pub importing_label: Option<String>,
     pub archived: bool,
-    /// It can be deleted from this device.
-    pub deletable: bool,
-    /// It can be deleted from the server too.
-    pub deletable_everywhere: bool,
-    /// Why an archived one can't be deleted yet.
-    pub delete_blocked_label: Option<String>,
+    /// What its Delete… offers.
+    pub delete: DeleteOfferView,
     /// Its worktree can be removed.
     pub removable: bool,
     /// The session's worktree was removed; its work is refused.
     pub worktree_removed: bool,
+}
+
+/// What a row's Delete… offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum DeleteOfferView {
+    /// No Delete…: only an archived session can be deleted.
+    None,
+    /// Delete… is dimmed, with `reason` beside it.
+    Blocked { reason: String },
+    /// Delete… asks where from: this device, or `everywhere` too.
+    Offered { everywhere: bool },
 }
 
 /// How something this device asked for stands.
@@ -254,6 +266,9 @@ pub struct CreatePrompt {
     pub workdir_problem: Option<String>,
     /// The candidate list; `None` while nothing completes the workdir.
     pub popup: Option<CompletionPopup>,
+    /// The line under the workdir: the completion's status, else the keys
+    /// that apply to the highlight.
+    pub status_line: String,
     /// The conversation id as the hub last set it: empty, or the refused
     /// create's when recreating. Dart overwrites its field only when
     /// `input_rev` changes, like `input`.
@@ -271,10 +286,8 @@ pub struct CompletionPopup {
     /// The candidates are for an earlier input while a new directory loads:
     /// shown dimmed, and they cannot be highlighted or chosen.
     pub stale: bool,
-    /// A listing is pending: Dart shows a progress bar, not a label.
+    /// A listing is pending: Dart shows a progress bar.
     pub loading: bool,
-    /// `offline · recent only`, `more not shown · keep typing`.
-    pub status_label: Option<String>,
     /// `no matching directories`, when there are no candidates.
     pub empty_label: Option<String>,
 }

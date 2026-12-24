@@ -308,7 +308,7 @@ mod tests {
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
     use super::super::{ClockError, Request, Worker};
     use super::*;
-    use crate::signals::{BlobStateKind, ListKindView, SessionsIntent};
+    use crate::signals::{BlobStateKind, SessionsIntent};
 
     fn open(session: SessionId) -> WorkdirIntent {
         WorkdirIntent::Open {
@@ -593,11 +593,7 @@ mod tests {
     fn it_follows_the_sessions_name_and_not_once_closed() {
         let (mut synced, session) = opened();
         // The list, open under the page, is where a session is renamed.
-        let list = SessionsIntent::Open {
-            epoch: 0,
-            visit: 1,
-            list: ListKindView::Active,
-        };
+        let list = SessionsIntent::Open { epoch: 0, visit: 1 };
         synced.worker.answer(Request::Sessions(list));
         let rename = |title: &str| {
             Request::Sessions(SessionsIntent::Rename {

@@ -64,17 +64,10 @@ class ScreenNavigator extends StatelessWidget {
               : repair.notice.value;
           final top = notice != null ? pages.first : pages.last;
           final bottom = top == pages.first;
-          final otherTab =
-              top is SessionListRoute && routes.sessions != ListKindView.active;
           return PopScope(
-            canPop: bottom && !otherTab,
+            canPop: bottom && !routes.goesBackInside(top),
             onPopInvokedWithResult: (didPop, _) {
-              if (didPop) return;
-              if (otherTab) {
-                routes.sessions = ListKindView.active;
-              } else {
-                routes.back(top);
-              }
+              if (!didPop) routes.back(top);
             },
             child: Navigator(
               pages: [
@@ -135,8 +128,8 @@ class ScreenNavigator extends StatelessWidget {
             child: SessionListPage(
               link: link,
               channel: channels.sessions,
-              list: routes.sessions,
-              onList: (list) => routes.sessions = list,
+              onBackInside: (back, {required active}) =>
+                  routes.setBackInside(route, back, active: active),
               onTop: top,
               onOpenSession: _openSession,
               onSearch: () => routes.open(const SearchRoute(), from: route),

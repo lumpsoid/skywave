@@ -2573,11 +2573,13 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   workdir, crop and subagent pages). Asked for a session whose page is in the
   stack, the pages over it close; otherwise it opens on top. The list goes
   under a session opened before the boot (a notification tapped at start). The session list so stays open for the app's life.
-  Which list it shows (active, archived, all) is a tab, `RouteStack.sessions`;
+  Which list it shows (active, archived, all) is a tab, the session list
+  controller's state, kept while the page is closed (`SessionsPage::show`);
   the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as
-  the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, unless the page
+  the TUI does. Back on another tab goes to the active one first (`can_go_back`,
+  `SessionsIntent::Back`). Back closes a page of Dart's, unless the page
   has somewhere to go back to inside (`RouteStack.setBackInside`: the workdir page, from a file to
-  its directory), and leaves the app on the bottom page.
+  its directory; the session list, from another tab), and leaves the app on the bottom page.
   A page under the top one stays built. A session under a page of Dart's stays the core's open one, but is
   not in view: the session page sends `Cover` once covered and `Open` once back on top, and its
   controller tells the core (`Action::CoverSession`), so meanwhile its approvals count as

@@ -117,8 +117,8 @@ pub use session_info::{
 };
 pub use session_list::{
     CandidateView, CompletionPopup, ConversationRowView, ConversationsView, CreatePrompt,
-    CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView, NoteView,
-    SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
+    CreatePromptIntent, CreatingView, DeleteFromView, DeleteOfferView, ListKindView,
+    NewSessionView, NoteView, SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
 };
 pub use settings::{
     BlobPolicyView, DefaultModeView, LoginFlowState, LoginPanelView, PastedCode, SettingsIntent,

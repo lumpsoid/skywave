@@ -323,6 +323,7 @@ void main() {
         inputRev: 7,
         conversation: '',
         worktree: '',
+        statusLine: 'Enter create',
       ),
     );
     await pumpSession(tester, sessionId: 's1', session: session);

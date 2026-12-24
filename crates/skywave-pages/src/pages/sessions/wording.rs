@@ -41,6 +41,16 @@ pub(super) fn rename_note(rename: &Outgoing) -> Option<Note> {
     })
 }
 
+/// A rename on its way as a screen reader says it: `rename queued`, or why
+/// it failed (which names the rename already); `None` once settled.
+pub(super) fn rename_spoken(rename: &Outgoing) -> Option<String> {
+    let label = rename_label(rename)?;
+    Some(match rename {
+        Outgoing::Failed(_) => label,
+        Outgoing::Queued | Outgoing::Sending | Outgoing::Accepted(_) => format!("rename {label}"),
+    })
+}
+
 /// `1 approval pending`; `None` for none.
 pub(super) fn approvals(pending: usize) -> Option<String> {
     match pending {
@@ -79,6 +89,12 @@ pub(super) fn directories_status(status: CompletionStatus, link: &Link) -> Optio
         }),
     }
 }
+
+/// The keys under the workdir while no directory is highlighted.
+pub(super) const KEYS_TO_CHOOSE: &str = "↓ choose · Tab complete · Enter create";
+
+/// The keys under the workdir while a directory is highlighted.
+pub(super) const KEYS_ON_HIGHLIGHT: &str = "Enter open · Esc unselect";
 
 /// Under a workdir field that Create found blank.
 pub(super) const NO_WORKDIR: &str = "Enter a directory on the server, or choose one below.";

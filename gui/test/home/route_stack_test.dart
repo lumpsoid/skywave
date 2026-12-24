@@ -73,28 +73,29 @@ void main() {
     expect(shown(), [pairing]);
   });
 
-  test('the tab starts on active and tells of each change once', () {
+  test('back inside the bottom page is told once it changes; elsewhere it '
+      'is not', () async {
+    startOnList();
     var told = 0;
     stack.addListener(() => told++);
-    expect(stack.sessions, ListKindView.active);
-    stack.sessions = ListKindView.active;
-    expect(told, 0, reason: 'the same tab is no change');
-    stack.sessions = ListKindView.archived;
+    void back() {}
+    stack.setBackInside(list, back, active: true);
+    expect(stack.goesBackInside(list), isTrue);
+    expect(told, 0, reason: 'told after the call');
+    await Future<void>.delayed(Duration.zero);
     expect(told, 1);
-    stack.sessions = ListKindView.archived;
-    expect(told, 1);
-    stack.sessions = ListKindView.all;
-    expect(told, 2);
-    expect(stack.sessions, ListKindView.all);
-  });
+    stack.setBackInside(list, back, active: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(told, 1, reason: 'no change');
+    stack.setBackInside(list, back, active: false);
+    await Future<void>.delayed(Duration.zero);
+    expect((told, stack.goesBackInside(list)), (2, false));
 
-  test('the tab is kept while a session is over the list', () {
-    startOnList();
-    stack.sessions = ListKindView.archived;
     stack.openSession('s1');
-    stack.close(s1);
-    expect(shown(), [list]);
-    expect(stack.sessions, ListKindView.archived);
+    told = 0;
+    stack.setBackInside(s1, back, active: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(told, 0);
   });
 
   test('a boot again keeps the stack as it is', () {
