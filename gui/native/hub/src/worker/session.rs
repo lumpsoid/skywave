@@ -1151,10 +1151,10 @@ mod tests {
     use super::super::tests::{Synced, hello, linked, next_request, without_alerts};
     use super::*;
     use crate::signals::{
-        AppScreenKeyView, ApprovalPromptView, ApprovalsIntent, DecisionView, EffortView, LineHit,
+        AppScreenKeyView, ApprovalPromptView, ApprovalsIntent, DecisionView, EffortView,
         LinkIntent, PermissionModeView, RowEffectKind, RowEffectView, RowKind, ScreenPaneView,
-        SearchHit, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind,
-        ShellRunView, TimelineRow, TimelineSearchView,
+        SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind, ShellRunView,
+        TimelineHit, TimelineLineHit, TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -2323,12 +2323,12 @@ mod tests {
                 partial_label: Some("1 output not downloaded".into()),
                 current_key: Some("s:7".into()),
                 current_line: Some(3),
-                hits: vec![SearchHit {
+                hits: vec![TimelineHit {
                     key: "s:7".into(),
                     text: vec![range(0, 6), range(10, 16)],
                     title: Vec::new(),
                     detail: Vec::new(),
-                    lines: vec![LineHit {
+                    lines: vec![TimelineLineHit {
                         section: 1,
                         line: 3,
                         ranges: vec![range(4, 10), range(12, 18)],

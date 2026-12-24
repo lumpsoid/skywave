@@ -2181,7 +2181,7 @@ void main() {
       partialLabel: '3 outputs not downloaded',
       currentKey: 's:1',
       hits: [
-        SearchHit(
+        TimelineHit(
           key: 's:1',
           // '👋 w': 👋 is two UTF-16 units at 6..8.
           text: [Utf16Range(start: 6, end: 10)],

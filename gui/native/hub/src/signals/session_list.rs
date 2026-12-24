@@ -1,7 +1,7 @@
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::screen::AgentState;
+use super::AgentState;
 
 /// A session-list intent from Dart, answered with a [`SessionsShown`] while
 /// the page is open. The list is open for as long as the app shows.

@@ -111,7 +111,7 @@ class TimelineViewState extends State<TimelineView> {
   Map<String, int> _indexByKey = const {};
 
   /// Where the query matches, by row key, of the search as last sent.
-  Map<String, SearchHit> _hits = const {};
+  Map<String, TimelineHit> _hits = const {};
 
   bool _following = true;
 
@@ -149,7 +149,7 @@ class TimelineViewState extends State<TimelineView> {
 
   void _takeSearch(TimelineSearchView? search) {
     _hits = {
-      for (final hit in search?.hits ?? const <SearchHit>[]) hit.key: hit,
+      for (final hit in search?.hits ?? const <TimelineHit>[]) hit.key: hit,
     };
   }
 

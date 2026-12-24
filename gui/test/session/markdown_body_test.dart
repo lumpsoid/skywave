@@ -508,7 +508,7 @@ void main() {
         wrapped: false,
         currentKey: 's:1',
         hits: [
-          SearchHit(
+          TimelineHit(
             key: 's:1',
             text: [Utf16Range(start: 9, end: 13)],
             title: [],

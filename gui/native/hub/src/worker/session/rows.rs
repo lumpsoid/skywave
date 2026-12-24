@@ -7,11 +7,11 @@ use skywave_present::sections::ItemKey;
 use skywave_replica::Seq;
 
 use crate::signals::{
-    CopyOffer, LineHit, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
-    MarkdownRow, MarkdownSpan, RowEffectKind, RowEffectView, RowFile, RowFold, RowImage, RowKind,
-    RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SearchHit, SectionFormat, SectionLine,
-    SectionView, ShellRunKind, ShellRunView, TakeBack, TimelineRow, TimelineSearchView, ToolFacts,
-    ToolKindView, ToolState, Utf16Range, count,
+    CopyOffer, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
+    MarkdownSpan, RowEffectKind, RowEffectView, RowFile, RowFold, RowImage, RowKind, RowOffers,
+    SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView, ShellRunKind,
+    ShellRunView, TakeBack, TimelineHit, TimelineLineHit, TimelineRow, TimelineSearchView,
+    ToolFacts, ToolKindView, ToolState, Utf16Range, count,
 };
 use crate::views::key_string;
 
@@ -154,7 +154,7 @@ impl From<page::TimelineSearchScreen> for TimelineSearchView {
     }
 }
 
-impl From<page::RowMarks> for SearchHit {
+impl From<page::RowMarks> for TimelineHit {
     fn from(marks: page::RowMarks) -> Self {
         Self {
             key: key_view(marks.key),
@@ -166,7 +166,7 @@ impl From<page::RowMarks> for SearchHit {
     }
 }
 
-impl From<page::LineMarks> for LineHit {
+impl From<page::LineMarks> for TimelineLineHit {
     fn from(marks: page::LineMarks) -> Self {
         Self {
             section: count(marks.section),

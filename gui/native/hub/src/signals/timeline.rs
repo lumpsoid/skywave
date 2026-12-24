@@ -1,6 +1,7 @@
 use rinf::SignalPiece;
 use serde::Serialize;
 
+use super::Utf16Range;
 use super::crop::BlobTargetView;
 
 /// One timeline item as the GUI shows it; every label is final.
@@ -467,4 +468,26 @@ pub enum BlobStateKind {
     Paused,
     Failed,
     Available,
+}
+
+/// Where the timeline search's query matches in one row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct TimelineHit {
+    pub key: String,
+    /// In the row's `text`.
+    pub text: Vec<Utf16Range>,
+    /// In its tool facts' `title`.
+    pub title: Vec<Utf16Range>,
+    /// In its tool facts' `detail`.
+    pub detail: Vec<Utf16Range>,
+    /// In its sections' lines.
+    pub lines: Vec<TimelineLineHit>,
+}
+
+/// Where the timeline search's query matches in one section line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct TimelineLineHit {
+    pub section: u32,
+    pub line: u32,
+    pub ranges: Vec<Utf16Range>,
 }

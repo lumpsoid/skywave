@@ -5,11 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::approvals::{ApprovalPromptView, DecisionView, GivenAnswerView};
 use super::crop::BlobTargetView;
-use super::screen::AgentState;
-use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
 use super::session_list::{CreatePrompt, CreatePromptIntent, NoteView};
-use super::timeline::{BlobFacts, TimelineRow};
+use super::timeline::{BlobFacts, TimelineHit, TimelineRow};
+use super::{AgentState, Utf16Range};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
 /// page is open and its session is on this device.
@@ -774,7 +773,7 @@ pub struct TimelineSearchView {
     pub current_line: Option<u32>,
     /// Where the query matches, per matching row; a match in a folded step
     /// has no row.
-    pub hits: Vec<SearchHit>,
+    pub hits: Vec<TimelineHit>,
 }
 
 /// A saved prompt, as the composer's picker lists it.

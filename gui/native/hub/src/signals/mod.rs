@@ -20,7 +20,6 @@
 //!   (`NotificationsIntent` in, `NotificationsShown` out).
 //! - [`pairing`]: the pairing page's own channel (`PairingIntent` in,
 //!   `PairingShown` out).
-//! - [`screen`]: a session's agent state, as the session list shows it.
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
 //! - [`session`]: the session page's own channel (`SessionIntent` in,
@@ -34,8 +33,8 @@
 //!   `SettingsShown` out).
 //! - [`storage`]: the storage page's own channel (`StorageIntent` in,
 //!   `StorageShown` out).
-//! - [`timeline`]: the pieces of the session page's timeline rows.
-//! - [`search`]: where the timeline search matches, in a row's strings.
+//! - [`timeline`]: the pieces of the session page's timeline rows, and where
+//!   its search matches in a row's strings (`TimelineHit`).
 //! - [`search_page`]: the search page's own channel (`SearchIntent` in,
 //!   `SearchShown` out).
 //! - [`shell`]: the open session's shell runs, snapshot then keyed diffs.
@@ -50,6 +49,14 @@
 //! - [`effects`]: one-shot platform effects (`PlatformEffect`).
 //! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
 //!   `WorktreesShown` out).
+//!
+//! Pieces several pages' signals carry sit here: [`AgentState`],
+//! [`Utf16Range`] and [`count`].
+
+use std::ops::Range;
+
+use rinf::SignalPiece;
+use serde::Serialize;
 
 mod alerts;
 mod approvals;
@@ -60,8 +67,6 @@ mod lifecycle;
 mod link;
 mod notifications;
 mod pairing;
-mod screen;
-mod search;
 mod search_page;
 mod server_addresses;
 mod session;
@@ -95,8 +100,6 @@ pub use pairing::{
     PairedWithView, PairingAttemptView, PairingFieldView, PairingFilledView, PairingIntent,
     PairingProblemsView, PairingShown,
 };
-pub use screen::AgentState;
-pub use search::{LineHit, SearchHit, Utf16Range};
 pub use search_page::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown};
 pub use server_addresses::{ServerAddressesIntent, ServerAddressesShown};
 pub use session::{
@@ -133,7 +136,8 @@ pub use timeline::{
     BlobFacts, BlobStateKind, CopyOffer, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell,
     MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile, RowFold,
     RowImage, RowKind, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
-    SectionLine, SectionView, TakeBack, TimelineRow, ToolFacts, ToolKindView, ToolState,
+    SectionLine, SectionView, TakeBack, TimelineHit, TimelineLineHit, TimelineRow, ToolFacts,
+    ToolKindView, ToolState,
 };
 pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageSpanView};
 pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};
@@ -150,4 +154,36 @@ pub use worktrees::{
 /// A count as the contract carries it.
 pub fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// A session's agent state, as the session list and the session page's
+/// now strip show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum AgentState {
+    Idle,
+    /// Its create is on its way: the server has not made it yet.
+    Creating,
+    Working,
+    AwaitingApproval,
+    Errored,
+    Stopped,
+}
+
+/// `start..end` in UTF-16 code units, as Dart strings index: where a query
+/// matches, on the session page and the search page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct Utf16Range {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl From<Range<u64>> for Utf16Range {
+    /// `range`, in UTF-16 code units; past `u32::MAX` is `u32::MAX`.
+    fn from(range: Range<u64>) -> Self {
+        let unit = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        Self {
+            start: unit(range.start),
+            end: unit(range.end),
+        }
+    }
 }

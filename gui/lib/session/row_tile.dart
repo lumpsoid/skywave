@@ -67,7 +67,7 @@ class RowTile extends StatelessWidget {
   final String? note;
 
   /// Where the search matches in this row.
-  final SearchHit? hit;
+  final TimelineHit? hit;
 
   /// The current search match is in this row.
   final bool current;
@@ -397,7 +397,7 @@ class RowTile extends StatelessWidget {
     };
 
     final lineHits = <int, Map<int, List<Utf16Range>>>{};
-    for (final line in hit?.lines ?? const <LineHit>[]) {
+    for (final line in hit?.lines ?? const <TimelineLineHit>[]) {
       (lineHits[line.section] ??= {})[line.line] = line.ranges;
     }
     // The current match's line is in the section with a blob: its lines
@@ -661,7 +661,7 @@ class _Message extends StatelessWidget {
   });
 
   final TimelineRow row;
-  final SearchHit? hit;
+  final TimelineHit? hit;
   final TextStyle mark;
   final String sessionId;
   final ValueChanged<SessionIntent> sendSession;
@@ -1179,7 +1179,7 @@ class _ToolCard extends StatelessWidget {
   });
 
   final TimelineRow row;
-  final SearchHit? hit;
+  final TimelineHit? hit;
   final TextStyle mark;
 
   /// Shows the subagent the call starts; null for any other call.
@@ -1295,7 +1295,7 @@ class _Creating extends StatelessWidget {
   });
 
   final TimelineRow row;
-  final SearchHit? hit;
+  final TimelineHit? hit;
   final TextStyle mark;
   final VoidCallback onRecreate;
   final VoidCallback onDismiss;
@@ -1400,7 +1400,7 @@ class _Notice extends StatelessWidget {
   final VoidCallback onDismiss;
   final IconData icon;
   final Color color;
-  final SearchHit? hit;
+  final TimelineHit? hit;
   final TextStyle mark;
 
   /// Sits at the end, like a footnote to the turn.
