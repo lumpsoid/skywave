@@ -184,7 +184,7 @@ impl StoragePage {
         }
     }
 
-    pub fn is_open(&self) -> bool {
+    fn is_open(&self) -> bool {
         matches!(self.state, State::Open(_))
     }
 

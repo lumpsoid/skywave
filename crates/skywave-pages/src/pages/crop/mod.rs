@@ -186,7 +186,8 @@ impl CropPage {
         }
     }
 
-    pub fn is_open(&self) -> bool {
+    #[cfg(test)]
+    fn is_open(&self) -> bool {
         matches!(self.state, State::Open(_))
     }
 

@@ -53,6 +53,9 @@ impl UsageLimitsPage {
         }
     }
 
+    /// Whether the page is open. A closed page answers nothing, so a caller
+    /// that must read the time first asks this before it does: a clock that
+    /// can't be read then fails no closed page.
     pub fn is_open(&self) -> bool {
         matches!(self.state, State::Open { .. })
     }
