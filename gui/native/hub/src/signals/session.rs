@@ -336,8 +336,8 @@ pub enum SessionIntent {
         session_id: String,
         blob_id: String,
     },
-    /// Take back what a row has on its way (its `command_id` while
-    /// `discardable`, or its `blob_target`'s `discard_id`), or dismiss it once
+    /// Take back what a row has on its way (its `offers.take_back`'s
+    /// `command_id`, or its `blob_target`'s `discard_id`), or dismiss it once
     /// refused.
     Discard {
         session_id: String,
@@ -364,23 +364,23 @@ pub enum SessionIntent {
         session_id: String,
         words: Vec<String>,
     },
-    /// Take the row's message on its way (`command_id`, while `discardable`
-    /// on a `PendingMessage` row) back into the composer, before what is
-    /// written there.
+    /// Take the row's message on its way (the `command_id` of its
+    /// `offers.take_back`, a `TakeBack::Message`) back into the composer,
+    /// before what is written there.
     EditQueued {
         session_id: String,
         command_id: String,
     },
-    /// Keep the text of the message the row `key` names (a `UserMessage` or
-    /// `PendingMessage` row's) as a snippet named `name`, blank for none.
+    /// Keep the text of the message the row `key` names (one whose
+    /// `offers.snippet` is set) as a snippet named `name`, blank for none.
     SaveSnippet {
         session_id: String,
         key: String,
         name: String,
     },
-    /// Copy the content of the row `key` names (one that is `selectable`):
-    /// the answer's `row_effect` says what to put on the clipboard, or why
-    /// nothing was copied.
+    /// Copy the content of the row `key` names (`what` as its `offers.copy`
+    /// or `offers.copy_call` allow): the answer's `row_effect` says what to
+    /// put on the clipboard, or why nothing was copied.
     Copy {
         session_id: String,
         key: String,

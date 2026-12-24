@@ -9,10 +9,10 @@ use skywave_replica::Seq;
 use crate::signals::{
     BlobFacts, BlobStateKind, BlobTargetView, LineHit, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView,
-    RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, SafetyFeedbackFacts,
+    RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, RowOffers, SafetyFeedbackFacts,
     SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView, ShellRunKind,
-    ShellRunView, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView, ToolState, Utf16Range,
-    count,
+    ShellRunView, TakeBack, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView, ToolState,
+    Utf16Range, count,
 };
 
 /// The key a creating session's first row goes by.
@@ -90,7 +90,7 @@ impl From<page::TimelineRow> for TimelineRow {
             expanded: row.expanded,
             outgoing: row.outgoing.map(Into::into),
             delivery_label: row.delivery_label,
-            discardable: row.discardable,
+            offers: row.offers.into(),
             command_id: row.command_id.map(|id| id.0.to_string()),
             tool: row.tool.map(Into::into),
             sections: into_all(row.sections),
@@ -100,6 +100,25 @@ impl From<page::TimelineRow> for TimelineRow {
             can_resend_replacing: row.can_resend_replacing,
             steps_label: row.steps_label,
             steps_state: row.steps_state.map(Into::into),
+        }
+    }
+}
+
+impl From<page::RowOffers> for RowOffers {
+    fn from(offers: page::RowOffers) -> Self {
+        Self {
+            copy: offers.copy,
+            copy_call: offers.copy_call,
+            snippet: offers.snippet,
+            take_back: offers.take_back.map(|take_back| match take_back {
+                page::TakeBack::Message(command) => TakeBack::Message {
+                    command_id: command.0.to_string(),
+                },
+                page::TakeBack::Dismiss(command) => TakeBack::Dismiss {
+                    command_id: command.0.to_string(),
+                },
+            }),
+            recreate: offers.recreate,
         }
     }
 }

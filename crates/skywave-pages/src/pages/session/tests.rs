@@ -2981,8 +2981,8 @@ fn a_message_on_its_way_is_taken_back_only_by_its_own_id() {
         .iter()
         .find(|row| row.kind == RowKind::PendingMessage)
         .unwrap();
-    assert!(pending.discardable);
     let command = pending.command_id.unwrap();
+    assert_eq!(pending.offers.take_back, Some(TakeBack::Message(command)));
 
     f.discard(CommandId::new());
     assert_eq!(f.messages(), ["hi"]);
@@ -4023,6 +4023,28 @@ fn recreate_opens_only_on_a_refused_create() {
     f.session = queued;
     f.open();
     assert_eq!(f.start_recreate(), None, "a create still on its way");
+}
+
+#[test]
+fn a_refused_create_s_row_offers_dismiss_and_recreate_and_never_edit() {
+    let mut f = Fixture::new();
+    f.refused_create();
+    let screen = f.open();
+    let row = screen
+        .rows
+        .iter()
+        .find(|row| row.kind == RowKind::Creating)
+        .unwrap();
+    let command = row.command_id.unwrap();
+    let expected = RowOffers {
+        take_back: Some(TakeBack::Dismiss(command)),
+        recreate: true,
+        ..RowOffers::default()
+    };
+    assert_eq!(row.offers, expected);
+    // A create has no message for Edit queued to take back.
+    assert!(!offers::edit_queued(&screen, command));
+    assert!(offers::discard(&screen, command));
 }
 
 #[test]

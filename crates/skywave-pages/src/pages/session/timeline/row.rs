@@ -36,8 +36,8 @@ use skywave_replica::{
 use super::model::{
     BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
-    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+    RowImage, RowKey, RowKind, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
+    SectionLine, SectionView, TakeBack, TimelineRow, ToolFacts, ToolKindView, ToolState,
 };
 
 /// Most of a blob an expanded section shows.
@@ -165,7 +165,13 @@ pub(super) fn creating_row(pending: &PendingSession) -> TimelineRow {
         expanded: false,
         outgoing: Some(outgoing_view(&pending.outgoing)),
         delivery_label: None,
-        discardable: pending.discardable,
+        offers: RowOffers {
+            take_back: pending
+                .discardable
+                .then_some(TakeBack::Dismiss(pending.command_id)),
+            recreate: matches!(pending.outgoing, Outgoing::Failed(_)),
+            ..RowOffers::default()
+        },
         command_id: Some(pending.command_id),
         tool: None,
         sections: Vec::new(),
@@ -209,7 +215,7 @@ pub(super) fn row(
         expanded: false,
         outgoing: None,
         delivery_label: delivery(item).map(|(o, d)| delivery_label(&d, &o)),
-        discardable: false,
+        offers: RowOffers::default(),
         command_id: None,
         tool: None,
         sections: Vec::new(),
@@ -235,7 +241,12 @@ pub(super) fn row(
             row.own = true;
             row.text = clean_text(text);
             row.outgoing = Some(outgoing_view(outgoing));
-            row.discardable = *discardable;
+            row.offers = RowOffers {
+                copy: row.selectable,
+                snippet: true,
+                take_back: discardable.then_some(TakeBack::Message(*command_id)),
+                ..RowOffers::default()
+            };
             row.images = images
                 .iter()
                 .map(|image| pending_image(image, data_dir))
@@ -267,7 +278,8 @@ pub(super) fn row(
             set(&mut row, kind, clean_line(&pending_change_line(change)));
             row.own = true;
             row.command_id = Some(*command_id);
-            row.discardable = *discardable;
+            // Selectable once it can be dismissed, but with nothing to copy.
+            row.offers.take_back = discardable.then_some(TakeBack::Dismiss(*command_id));
             row.outgoing = Some(match outgoing {
                 Some(outgoing) => outgoing_view(outgoing),
                 None => OutgoingView {
@@ -495,6 +507,12 @@ pub(super) fn row(
         .filter(|_| row.readable)
         .and_then(|at| u32::try_from(at).ok());
     row.blob_target = entry_target(entry, session).as_ref().map(target_view);
+    row.offers = RowOffers {
+        copy: row.selectable,
+        copy_call: row.selectable && row.tool.is_some(),
+        snippet: row.kind == RowKind::UserMessage,
+        ..RowOffers::default()
+    };
     row
 }
 
@@ -1162,9 +1180,16 @@ pub(in crate::pages::session) mod tests {
         let id = CommandId::new();
         let pending = rows_of(vec![pending(id, "hi")]);
         assert_eq!(pending[0].command_id, Some(id));
-        assert!(pending[0].discardable);
+        assert_eq!(pending[0].offers.take_back, Some(TakeBack::Message(id)));
         let logged = rows_of(vec![logged_message(2, id, "hi")]);
         assert_eq!(logged[0].command_id, None);
+        // Logged, it can no longer be taken back; it still copies and saves.
+        let offers = RowOffers {
+            copy: true,
+            snippet: true,
+            ..RowOffers::default()
+        };
+        assert_eq!(logged[0].offers, offers);
     }
 
     #[test]
@@ -1256,7 +1281,7 @@ pub(in crate::pages::session) mod tests {
         );
         for (row, id) in rows.iter().zip([clear, mode]) {
             assert!(row.own, "{:?}", row.key);
-            assert!(!row.discardable, "{:?}", row.key);
+            assert_eq!(row.offers, RowOffers::default(), "{:?}", row.key);
             assert_eq!(row.command_id, Some(id), "{:?}", row.key);
         }
     }
@@ -1274,7 +1299,12 @@ pub(in crate::pages::session) mod tests {
         }]);
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
-        assert!(row.discardable, "{:?}", row.key);
+        // Dismissed, never edited; and nothing to copy.
+        let offers = RowOffers {
+            take_back: Some(TakeBack::Dismiss(clear)),
+            ..RowOffers::default()
+        };
+        assert_eq!(row.offers, offers, "{:?}", row.key);
         assert_eq!(row.command_id, Some(clear), "{:?}", row.key);
     }
 

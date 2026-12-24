@@ -2275,7 +2275,12 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   Dart does: `Copy`, `OpenFull` and `ShowCall`, answered with the
   screen's `row_effect` (text to copy, a file to open, a row to scroll to,
   or why nothing was done), numbered so Dart does each once and counts anew
-  after each `Open`. And the search through them (`search`,
+  after each `Open`. What a row's menu and buttons offer beyond its other
+  fields is its `offers` (`RowOffers`: Copy, Copy call, Save as snippet,
+  Recreate, and `take_back`, a `TakeBack` that is `Message` for Edit queued
+  and Discard or `Dismiss` for a create or switch); `offers.rs` checks
+  intents against the same fields, and `row_tile.dart` shows them and
+  decides nothing. And the search through them (`search`,
   marks named by row key), with `StepSearch` and `CloseSearch`; a jump
   expands and unfolds through the page's own rows, and a search page hit
   waits for its item (`open_hit`).

@@ -31,9 +31,9 @@ use super::clip::CopyTarget;
 pub use model::{
     BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, RowMarks, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
-    SectionLine, SectionView, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView,
-    ToolState,
+    RowImage, RowKey, RowKind, RowMarks, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView,
+    SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow, TimelineSearchScreen,
+    ToolFacts, ToolKindView, ToolState,
 };
 use row::{BlobHeads, RuleCandidates, creating_row, is_expanded, logged_at, row};
 pub(super) use row::{blob_facts, can_download, target_view};
@@ -396,7 +396,7 @@ fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
         expanded: !folded,
         outgoing: None,
         delivery_label: None,
-        discardable: false,
+        offers: RowOffers::default(),
         command_id: None,
         tool: None,
         sections: Vec::new(),

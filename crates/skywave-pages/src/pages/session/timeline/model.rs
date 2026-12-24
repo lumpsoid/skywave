@@ -61,8 +61,8 @@ pub struct TimelineRow {
     /// The "new" rule goes above: the unread part starts here. Never
     /// together with `turn_start`.
     pub unread_rule: bool,
-    /// The item is one the TUI can select (messages and tool items): it
-    /// takes a tap and has a menu with Copy.
+    /// The item is one the TUI can select (messages, tool items, a switch on
+    /// its way): it takes a tap and has a menu.
     pub selectable: bool,
     /// `ExpandItem` would show more (only logged items with sections).
     pub expandable: bool,
@@ -73,10 +73,10 @@ pub struct TimelineRow {
     /// How this device's message went out: `queued 14:02:11 · sending,
     /// try 3`.
     pub delivery_label: Option<String>,
-    /// `EditQueued` and `Discard` take this pending message back.
-    pub discardable: bool,
-    /// This device's pending message's command id, for `EditQueued` and
-    /// `Discard`, or its switch's on its way; `None` for logged rows.
+    /// What its menu and buttons offer to do to it.
+    pub offers: RowOffers,
+    /// This device's pending message's command id, or its create's or
+    /// switch's on its way; `None` for logged rows.
     pub command_id: Option<CommandId>,
     /// What a tool item (or a legacy call, result or approval) did.
     pub tool: Option<ToolFacts>,
@@ -102,6 +102,44 @@ pub struct TimelineRow {
     /// approval waits on one of its steps, else `Running`; shown in place of
     /// the chevron. `None` once every step finished, and for every other row.
     pub steps_state: Option<ToolState>,
+}
+
+/// What a row's menu and buttons offer, besides what its other fields carry
+/// (`readable`, `expandable`, `tool`'s feedback and rule candidates,
+/// `blob_target`, `can_resend_replacing`). The page refuses an action no row
+/// on the screen offers, so a head shows these and decides nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RowOffers {
+    /// `Copy` takes its content: a message's text, a tool's output.
+    pub copy: bool,
+    /// `Copy` takes a tool row's call.
+    pub copy_call: bool,
+    /// `SaveSnippet` keeps a message's text as a snippet.
+    pub snippet: bool,
+    /// What this device has on its way under the row, and how it is taken
+    /// back; `None` when nothing is, or it can no longer be.
+    pub take_back: Option<TakeBack>,
+    /// `StartRecreate` reopens the prompt of a create the server refused.
+    pub recreate: bool,
+}
+
+/// How a row takes back what this device has on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakeBack {
+    /// Its message: `EditQueued` puts it back into the composer, `Discard`
+    /// drops it.
+    Message(CommandId),
+    /// Its create or switch: `Discard` dismisses it.
+    Dismiss(CommandId),
+}
+
+impl TakeBack {
+    /// The command it takes back.
+    pub fn command(self) -> CommandId {
+        match self {
+            TakeBack::Message(command) | TakeBack::Dismiss(command) => command,
+        }
+    }
 }
 
 /// A non-image file on a queued message's row.

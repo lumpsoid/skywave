@@ -84,7 +84,7 @@ void main() {
         'on its way',
         author: 'you',
         own: true,
-        discardable: true,
+        takeBack: const TakeBackMessage(commandId: 'c1'),
         commandId: 'c1',
         outgoing: const OutgoingView(
           state: OutgoingState.queued,
@@ -236,7 +236,8 @@ void main() {
         RowKind.agentSetting,
         'mode → plan',
         own: true,
-        discardable: true,
+        copy: false,
+        takeBack: const TakeBackDismiss(commandId: 'c3'),
         commandId: 'c3',
         outgoing: const OutgoingView(
           state: OutgoingState.failed,
@@ -285,7 +286,9 @@ void main() {
           state: OutgoingState.failed,
           label: 'failed: refused',
         ),
-        discardable: true,
+        copy: false,
+        takeBack: const TakeBackDismiss(commandId: 'c9'),
+        recreate: true,
         commandId: 'c9',
       ),
     ]);
@@ -300,6 +303,15 @@ void main() {
       const SessionIntentStartRecreate(sessionId: 's1'),
       const SessionIntentDiscard(sessionId: 's1', commandId: 'c9'),
     ]);
+
+    // Its menu offers what the row carries: Dismiss, never Edit queued.
+    await tester.longPress(
+      find.text('not created · refused', findRichText: true),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dismiss'), findsNWidgets(2));
+    expect(find.text('Edit queued'), findsNothing);
+    expect(find.text('Discard'), findsNothing);
   });
 
   testWidgets('the recreate prompt sends its intents and picks no '
@@ -353,7 +365,8 @@ void main() {
           state: OutgoingState.queued,
           label: 'queued',
         ),
-        discardable: true,
+        copy: false,
+        takeBack: const TakeBackDismiss(commandId: 'c8'),
         commandId: 'c8',
       ),
     ]);
@@ -530,6 +543,7 @@ void main() {
         RowKind.tool,
         '',
         tool: shellFacts('cat a'),
+        copyCall: true,
         expandable: true,
       ),
       anyRow(
@@ -626,6 +640,7 @@ void main() {
           RowKind.tool,
           '',
           tool: shellFacts('cat b'),
+          copyCall: true,
           expandable: true,
         ),
         anyRow(
@@ -745,6 +760,7 @@ void main() {
         RowKind.tool,
         '',
         tool: shellFacts('cat b'),
+        copyCall: true,
         expandable: true,
       ),
     ]);
@@ -981,7 +997,13 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: holding([
-        anyRow('s:1', RowKind.userMessage, 'run the tests', author: 'you'),
+        anyRow(
+          's:1',
+          RowKind.userMessage,
+          'run the tests',
+          author: 'you',
+          snippet: true,
+        ),
         anyRow('s:2', RowKind.agentMessage, 'done', author: 'agent'),
       ]),
     );

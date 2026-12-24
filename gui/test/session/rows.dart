@@ -7,7 +7,7 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
 
-/// A row of any kind, plain unless told otherwise.
+/// A row of any kind, plain unless told otherwise: it offers Copy alone.
 TimelineRow anyRow(
   String key,
   RowKind kind,
@@ -16,7 +16,11 @@ TimelineRow anyRow(
   bool own = false,
   bool expandable = false,
   bool expanded = false,
-  bool discardable = false,
+  bool copy = true,
+  bool copyCall = false,
+  bool snippet = false,
+  TakeBack? takeBack,
+  bool recreate = false,
   String? commandId,
   OutgoingView? outgoing,
   String? deliveryLabel,
@@ -52,7 +56,13 @@ TimelineRow anyRow(
   expanded: expanded,
   outgoing: outgoing,
   deliveryLabel: deliveryLabel,
-  discardable: discardable,
+  offers: RowOffers(
+    copy: copy,
+    copyCall: copyCall,
+    snippet: snippet,
+    takeBack: takeBack,
+    recreate: recreate,
+  ),
   commandId: commandId,
   tool: tool,
   sections: sections,

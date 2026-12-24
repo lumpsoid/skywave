@@ -16,9 +16,10 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 /// One timeline row as Rust sent it: the turn separator or "new" rule
 /// above it, its time, then the item by kind, with its content sections.
 /// A tap selects it and expands or collapses it; a long press or right
-/// click opens its menu (copy, save as snippet, safety feedback, trust
-/// command, download, edit or discard; Read, which opens the reader, on an
-/// agent message worth it). A message's text selects, with its own menu.
+/// click opens its menu of what the row offers (copy, save as snippet,
+/// safety feedback, trust command, download, edit or discard, dismiss; Read,
+/// which opens the reader, on an agent message worth it). A message's text
+/// selects, with its own menu.
 /// A call that starts a subagent has an
 /// Open that shows the subagent's own steps. Every action is a session page
 /// intent, which Rust refuses unless the row still offers it.
@@ -91,7 +92,7 @@ class RowTile extends StatelessWidget {
 
   /// Takes back what the row has on its way, or dismisses it.
   void _discard() {
-    if (row.commandId case final commandId?) _discardCommand(commandId);
+    if (_takenBack(row) case final commandId?) _discardCommand(commandId);
   }
 
   void _discardCommand(String commandId) => sendSession(
@@ -174,15 +175,12 @@ class RowTile extends StatelessWidget {
     ];
   }
 
-  /// The menu's entries that send an intent.
+  /// The menu's entries that send an intent: what the row offers.
   List<(String, IconData, SessionIntent)> _intentItems() {
-    // A switch has no message to edit: it can only be dismissed.
-    final notice =
-        row.kind == RowKind.contextDivider || row.kind == RowKind.agentSetting;
     final key = row.key;
-    final commandId = row.commandId;
+    final offers = row.offers;
     return [
-      if (row.selectable && !notice)
+      if (offers.copy)
         (
           row.tool == null ? 'Copy' : 'Copy output',
           Icons.copy,
@@ -192,13 +190,13 @@ class RowTile extends StatelessWidget {
             what: CopyWhat.main,
           ),
         ),
-      if (row.kind == RowKind.userMessage || row.kind == RowKind.pendingMessage)
+      if (offers.snippet)
         (
           'Save as snippet',
           Icons.bookmark_add_outlined,
           SessionIntentSaveSnippet(sessionId: sessionId, key: key, name: ''),
         ),
-      if (row.tool != null)
+      if (offers.copyCall)
         (
           'Copy call',
           Icons.data_object,
@@ -243,7 +241,7 @@ class RowTile extends StatelessWidget {
           Icons.unfold_less,
           SessionIntentCollapseItem(sessionId: sessionId, key: key),
         ),
-      if (row.discardable && commandId != null && !notice) ...[
+      if (_messageTakenBack(row) case final commandId?) ...[
         (
           'Edit queued',
           Icons.edit,
@@ -255,7 +253,7 @@ class RowTile extends StatelessWidget {
           SessionIntentDiscard(sessionId: sessionId, commandId: commandId),
         ),
       ],
-      if (row.discardable && commandId != null && notice)
+      if (_dismissed(row) case final commandId?)
         (
           'Dismiss',
           Icons.close,
@@ -559,6 +557,24 @@ bool _imported(TimelineRow row) => switch (row.kind) {
 bool _mine(TimelineRow row) =>
     row.own || row.kind == RowKind.importedUserMessage;
 
+/// The command the row offers to take back or dismiss.
+String? _takenBack(TimelineRow row) =>
+    _messageTakenBack(row) ?? _dismissed(row);
+
+/// The message on its way the row offers to edit or discard.
+String? _messageTakenBack(TimelineRow row) => switch (row.offers.takeBack) {
+  TakeBackMessage(:final commandId) => commandId,
+  // rinf's piece classes aren't sealed: this arm also covers Dismiss.
+  _ => null,
+};
+
+/// The create or switch the row offers to dismiss.
+String? _dismissed(TimelineRow row) => switch (row.offers.takeBack) {
+  TakeBackDismiss(:final commandId) => commandId,
+  // rinf's piece classes aren't sealed: this arm also covers Message.
+  _ => null,
+};
+
 /// Content under an own message lines up with its bubble.
 class _Indented extends StatelessWidget {
   const _Indented({required this.own, required this.children});
@@ -831,7 +847,7 @@ class _Message extends StatelessWidget {
               bubble,
               if (outgoing != null ||
                   row.deliveryLabel != null ||
-                  row.discardable ||
+                  _messageTakenBack(row) != null ||
                   row.canResendReplacing)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
@@ -848,10 +864,7 @@ class _Message extends StatelessWidget {
                         ),
                       if (row.deliveryLabel case final delivery?)
                         Text(delivery, style: small),
-                      if ((row.discardable, row.commandId) case (
-                        true,
-                        final commandId?,
-                      )) ...[
+                      if (_messageTakenBack(row) case final commandId?) ...[
                         _LinkButton(
                           label: 'Edit',
                           onPressed: () => sendSession(
@@ -1242,9 +1255,8 @@ class _ToolCard extends StatelessWidget {
 }
 
 /// A session this device is creating: how its request stands, pending with
-/// the pending icon, refused with the error icon. A refused one that the hub
-/// still holds offers Recreate (its prompt reopens with the refused fields);
-/// one the hub still holds, queued or refused, offers Dismiss.
+/// the pending icon, refused with the error icon. Recreate (its prompt
+/// reopens with the refused fields) and Dismiss show as the row offers them.
 class _Creating extends StatelessWidget {
   const _Creating({
     required this.row,
@@ -1283,19 +1295,18 @@ class _Creating extends StatelessWidget {
             ),
           ),
         ),
-        if (row.discardable && row.commandId != null) ...[
-          if (failed)
-            _LinkButton(
-              key: const Key('recreate'),
-              label: 'Recreate',
-              onPressed: onRecreate,
-            ),
+        if (row.offers.recreate)
+          _LinkButton(
+            key: const Key('recreate'),
+            label: 'Recreate',
+            onPressed: onRecreate,
+          ),
+        if (_dismissed(row) != null)
           _LinkButton(
             key: const Key('dismiss-create'),
             label: 'Dismiss',
             onPressed: onDismiss,
           ),
-        ],
       ],
     );
   }
@@ -1394,7 +1405,7 @@ class _Notice extends StatelessWidget {
           ),
         ],
         // A failed switch can be dismissed; it has no message to edit.
-        if (row.discardable && row.commandId != null) ...[
+        if (_dismissed(row) != null) ...[
           const SizedBox(width: 6),
           _LinkButton(label: 'Dismiss', onPressed: onDismiss),
         ],

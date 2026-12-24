@@ -72,9 +72,9 @@ pub use shell::{ShellRunKind, ShellRunRow};
 pub use timeline::{
     BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, RowMarks, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
-    SectionLine, SectionView, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView,
-    ToolState,
+    RowImage, RowKey, RowKind, RowMarks, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView,
+    SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow, TimelineSearchScreen,
+    ToolFacts, ToolKindView, ToolState,
 };
 pub use views::{Shown, ShownSubagent, ViewKind, ViewTab};
 use views::{can_show, needs_devices, shown};
@@ -1385,7 +1385,7 @@ impl SessionPage {
     ) -> Answer {
         let content = self
             .shown_on(session)
-            .filter(|screen| offers::copy(screen, key))
+            .filter(|screen| offers::copy(screen, key, target))
             .and_then(|_| modules.core.session_timeline(session))
             .and_then(|view| timeline::copy_content(&view, key, target));
         if let Some(content) = content {
