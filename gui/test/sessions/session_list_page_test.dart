@@ -52,6 +52,7 @@ SessionsShownList list({
   List<SessionGroupView>? groups,
   List<CreatingView> creating = const [],
   NewSessionView? newSession,
+  String? openedId,
 }) => SessionsShownList(
   list: kind,
   plain: plain,
@@ -61,6 +62,7 @@ SessionsShownList list({
   canCreate: kind == ListKindView.active,
   marksArchived: kind == ListKindView.all,
   newSession: newSession,
+  openedId: openedId,
 );
 
 List<SessionGroupView> _byWorkdir(List<SessionRowView> rows) {
@@ -165,6 +167,24 @@ void main() {
   }
 
   final renameField = find.byKey(const Key('rename-field'));
+
+  testWidgets('a session Rust names to open is opened once', (tester) async {
+    await pump(tester, list(rows: [sessionRow('a')]));
+    expect(sent, isEmpty);
+
+    await show(tester, list(rows: [sessionRow('a')], openedId: 'new'));
+    // The same list again, as when a row changes, opens nothing more.
+    await show(tester, list(rows: [sessionRow('b')], openedId: 'new'));
+    expect(sent, [
+      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'new')),
+    ]);
+
+    await show(tester, list(rows: [sessionRow('b')], openedId: 'newer'));
+    expect(
+      sent.last,
+      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'newer')),
+    );
+  });
 
   testWidgets('it opens on its tab with the epoch, and again when that '
       'changes', (tester) async {

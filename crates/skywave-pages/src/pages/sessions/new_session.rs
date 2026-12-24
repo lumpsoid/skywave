@@ -238,10 +238,10 @@ impl SessionsPage {
     }
 
     /// Goes into the highlighted directory; without one, queues the session
-    /// and closes the prompt, and the replica opens the session. A blank
-    /// workdir keeps the prompt, which says so, and so does a session that
-    /// could not be saved.
-    pub fn accept(&mut self, modules: SessionsModules<'_>, now: i64) -> Answer {
+    /// `new` and closes the prompt, and the screen names `new` in `opened`.
+    /// A blank workdir keeps the prompt, which says so, and so does a session
+    /// that could not be saved.
+    pub fn accept(&mut self, new: SessionId, modules: SessionsModules<'_>, now: i64) -> Answer {
         if let State::Open(opened) = &mut self.state
             && let Some(prompt) = &mut opened.prompt
         {
@@ -254,11 +254,13 @@ impl SessionsPage {
             } else if let Some(fields) = prompt.fields.accept() {
                 create(
                     modules.core,
+                    new,
                     fields.workdir,
                     Some(fields.conversation),
                     Some(fields.worktree),
                 )?;
                 opened.prompt = None;
+                self.made(new, modules.core);
             }
         }
         Ok(self.answer(modules, now))
@@ -311,12 +313,13 @@ impl SessionsPage {
         self.answer(modules, now)
     }
 
-    /// Queues a session that continues the listed conversation `id` in its own
-    /// workdir, and closes the prompt, as [`accept`](Self::accept). One no
-    /// longer listed changes nothing.
+    /// Queues `new`, a session that continues the listed conversation `id` in
+    /// its own workdir, and closes the prompt, as [`accept`](Self::accept).
+    /// One no longer listed changes nothing.
     pub fn continue_conversation(
         &mut self,
         id: &str,
+        new: SessionId,
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Answer {
@@ -325,8 +328,9 @@ impl SessionsPage {
             && let Some(picker) = modules.core.conversation_picker(&prompt.conversations)
             && let Some(item) = picker.items.into_iter().find(|item| item.id == id)
         {
-            create(modules.core, item.workdir, Some(item.id), None)?;
+            create(modules.core, new, item.workdir, Some(item.id), None)?;
             opened.prompt = None;
+            self.made(new, modules.core);
         }
         Ok(self.answer(modules, now))
     }
@@ -461,16 +465,17 @@ impl Prompt {
     }
 }
 
-/// Queues the session, which the replica then opens.
+/// Queues the session `new`.
 fn create(
     core: &Core,
+    new: SessionId,
     workdir: String,
     conversation: Option<String>,
     worktree: Option<String>,
 ) -> Result<(), SessionsPageError> {
     let named = clean_line(workdir.trim());
     let action = Action::CreateSession {
-        session_id: SessionId::new(),
+        session_id: new,
         workdir,
         conversation,
         worktree,
@@ -551,8 +556,13 @@ mod tests {
         }
 
         fn accepts(&mut self) -> Option<NewSession> {
-            let answer = self.does(SessionsPage::accept).unwrap();
-            answer.unwrap().new_session
+            self.accepts_as(SessionId::new()).new_session
+        }
+
+        /// The screen after Accept, which creates `new` if it creates one.
+        fn accepts_as(&mut self, new: SessionId) -> SessionsScreen {
+            let answer = self.does(|page, modules, now| page.accept(new, modules, now));
+            answer.unwrap().unwrap()
         }
 
         /// The newest listing asked for: its id and directory.
@@ -674,12 +684,18 @@ mod tests {
         f.types("/srv/app");
         f.prompt(|page, modules, now| page.conversation_typed(rev, " abc-1\n", modules, now));
         f.prompt(|page, modules, now| page.worktree_typed(rev, " feat/x\u{7}", modules, now));
-        assert_eq!(f.accepts(), None, "the prompt closes");
-        assert_eq!(f.accepts(), None, "a second tap finds it closed");
+        let new = SessionId::new();
+        let created = f.accepts_as(new);
+        assert_eq!(created.new_session, None, "the prompt closes");
+        assert_eq!(created.opened, Some(new), "named for the head to open");
+        let late = f.accepts_as(SessionId::new());
+        assert_eq!(late.new_session, None, "a second tap finds it closed");
+        assert_eq!(late.opened, Some(new), "and creates none");
 
         let queued = f.queued();
         let [
             CommandKind::CreateSession {
+                session_id,
                 workdir,
                 conversation,
                 worktree,
@@ -689,7 +705,7 @@ mod tests {
         else {
             panic!("expected one session, got {queued:?}");
         };
-        assert_eq!(workdir, "/srv/app");
+        assert_eq!((*session_id, workdir.as_str()), (new, "/srv/app"));
         assert_eq!(conversation.as_deref(), Some("abc-1"));
         assert_eq!(worktree.as_deref(), Some("feat/x"));
         assert!(matches!(f.core.view().screen, Screen::Session(_)));
@@ -715,10 +731,12 @@ mod tests {
         f.prompted();
         f.types("/srv/app");
         f.core.db().refuse_writes().unwrap();
-        let failed = f.does(SessionsPage::accept);
+        let failed = f.does(|page, modules, now| page.accept(SessionId::new(), modules, now));
         let workdir = "/srv/app".to_owned();
         assert_eq!(failed, Err(SessionsPageError::NotCreated { workdir }));
         assert_eq!(f.shown().workdir, "/srv/app");
+        let shown = f.does(|page, modules, now| Ok(page.answer(modules, now)));
+        assert_eq!(shown.unwrap().unwrap().opened, None, "nothing to open");
     }
 
     #[test]
@@ -843,11 +861,18 @@ mod tests {
         assert!(running.link.is_some());
         assert_eq!((free.session, free.link.as_deref()), (None, None));
 
-        let gone = f.does(|page, modules, now| page.continue_conversation("gone", modules, now));
-        assert!(gone.unwrap().unwrap().new_session.is_some());
+        let new = SessionId::new();
+        let gone =
+            f.does(|page, modules, now| page.continue_conversation("gone", new, modules, now));
+        let gone = gone.unwrap().unwrap();
+        assert!(gone.new_session.is_some());
+        assert_eq!(gone.opened, None);
         assert!(f.queued().is_empty());
-        let taken = f.does(|page, modules, now| page.continue_conversation("bbb", modules, now));
-        assert_eq!(taken.unwrap().unwrap().new_session, None);
+        let taken =
+            f.does(|page, modules, now| page.continue_conversation("bbb", new, modules, now));
+        let taken = taken.unwrap().unwrap();
+        assert_eq!(taken.new_session, None);
+        assert_eq!(taken.opened, Some(new));
         let queued = f.queued();
         assert!(
             matches!(

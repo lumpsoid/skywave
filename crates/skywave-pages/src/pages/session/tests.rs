@@ -617,14 +617,37 @@ fn a_new_session_starts_in_the_same_workdir_and_a_second_tap_starts_none() {
     let session = f.session;
     f.core.dispatch(Action::OpenSession(session)).unwrap();
     assert!(f.open().frame.can_create_here);
+    let new = SessionId::new();
     for _ in 0..2 {
-        f.call(|page, modules| page.create_like(session, Instant::now(), modules))
+        let shown = f
+            .call(|page, modules| page.create_like(session, new, Instant::now(), modules))
+            .unwrap()
             .unwrap();
+        assert_eq!(shown.opened, Some(new), "named for the head to open");
     }
     assert!(matches!(
         &f.queued()[..],
-        [CommandKind::CreateSession { workdir, .. }] if workdir == "/srv/work"
+        [CommandKind::CreateSession { session_id, workdir, .. }]
+            if *session_id == new && workdir == "/srv/work"
     ));
+    assert_eq!(f.open().opened, None, "until the next Open");
+}
+
+#[test]
+fn a_new_session_that_could_not_be_queued_names_none() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    assert_eq!(f.on_screen().opened, None);
+    f.core.db().refuse_writes().unwrap();
+    let new = SessionId::new();
+    let refused = f.call(|page, modules| page.create_like(session, new, Instant::now(), modules));
+    assert_eq!(
+        refused,
+        Err(SessionPageError::NotCreated {
+            workdir: "/srv/work".into()
+        })
+    );
+    assert_eq!(f.synced().and_then(|shown| shown.opened), None);
 }
 
 #[test]
@@ -1415,11 +1438,61 @@ fn a_moved_context_names_where_it_went_and_takes_no_messages() {
     let new = SessionId::new();
     f.create(new);
     f.log(EventKind::ContextMoved { to: new, by: f.me });
-    let row = f.synced().unwrap().contexts.rows.remove(0);
+    let mut shown = f.synced().unwrap();
+    assert_eq!(shown.opened, None, "another device moved it");
+    let row = shown.contexts.rows.remove(0);
     assert_eq!(row.moved_to, Some(new));
     assert_eq!(row.moved_label.as_deref(), Some("moved → “work”"));
     assert!(!row.can_move && !row.can_switch);
     assert_eq!(row.move_refusal, None, "moved says so in its label");
+}
+
+impl Fixture {
+    /// Has the agent answer a turn in the session, so its context can move.
+    fn turn_answered(&self) {
+        self.asks("fix it");
+        self.state_is(skywave_proto::SessionState::AgentWorking);
+        self.says("done");
+    }
+}
+
+#[test]
+fn a_context_this_page_moved_names_its_new_session_once_logged() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.turn_answered();
+    let (session, start) = (f.session, f.start());
+    assert!(f.synced().unwrap().contexts.rows[0].can_move);
+    let moved = f.call(|page, modules| page.move_context(session, start, modules));
+    assert_eq!(moved.unwrap().unwrap().opened, None, "not logged yet");
+
+    let new = SessionId::new();
+    f.create(new);
+    assert_eq!(f.synced().and_then(|shown| shown.opened), None);
+    f.log(EventKind::ContextMoved { to: new, by: f.me });
+    assert_eq!(f.synced().unwrap().opened, Some(new));
+    assert_eq!(f.open().opened, None, "until the next Open");
+}
+
+#[test]
+fn a_move_that_lands_with_the_page_on_another_session_names_none() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    f.turn_answered();
+    let (session, start) = (f.session, f.start());
+    f.synced();
+    f.call(|page, modules| page.move_context(session, start, modules))
+        .unwrap();
+    let other = SessionId::new();
+    f.create(other);
+    f.call(|page, modules| page.open(2, other, Instant::now(), modules));
+
+    let new = SessionId::new();
+    f.create(new);
+    f.log(EventKind::ContextMoved { to: new, by: f.me });
+    f.open();
+    let back = f.synced().and_then(|shown| shown.opened);
+    assert_eq!(back, None, "back on the source, nothing opens");
 }
 
 #[test]
@@ -1995,7 +2068,8 @@ fn a_new_session_here_keeps_the_draft_typed_just_before() {
     f.type_in(rev, "unsent", false, Instant::now());
     assert_eq!(f.saved_draft(), None, "still within the debounce");
     let session = f.session;
-    f.call(|page, modules| page.create_like(session, Instant::now(), modules))
+    let new = SessionId::new();
+    f.call(|page, modules| page.create_like(session, new, Instant::now(), modules))
         .unwrap();
     let view = f.core.session_composer(session).unwrap();
     assert_eq!(

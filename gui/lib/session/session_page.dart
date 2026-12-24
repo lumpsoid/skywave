@@ -150,6 +150,10 @@ class _SessionPageState extends State<SessionPage> {
   /// The number of the row effect carried out last since the last `Open`.
   int? _effectDone;
 
+  /// The last session Rust named for the page to open, opened already. Each
+  /// one named is another, so it is never opened twice.
+  String? _opened;
+
   SessionScreen get _screen => widget.screen;
 
   /// What Rust last said of this session; null before it answers.
@@ -232,6 +236,7 @@ class _SessionPageState extends State<SessionPage> {
           _focusTimelineAfterFrame();
         }
         _carryOut(page.rowEffect);
+        _openNamed(page.openedId);
         // Those of the first answer were not news here.
         if (before != null) {
           _announceRefusals(_refusals(before), _refusals(page));
@@ -273,6 +278,14 @@ class _SessionPageState extends State<SessionPage> {
         });
       case _:
     }
+  }
+
+  /// Opens the session Rust named, once: New session here's, or that of a
+  /// context this page moved.
+  void _openNamed(String? sessionId) {
+    if (sessionId == null || sessionId == _opened) return;
+    _opened = sessionId;
+    widget.send.act(ActionIntentOpenSession(sessionId: sessionId));
   }
 
   Future<void> _openFile(String path) async {

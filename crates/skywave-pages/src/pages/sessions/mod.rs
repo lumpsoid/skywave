@@ -44,6 +44,9 @@ pub struct SessionsScreen {
     pub marks_archived: bool,
     /// The prompt for a new session, while it is open over the active list.
     pub new_session: Option<NewSession>,
+    /// The session the page's last create made, for the head to open: once,
+    /// as each create makes another. Until the page's next `Open`.
+    pub opened: Option<SessionId>,
 }
 
 /// Where a session is deleted from.
@@ -123,6 +126,8 @@ struct Opened {
     prompt: Option<Box<Prompt>>,
     /// The screen last answered with.
     shown: Box<SessionsScreen>,
+    /// The session the last create made, once the replica holds it.
+    opened: Option<SessionId>,
 }
 
 type Answer = Result<Option<SessionsScreen>, SessionsPageError>;
@@ -136,12 +141,13 @@ impl SessionsPage {
         modules: SessionsModules<'_>,
         now: i64,
     ) -> SessionsScreen {
-        let screen = screen(modules, list, None, now);
+        let screen = screen(modules, list, None, None, now);
         self.state = State::Open(Opened {
             visit,
             list,
             prompt: None,
             shown: Box::new(screen.clone()),
+            opened: None,
         });
         screen
     }
@@ -304,12 +310,14 @@ impl SessionsPage {
         Ok(self.answer(modules, now))
     }
 
-    /// Queues a new session in `session`'s directory, which the replica then
-    /// opens. One with no directory changes nothing, and so does a second tap:
-    /// the new session is open by then. `None` while closed.
+    /// Queues `new`, a new session in `session`'s directory, which the screen
+    /// names in `opened` for the head to open. One with no directory changes
+    /// nothing, and so does a second tap with the same `new`. `None` while
+    /// closed.
     pub fn create_like(
         &mut self,
         session: SessionId,
+        new: SessionId,
         modules: SessionsModules<'_>,
         now: i64,
     ) -> Answer {
@@ -318,11 +326,12 @@ impl SessionsPage {
         {
             let action = Action::CreateSessionLike {
                 from: session,
-                session_id: SessionId::new(),
+                session_id: new,
             };
             save(modules.core, action, || SessionsPageError::NotCreated {
                 workdir: clean_line(&workdir),
             })?;
+            self.made(new, modules.core);
         }
         Ok(self.answer(modules, now))
     }
@@ -359,7 +368,13 @@ impl SessionsPage {
         if let Some(prompt) = &mut opened.prompt {
             prompt.synced(modules.core, &mut self.counters);
         }
-        let screen = screen(modules, opened.list, opened.prompt.as_deref(), now);
+        let screen = screen(
+            modules,
+            opened.list,
+            opened.prompt.as_deref(),
+            opened.opened,
+            now,
+        );
         if screen == *opened.shown {
             return None;
         }
@@ -372,9 +387,25 @@ impl SessionsPage {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        let screen = screen(modules, opened.list, opened.prompt.as_deref(), now);
+        let screen = screen(
+            modules,
+            opened.list,
+            opened.prompt.as_deref(),
+            opened.opened,
+            now,
+        );
         *opened.shown = screen.clone();
         Some(screen)
+    }
+
+    /// Names `new` as the session to open, if the replica holds it now: a
+    /// create it refused (a device no longer paired, an id it has) makes none.
+    fn made(&mut self, new: SessionId, core: &Core) {
+        if let State::Open(opened) = &mut self.state
+            && core.session_frame(new).is_some()
+        {
+            opened.opened = Some(new);
+        }
     }
 
     /// `session` on whichever list it is now: another device may have moved it
@@ -409,6 +440,7 @@ fn screen(
     modules: SessionsModules<'_>,
     list: ListKind,
     prompt: Option<&Prompt>,
+    opened: Option<SessionId>,
     now: i64,
 ) -> SessionsScreen {
     let SessionsModules { core, preferences } = modules;
@@ -428,6 +460,7 @@ fn screen(
         can_create: list == ListKind::Active,
         marks_archived: list == ListKind::All,
         new_session: prompt.map(|prompt| prompt.view(core, now)),
+        opened,
     }
 }
 
@@ -773,9 +806,11 @@ mod tests {
         let mut f = Fixture::new();
         let id = f.session("/srv/app", None);
         f.open(ListKind::Active);
-        // The replica opens the new session, so the second tap is late.
+        // A second tap with the same id creates none.
+        let new = SessionId::new();
         for _ in 0..2 {
-            f.does(|page, m, now| page.create_like(id, m, now)).unwrap();
+            let shown = f.does(|page, m, now| page.create_like(id, new, m, now));
+            assert_eq!(shown.unwrap().unwrap().opened, Some(new));
         }
         assert!(matches!(f.core.view().screen, Screen::Session(_)));
         f.core

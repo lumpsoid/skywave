@@ -119,6 +119,9 @@ pub enum SessionsShown {
         marks_archived: bool,
         /// The new-session prompt, while it is open.
         new_session: Option<NewSessionView>,
+        /// The session the page's last create made: open it, once, as each
+        /// create names another. `None` again after the page's next `Open`.
+        opened_id: Option<String>,
     },
     /// The page keeps the list it showed and says `message` until the user's
     /// next intent there.

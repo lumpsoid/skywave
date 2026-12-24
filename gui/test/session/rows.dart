@@ -387,6 +387,9 @@ class FakeSession {
   /// The prompt that recreates the refused session, while it is open.
   CreatePrompt? recreate;
 
+  /// Set, then [show], to name a session for Dart to open.
+  String? openedId;
+
   /// False for a Rust that has not answered `Open` yet; [show] still does.
   bool answers = true;
 
@@ -480,6 +483,7 @@ class FakeSession {
     appScreen: appScreen,
     rowEffect: rowEffect,
     recreate: recreate,
+    openedId: openedId,
   );
 }
 

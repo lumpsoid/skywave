@@ -539,6 +539,10 @@ pub enum SessionShown {
         /// The prompt that recreates the session, while it is open: the server
         /// refused its create. It has no `popup`.
         recreate: Option<Box<CreatePrompt>>,
+        /// A session the page's intent made (New session here, a moved
+        /// context once its new session is in the replica): open it, once, as
+        /// each names another. `None` again after the page's next `Open`.
+        opened_id: Option<String>,
     },
     /// The page keeps what it showed and shows `message` until the user's next
     /// intent.

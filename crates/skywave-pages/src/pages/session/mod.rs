@@ -110,6 +110,10 @@ pub struct SessionScreen {
     /// The prompt that recreates the session, while it is open: the server
     /// refused its create.
     pub recreate: Option<Recreate>,
+    /// A session the page's intent made, for the head to open: New session
+    /// here's at once, a moved context's once the replica holds its new
+    /// session. Once, as each names another; until the page's next `Open`.
+    pub opened: Option<SessionId>,
 }
 
 /// Why an intent was not carried out.
@@ -246,6 +250,10 @@ pub struct SessionPage {
     /// The session whose app screen showed when a page of the head's covered
     /// the page ([`SessionPage::cover`]): back on top it shows it again.
     app_screen_kept: Option<SessionId>,
+    /// The page's move of a context of a session, until the context names the
+    /// session it went to; kept over a close, dropped by an `Open` on another
+    /// session.
+    moving: Option<(SessionId, ContextId)>,
 }
 
 #[derive(Debug, Default)]
@@ -260,6 +268,9 @@ enum State {
         app_screen: bool,
         /// The prompt that recreates the session, while it is open.
         recreate: Option<PromptFields>,
+        /// The session the page's last create or move made, for the head to
+        /// open.
+        opened: Option<SessionId>,
         /// The last screen given; `None` while the replica does not hold the
         /// session.
         shown: Box<Option<SessionScreen>>,
@@ -341,9 +352,11 @@ impl SessionPage {
             session,
             app_screen,
             recreate: None,
+            opened: None,
             shown: Box::new(None),
         };
         self.effects = Effects::default();
+        self.moving = self.moving.filter(|(source, _)| *source == session);
         in_view(None, modules);
         view_subagent(session, subagent, modules);
         self.follow_composer(now, modules);
@@ -505,27 +518,38 @@ impl SessionPage {
         })
     }
 
-    /// Queues a new session in `session`'s workdir, which the replica then
-    /// opens, once this one's draft is saved. One with no workdir changes
-    /// nothing, and so does a second tap: the new session is open by then.
+    /// Queues `new`, a new session in `session`'s workdir, once this one's
+    /// draft is saved; the screen names `new` in `opened` for the head to open.
+    /// One with no workdir changes nothing, and so does a second tap with the
+    /// same `new`.
     pub fn create_like(
         &mut self,
         session: SessionId,
+        new: SessionId,
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
         if self.is_open_on(session) {
             self.save_now(now, modules);
         }
-        self.change(session, modules, |frame| {
+        let created = self.act(session, modules, || {
+            let frame = modules.core.session_frame(session)?;
             let workdir = clean_line(frame.workdir.as_deref()?);
             let failure = SessionPageError::NotCreated { workdir };
             let action = Action::CreateSessionLike {
                 from: session,
-                session_id: SessionId::new(),
+                session_id: new,
             };
-            Some((action, failure))
-        })
+            Some((vec![action], failure))
+        })?;
+        // A create the replica refused (an id it has) makes none.
+        if created
+            && modules.core.session_frame(new).is_some()
+            && let State::Open { opened, .. } = &mut self.state
+        {
+            *opened = Some(new);
+        }
+        Ok(self.current(modules))
     }
 
     /// Queues stopping `session`'s agent, stored before this returns. One
@@ -599,17 +623,18 @@ impl SessionPage {
     }
 
     /// Queues the move of `context` into a session of its own, stored before this
-    /// returns; the replica opens that session once it has it. Moving the current
-    /// one starts a new context here. One that can't move (a second tap) changes
-    /// nothing.
+    /// returns; once the replica has that session, the screen names it in
+    /// `opened` if the page is still open here. Moving the current one starts a
+    /// new context here. One that can't move (a second tap) changes nothing.
     pub fn move_context(
         &mut self,
         session: SessionId,
         context: ContextId,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.change_contexts(session, modules, |view| {
-            let moved = listed(view, context).filter(|moved| moved.can_move)?;
+        let moved = self.act(session, modules, || {
+            let view = modules.core.session_contexts(session)?;
+            let moved = listed(&view, context).filter(|moved| moved.can_move)?;
             let action = Action::MoveContext {
                 session_id: session,
                 context,
@@ -617,8 +642,12 @@ impl SessionPage {
             let failure = SessionPageError::ContextNotMoved {
                 context: label(moved),
             };
-            Some((action, failure))
-        })
+            Some((vec![action], failure))
+        })?;
+        if moved {
+            self.moving = Some((session, context));
+        }
+        Ok(self.current(modules))
     }
 
     /// Drops this device's move of `context` that the server refused or never
@@ -629,11 +658,16 @@ impl SessionPage {
         context: ContextId,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.change_contexts(session, modules, |view| {
-            let (command, context) = discardable_move(view, context)?;
-            let failure = SessionPageError::MoveNotDiscarded { context };
-            Some((Action::Discard(command), failure))
-        })
+        let discarded = self.act(session, modules, || {
+            let view = modules.core.session_contexts(session)?;
+            let (command, label) = discardable_move(&view, context)?;
+            let failure = SessionPageError::MoveNotDiscarded { context: label };
+            Some((vec![Action::Discard(command)], failure))
+        })?;
+        if discarded && self.moving == Some((session, context)) {
+            self.moving = None;
+        }
+        Ok(self.current(modules))
     }
 
     /// Narrows `session`'s timeline to `context`; `None`, or the current context,
@@ -1655,6 +1689,7 @@ impl SessionPage {
     /// draft; `None` while closed, and when it is the one already shown.
     pub fn synced(&mut self, now: Instant, modules: SessionModules<'_>) -> Option<SessionScreen> {
         self.follow_composer(now, modules);
+        self.settle_move(modules);
         let State::Open {
             session,
             app_screen,
@@ -1770,20 +1805,53 @@ impl SessionPage {
         modules: SessionModules<'_>,
         actions: impl FnOnce() -> Option<(Vec<Action>, SessionPageError)>,
     ) -> Answer {
-        let State::Open { session: open, .. } = self.state else {
-            return Ok(None);
+        self.act(session, modules, actions)?;
+        Ok(self.current(modules))
+    }
+
+    /// Dispatches `actions` in order, as [`SessionPage::run_all`] does, without
+    /// answering: true once they are dispatched.
+    fn act(
+        &self,
+        session: SessionId,
+        modules: SessionModules<'_>,
+        actions: impl FnOnce() -> Option<(Vec<Action>, SessionPageError)>,
+    ) -> Result<bool, SessionPageError> {
+        if !self.is_open_on(session) {
+            return Ok(false);
+        }
+        let Some((actions, failure)) = actions() else {
+            return Ok(false);
         };
-        if open == session
-            && let Some((actions, failure)) = actions()
-        {
-            for action in actions {
-                if let Err(error) = modules.core.dispatch(action) {
-                    tracing::warn!(session = %session.0, %error, "session not changed");
-                    return Err(failure);
-                }
+        for action in actions {
+            if let Err(error) = modules.core.dispatch(action) {
+                tracing::warn!(session = %session.0, %error, "session not changed");
+                return Err(failure);
             }
         }
-        Ok(self.current(modules))
+        Ok(true)
+    }
+
+    /// Settles the page's move once its context names the session it went to:
+    /// the page names that session to open if it is open on the source still.
+    fn settle_move(&mut self, modules: SessionModules<'_>) {
+        let Some((source, context)) = self.moving else {
+            return;
+        };
+        let Some(view) = modules.core.session_contexts(source) else {
+            return;
+        };
+        let Some(to) = listed(&view, context).and_then(|moved| moved.moved_to.as_ref()) else {
+            return;
+        };
+        self.moving = None;
+        if let State::Open {
+            session, opened, ..
+        } = &mut self.state
+            && *session == source
+        {
+            *opened = Some(to.id);
+        }
     }
 
     /// The answer to an intent of the user's: the screen of the session the
@@ -1843,6 +1911,10 @@ impl SessionPage {
                 State::Open { recreate, .. } => recreate.as_ref(),
                 State::Closed => None,
             },
+            opened: match &self.state {
+                State::Open { opened, .. } => *opened,
+                State::Closed => None,
+            },
         };
         look(session, app_screen, page, (rows, search, shell), modules)
     }
@@ -1878,6 +1950,7 @@ struct Looked<'a> {
     screen_picks: &'a ScreenPicks,
     row_effect: Option<&'a RowEffect>,
     recreate: Option<&'a PromptFields>,
+    opened: Option<SessionId>,
 }
 
 /// What `slot` holds of `session`'s app screen, in place of another session's,
@@ -1953,6 +2026,7 @@ fn look(
         screen_picks,
         row_effect,
         recreate,
+        opened,
     } = page;
     let held = modules.core.draft_attachments(session)?;
     let sendable = Sendable {
@@ -2008,6 +2082,7 @@ fn look(
         app_screen,
         row_effect: row_effect.cloned(),
         recreate: recreate.map(recreate_screen),
+        opened,
     })
 }
 

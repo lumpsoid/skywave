@@ -5642,4 +5642,19 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
     });
   });
+
+  testWidgets('a session Rust names to open is opened once', (tester) async {
+    final sent = <GuiIntent>[];
+    final session = await pumpSession(tester, screen: screenWith(), sent: sent);
+    sent.clear();
+    session.openedId = 'new';
+    session.show();
+    await tester.pump();
+    // Sent again, as any change of the page sends it, it opens nothing more.
+    session.show();
+    await tester.pump();
+    expect(sent, [
+      const GuiIntentAct(action: ActionIntentOpenSession(sessionId: 'new')),
+    ]);
+  });
 }

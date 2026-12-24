@@ -13,7 +13,7 @@ use skywave_pages::pages::session::{
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
 use skywave_replica::attachment::{AttachSource, Attached};
-use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SnippetId, TaskId};
+use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SessionId, SnippetId, TaskId};
 
 pub(super) mod rows;
 mod screen;
@@ -207,7 +207,7 @@ fn screen(
             archived,
         } => page.set_archived(session(&session_id)?, archived, modules),
         SessionIntent::CreateLike { session_id } => {
-            page.create_like(session(&session_id)?, now, modules)
+            page.create_like(session(&session_id)?, SessionId::new(), now, modules)
         }
         SessionIntent::StartRecreate { session_id } => {
             page.start_recreate(session(&session_id)?, modules)
@@ -616,6 +616,7 @@ fn shown(screen: SessionScreen) -> SessionShown {
         recreate: screen
             .recreate
             .map(|prompt| Box::new(recreate_prompt(prompt))),
+        opened_id: screen.opened.map(|id| id.0.to_string()),
     }
 }
 

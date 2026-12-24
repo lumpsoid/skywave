@@ -7,7 +7,7 @@ use skywave_pages::pages::sessions::{
     SessionsScreen,
 };
 use skywave_proto::{ConversationsResult, DirsResult};
-use skywave_replica::{ListKind, TransportError};
+use skywave_replica::{ListKind, SessionId, TransportError};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
@@ -96,7 +96,7 @@ fn operate(
             page.remove_worktree(session(session_id)?, modules, now)
         }
         SessionsIntent::CreateLike { session_id } => {
-            page.create_like(session(session_id)?, modules, now)
+            page.create_like(session(session_id)?, SessionId::new(), modules, now)
         }
         SessionsIntent::Dismiss { command_id } => {
             page.dismiss(intents::id("command", &command_id)?, modules, now)
@@ -106,7 +106,7 @@ fn operate(
         SessionsIntent::CreateClose => Ok(page.close_new(modules, now)),
         SessionsIntent::ConversationsOpen => Ok(page.list_conversations(modules, now)),
         SessionsIntent::ConversationPick { conversation_id } => {
-            page.continue_conversation(&conversation_id, modules, now)
+            page.continue_conversation(&conversation_id, SessionId::new(), modules, now)
         }
         SessionsIntent::ConversationsClose => Ok(page.close_conversations(modules, now)),
     };
@@ -132,7 +132,7 @@ fn prompt(
         CreatePromptIntent::Complete => Ok(page.complete_workdir(modules, now)),
         CreatePromptIntent::Move { up } => Ok(page.move_highlight(up, modules, now)),
         CreatePromptIntent::Enter { path } => Ok(page.enter_directory(&path, modules, now)),
-        CreatePromptIntent::Accept => page.accept(modules, now),
+        CreatePromptIntent::Accept => page.accept(SessionId::new(), modules, now),
         CreatePromptIntent::Cancel => Ok(page.cancel_new(modules, now)),
     }
 }
@@ -212,6 +212,7 @@ fn shown(screen: SessionsScreen) -> SessionsShown {
         can_create: screen.can_create,
         marks_archived: screen.marks_archived,
         new_session: screen.new_session.map(new_session_view),
+        opened_id: screen.opened.map(|id| id.0.to_string()),
     }
 }
 
@@ -477,6 +478,7 @@ mod tests {
             can_create: true,
             marks_archived: false,
             new_session: None,
+            opened_id: None,
         };
         assert_eq!(outs, [Out::Sessions(shown)]);
 
@@ -493,6 +495,7 @@ mod tests {
             can_create: false,
             marks_archived: false,
             new_session: None,
+            opened_id: None,
         };
         assert_eq!(sessions(&mut synced, archived), [Out::Sessions(shown)]);
     }
@@ -773,14 +776,24 @@ mod tests {
         let outs = create(&mut synced, CreatePromptIntent::Accept);
         assert_eq!(new_session(&outs), None);
         let queued = queued(&synced);
-        assert!(
-            matches!(
-                &queued[..],
-                [CommandKind::CreateSession { workdir, conversation: Some(id), worktree: Some(branch), .. }]
-                    if workdir.starts_with("/srv/web") && id == "abc" && branch == "feat-y"
-            ),
-            "{queued:?}"
-        );
+        let [
+            CommandKind::CreateSession {
+                session_id,
+                workdir,
+                conversation: Some(id),
+                worktree: Some(branch),
+                ..
+            },
+        ] = &queued[..]
+        else {
+            panic!("one create: {queued:?}");
+        };
+        assert!(workdir.starts_with("/srv/web") && id == "abc" && branch == "feat-y");
+        let opened = match &outs[..] {
+            [Out::Sessions(SessionsShown::List { opened_id, .. })] => opened_id.clone(),
+            other => panic!("expected the list, got {other:?}"),
+        };
+        assert_eq!(opened, Some(session_id.0.to_string()), "for Dart to open");
     }
 
     #[test]

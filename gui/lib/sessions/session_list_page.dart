@@ -86,6 +86,10 @@ class _SessionListPageState extends State<SessionListPage> {
   /// The session whose new name is asked for, as its row was then.
   SessionRowView? _renaming;
 
+  /// The last session Rust named for the page to open, opened already. Each
+  /// create names another, so it is never opened twice.
+  String? _opened;
+
   @override
   void initState() {
     super.initState();
@@ -121,14 +125,21 @@ class _SessionListPageState extends State<SessionListPage> {
     ),
   );
 
-  void _onShown(SessionsShown shown) => setState(() {
-    switch (shown) {
-      case SessionsShownFailed(:final message):
-        _failure = message;
-      case final SessionsShownList list:
-        _shown = list;
+  void _onShown(SessionsShown shown) {
+    setState(() {
+      switch (shown) {
+        case SessionsShownFailed(:final message):
+          _failure = message;
+        case final SessionsShownList list:
+          _shown = list;
+      }
+    });
+    if (shown case SessionsShownList(:final openedId?)
+        when openedId != _opened) {
+      _opened = openedId;
+      _openSession(openedId);
     }
-  });
+  }
 
   void _send(SessionsIntent intent) {
     // The page may go while a row's dialog is open.
