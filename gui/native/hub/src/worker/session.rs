@@ -15,6 +15,7 @@ use skywave_replica::attachment::{AttachSource, Attached};
 use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SnippetId, TaskId};
 
 pub(super) mod rows;
+mod screen;
 
 use self::rows::key_string;
 use super::forward::PageIntent;
@@ -102,7 +103,14 @@ impl PageIntent for SessionIntent {
             | SessionIntent::ExpandShellRun { .. }
             | SessionIntent::CollapseShellRun { .. }
             | SessionIntent::CopyShellOutput { .. }
-            | SessionIntent::SaveShellCommand { .. } => None,
+            | SessionIntent::SaveShellCommand { .. }
+            | SessionIntent::ListScreenDevices { .. }
+            | SessionIntent::PickScreenDevice { .. }
+            | SessionIntent::CaptureScreen { .. }
+            | SessionIntent::TapScreen { .. }
+            | SessionIntent::SwipeScreen { .. }
+            | SessionIntent::PressScreenKey { .. }
+            | SessionIntent::TypeOnScreen { .. } => None,
         }
     }
 }
@@ -139,6 +147,7 @@ fn screen(
     let blob = |id: &str| intents::id::<BlobId>("blob", id);
     let command = |id: &str| intents::id::<CommandId>("command", id);
     let run = |id: &str| intents::id::<CommandId>("run", id);
+    let aim = |id: &str| intents::id::<CommandId>("capture", id);
     let answer = match intent {
         SessionIntent::Open {
             epoch: _,
@@ -456,6 +465,51 @@ fn screen(
             run_id,
             name,
         } => page.save_shell_command(session(&session_id)?, run(&run_id)?, name, modules),
+        SessionIntent::ListScreenDevices { session_id } => {
+            page.list_screen_devices(session(&session_id)?, modules)
+        }
+        SessionIntent::PickScreenDevice { session_id, serial } => {
+            page.pick_screen_device(session(&session_id)?, serial, modules)
+        }
+        SessionIntent::CaptureScreen { session_id } => {
+            page.capture_screen(session(&session_id)?, modules)
+        }
+        SessionIntent::TapScreen {
+            session_id,
+            capture_id,
+            x,
+            y,
+        } => page.tap_screen(session(&session_id)?, aim(&capture_id)?, (x, y), modules),
+        SessionIntent::SwipeScreen {
+            session_id,
+            capture_id,
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+        } => page.swipe_screen(
+            session(&session_id)?,
+            aim(&capture_id)?,
+            (from_x, from_y),
+            (to_x, to_y),
+            modules,
+        ),
+        SessionIntent::PressScreenKey {
+            session_id,
+            capture_id,
+            key,
+        } => page.press_screen_key(
+            session(&session_id)?,
+            aim(&capture_id)?,
+            key.into(),
+            modules,
+        ),
+        SessionIntent::TypeOnScreen {
+            session_id,
+            capture_id,
+            rev,
+            text,
+        } => page.type_on_screen(session(&session_id)?, aim(&capture_id)?, rev, text, modules),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -514,10 +568,11 @@ fn shown(screen: SessionScreen) -> SessionShown {
         composer: Box::new(composer_view(screen.composer)),
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
-        safety_check: safety_check_view(screen.safety_check),
+        safety_check: Box::new(safety_check_view(screen.safety_check)),
         rows: screen.rows.into_iter().map(Into::into).collect(),
         search: screen.search.map(|search| Box::new(search.into())),
         shell: screen.shell.into_iter().map(Into::into).collect(),
+        app_screen: screen.app_screen.map(|app| Box::new(app.into())),
         row_effect: screen.row_effect.map(|effect| Box::new(effect.into())),
     }
 }
@@ -980,15 +1035,16 @@ fn safety_check_view(check: SafetyCheck) -> SafetyCheckView {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{
-        BlobId, BlobRef, Body, BodyFormat, CallId, CommandKind, DeviceId, Effort, Event,
-        EventBatch, EventKind, Full, HelloResponse, PermissionMode, RuleScope, RuleSuggestion,
-        SessionState, ToolCall, ToolDisplay, ToolKind, ToolResult,
+        BlobId, BlobRef, Body, BodyFormat, CallId, CaptureFormat, CommandKind, DeviceId, Effort,
+        Event, EventBatch, EventKind, Full, HelloResponse, PermissionMode, RuleScope,
+        RuleSuggestion, ScreenImage, ScreenOutcome, ScreenShot, SessionState, ToolCall,
+        ToolDisplay, ToolKind, ToolResult,
     };
     use skywave_replica::model::{AttachedFile, AttachedImage};
     use skywave_replica::{
         Action, ApprovalId, BackgroundTask, ContentHash, ContextId, Decision, ImageType,
         LinkReport, PageAnswer, PairedLink, Question, QuestionAnswer, QuestionOption,
-        Request as CoreRequest, SessionId, SyncReport, TaskKind,
+        Request as CoreRequest, ScreenAction, ScreenKey, SessionId, SyncReport, TaskKind,
     };
 
     use skywave_pages::pages::session::SessionPageError;
@@ -997,10 +1053,10 @@ mod tests {
     use super::super::tests::{Synced, hello, linked};
     use super::*;
     use crate::signals::{
-        ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent, ListKindView,
-        PermissionModeView, RowEffectKind, RowEffectView, RowKind, SearchHit, SessionHit,
-        SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind, ShellRunView, TimelineRow,
-        TimelineSearchView,
+        AppScreenKeyView, ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent,
+        ListKindView, PermissionModeView, RowEffectKind, RowEffectView, RowKind, ScreenPaneView,
+        SearchHit, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind,
+        ShellRunView, TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -2804,5 +2860,291 @@ mod tests {
             [Out::Session(SessionShown::Failed { message })]
         );
         assert_eq!(commands(&synced), ["ls"]);
+    }
+
+    /// The app screen, of a page that is the first of `outs`.
+    fn app_screen(outs: &[Out]) -> Option<&ScreenPaneView> {
+        match outs.first() {
+            Some(Out::Session(SessionShown::Page { app_screen, .. })) => app_screen.as_deref(),
+            _ => panic!("expected the page, got {outs:?}"),
+        }
+    }
+
+    /// Logs `kind` as event `seq` of `session`, of the command `request`.
+    fn logged_screen(
+        synced: &mut Synced,
+        session: SessionId,
+        seq: u64,
+        request: Option<skywave_replica::CommandId>,
+        kind: EventKind,
+    ) {
+        synced.report(LinkReport::Batch(EventBatch {
+            from: Seq(seq),
+            events: vec![Event {
+                session_id: session,
+                at: chrono::Utc::now(),
+                command_id: request,
+                context: ContextId::first_of(session),
+                kind,
+            }],
+        }));
+    }
+
+    /// [`synced`] with an app screen whose server lists `emulator-5554` and
+    /// `pixel`, a 1080x2400 capture of `pixel` logged, the session open on the
+    /// Chat tab and the link page open, catching up so it counts what is
+    /// queued; and the capture's id.
+    fn on_app_screen() -> (Synced, SessionId, skywave_replica::CommandId) {
+        let (mut synced, session) = synced();
+        let me = DeviceId::new();
+        synced.report(LinkReport::Hello(HelloResponse {
+            head: Seq(1),
+            device_id: me,
+            screen: true,
+            ..hello()
+        }));
+        let listing = skywave_replica::CommandId::new();
+        let asked = EventKind::ScreenRequested {
+            action: ScreenAction::Devices,
+            by: me,
+        };
+        logged_screen(&mut synced, session, 2, Some(listing), asked);
+        let device = |serial: &str, state: &str| skywave_proto::ScreenDevice {
+            serial: serial.into(),
+            state: state.into(),
+            model: None,
+        };
+        let devices = vec![
+            device("emulator-5554", "offline"),
+            device("pixel", "device"),
+        ];
+        let listed = EventKind::ScreenDone {
+            request: listing,
+            by: me,
+            outcome: ScreenOutcome::Devices { devices },
+            pruned: Vec::new(),
+        };
+        logged_screen(&mut synced, session, 3, None, listed);
+        let capture = skywave_replica::CommandId::new();
+        let asked = EventKind::ScreenRequested {
+            action: ScreenAction::Capture {
+                device: "pixel".into(),
+                full: false,
+            },
+            by: me,
+        };
+        logged_screen(&mut synced, session, 4, Some(capture), asked);
+        let image = ScreenImage {
+            image: BlobRef {
+                id: BlobId::new(),
+                size: 1,
+                sha256: ContentHash::of(b""),
+            },
+            format: CaptureFormat::Png,
+            width: 1080,
+            height: 2400,
+            screen_width: 1080,
+            screen_height: 2400,
+            pixels: ContentHash::of(b""),
+        };
+        let done = EventKind::ScreenDone {
+            request: capture,
+            by: me,
+            outcome: ScreenOutcome::Done {
+                shot: ScreenShot::Image(image),
+            },
+            pruned: Vec::new(),
+        };
+        logged_screen(&mut synced, session, 5, None, done);
+        synced.report(LinkReport::Shown(PairedLink::CatchingUp {
+            have: Seq(5),
+            server: Seq(9),
+        }));
+        let open_session = Action::OpenSession(session);
+        synced.replica.core.dispatch(open_session).unwrap();
+        synced
+            .worker
+            .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
+        answer(&mut synced, open(session));
+        (synced, session, capture)
+    }
+
+    /// The screen actions this device queued, in order.
+    fn screen_queued(synced: &Synced) -> Vec<ScreenAction> {
+        queued(synced)
+            .into_iter()
+            .filter_map(|kind| match kind {
+                CommandKind::Screen { action, .. } => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn show_screen(session: SessionId) -> SessionIntent {
+        SessionIntent::ShowView {
+            session_id: session.0.to_string(),
+            view: SessionViewKind::Screen,
+        }
+    }
+
+    #[test]
+    fn the_app_screen_goes_out_while_it_is_the_view_shown() {
+        let (mut synced, session, capture) = on_app_screen();
+        let outs = answer(&mut synced, open(session));
+        assert_eq!(app_screen(&outs), None, "on the Chat tab");
+
+        let outs = answer(&mut synced, show_screen(session));
+        let app = app_screen(&outs).expect("on its view");
+        let serials: Vec<(&str, bool)> = app
+            .devices
+            .iter()
+            .map(|device| (device.serial.as_str(), device.ready))
+            .collect();
+        assert_eq!(serials, [("emulator-5554", false), ("pixel", true)]);
+        assert_eq!(app.device.as_deref(), Some("pixel"));
+        let shot = app.capture.as_ref().expect("its capture");
+        assert_eq!(
+            (&*shot.capture_id, shot.width, shot.height, &shot.path),
+            (&*capture.0.to_string(), 1080, 2400, &None)
+        );
+        assert_eq!(screen_queued(&synced), [], "the devices are known");
+    }
+
+    #[test]
+    fn each_app_screen_intent_reaches_its_operation_and_moves_the_link_page() {
+        let (mut synced, session, capture) = on_app_screen();
+        let outs = answer(&mut synced, show_screen(session));
+        let rev = app_screen(&outs).unwrap().text_rev;
+        let session_id = || session.0.to_string();
+        let capture_id = || capture.0.to_string();
+        let device = || "pixel".to_owned();
+        let moves_the_link = |outs: &[Out]| {
+            assert!(app_screen(outs).is_some(), "{outs:?}");
+            assert!(matches!(&outs[1..], [Out::Link(_)]), "{outs:?}");
+        };
+
+        let tap = SessionIntent::TapScreen {
+            session_id: session_id(),
+            capture_id: capture_id(),
+            x: 540,
+            y: 1200,
+        };
+        moves_the_link(&answer(&mut synced, tap));
+        let swipe = SessionIntent::SwipeScreen {
+            session_id: session_id(),
+            capture_id: capture_id(),
+            from_x: 10,
+            from_y: 10,
+            to_x: 500,
+            to_y: 10,
+        };
+        moves_the_link(&answer(&mut synced, swipe));
+        let key = SessionIntent::PressScreenKey {
+            session_id: session_id(),
+            capture_id: capture_id(),
+            key: AppScreenKeyView::Back,
+        };
+        moves_the_link(&answer(&mut synced, key));
+        let text = || SessionIntent::TypeOnScreen {
+            session_id: session_id(),
+            capture_id: capture_id(),
+            rev,
+            text: "hi".into(),
+        };
+        let outs = answer(&mut synced, text());
+        moves_the_link(&outs);
+        assert_eq!(app_screen(&outs).unwrap().text_rev, rev + 1, "it empties");
+        answer(&mut synced, text());
+        assert_eq!(
+            screen_queued(&synced),
+            [
+                ScreenAction::Tap {
+                    device: device(),
+                    aim: capture,
+                    x: 540,
+                    y: 1200
+                },
+                ScreenAction::Swipe {
+                    device: device(),
+                    aim: capture,
+                    from_x: 10,
+                    from_y: 10,
+                    to_x: 500,
+                    to_y: 10,
+                    duration_ms: skywave_present::app_screen::SWIPE_MS
+                },
+                ScreenAction::Key {
+                    device: device(),
+                    aim: capture,
+                    key: ScreenKey::Back
+                },
+                ScreenAction::Text {
+                    device: device(),
+                    aim: capture,
+                    text: "hi".into()
+                },
+            ],
+            "a second press of the same `rev` changes nothing"
+        );
+
+        let list = SessionIntent::ListScreenDevices {
+            session_id: session_id(),
+        };
+        moves_the_link(&answer(&mut synced, list));
+        let again = SessionIntent::CaptureScreen {
+            session_id: session_id(),
+        };
+        moves_the_link(&answer(&mut synced, again));
+        let pick = SessionIntent::PickScreenDevice {
+            session_id: session_id(),
+            serial: "emulator-5554".into(),
+        };
+        let outs = answer(&mut synced, pick);
+        moves_the_link(&outs);
+        assert_eq!(
+            app_screen(&outs).unwrap().device.as_deref(),
+            Some("emulator-5554")
+        );
+        let capture_of = |device: &str| ScreenAction::Capture {
+            device: device.into(),
+            full: false,
+        };
+        assert_eq!(
+            screen_queued(&synced)[4..],
+            [
+                ScreenAction::Devices,
+                capture_of("pixel"),
+                capture_of("emulator-5554")
+            ]
+        );
+
+        let failed = Out::Session(SessionShown::Failed {
+            message: "not a capture id: \"c1\"".into(),
+        });
+        let tap = SessionIntent::TapScreen {
+            session_id: session_id(),
+            capture_id: "c1".into(),
+            x: 1,
+            y: 1,
+        };
+        assert_eq!(answer(&mut synced, tap), [failed]);
+    }
+
+    #[test]
+    fn an_app_screen_input_that_can_t_be_saved_goes_out_as_failed() {
+        let (mut synced, session, capture) = on_app_screen();
+        answer(&mut synced, show_screen(session));
+        synced.replica.core.db().refuse_writes().unwrap();
+        let tap = SessionIntent::TapScreen {
+            session_id: session.0.to_string(),
+            capture_id: capture.0.to_string(),
+            x: 1,
+            y: 1,
+        };
+        let message = SessionPageError::InputNotSent.to_string();
+        assert_eq!(
+            answer(&mut synced, tap),
+            [Out::Session(SessionShown::Failed { message })]
+        );
     }
 }

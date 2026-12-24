@@ -465,6 +465,7 @@ class FakeSession {
     rows: rows,
     search: search,
     shell: shell,
+    appScreen: null,
     rowEffect: rowEffect,
   );
 }

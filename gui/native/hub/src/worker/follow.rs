@@ -134,6 +134,9 @@ pub(crate) struct Followers {
 ///   the download that asks for, a copy of a run's output and a run's command
 ///   kept as a saved one show on the session page alone, as a row's. A run's
 ///   download, delete, take-back and edit go by the row intents above.
+/// - On the app screen, a listing of the devices, a pick (its capture), a
+///   capture and each input join the link page's queue. A request's dismiss
+///   goes by the row intent `Discard` above.
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
@@ -314,7 +317,14 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::ShowView { .. }
             | SessionIntent::Interrupt { .. }
             | SessionIntent::StopShell { .. }
-            | SessionIntent::StopShellRun { .. },
+            | SessionIntent::StopShellRun { .. }
+            | SessionIntent::ListScreenDevices { .. }
+            | SessionIntent::PickScreenDevice { .. }
+            | SessionIntent::CaptureScreen { .. }
+            | SessionIntent::TapScreen { .. }
+            | SessionIntent::SwipeScreen { .. }
+            | SessionIntent::PressScreenKey { .. }
+            | SessionIntent::TypeOnScreen { .. },
         ) => Followers {
             link: true,
             ..Followers::default()

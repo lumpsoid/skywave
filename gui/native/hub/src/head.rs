@@ -439,7 +439,7 @@ impl Head {
                 capture_id,
                 key,
             } => {
-                let input = Input::Key(app_screen::key(key));
+                let input = Input::Key(key.into());
                 self.app_screen_input(&session_id, &capture_id, input, Purpose::Plain, clock, out)?;
             }
             GuiIntent::AppScreenDismiss {

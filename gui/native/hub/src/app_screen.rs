@@ -4,11 +4,9 @@
 //! only maps it.
 
 use skywave_present::app_screen::{self as present};
-use skywave_replica::{AppCapture, BlobState, ScreenDevice, ScreenKey, ScreenRequest, SessionView};
+use skywave_replica::{AppCapture, BlobState, ScreenDevice, ScreenRequest, SessionView};
 
-use crate::signals::{
-    AppScreenCapture, AppScreenDevice, AppScreenKeyView, AppScreenRow, AppScreenUpdate,
-};
+use crate::signals::{AppScreenCapture, AppScreenDevice, AppScreenRow, AppScreenUpdate};
 
 /// Most requests the update carries.
 const MAX_REQUESTS: usize = 20;
@@ -57,17 +55,6 @@ pub fn update(view: Option<&SessionView>, device: Option<&str>) -> AppScreenUpda
         capture,
         requests: mine[skip..].iter().map(|r| request_row(r)).collect(),
         text_result: None,
-    }
-}
-
-/// The key a key intent names, as the screen sends it.
-pub fn key(key: AppScreenKeyView) -> ScreenKey {
-    match key {
-        AppScreenKeyView::Back => ScreenKey::Back,
-        AppScreenKeyView::Home => ScreenKey::Home,
-        AppScreenKeyView::Recents => ScreenKey::Recents,
-        AppScreenKeyView::Enter => ScreenKey::Enter,
-        AppScreenKeyView::Delete => ScreenKey::Delete,
     }
 }
 

@@ -3,6 +3,7 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
+use super::app_screen::AppScreenKeyView;
 use super::crop::BlobTargetView;
 use super::intents::DecisionView;
 use super::screen::AgentState;
@@ -412,6 +413,54 @@ pub enum SessionIntent {
         run_id: String,
         name: String,
     },
+    /// Ask again which devices are attached, while the app screen shows.
+    ListScreenDevices {
+        session_id: String,
+    },
+    /// Show the device `serial`, one the app screen lists, and ask for its
+    /// capture; it shows once that is saved.
+    PickScreenDevice {
+        session_id: String,
+        serial: String,
+    },
+    /// Capture the shown device's screen again.
+    CaptureScreen {
+        session_id: String,
+    },
+    /// A tap at `x`, `y` of the capture `capture_id` (the app screen's), in its
+    /// pixels. One aimed at a capture already replaced changes nothing.
+    TapScreen {
+        session_id: String,
+        capture_id: String,
+        x: u32,
+        y: u32,
+    },
+    /// A swipe of the capture `capture_id`, in its pixels, as `TapScreen`.
+    SwipeScreen {
+        session_id: String,
+        capture_id: String,
+        from_x: u32,
+        from_y: u32,
+        to_x: u32,
+        to_y: u32,
+    },
+    /// A hardware key pressed on the capture `capture_id`'s screen, as
+    /// `TapScreen`.
+    PressScreenKey {
+        session_id: String,
+        capture_id: String,
+        key: AppScreenKeyView,
+    },
+    /// The field's `text`, filled at `rev` (the app screen's `text_rev`), typed
+    /// on the capture `capture_id`'s screen. Once it is queued `text_rev`
+    /// changes and the field empties; a send of an older `rev` (a second press)
+    /// and blank text change nothing.
+    TypeOnScreen {
+        session_id: String,
+        capture_id: String,
+        rev: u32,
+        text: String,
+    },
 }
 
 /// A search page hit to open a session at.
@@ -460,7 +509,7 @@ pub enum SessionShown {
         /// The agent's mode, model and effort, and what switches them.
         agent: Box<AgentSettingsView>,
         /// Skywave's safety check: its switch and what a tap on it asks for.
-        safety_check: SafetyCheckView,
+        safety_check: Box<SafetyCheckView>,
         /// The Chat tab's rows, oldest first. A row is named by its `key`,
         /// never its place: rows reorder.
         rows: Vec<TimelineRow>,
@@ -469,6 +518,8 @@ pub enum SessionShown {
         /// The Shell tab's runs, oldest first, whichever view shows. A run is
         /// named by its `key`.
         shell: Vec<ShellRunView>,
+        /// The app screen, while it is the view shown; `None` on any other.
+        app_screen: Option<Box<ScreenPaneView>>,
         /// What the user's last `Copy`, `OpenFull`, `ShowCall` or
         /// `CopyShellOutput` came to, until their next intent on the page.
         row_effect: Option<Box<RowEffectView>>,
@@ -525,6 +576,68 @@ pub struct ShellRunView {
     /// `StopShellRun` does something: it is waiting or running, no stop is on
     /// its way, and it was not refused.
     pub can_stop: bool,
+}
+
+/// The app screen (D65) while it is the session page's view: the devices, the
+/// shown device's latest capture and its newest requests, every label final.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ScreenPaneView {
+    /// The devices the server last listed.
+    pub devices: Vec<ScreenDeviceView>,
+    /// The device shown, by serial: the one the user picked, else the first
+    /// ready one.
+    pub device: Option<String>,
+    /// Its latest capture, the one inputs aim at.
+    pub capture: Option<ScreenCaptureView>,
+    /// The shown device's newest requests and the device listings, oldest
+    /// first, as many as the page shows.
+    pub requests: Vec<ScreenRequestView>,
+    /// The revision of the field text is typed in: `TypeOnScreen` names it, and
+    /// the field empties when it changes.
+    pub text_rev: u32,
+}
+
+/// One attached device, as the device picker shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ScreenDeviceView {
+    pub serial: String,
+    /// Its model and serial, or the serial alone.
+    pub label: String,
+    /// Ready to capture.
+    pub ready: bool,
+}
+
+/// A device's latest capture, as the screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ScreenCaptureView {
+    /// The id inputs aim at (`capture_id`).
+    pub capture_id: String,
+    /// The image file once on this device.
+    pub path: Option<String>,
+    /// The image's size in pixels; inputs give coordinates in these.
+    pub width: u32,
+    pub height: u32,
+    /// Shown while `path` is `None`: `loading 40%`, `capture deleted`.
+    pub note: Option<String>,
+}
+
+/// One request of the device's, as the request list shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct ScreenRequestView {
+    /// The request's id: what `Discard` takes as its `command_id`.
+    pub key: String,
+    /// What it asks, in words: `tap 10,20`, `capture`.
+    pub label: String,
+    /// How it stands: `waiting to send`, `done`, `failed: …`.
+    pub state_label: String,
+    /// Still waiting for the server.
+    pub waiting: bool,
+    /// The screen moved on since the capture it aimed at.
+    pub stale: bool,
+    /// The server refused it for good.
+    pub refused: bool,
+    /// `Discard` dismisses it.
+    pub discardable: bool,
 }
 
 /// Where a run is, for its colour.
