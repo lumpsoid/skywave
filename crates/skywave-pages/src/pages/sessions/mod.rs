@@ -12,9 +12,11 @@ mod new_session;
 mod rows;
 mod wording;
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Local, Utc};
 use skywave_present::text::clean_line;
-use skywave_replica::{Action, CommandId, Core, ListKind, SessionId, SessionRow};
+use skywave_replica::{Action, CommandId, Core, ListKind, SessionId, SessionRow, WorktreeSession};
 
 use crate::preferences::{Preferences, PreferencesError};
 use new_session::Prompt;
@@ -297,8 +299,9 @@ impl SessionsPage {
         Ok(self.answer(modules, now))
     }
 
-    /// Queues the removal of `session`'s worktree. One that has none, or whose
-    /// removal is on its way, changes nothing. `None` while closed.
+    /// Queues the removal of `session`'s worktree. One its row does not offer
+    /// to remove (none, gone, or its removal on its way) changes nothing.
+    /// `None` while closed.
     pub fn remove_worktree(
         &mut self,
         session: SessionId,
@@ -311,9 +314,7 @@ impl SessionsPage {
                 .worktree_sessions()
                 .into_iter()
                 .find(|s| s.id == session)
-            && found.worktree
-            && !found.worktree_removed
-            && !found.removal_on_its_way()
+            && found.removable()
         {
             let action = Action::RemoveWorktree {
                 session_id: session,
@@ -469,13 +470,19 @@ fn screen(
 ) -> SessionsScreen {
     let SessionsModules { core, preferences } = modules;
     let view = core.sessions(list);
+    let removable: HashSet<SessionId> = core
+        .worktree_sessions()
+        .into_iter()
+        .filter(WorktreeSession::removable)
+        .map(|session| session.id)
+        .collect();
     let now = DateTime::<Utc>::from_timestamp(now, 0).unwrap_or_default();
     SessionsScreen {
         list,
         rows: view
             .sessions
             .iter()
-            .map(|row| rows::row(row, now, &Local))
+            .map(|row| rows::row(row, removable.contains(&row.id), now, &Local))
             .collect(),
         plain: preferences.plain_list(),
         groups: rows::groups(&view.sessions),
@@ -815,11 +822,16 @@ mod tests {
         f.archive(id);
         assert_eq!(removable(f.open(ListKind::Archived)), (true, false));
 
+        let mut shown = None;
         for session in [plain, id, id] {
-            f.does(|page, m, now| page.remove_worktree(session, m, now))
+            shown = f
+                .does(|page, m, now| page.remove_worktree(session, m, now))
                 .unwrap();
         }
         assert_eq!(f.queued(), [CommandKind::RemoveWorktree { session_id: id }]);
+        // While its removal is on its way, the row offers none: a tap would
+        // change nothing.
+        assert_eq!(removable(shown.unwrap()), (false, false));
 
         let by = f.me;
         f.log(id, EventKind::WorktreeRemoved { by });

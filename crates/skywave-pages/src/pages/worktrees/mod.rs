@@ -125,8 +125,8 @@ impl WorktreesPage {
     }
 
     /// Queues the removal of `session`'s worktree, stored before this returns.
-    /// A tap on one the screen does not offer, or whose removal is on its way,
-    /// changes nothing. `None` while closed.
+    /// A tap on one the screen does not offer (none, gone, or a removal on its
+    /// way) changes nothing. `None` while closed.
     pub fn remove(
         &mut self,
         session: SessionId,
@@ -140,12 +140,6 @@ impl WorktreesPage {
         let Some(offered) = screen.offered(session) else {
             return Ok(Some(screen));
         };
-        if sessions
-            .iter()
-            .any(|s| s.id == session && s.removal_on_its_way())
-        {
-            return Ok(Some(screen));
-        }
         let removal = Action::RemoveWorktree {
             session_id: session,
         };
@@ -550,7 +544,7 @@ mod tests {
         let screen = f.remove(session).unwrap().unwrap();
         let row = &screen.repos[0].worktrees[0];
         assert_eq!(row.removal.as_deref(), Some("queued"));
-        assert!(row.remove.is_some(), "the button stays");
+        assert_eq!(row.remove, None, "no Remove while one is on its way");
         assert_eq!(f.removals(), 1);
 
         assert_eq!(f.remove(session), Ok(Some(screen)), "a second tap");

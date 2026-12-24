@@ -1826,10 +1826,13 @@ no longer decodes rather than failing.
   `archived`, latest message first in both. The GUI folds the archived ones
   behind an "N archived" toggle, collapsed by default. A worktree's tags
   cross as an enum, worded in `gui/lib/labels.dart`. Removal is per worktree
-  card: `remove` names the first removable session (a skywave worktree
-  not yet removed, non-archived before archived), and `RemoveWorktree` for it
-  is sent after a confirm; one the list doesn't offer, or already on its way,
-  changes nothing. `removal_label` is the first removal on its way or
+  card: `remove` names the first removable session
+  (`WorktreeSession::removable`: a skywave worktree not yet removed, with no
+  removal on its way; non-archived before archived), and `RemoveWorktree` for
+  it is sent after a confirm. While any of its sessions' removals is on its
+  way the card offers none, and the session list's row of a session offers
+  Remove worktree by the same method; one the screen doesn't offer changes
+  nothing. `removal_label` is the first removal on its way or
   failed among the worktree's sessions. The main working tree has none, and a
   worktree no session runs in can't be removed from the page. Tapping a session
   line opens it. The card leads with the branch, with the path under

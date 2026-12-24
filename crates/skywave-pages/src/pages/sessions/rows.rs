@@ -48,7 +48,7 @@ pub struct Row {
     pub deletable_everywhere: bool,
     /// Why an archived one can't be deleted yet.
     pub delete_blocked: Option<String>,
-    /// Its worktree can be removed.
+    /// Its worktree can be removed now: not while a removal is on its way.
     pub removable: bool,
     /// Its worktree is gone: work for it is refused.
     pub worktree_removed: bool,
@@ -96,8 +96,16 @@ pub struct Creating {
     pub dismissable: bool,
 }
 
-/// The row of `row` as of `now`, dates in `tz`.
-pub(super) fn row<Tz: TimeZone>(row: &SessionRow, now: DateTime<Utc>, tz: &Tz) -> Row
+/// The row of `row` as of `now`, dates in `tz`; `removable` when its
+/// worktree can be removed now ([`WorktreeSession::removable`]).
+///
+/// [`WorktreeSession::removable`]: skywave_replica::WorktreeSession::removable
+pub(super) fn row<Tz: TimeZone>(
+    row: &SessionRow,
+    removable: bool,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Row
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -132,7 +140,7 @@ where
         deletable: row.deletable,
         deletable_everywhere: row.deletable_everywhere,
         delete_blocked: (row.archived && !row.deletable).then(|| wording::delete_blocked(&title)),
-        removable: row.worktree.is_some() && !row.worktree_removed,
+        removable,
         worktree_removed: row.worktree_removed,
         title,
     }
