@@ -3698,7 +3698,11 @@ fn recreate_opens_filled_on_a_refused_create_and_queues_it_again() {
             _ => None,
         })
         .collect();
-    assert_eq!(queued, [(created, Some("  feat/x".into()))]);
+    assert_eq!(
+        queued,
+        [(created, Some("feat/x".into()))],
+        "the field keeps what was typed; the queue takes it trimmed"
+    );
 }
 
 #[test]
