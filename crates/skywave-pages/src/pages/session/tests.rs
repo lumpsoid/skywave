@@ -506,24 +506,43 @@ fn covered(core: &Core) -> bool {
     }
 }
 
+/// Whether the replica shows a session, of any page.
+fn on_a_session(core: &Core) -> bool {
+    matches!(core.view().screen, skywave_replica::Screen::Session(_))
+}
+
 #[test]
-fn a_close_or_a_cover_puts_the_session_out_of_view_until_the_next_open() {
+fn an_open_puts_the_replica_on_the_session_and_a_close_takes_it_off() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    assert!(!on_a_session(&f.core));
+    f.open();
+    assert!(!covered(&f.core));
+
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    assert!(!on_a_session(&f.core));
+    f.call(|page, modules| page.open(2, session, Instant::now(), modules));
+    assert!(!covered(&f.core));
+}
+
+#[test]
+fn a_cover_puts_the_session_out_of_view_until_the_next_open_or_its_close() {
     let mut f = Fixture::new();
     let session = f.session;
     f.on_screen();
-    assert!(!covered(&f.core));
-
-    f.call(|page, modules| page.close(1, Instant::now(), modules));
+    f.call(|page, modules| page.cover(1, Instant::now(), modules));
     assert!(covered(&f.core));
+
     f.call(|page, modules| page.open(2, session, Instant::now(), modules));
-    f.call(|page, modules| page.cover(2, Instant::now(), modules));
-    assert!(covered(&f.core));
-
-    f.call(|page, modules| page.open(3, session, Instant::now(), modules));
     assert!(!covered(&f.core));
-    f.call(|page, modules| page.cover(2, Instant::now(), modules));
+    f.call(|page, modules| page.cover(1, Instant::now(), modules));
     f.call(|page, modules| page.close(1, Instant::now(), modules));
-    assert!(!covered(&f.core));
+    assert!(!covered(&f.core), "late");
+
+    // Gone while covered: its visit's close takes the replica off.
+    f.call(|page, modules| page.cover(2, Instant::now(), modules));
+    f.call(|page, modules| page.close(2, Instant::now(), modules));
+    assert!(!on_a_session(&f.core));
 }
 
 #[test]

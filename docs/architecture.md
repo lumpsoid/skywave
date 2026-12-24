@@ -2529,9 +2529,13 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   its directory), and is `Back` on a screen of Rust's.
   A page under the top one stays built, and one of Rust's sends nothing
   meanwhile. A session under a page of Dart's stays the core's open one, but is
-  not in view: the session page sends `Cover` once covered (`Close` once gone) and `Open` once back on top, and its
+  not in view: the session page sends `Cover` once covered and `Open` once back on top, and its
   controller tells the core (`Action::CoverSession`), so meanwhile its approvals count as
-  elsewhere, a long shell run there alerts, and nothing is marked read. The re-pair notice covers the whole stack, unless the pairing page
+  elsewhere, a long shell run there alerts, and nothing is marked read. The page's `Open` puts
+  the core on its session (`Action::OpenSession`, which changes nothing on the session shown
+  and loaded), and its `Close` (gone, also after a cover) takes the core off it
+  (`Action::LeaveSession`), so the core shows the session the user has open. `Head` marks
+  what was in view read when a snapshot first shows the session out of view. The re-pair notice covers the whole stack, unless the pairing page
   is on top; back from that brings the notice again. A device never paired is
   on Rust's `ScreenView::Unpaired`, which holds nothing: Dart draws the pairing
   page for it, without back. Once the device paired, Rust goes to the session

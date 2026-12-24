@@ -510,6 +510,24 @@ fn a_session_under_a_page_of_darts_is_not_marked_read() {
     assert_eq!(rig.kinds(), ["mark read"], "{:?}", rig.actions);
 }
 
+#[test]
+fn a_session_left_past_head_is_marked_read_first() {
+    let mut rig = Rig::new();
+    rig.intent(GuiIntent::FollowingChanged { following: true });
+    rig.log(vec![EventKind::AgentMessage {
+        parent: None,
+        text: "seen".into(),
+        full: None,
+    }]);
+    rig.actions.clear();
+    // As the session page's close tells the core.
+    rig.core
+        .dispatch(Action::LeaveSession(rig.session))
+        .unwrap();
+    rig.view();
+    assert_eq!(rig.kinds(), ["mark read"], "{:?}", rig.actions);
+}
+
 /// A hit of the search page opens its session; the session page shows the
 /// hit, which Dart hands it with its `Open`.
 #[test]

@@ -250,6 +250,9 @@ pub struct SessionPage {
     /// The session whose app screen showed when a page of the head's covered
     /// the page ([`SessionPage::cover`]): back on top it shows it again.
     app_screen_kept: Option<SessionId>,
+    /// The visit a cover ended and its session, which the replica stays on
+    /// until the next `Open`, or that visit's `Close` once the page is gone.
+    covered: Option<(u32, SessionId)>,
     /// The page's move of a context of a session, until the context names the
     /// session it went to; kept over a close, dropped by an `Open` on another
     /// session.
@@ -286,8 +289,8 @@ impl SessionPage {
     /// open on, whose draft is saved first. On the same session the app screen
     /// stays open, and the composer keeps what was typed under a new `rev`, so
     /// the view built anew takes it; back from a cover on the same session, the
-    /// app screen shows again if it showed. The session is in view from then
-    /// on, by its own view: a subagent's shown until then steps aside. `None`
+    /// app screen shows again if it showed. The replica is put on the session,
+    /// which is in view from then on, by its own view: a subagent's shown until then steps aside. `None`
     /// while the replica does not hold `session`: the screen comes once it
     /// does.
     pub fn open(
@@ -342,6 +345,7 @@ impl SessionPage {
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
         let kept = self.app_screen_kept.take() == Some(session);
+        self.covered = None;
         let app_screen = kept
             || matches!(
                 &self.state,
@@ -357,6 +361,7 @@ impl SessionPage {
         };
         self.effects = Effects::default();
         self.moving = self.moving.filter(|(source, _)| *source == session);
+        show_session(session, modules);
         in_view(None, modules);
         view_subagent(session, subagent, modules);
         self.follow_composer(now, modules);
@@ -370,16 +375,24 @@ impl SessionPage {
     }
 
     /// Closes the page if `visit` is the one it was opened for, saves its draft,
-    /// and tells the replica its session is out of view (covered) until the
-    /// next `Open`; a `Close` that comes after the next `Open` changes nothing.
-    /// Leaving the session closes the app screen.
+    /// and takes the replica off its session, which is out of view from then
+    /// on; a `Close` that comes after the next `Open` changes nothing. A
+    /// `Close` of the visit a cover ended takes the replica off the session it
+    /// left covered. Leaving the session closes the app screen.
     pub fn close(&mut self, visit: u32, now: Instant, modules: SessionModules<'_>) {
-        self.end(visit, false, now, modules);
+        match self.covered.take() {
+            Some((covered, session)) if covered == visit => leave_session(session, modules),
+            kept => {
+                self.covered = kept;
+                self.end(visit, false, now, modules);
+            }
+        }
     }
 
     /// Closes the page as [`SessionPage::close`] does, for a page of the head's
-    /// that covers it: back on top, its next `Open` on the same session shows
-    /// the app screen again if it showed.
+    /// that covers it, but leaves the replica on the session, covered: back on
+    /// top, its next `Open` on the same session shows the app screen again if
+    /// it showed.
     pub fn cover(&mut self, visit: u32, now: Instant, modules: SessionModules<'_>) {
         self.end(visit, true, now, modules);
     }
@@ -399,7 +412,12 @@ impl SessionPage {
             self.state = State::Closed;
             self.effects = Effects::default();
             self.save_now(now, modules);
-            in_view(Some(session), modules);
+            if covered {
+                self.covered = Some((visit, session));
+                in_view(Some(session), modules);
+            } else {
+                leave_session(session, modules);
+            }
         }
     }
 
@@ -1977,10 +1995,27 @@ fn dispatch_download(action: Action, modules: SessionModules<'_>) {
     }
 }
 
-/// Tells the replica which session the page's close left covered, `None` once
-/// the page is open: what the user has in view decides the approvals, shell
-/// alerts and read marks of the session. It writes nothing to disk; a failure
-/// is logged.
+/// Puts the replica on `session` and has it load its events, unless it is on
+/// it already: the page reads them, and the session shown is the one in view.
+/// It writes nothing to disk; a failure is logged.
+fn show_session(session: SessionId, modules: SessionModules<'_>) {
+    if let Err(error) = modules.core.dispatch(Action::OpenSession(session)) {
+        tracing::warn!(%error, "the session not shown");
+    }
+}
+
+/// Takes the replica off `session`, if it is still on it: the page is gone, so
+/// the session is out of view. It writes nothing to disk; a failure is logged.
+fn leave_session(session: SessionId, modules: SessionModules<'_>) {
+    if let Err(error) = modules.core.dispatch(Action::LeaveSession(session)) {
+        tracing::warn!(%error, "the session not left");
+    }
+}
+
+/// Tells the replica which session the page's cover left out of view, `None`
+/// once the page is open: what the user has in view decides the approvals,
+/// shell alerts and read marks of the session. It writes nothing to disk; a
+/// failure is logged.
 fn in_view(covered: Option<SessionId>, modules: SessionModules<'_>) {
     if let Err(error) = modules.core.dispatch(Action::CoverSession(covered)) {
         tracing::warn!(%error, "whether the session is in view not told");

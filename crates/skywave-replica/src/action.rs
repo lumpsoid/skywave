@@ -439,7 +439,14 @@ pub enum Action {
     DeleteSessionEverywhere {
         session_id: SessionId,
     },
+    /// Show the session and load its events. On the session already shown
+    /// with its events loaded it changes nothing: what of it shows (a
+    /// subagent's view) stays, and the events are not read again.
     OpenSession(SessionId),
+    /// The session's page is gone: while it is the session shown, the active
+    /// list shows instead. Anywhere else it changes nothing, so a leave that
+    /// comes after another screen opened leaves that one alone.
+    LeaveSession(SessionId),
     /// Open the session of the next approval in
     /// [`Attention::approvals`](crate::Attention::approvals) outside the
     /// open session: the oldest, or, when the open session has one, the

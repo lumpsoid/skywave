@@ -80,6 +80,7 @@ impl ReadMarker {
             Action::Navigate(_)
                 | Action::Back
                 | Action::OpenSession(_)
+                | Action::LeaveSession(_)
                 | Action::OpenNextApproval
                 | Action::OpenWorkdir { .. }
         )

@@ -1382,8 +1382,17 @@ impl Model {
                 if self.device().is_none() || self.session_or_creating(id).is_none() {
                     return Vec::new();
                 }
+                if self.loaded(id).is_some() && self.open_session() == Some(id) {
+                    return Vec::new();
+                }
                 self.place = Place::session(id);
                 vec![Effect::LoadSession(id)]
+            }
+            Action::LeaveSession(id) => {
+                if self.open_session() != Some(id) {
+                    return Vec::new();
+                }
+                self.dispatch(Action::Navigate(Route::SessionList))
             }
             Action::OpenNextApproval => match self.next_approval() {
                 Some(id) => self.dispatch(Action::OpenSession(id)),
@@ -15692,11 +15701,8 @@ mod tests {
         assert_eq!(f.model.view().attention.elsewhere, 1);
         let elsewhere = f.model.link_facts().elsewhere.unwrap();
         assert_eq!((elsewhere.count, elsewhere.next), (1, a));
-        assert_eq!(
-            f.dispatch(Action::OpenNextApproval),
-            [Effect::LoadSession(a)]
-        );
-        f.open(a);
+        // Open and loaded already: the cover is the head's to take away.
+        assert_eq!(f.dispatch(Action::OpenNextApproval), []);
 
         f.dispatch(Action::CoverSession(None));
         assert!(!f.session_view().covered);
@@ -15706,6 +15712,40 @@ mod tests {
         f.dispatch(Action::CoverSession(Some(a)));
         f.open(b);
         assert!(!f.session_view().covered);
+    }
+
+    #[test]
+    fn opening_the_session_shown_again_keeps_its_view_and_reads_nothing() {
+        let mut f = Fixture::paired();
+        let sid = f.session("/a");
+        let call = CallId::new();
+        f.log(
+            sid,
+            vec![tool_call(Some(call), ToolKind::Subagent, "Explore")],
+        );
+        f.open(sid);
+        f.dispatch(Action::ViewSubagent {
+            session_id: sid,
+            call: Some(call),
+        });
+        assert!(f.session_view().subagent.is_some());
+
+        assert_eq!(f.dispatch(Action::OpenSession(sid)), []);
+        assert!(f.session_view().subagent.is_some(), "the view stays");
+    }
+
+    #[test]
+    fn leaving_a_session_shows_the_list_only_while_it_is_shown() {
+        let mut f = Fixture::paired();
+        let (a, b) = (f.session("/a"), f.session("/b"));
+        f.open(a);
+        f.open(b);
+        assert_eq!(f.dispatch(Action::LeaveSession(a)), []);
+        assert_eq!(f.model.open_session(), Some(b), "a late leave");
+
+        f.dispatch(Action::LeaveSession(b));
+        assert_eq!(f.list_view().kind, ListKind::Active);
+        assert_eq!(f.model.open_session(), None);
     }
 
     fn complete(f: &mut Fixture, input: &str) -> Option<(u64, String)> {
