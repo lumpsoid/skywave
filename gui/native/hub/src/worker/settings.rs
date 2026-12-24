@@ -126,6 +126,7 @@ fn shown(screen: SettingsScreen) -> SettingsShown {
         default_mode_label: screen.default_mode_label,
         safety_check: screen.safety_check,
         rules: screen.rules.into_iter().map(trusted).collect(),
+        rules_note: screen.rules_note.to_owned(),
         notifications_label: screen.notifications.to_owned(),
         stay_connected: screen.stay_connected,
         blob_policy: screen.blob_policy.into(),

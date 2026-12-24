@@ -201,13 +201,7 @@ class _SettingsPageState extends State<SettingsPage> {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Text(
-          screen.rules.isEmpty
-              ? 'None yet. In every session with the safety check on, '
-                    'a trusted command runs without asking. To trust '
-                    'one, pick "Trust command…" in a shell command\'s '
-                    'menu, or "Trust…" on its approval.'
-              : 'In every session with the safety check on, these run '
-                    'without asking.',
+          screen.rulesNote,
           key: const Key('safety-rules-note'),
           style: muted,
         ),

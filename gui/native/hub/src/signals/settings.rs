@@ -100,6 +100,9 @@ pub enum SettingsShown {
         /// New sessions start with the safety check on.
         safety_check: bool,
         rules: Vec<TrustedCommandView>,
+        /// Above `rules`: how to trust a command while there is none, else
+        /// what they do.
+        rules_note: String,
         /// `On`, `Off` or `Some off`.
         notifications_label: String,
         /// `None` where it is not offered: everywhere but Android.

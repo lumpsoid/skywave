@@ -55,6 +55,18 @@ pub(super) fn server_addresses(others: usize) -> String {
     }
 }
 
+/// What the trusted commands' section says above them: how to trust one
+/// while there are `none`, else what they do.
+pub(super) fn rules_note(none: bool) -> &'static str {
+    if none {
+        "None yet. In every session with the safety check on, a trusted command runs \
+         without asking. To trust one, pick \"Trust command…\" in a shell command's menu, \
+         or \"Trust…\" on its approval."
+    } else {
+        "In every session with the safety check on, these run without asking."
+    }
+}
+
 /// Where this device's change to a trusted command stands.
 pub(super) fn rule_change(change: &PendingSafetyRule) -> String {
     match &change.outgoing {
@@ -74,6 +86,13 @@ mod tests {
     use skywave_replica::{CommandId, FailReason};
 
     use super::*;
+
+    #[test]
+    fn the_trusted_commands_note_says_how_to_trust_one_while_there_is_none() {
+        assert!(rules_note(true).starts_with("None yet."));
+        assert!(rules_note(true).contains("\"Trust command…\""));
+        assert!(rules_note(false).ends_with("these run without asking."));
+    }
 
     #[test]
     fn the_notifications_tile_says_off_some_off_or_on() {

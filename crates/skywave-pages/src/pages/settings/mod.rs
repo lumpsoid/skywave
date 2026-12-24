@@ -31,6 +31,9 @@ pub struct SettingsScreen {
     /// New sessions start with the safety check on.
     pub safety_check: bool,
     pub rules: Vec<TrustedCommand>,
+    /// Above `rules`: how to trust a command while there is none, else what
+    /// they do.
+    pub rules_note: &'static str,
     /// `On`, `Off` or `Some off`.
     pub notifications: &'static str,
     /// `None` where this device can't do it, so it is not offered.
@@ -420,6 +423,7 @@ fn screen(
         default_mode_label: wording::default_mode(settings.default_mode, settings.bypass_allowed),
         safety_check: settings.default_safety_check,
         rules: settings.safety_rules.iter().map(trusted).collect(),
+        rules_note: wording::rules_note(settings.safety_rules.is_empty()),
         notifications: wording::notifications(preferences.notifications()),
         stay_connected: preferences.stay_connected(),
         blob_policy: settings.blob_policy,
@@ -654,6 +658,10 @@ mod tests {
         let screen = f.call(|page, modules| page.stop_trusting(&["ls".into()], modules, NOW));
         assert_eq!(screen.rules[0].pending.as_deref(), Some("adding"));
         assert!(!screen.rules[0].can_remove);
+        assert!(
+            screen.rules_note.starts_with("In every session"),
+            "{screen:?}"
+        );
         assert_eq!(f.seam.pending_outbox().unwrap().len(), 1);
     }
 

@@ -408,14 +408,11 @@ void main() {
     ]);
   });
 
-  testWidgets('no safety rules says what they do and where to add one', (
+  testWidgets('the trusted commands show the note Rust sends above them', (
     tester,
   ) async {
-    const hint =
-        'None yet. In every session with the safety check on, a trusted '
-        'command runs without asking. To trust one, pick "Trust command…" in '
-        'a shell command\'s menu, or "Trust…" on its approval.';
-    await pump(tester, settingsShown());
+    const hint = 'None yet. To trust one, pick "Trust command…".';
+    await pump(tester, settingsShown(rulesNote: hint));
     await tester.scrollUntilVisible(
       find.text(hint),
       200,
