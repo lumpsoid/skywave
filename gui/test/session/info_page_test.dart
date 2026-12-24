@@ -245,7 +245,9 @@ void main() {
     await tester.tap(find.byTooltip('Copy session id'));
     await tester.pump();
     expect(copied, [id]);
-    expect(find.text('Session id copied'), findsOneWidget);
+    // The button says it, where the user looked; nothing to dismiss.
+    expect(find.byTooltip('Session id copied'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('the info page lists the agent conversations and copies one', (
@@ -286,6 +288,8 @@ void main() {
     await tester.tap(find.byTooltip('Copy conversation id'));
     await tester.pump();
     expect(copied, [id]);
-    expect(find.text('Conversation id copied'), findsOneWidget);
+    // The button says it, where the user looked; nothing to dismiss.
+    expect(find.byTooltip('Conversation id copied'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 }
