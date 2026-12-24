@@ -35,6 +35,7 @@ use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
+use crate::pairing::PairUri;
 use crate::store::{Applied, DeviceScanStep, LogCheck, StoreError};
 use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
@@ -48,15 +49,12 @@ use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 /// caused it is persisted.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    /// Pair with the server at `address`, verifying its certificate against
-    /// `fingerprint`. Answer with [`SyncReport::Pairing`].
+    /// Pair with the server at the link's address, verifying its
+    /// certificate against its fingerprint. Answer with
+    /// [`SyncReport::Pairing`].
     ///
     /// [`SyncReport::Pairing`]: crate::SyncReport::Pairing
-    Pair {
-        address: ServerAddress,
-        code: String,
-        fingerprint: String,
-    },
+    Pair(PairUri),
     /// A (new) pairing is in place, or its address changed, or a refused
     /// link is to be tried again: (re)connect to this server.
     Connect(LinkServer),

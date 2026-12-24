@@ -9,8 +9,8 @@ mod wording;
 
 use skywave_present::policy::looks_like_pair_uri;
 use skywave_replica::{
-    Core, DeviceId, PairError, PairUri, PairingStatus, ServerAddress, normalize_code,
-    parse_fingerprint, parse_pair_uri,
+    Core, DeviceId, PairError, PairUri, PairingStatus, ServerAddress, parse_fingerprint,
+    parse_pair_uri,
 };
 
 /// What the pairing page shows.
@@ -284,8 +284,8 @@ impl Opened {
     fn fill(&mut self, link: PairUri, last_rev: &mut u32) {
         self.filled = Filled {
             address: link.address.to_string(),
-            code: link.code,
-            fingerprint: link.fingerprint,
+            code: link.code.to_string(),
+            fingerprint: link.fingerprint.to_string(),
             rev: next_rev(last_rev),
         };
         self.problems = Problems::default();
@@ -320,7 +320,7 @@ impl Typed {
         let address = parse_field(PairingField::Address, &self.address, |text| {
             Ok(ServerAddress::parse(text)?)
         });
-        let code = parse_field(PairingField::Code, &self.code, normalize_code);
+        let code = parse_field(PairingField::Code, &self.code, str::parse);
         let fingerprint = parse_field(
             PairingField::Fingerprint,
             &self.fingerprint,
@@ -330,7 +330,7 @@ impl Typed {
             (Ok(address), Ok(code), Ok(fingerprint)) => Ok(PairUri {
                 address,
                 code,
-                fingerprint: fingerprint.to_string(),
+                fingerprint,
             }),
             (address, code, fingerprint) => Err(Problems {
                 address: address.err(),
@@ -488,11 +488,11 @@ mod tests {
             label: "Pairing with host:7443…".into(),
         };
         assert_eq!(f.submit(rev, &complete()).attempt, waiting);
-        let asked = Request::Pair {
+        let asked = Request::Pair(PairUri {
             address: "host:7443".parse().unwrap(),
-            code: "ABCDE12345".into(),
-            fingerprint: fingerprint().to_string(),
-        };
+            code: "ABCDE12345".parse().unwrap(),
+            fingerprint: fingerprint(),
+        });
         assert_eq!(f.seam.next_request(), Some(asked));
 
         assert_eq!(f.submit(rev, &complete()).attempt, waiting, "a second tap");

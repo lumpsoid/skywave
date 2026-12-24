@@ -6,9 +6,13 @@
 //! runs it for a [`Request::Pair`](crate::Request::Pair) and reports the
 //! outcome to the replica's owner, who stores it.
 //!
-//! The input helpers are shared by the heads and the connector:
-//! [`normalize_code`], [`parse_fingerprint`], and [`parse_pair_uri`] for the
-//! QR code's `skywave://pair?...` URI.
+//! The input helpers are shared by the heads: [`PairCode`]'s `FromStr`,
+//! [`parse_fingerprint`], and [`parse_pair_uri`] for the QR code's
+//! `skywave://pair?...` URI. What they make travels parsed, as a
+//! [`PairUri`], to the connector.
+
+use std::fmt;
+use std::str::FromStr;
 
 use skywave_proto::Fingerprint;
 
@@ -80,10 +84,37 @@ fn retry_text(secs: &Option<u64>) -> String {
     }
 }
 
-/// The canonical form of a typed pairing code: 10 Crockford base32 symbols,
-/// uppercase, without `-`. Input is case-insensitive, ignores `-` and
-/// spaces, and reads `O` as `0` and `I`/`L` as `1` (architecture.md "Pairing").
-pub fn normalize_code(input: &str) -> Result<String, PairError> {
+/// A pairing code in its canonical form: 10 Crockford base32 symbols,
+/// uppercase, without `-`, as the server compares it. Every `PairCode` is
+/// valid.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PairCode(String);
+
+/// Reads a code as typed: case-insensitive, ignoring `-` and spaces, `O`
+/// read as `0` and `I`/`L` as `1` (architecture.md "Pairing").
+impl FromStr for PairCode {
+    type Err = PairError;
+
+    fn from_str(input: &str) -> Result<PairCode, PairError> {
+        normalize_code(input).map(PairCode)
+    }
+}
+
+impl PairCode {
+    /// The 10 symbols, without `-`.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for PairCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The canonical form of a typed pairing code ([`PairCode`]).
+fn normalize_code(input: &str) -> Result<String, PairError> {
     let mut code = String::with_capacity(CODE_LEN);
     for c in input.chars() {
         let c = match c.to_ascii_uppercase() {
@@ -109,15 +140,15 @@ pub fn parse_fingerprint(input: &str) -> Result<Fingerprint, PairError> {
     input.parse().map_err(|_| PairError::InvalidFingerprint)
 }
 
-/// What a pairing QR code holds, validated and in canonical form, ready
-/// for [`Action::Pair`](crate::Action::Pair).
+/// What to pair with: what `skywaved pair` printed (or its QR code holds),
+/// parsed. The connector takes it as it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairUri {
     pub address: ServerAddress,
-    /// 10 symbols without `-`.
-    pub code: String,
-    /// Colon-separated uppercase pairs, as `skywaved pair` prints it.
-    pub fingerprint: String,
+    pub code: PairCode,
+    /// The server's CA; its `Display` is the colon-separated uppercase pairs
+    /// `skywaved pair` prints.
+    pub fingerprint: Fingerprint,
 }
 
 /// Parses `skywave://pair?addr=<host:port>&code=<code>&fp=<fingerprint>`
@@ -145,12 +176,12 @@ pub fn parse_pair_uri(uri: &str) -> Result<PairUri, PairError> {
         }
     }
     let address = ServerAddress::parse(&addr.ok_or_else(|| bad("missing addr"))?)?;
-    let code = normalize_code(&code.ok_or_else(|| bad("missing code"))?)?;
+    let code = code.ok_or_else(|| bad("missing code"))?.parse()?;
     let fingerprint = parse_fingerprint(&fp.ok_or_else(|| bad("missing fp"))?)?;
     Ok(PairUri {
         address,
         code,
-        fingerprint: fingerprint.to_string(),
+        fingerprint,
     })
 }
 
@@ -205,8 +236,8 @@ mod tests {
             parse_pair_uri(&uri).unwrap(),
             PairUri {
                 address: "[fd00::7]:7443".parse().unwrap(),
-                code: "ABCDE12345".into(),
-                fingerprint: fp.to_string(),
+                code: "ABCDE12345".parse().unwrap(),
+                fingerprint: fp,
             }
         );
         let plain = format!(

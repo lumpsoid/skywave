@@ -35,7 +35,7 @@ use crate::model::{
     OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts,
     SessionSummary, Settings, TurnRecord, WorktreeSession, first_line,
 };
-use crate::pairing::PairUri;
+use crate::pairing::{PairError, PairUri, parse_fingerprint};
 use crate::seam::{Ask, OwnerRequest, Request};
 use crate::shell_history::ShellHistory;
 use crate::snippets::Snippets;
@@ -2004,7 +2004,7 @@ impl Model {
             return Vec::new();
         }
         self.place = Place::Pairing;
-        let (code, fingerprint) = (code.trim().to_owned(), fingerprint.trim().to_owned());
+        let (code, fingerprint) = (code.trim(), fingerprint.trim());
         let address = address.trim();
         if address.is_empty() || code.is_empty() || fingerprint.is_empty() {
             self.pairing = PairingStatus::Failed {
@@ -2013,8 +2013,17 @@ impl Model {
             };
             return Vec::new();
         }
-        let address = match ServerAddress::parse(address) {
-            Ok(address) => address,
+        let parsed = ServerAddress::parse(address)
+            .map_err(PairError::from)
+            .and_then(|address| {
+                Ok(PairUri {
+                    address,
+                    code: code.parse()?,
+                    fingerprint: parse_fingerprint(fingerprint)?,
+                })
+            });
+        let to = match parsed {
+            Ok(to) => to,
             Err(error) => {
                 self.pairing = PairingStatus::Failed {
                     address: address.to_owned(),
@@ -2023,14 +2032,10 @@ impl Model {
                 return Vec::new();
             }
         };
-        self.begin_pairing(PairUri {
-            address,
-            code,
-            fingerprint,
-        })
-        .map(Effect::Request)
-        .into_iter()
-        .collect()
+        self.begin_pairing(to)
+            .map(Effect::Request)
+            .into_iter()
+            .collect()
     }
 
     /// Starts an attempt to pair with `to`: what to ask of the engine. `None`
@@ -2042,11 +2047,7 @@ impl Model {
         self.pairing = PairingStatus::InProgress {
             address: to.address.clone(),
         };
-        Some(Request::Pair {
-            address: to.address,
-            code: to.code,
-            fingerprint: to.fingerprint,
-        })
+        Some(Request::Pair(to))
     }
 
     /// The create command of session `session_id` in `workdir` (trimmed by
@@ -7363,10 +7364,11 @@ mod tests {
             PairingStatus::Failed { .. }
         ));
         // An address that does not parse fails here, before any request.
+        let fingerprint = Fingerprint::of_der(b"ca");
         let unparseable = model.dispatch(Action::Pair {
             address: " h:p ".into(),
-            code: "123456".into(),
-            fingerprint: "ab:cd".into(),
+            code: "ABCDE12345".into(),
+            fingerprint: fingerprint.to_string(),
         });
         assert!(unparseable.is_empty());
         assert!(matches!(
@@ -7374,20 +7376,36 @@ mod tests {
             PairingStatus::Failed { address, reason }
                 if address == "h:p" && reason.contains("invalid server address")
         ));
+        // So does a code or fingerprint that does not parse.
+        for (code, fingerprint) in [
+            ("123456", fingerprint.to_string()),
+            ("ABCDE12345", "ab:cd".into()),
+        ] {
+            let refused = model.dispatch(Action::Pair {
+                address: "host:7443".into(),
+                code: code.into(),
+                fingerprint,
+            });
+            assert!(refused.is_empty(), "{code}");
+            assert!(matches!(
+                pairing(&model).status,
+                PairingStatus::Failed { .. }
+            ));
+        }
 
         let pair = Action::Pair {
             address: " host:7443 ".into(),
-            code: "123456".into(),
-            fingerprint: "ab:cd".into(),
+            code: "abcde-12345".into(),
+            fingerprint: fingerprint.to_string(),
         };
         let effects = model.dispatch(pair.clone());
         assert_eq!(
             effects,
-            vec![Effect::Request(Request::Pair {
+            vec![Effect::Request(Request::Pair(PairUri {
                 address: addr("host:7443"),
-                code: "123456".into(),
-                fingerprint: "ab:cd".into(),
-            })]
+                code: "ABCDE12345".parse().unwrap(),
+                fingerprint,
+            }))]
         );
         let in_progress = PairingStatus::InProgress {
             address: addr("host:7443"),
@@ -7426,8 +7444,8 @@ mod tests {
         model.dispatch(Action::Navigate(Route::Settings));
         let to = PairUri {
             address: addr("host:7443"),
-            code: "ABCDE12345".into(),
-            fingerprint: "AB:CD".into(),
+            code: "ABCDE12345".parse().unwrap(),
+            fingerprint,
         };
         assert!(model.begin_pairing(to.clone()).is_some());
         assert_eq!(model.pairing_view().status, in_progress);

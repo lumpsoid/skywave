@@ -365,16 +365,12 @@ impl<C: Connector + 'static> Engine<C> {
 
     fn handle(&mut self, request: Request) {
         match request {
-            Request::Pair {
-                address,
-                code,
-                fingerprint,
-            } => {
+            Request::Pair(to) => {
                 let reports = self.reports.clone();
                 let connector = self.connector.clone();
                 let name = self.device_name.clone();
                 self.tasks.spawn("pairing", async move {
-                    let outcome = connector.pair(&address, &code, &fingerprint, &name).await;
+                    let outcome = connector.pair(&to, &name).await;
                     reports.send(SyncReport::Pairing(outcome));
                 });
             }

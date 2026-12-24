@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use skywave_replica::identity::Identity;
 use skywave_replica::model::ServerAddress;
-use skywave_replica::pairing::{PairError, Paired};
+use skywave_replica::pairing::{PairError, PairUri, Paired};
 use skywave_replica::transport::{Connector, ExpectedRun, Transport, TransportError};
 use skywave_replica::{LinkEndpoints, LinkOnly};
 
@@ -48,13 +48,7 @@ impl<T: Transport + 'static> Connector for FakeConnector<T> {
         (self.0)()
     }
 
-    async fn pair(
-        &self,
-        _: &ServerAddress,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> Result<Paired, PairError> {
+    async fn pair(&self, _: &PairUri, _: &str) -> Result<Paired, PairError> {
         Err(PairError::Unreachable("no network".into()))
     }
 }

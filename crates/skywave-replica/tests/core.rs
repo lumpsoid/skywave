@@ -22,11 +22,11 @@ use skywave_replica::model::{AttachedFile, AttachedImage};
 use skywave_replica::{
     Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
     ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
-    FullView, ImageType, Link, OutboxStatus, Outgoing, OwnerRequest, PairedCredentials, PairedLink,
-    PairingStatus, Pause, Query, Request, Route, RunWhen, Screen, ScreenAction, ScreenDevice,
-    ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, SearchStep, ServerAddress,
-    SessionView, SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store,
-    StoreError, TimelineItem,
+    FullView, ImageType, Link, OutboxStatus, Outgoing, OwnerRequest, PairUri, PairedCredentials,
+    PairedLink, PairingStatus, Pause, Query, Request, Route, RunWhen, Screen, ScreenAction,
+    ScreenDevice, ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, SearchStep,
+    ServerAddress, SessionView, SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState,
+    ShellView, Store, StoreError, TimelineItem,
 };
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
@@ -122,19 +122,20 @@ fn pairing_runs_through_the_seam_and_survives_restart() {
     assert!(seam.take_requests().is_none(), "one receiver");
     assert!(seam.pairing().is_none());
 
+    let fingerprint = Fingerprint::of_der(b"ca");
     let pair = Action::Pair {
         address: "srv:7443".into(),
-        code: "000000".into(),
-        fingerprint: "ab:cd".into(),
+        code: "ABCDE12345".into(),
+        fingerprint: fingerprint.to_string(),
     };
     core.dispatch(pair.clone()).unwrap();
     assert_eq!(
         drain(&requests),
-        vec![Request::Pair {
+        vec![Request::Pair(PairUri {
             address: addr("srv:7443"),
-            code: "000000".into(),
-            fingerprint: "ab:cd".into(),
-        }]
+            code: "ABCDE12345".parse().unwrap(),
+            fingerprint,
+        })]
     );
     // Nothing to retry while unpaired, even mid-pairing.
     core.dispatch(Action::RetryNow).unwrap();

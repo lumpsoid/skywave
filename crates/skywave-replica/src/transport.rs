@@ -19,7 +19,7 @@ use skywave_proto::{
 
 use crate::identity::Identity;
 use crate::model::ServerAddress;
-use crate::pairing::{PairError, Paired};
+use crate::pairing::{PairError, PairUri, Paired};
 use crate::view::{LinkFailure, LinkRejection};
 
 /// A boxed, sendable future. It exists so [`BlobBody`] stays object-safe:
@@ -96,14 +96,12 @@ pub trait Connector: Send + Sync {
         run: &ExpectedRun,
     ) -> Result<Arc<Self::Transport>, TransportError>;
 
-    /// Pairs with the server at `address` using the one-time `code`, trusting
-    /// it only if its CA has `fingerprint`; both as the user typed them,
-    /// checked before anything touches the network. Stores nothing.
+    /// Pairs with the server at `to`'s address using its one-time code,
+    /// trusting it only if its CA has `to`'s fingerprint, as `device_name`.
+    /// Stores nothing.
     fn pair(
         &self,
-        address: &ServerAddress,
-        code: &str,
-        fingerprint: &str,
+        to: &PairUri,
         device_name: &str,
     ) -> impl Future<Output = Result<Paired, PairError>> + Send;
 }

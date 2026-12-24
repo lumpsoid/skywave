@@ -13,27 +13,25 @@ use hyper::{Method, StatusCode, header};
 use rcgen::{CertificateParams, DistinguishedName, KeyPair};
 use skywave_proto::{PairRequest, PairResponse, path};
 use skywave_replica::identity::cert_fingerprint;
-use skywave_replica::pairing::parse_fingerprint;
-use skywave_replica::{
-    PairError, Paired, PairedCredentials, ServerAddress, TransportError, normalize_code,
-};
+use skywave_replica::{PairError, PairUri, Paired, PairedCredentials, TransportError};
 
 use crate::tls;
 use crate::transport::{Http, TransportConfig};
 
-/// Pairs with the server at `address` using the one-time `code`, trusting
-/// it only if its CA has `fingerprint`. Inputs are normalised and checked
-/// before anything touches the network. Nothing is stored:
+/// Pairs with the server at `to`'s address using its one-time code,
+/// trusting it only if its CA has `to`'s fingerprint. Nothing is stored:
 /// that is [`Seam::pairing_succeeded`](skywave_replica::Seam::pairing_succeeded).
 pub async fn pair(
-    address: &ServerAddress,
-    code: &str,
-    fingerprint: &str,
+    to: &PairUri,
     device_name: &str,
     config: &TransportConfig,
 ) -> Result<Paired, PairError> {
-    let code = normalize_code(code)?;
-    let expected = parse_fingerprint(fingerprint)?;
+    let PairUri {
+        address,
+        code,
+        fingerprint: expected,
+    } = to;
+    let expected = *expected;
 
     let key = KeyPair::generate().map_err(|e| PairError::Key(e.to_string()))?;
     let mut params = CertificateParams::default();
@@ -44,7 +42,7 @@ pub async fn pair(
         .and_then(|csr| csr.pem())
         .map_err(|e| PairError::Key(e.to_string()))?;
     let body = serde_json::to_vec(&PairRequest {
-        code,
+        code: code.to_string(),
         csr_pem,
         device_name: device_name.to_owned(),
     })

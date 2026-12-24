@@ -131,8 +131,8 @@ impl PairingForm {
     /// canonical form, and focuses the last, so Enter submits.
     fn fill(&mut self, uri: PairUri) {
         self.address = uri.address.to_string();
-        self.code = uri.code;
-        self.fingerprint = uri.fingerprint;
+        self.code = uri.code.to_string();
+        self.fingerprint = uri.fingerprint.to_string();
         self.focus = Field::Fingerprint;
     }
 

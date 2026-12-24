@@ -82,7 +82,7 @@ pub use model::{
     ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage, Settings, Snippet,
     SnippetId, TurnRecord, WorktreeSession,
 };
-pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_fingerprint, parse_pair_uri};
+pub use pairing::{PairCode, PairError, PairUri, Paired, parse_fingerprint, parse_pair_uri};
 pub use seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
 pub use session_search::{SearchStep, SessionSearch};
 pub use skywave_proto::PROTOCOL_VERSION;

@@ -278,7 +278,7 @@ mod tests {
         assert!(matches!(attempt, PairingAttemptView::InProgress { .. }));
         let asked: Vec<_> = synced.requests.try_iter().collect();
         assert!(
-            matches!(&asked[..], [CoreRequest::Pair { code, .. }] if *code == filled.code),
+            matches!(&asked[..], [CoreRequest::Pair(to)] if to.code.as_str() == filled.code),
             "{asked:?}"
         );
 

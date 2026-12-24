@@ -21,9 +21,9 @@ use skywave_proto::{
     UploadResult, WorkdirQuery, WriteFileRequest, WriteFileResult,
 };
 use skywave_replica::{
-    Action, BlobDownload, Core, ExpectedRun, Identity, PairError, PairedCredentials, Pairing,
-    PairingStatus, Request, Screen, Seam, ServerAddress, StagedUpload, SyncInbox, SyncReport,
-    Transport, TransportError, UploadFile,
+    Action, BlobDownload, Core, ExpectedRun, Identity, PairError, PairUri, PairedCredentials,
+    Pairing, PairingStatus, Request, Screen, Seam, ServerAddress, StagedUpload, SyncInbox,
+    SyncReport, Transport, TransportError, UploadFile,
 };
 use skywave_replica_https::{HttpsTransport, TransportConfig, pair};
 use skywave_testkit::{LinkProfile, LinkProxy, Rng, seed};
@@ -138,15 +138,18 @@ fn recv(requests: &Receiver<Request>) -> Request {
 }
 
 /// Pairs as the engine does, and has the replica's owner take the outcome.
-async fn pair_as_engine(
-    seam: &Seam,
-    address: &ServerAddress,
-    code: &str,
-    fingerprint: &str,
-    device_name: &str,
-) {
-    let outcome = pair(address, code, fingerprint, device_name, &config()).await;
+async fn pair_as_engine(seam: &Seam, to: &PairUri, device_name: &str) {
+    let outcome = pair(to, device_name, &config()).await;
     SyncInbox::new(seam.clone()).take(SyncReport::Pairing(outcome));
+}
+
+/// What to pair with, from what `skywaved pair` printed.
+fn to(address: &ServerAddress, code: &str, fingerprint: &str) -> PairUri {
+    PairUri {
+        address: address.clone(),
+        code: code.parse().unwrap(),
+        fingerprint: fingerprint.parse().unwrap(),
+    }
 }
 
 async fn read_all(mut download: BlobDownload) -> Vec<u8> {
@@ -177,15 +180,10 @@ async fn pair_then_talk_to_the_server_until_revoked() {
         fingerprint: fx.fingerprint(),
     })
     .unwrap();
-    let Request::Pair {
-        address,
-        code,
-        fingerprint,
-    } = recv(&requests)
-    else {
+    let Request::Pair(to) = recv(&requests) else {
         panic!("expected a pair request");
     };
-    pair_as_engine(&seam, &address, &code, &fingerprint, "test laptop").await;
+    pair_as_engine(&seam, &to, "test laptop").await;
     assert!(matches!(recv(&requests), Request::Connect(_)));
     assert!(
         matches!(core.screen(), Screen::SessionList(_)),
@@ -599,7 +597,7 @@ async fn paired_transport(fx: &Fixture) -> HttpsTransport {
 /// The credentials of a device freshly paired with `fx`.
 async fn paired_identity(fx: &Fixture) -> PairedCredentials {
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     assert_eq!(paired.address, fx.addr);
@@ -951,7 +949,7 @@ async fn a_connect_slower_than_the_connect_timeout_times_out() {
 async fn workdir_reads_reach_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1061,7 +1059,7 @@ async fn workdir_reads_reach_a_real_server() {
 async fn worktrees_reach_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1078,7 +1076,7 @@ async fn worktrees_reach_a_real_server() {
 async fn workdir_download_reaches_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1143,7 +1141,7 @@ async fn workdir_download_reaches_a_real_server() {
 async fn workdir_write_reaches_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1247,12 +1245,12 @@ async fn wrong_fingerprint_is_refused_before_the_code_is_sent() {
     let mut wrong = fx.identity.ca_fingerprint().to_hex();
     wrong.replace_range(0..2, if wrong.starts_with("00") { "11" } else { "00" });
 
-    let err = pair(&fx.addr, &code, &wrong, "laptop", &config())
+    let err = pair(&to(&fx.addr, &code, &wrong), "laptop", &config())
         .await
         .unwrap_err();
     assert_eq!(err, PairError::FingerprintMismatch);
 
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     assert_eq!(paired.address, fx.addr);
@@ -1264,13 +1262,13 @@ async fn wrong_fingerprint_is_refused_before_the_code_is_sent() {
 async fn server_certificate_must_cover_the_typed_address() {
     let fx = Fixture::start_with(&["localhost"]).await;
     let code = fx.issue_code().code.to_string();
-    let err = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let err = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap_err();
     assert!(matches!(err, PairError::BadServerCertificate(_)), "{err:?}");
 
     let by_name: ServerAddress = format!("localhost:{}", fx.port).parse().unwrap();
-    let paired = pair(&by_name, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&by_name, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     assert_eq!(paired.address, by_name);
@@ -1286,7 +1284,7 @@ async fn a_paired_device_tells_identity_faults_from_transient_ones() {
     let fx = Fixture::start_with(&["localhost"]).await;
     let by_name: ServerAddress = format!("localhost:{}", fx.port).parse().unwrap();
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&by_name, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&by_name, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1328,13 +1326,13 @@ async fn wrong_code_then_rate_limit() {
     let addr: ServerAddress = format!("localhost:{}", fx.port).parse().unwrap();
     let fp = fx.fingerprint().to_lowercase().replace(':', "");
     for _ in 0..5 {
-        let err = pair(&addr, "ZZZZZ-ZZZZZ", &fp, "laptop", &config())
+        let err = pair(&to(&addr, "ZZZZZ-ZZZZZ", &fp), "laptop", &config())
             .await
             .unwrap_err();
         assert_eq!(err, PairError::CodeRejected);
         assert!(err.to_string().contains("not accepted"), "{err}");
     }
-    let err = pair(&addr, "ZZZZZ-ZZZZZ", &fp, "laptop", &config())
+    let err = pair(&to(&addr, "ZZZZZ-ZZZZZ", &fp), "laptop", &config())
         .await
         .unwrap_err();
     let PairError::RateLimited {
@@ -1354,22 +1352,15 @@ async fn bad_input_is_reported_on_the_pairing_screen() {
     let mut core = Core::open_detached(data.path()).unwrap();
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
-    // Port 9 (discard) is never contacted: the code is malformed.
+    // Port 9 (discard) is never contacted: the code is malformed, so the
+    // engine is not even asked.
     core.dispatch(Action::Pair {
         address: "127.0.0.1:9".into(),
         code: "ABC".into(),
         fingerprint: "00".repeat(32),
     })
     .unwrap();
-    let Request::Pair {
-        address,
-        code,
-        fingerprint,
-    } = recv(&requests)
-    else {
-        panic!("expected a pair request");
-    };
-    pair_as_engine(&seam, &address, &code, &fingerprint, "laptop").await;
+    assert!(requests.try_recv().is_err(), "nothing asked of the engine");
     let Screen::Pairing(view) = core.screen() else {
         panic!("expected the pairing screen");
     };

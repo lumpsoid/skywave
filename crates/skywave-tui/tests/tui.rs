@@ -32,7 +32,7 @@ use skywave_proto::{
 use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
     Action, ApprovalId, Ask, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core,
-    Decision, Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, OwnerRequest,
+    Decision, Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, OwnerRequest, PairUri,
     PairedCredentials, PairedLink, Request, Route, RunWhen, Screen, Seam, Seq, SessionId,
     TimelineItem, WorkdirPane,
 };
@@ -386,11 +386,11 @@ fn pairing_form_dispatches_pair_then_shows_progress_and_success() {
     assert_eq!(action, Some(expected));
     assert_eq!(
         h.drain_requests(),
-        vec![Ask::Engine(Request::Pair {
+        vec![Ask::Engine(Request::Pair(PairUri {
             address: "srv:7443".parse().unwrap(),
-            code: "ABCDE12345".into(),
-            fingerprint: FP.into(),
-        })]
+            code: "ABCDE12345".parse().unwrap(),
+            fingerprint: FP.parse().unwrap(),
+        }))]
     );
     assert_contains(&h.screen(), "Pairing with srv:7443…");
 

@@ -30,8 +30,8 @@ use skywave_proto::{
 use skywave_replica::{
     Action, Backoff, BlobBody, BlobChange, BlobDownload, BlobPolicy, BlobState, BlobStatus,
     BoxFuture, Connector, Core, DeviceRef, Entry, ExpectedRun, FullView, Identity, Link,
-    LinkEndpoints, LinkOnly, PairError, Paired, Screen, Seam, ServerAddress, Store, TimelineItem,
-    Transport, TransportError, blob_dir,
+    LinkEndpoints, LinkOnly, PairError, PairUri, Paired, Screen, Seam, ServerAddress, Store,
+    TimelineItem, Transport, TransportError, blob_dir,
 };
 use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
@@ -464,14 +464,8 @@ impl Connector for Spy {
         })))
     }
 
-    async fn pair(
-        &self,
-        address: &ServerAddress,
-        code: &str,
-        fingerprint: &str,
-        device_name: &str,
-    ) -> Result<Paired, PairError> {
-        https().pair(address, code, fingerprint, device_name).await
+    async fn pair(&self, to: &PairUri, device_name: &str) -> Result<Paired, PairError> {
+        https().pair(to, device_name).await
     }
 }
 

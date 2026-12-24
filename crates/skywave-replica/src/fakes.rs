@@ -16,7 +16,7 @@ use skywave_proto::{
 use crate::client::{Core, lock};
 use crate::identity::Identity;
 use crate::model::ServerAddress;
-use crate::pairing::{PairError, Paired};
+use crate::pairing::{PairError, PairUri, Paired};
 use crate::seam::{OwnerRequest, Request, Seam};
 use crate::store::Store;
 use crate::transport::{
@@ -269,13 +269,7 @@ impl Connector for Offline {
         Err(TransportError::Unreachable("no network".into()))
     }
 
-    async fn pair(
-        &self,
-        _: &ServerAddress,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> Result<Paired, PairError> {
+    async fn pair(&self, _: &PairUri, _: &str) -> Result<Paired, PairError> {
         Err(PairError::Unreachable("no network".into()))
     }
 }

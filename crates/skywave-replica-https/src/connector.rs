@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use skywave_replica::{
-    Connector, ExpectedRun, Identity, PairError, Paired, ServerAddress, TransportError,
+    Connector, ExpectedRun, Identity, PairError, PairUri, Paired, ServerAddress, TransportError,
 };
 
 use crate::pairing::pair;
@@ -35,13 +35,7 @@ impl Connector for HttpsConnector {
         Ok(Arc::new(transport))
     }
 
-    async fn pair(
-        &self,
-        address: &ServerAddress,
-        code: &str,
-        fingerprint: &str,
-        device_name: &str,
-    ) -> Result<Paired, PairError> {
-        pair(address, code, fingerprint, device_name, &self.config).await
+    async fn pair(&self, to: &PairUri, device_name: &str) -> Result<Paired, PairError> {
+        pair(to, device_name, &self.config).await
     }
 }

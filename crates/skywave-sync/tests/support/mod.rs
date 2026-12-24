@@ -23,7 +23,7 @@ use skywave_proto::{
 };
 use skywave_replica::{
     Action, ApprovalStatus, Backoff, Connector, Core, DeviceId, DeviceRef, Entry, ExpectedRun,
-    Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, Paired, Screen, Seam,
+    Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, PairUri, Paired, Screen, Seam,
     ServerAddress, SessionRow, SessionView, TimelineItem, Transport, TransportError,
 };
 use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
@@ -731,16 +731,8 @@ where
         )))
     }
 
-    async fn pair(
-        &self,
-        address: &ServerAddress,
-        code: &str,
-        fingerprint: &str,
-        device_name: &str,
-    ) -> Result<Paired, PairError> {
-        self.https
-            .pair(address, code, fingerprint, device_name)
-            .await
+    async fn pair(&self, to: &PairUri, device_name: &str) -> Result<Paired, PairError> {
+        self.https.pair(to, device_name).await
     }
 }
 
