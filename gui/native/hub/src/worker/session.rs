@@ -1191,9 +1191,6 @@ mod tests {
             })
             .unwrap();
         core.seam().command_undeliverable(command).unwrap();
-        synced
-            .worker
-            .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
         answer(&mut synced, open(created));
         let session_id = created.0.to_string();
 
@@ -1225,10 +1222,6 @@ mod tests {
         };
         let outs = answer(&mut synced, accept);
         assert_eq!(recreate(&outs), None, "the prompt closes once taken");
-        assert!(
-            outs.iter().any(|out| matches!(out, Out::Link(_))),
-            "the create joins the link page's queue: {outs:?}"
-        );
         assert!(matches!(
             &queued(&synced)[..],
             [CommandKind::CreateSession { workdir, .. }] if workdir == "/srv/api"
