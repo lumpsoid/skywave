@@ -18204,10 +18204,10 @@ mod tests {
         f.dispatch(view_subagent(n.sid, Some(n.m)));
         assert_eq!(shown(&f), Some(n.a));
 
-        // Opening the session again, or leaving it, shows the main view.
-        f.open(n.sid);
-        assert_eq!(shown(&f), None);
-        f.dispatch(view_subagent(n.sid, Some(n.a)));
+        // Opening the session shown again keeps its view (a page back from a
+        // cover); leaving it, then opening it, shows the main view.
+        assert_eq!(f.dispatch(Action::OpenSession(n.sid)), []);
+        assert_eq!(shown(&f), Some(n.a));
         f.dispatch(Action::Navigate(Route::Settings));
         f.open(n.sid);
         assert_eq!(shown(&f), None);
