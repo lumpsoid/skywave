@@ -1923,16 +1923,15 @@ low-fps live mode for good links.
 
 A session's search and the search over every session are one page with a
 scope. Its controller (`skywave_pages::pages::search`, D72) holds the query
-and the newest results; the engine runs each search (`Request::Search`). A hit opens its session at the item, and the in-place
+and the newest results; the worker runs each search, a session a step. A hit opens its session at the item, and the in-place
 search marks the matches there, so the results only lead into a session.
 
 - **One system for both scopes.** What is searched, the cap, the order and
   the partial note are the same whichever scope is open, so they cannot
   drift apart.
-- **The lock per session.** Each session's timeline is built under the state
-  lock, one session at a time. Matching and reading downloaded outputs happen
-  outside it. A long search takes the lock in pieces, so sync is not stalled
-  for its whole length.
+- **A session per step.** The worker searches one session per step, when
+  nothing else is queued, so sync and the pages wait at most one session's
+  search. A new query, scope, close or stop drops the search under way.
 - **Bounded.** At most 200 item hits (`search::SEARCH_HITS_MAX`), with `more`
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and
@@ -2263,11 +2262,17 @@ page's failure shows as a snackbar over another.
 **Rejected:**
 - A sync engine inside the core, or a replica it writes behind its own lock,
   as exceptions to C5 and C7 (user decision): they describe the code before
-  the refactor. A page's long work (a large search) that would hold up the
-  worker, and so the link, becomes a job (C9). Giving this device's free space
-  back is not one: a `VACUUM` on another thread would still hold the one
-  connection, and so the worker. It runs on the worker in short steps, each a
-  request of its own.
+  the refactor. A page's long work that would hold up the worker, and so the
+  link, becomes a job (C9) when its length lies outside the replica: the
+  server, a file, a small copy. Work whose length is reading the replica is
+  not one. Its copy would itself be read on the worker, and a read on another
+  thread would still hold the one connection. Giving this device's free space
+  back, reading its storage report, and the search page's search (D66) run on
+  the worker in short steps. The search takes one session a step, whenever
+  nothing else is queued. Measured on a real replica (174 MB, 135k events,
+  119 MB of event JSON, 332 sessions, largest 4.5 MB), a copy would decode all
+  119 MB at once, while a step reads one session. (Amended 2026-12-24,
+  coreaudit-04, the user.)
 - Keeping the timeline diffs as an exception from the start (user decision):
   one shape first, and an optimization only where it is shown to be needed.
 - Controllers inside the replica crate: the TUI would carry the GUI's pages.

@@ -1,9 +1,10 @@
 //! The search page: a query over every session, or over the one the page was
 //! opened from.
 //!
-//! The page keeps the query, the scope and the last answer; the engine runs
-//! each search, as it reads whole histories. What matches is
-//! [`skywave_replica::engine::search`]'s.
+//! The page keeps the query, the scope, the search under way and the last
+//! answer. A search reads whole histories, so it runs a session a step
+//! ([`SearchPage::step`]), whenever the page's holder has nothing else to
+//! do. What matches is [`skywave_replica::engine::search`]'s.
 
 use std::ops::Range;
 
@@ -12,7 +13,7 @@ use skywave_present::format::activity_label;
 use skywave_present::search_hits;
 use skywave_present::text::clean_line;
 use skywave_replica::engine::search::{SessionHit, SessionsFound};
-use skywave_replica::{Core, Query, Request, Seq, SessionId};
+use skywave_replica::{Core, Query, SearchStep, Seq, SessionId, SessionSearch};
 
 /// What the search page shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,8 +22,8 @@ pub struct SearchScreen {
     pub scope: Option<Scope>,
     /// The query as last typed.
     pub query: String,
-    /// How the search went: `searching…`, `3 matches · 2 outputs not
-    /// downloaded`, or why it failed. `None` without a query.
+    /// How the search went: `searching…` or `3 matches · 2 outputs not
+    /// downloaded`. `None` without a query.
     pub status: Option<String>,
     /// The query `hits` answer: it lags `query` until the next answer.
     pub found_query: String,
@@ -62,9 +63,6 @@ pub struct SearchModules<'a> {
 pub struct SearchPage {
     /// Kept over a close: the page opens again with it.
     query: String,
-    /// Id of the latest search asked for. Kept over a close and never reused,
-    /// so a late answer fits no later page.
-    last_req: u64,
     state: State,
 }
 
@@ -80,10 +78,10 @@ struct Opened {
     /// The `Open` that showed the page; only its own `Close` ends it.
     visit: u32,
     scope: Option<SessionId>,
-    /// The search under way.
-    asked: Option<u64>,
+    /// The search under way, for the query held: typing starts another.
+    running: Option<SessionSearch>,
     /// The last answer in this scope, and the query it is to.
-    found: Option<(Query, Result<SessionsFound, String>)>,
+    found: Option<(Query, SessionsFound)>,
     /// The screen last answered with.
     shown: Option<SearchScreen>,
 }
@@ -106,18 +104,19 @@ impl SearchPage {
         let mut open = Box::new(Opened {
             visit,
             scope: scope.filter(|&id| modules.core.session_title(id).is_some()),
-            asked: None,
+            running: None,
             found: None,
             shown: None,
         });
-        open.ask(&self.query, &mut self.last_req, modules.core);
-        let screen = open.answer(&self.query, &mut self.last_req, modules.core, now);
+        open.start(&self.query, modules.core);
+        let screen = open.answer(&self.query, modules.core, now);
         self.state = State::Open(open);
         screen
     }
 
-    /// Closes the page if `visit` is the one it was opened for; a `Close` that
-    /// comes after the next `Open` changes nothing. The query stays.
+    /// Closes the page if `visit` is the one it was opened for, dropping the
+    /// search under way; a `Close` that comes after the next `Open` changes
+    /// nothing. The query stays.
     pub fn close(&mut self, visit: u32) {
         if matches!(&self.state, State::Open(open) if open.visit == visit) {
             self.state = State::Closed;
@@ -128,9 +127,16 @@ impl SearchPage {
         matches!(self.state, State::Open(_))
     }
 
+    /// Whether a search is under way: its holder then takes its next
+    /// [`step`](SearchPage::step) once nothing else waits.
+    pub fn searching(&self) -> bool {
+        matches!(&self.state, State::Open(open) if open.running.is_some())
+    }
+
     /// Searches for `query`, also when it is the one already searched, as the
-    /// sessions may have changed. The hits shown stay until the answer; an
-    /// empty query drops them. `None` while closed.
+    /// sessions may have changed; the search under way is dropped. The hits
+    /// shown stay until the new search is over; an empty query drops them.
+    /// `None` while closed.
     pub fn search(
         &mut self,
         query: &str,
@@ -141,8 +147,8 @@ impl SearchPage {
             return None;
         };
         self.query = clean_query(query);
-        open.ask(&self.query, &mut self.last_req, modules.core);
-        Some(open.answer(&self.query, &mut self.last_req, modules.core, now))
+        open.start(&self.query, modules.core);
+        Some(open.answer(&self.query, modules.core, now))
     }
 
     /// Drops the scope and searches every session. Without a scope nothing
@@ -156,29 +162,37 @@ impl SearchPage {
             return None;
         };
         if open.scope.is_some() {
-            open.widen(&self.query, &mut self.last_req, modules.core);
+            open.widen(&self.query, modules.core);
         }
-        Some(open.answer(&self.query, &mut self.last_req, modules.core, now))
+        Some(open.answer(&self.query, modules.core, now))
     }
 
-    /// Takes the answer to search `req`; one to an older search changes
-    /// nothing. `None` while closed, and when the screen is the one already
-    /// shown.
-    pub fn searched(
-        &mut self,
-        req: u64,
-        result: Result<SessionsFound, String>,
-        modules: SearchModules<'_>,
-        now: i64,
-    ) -> Option<SearchScreen> {
-        if let State::Open(open) = &mut self.state
-            && open.asked == Some(req)
-        {
-            open.asked = None;
-            // Typing asks anew, so the search under way is for the query held.
-            open.found = Some((Query::new(&self.query), result));
+    /// Searches the next session of the search under way
+    /// ([`Core::search_step`]); after the last, its answer replaces the hits.
+    /// Nothing while closed or with no search under way. Only the last step
+    /// changes the screen, which [`SearchPage::synced`] then answers with.
+    pub fn step(&mut self, modules: SearchModules<'_>) {
+        let State::Open(open) = &mut self.state else {
+            return;
+        };
+        let Some(search) = &mut open.running else {
+            return;
+        };
+        match modules.core.search_step(search) {
+            SearchStep::More => {}
+            SearchStep::Done(found) => {
+                open.running = None;
+                open.found = Some((Query::new(&self.query), found));
+            }
         }
-        self.synced(modules, now)
+    }
+
+    /// Drops the search under way, as the app is closing; what the page
+    /// shows stays.
+    pub fn stop(&mut self) {
+        if let State::Open(open) = &mut self.state {
+            open.running = None;
+        }
     }
 
     /// The screen after the replica changed or time passed; `None` while
@@ -188,39 +202,32 @@ impl SearchPage {
             return None;
         };
         let before = open.shown.take();
-        let next = open.answer(&self.query, &mut self.last_req, modules.core, now);
+        let next = open.answer(&self.query, modules.core, now);
         (before.as_ref() != Some(&next)).then_some(next)
     }
 }
 
 impl Opened {
-    /// Asks for `query`'s hits; the answer to an earlier search is no longer
-    /// waited for.
-    fn ask(&mut self, query: &str, last_req: &mut u64, core: &Core) {
+    /// Starts searching for `query`, in place of the search under way.
+    fn start(&mut self, query: &str, core: &Core) {
         if query.is_empty() {
-            self.asked = None;
+            self.running = None;
             self.found = None;
             return;
         }
-        *last_req += 1;
-        self.asked = Some(*last_req);
-        core.request(Request::Search {
-            req: *last_req,
-            query: Query::new(query),
-            scope: self.scope,
-        });
+        self.running = Some(core.search(Query::new(query), self.scope));
     }
 
     /// Searches every session from now on. The hits were the old scope's.
-    fn widen(&mut self, query: &str, last_req: &mut u64, core: &Core) {
+    fn widen(&mut self, query: &str, core: &Core) {
         self.scope = None;
         self.found = None;
-        self.ask(query, last_req, core);
+        self.start(query, core);
     }
 
     /// The page as the replica now has it, kept as the last answer. A scope
     /// whose session is gone becomes every session.
-    fn answer(&mut self, query: &str, last_req: &mut u64, core: &Core, now: i64) -> SearchScreen {
+    fn answer(&mut self, query: &str, core: &Core, now: i64) -> SearchScreen {
         let scope = self.scope.and_then(|session| {
             core.session_title(session).map(|title| Scope {
                 session,
@@ -228,15 +235,15 @@ impl Opened {
             })
         });
         if scope.is_none() && self.scope.is_some() {
-            self.widen(query, last_req, core);
+            self.widen(query, core);
         }
         let now = DateTime::<Utc>::from_timestamp(now, 0).unwrap_or_default();
         let (found_query, hits) = match &self.found {
-            Some((query, Ok(found))) => (
+            Some((query, found)) => (
                 query.as_str().to_owned(),
                 found.hits.iter().map(|it| hit(it, query, now)).collect(),
             ),
-            Some((_, Err(_))) | None => (String::new(), Vec::new()),
+            None => (String::new(), Vec::new()),
         };
         let screen = SearchScreen {
             scope,
@@ -250,14 +257,13 @@ impl Opened {
     }
 
     fn status(&self) -> Option<String> {
-        let found = self.found.as_ref().map(|(_, result)| result.as_ref());
-        let went = match (self.asked, found) {
+        let found = self.found.as_ref().map(|(_, found)| found);
+        let went = match (&self.running, found) {
             (Some(_), _) => "searching…".to_owned(),
-            (None, Some(Ok(found))) => search_hits::count_label(found),
-            (None, Some(Err(error))) => format!("The search failed: {}", clean_line(error)),
+            (None, Some(found)) => search_hits::count_label(found),
             (None, None) => return None,
         };
-        let partial = found.and_then(Result::ok).and_then(search_hits::partial);
+        let partial = found.and_then(search_hits::partial);
         Some(match partial {
             Some(partial) => format!("{went} · {partial}"),
             None => went,

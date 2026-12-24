@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use skywave_replica::SyncReport;
 use tokio::runtime::{self, Runtime};
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use tokio::time;
@@ -26,9 +27,9 @@ impl WorkerThread {
     /// `requests`. The caller makes the two, as the core reports to the queue
     /// ([`sync_reports`]) before there is a worker. Every signal the worker
     /// answers with goes to `emit`. A panic is caught there and its message sent to `failed`,
-    /// and nothing queued after it is answered. While nothing is queued and
-    /// [`Worker::next_wake`] names a time, the thread answers
-    /// [`Request::Wake`] once it comes.
+    /// and nothing queued after it is answered. While nothing is queued, the
+    /// thread answers [`Request::Wake`] once the time [`Worker::next_wake`]
+    /// names comes, and before that the work [`Worker::due_step`] names.
     pub(crate) fn start(
         mut worker: Worker,
         queue: UnboundedSender<Request>,
@@ -87,15 +88,29 @@ impl WorkerThread {
     }
 }
 
-/// The next request to answer: the next one queued, or [`Request::Wake`] if
-/// the time [`Worker::next_wake`] names comes first. `None` once the queue is
-/// closed and empty.
+/// The next request to answer, in this order: the next one queued;
+/// [`Request::Wake`] if the time [`Worker::next_wake`] names has come; the
+/// work [`Worker::due_step`] names; else the next one queued or the wake,
+/// whichever comes first. `None` once the queue is closed and empty.
 fn next(
     worker: &Worker,
     requests: &mut UnboundedReceiver<Request>,
     timer: &Runtime,
 ) -> Option<Request> {
-    let Some(wake) = worker.next_wake(Instant::now()) else {
+    match requests.try_recv() {
+        Ok(request) => return Some(request),
+        Err(TryRecvError::Disconnected) => return None,
+        Err(TryRecvError::Empty) => {}
+    }
+    let now = Instant::now();
+    let wake = worker.next_wake(now);
+    if wake.is_some_and(|wake| wake <= now) {
+        return Some(Request::Wake(now));
+    }
+    if let Some(step) = worker.due_step() {
+        return Some(step);
+    }
+    let Some(wake) = wake else {
         return requests.blocking_recv();
     };
     timer
@@ -131,6 +146,7 @@ mod tests {
     use super::super::probe::{self, ProbeIntent, ProbeShown};
     use super::super::tests::Replica;
     use super::*;
+    use crate::signals::SearchIntent;
 
     const AT_SEVEN: Clock = Clock(|| Ok(7));
 
@@ -182,6 +198,42 @@ mod tests {
         drop(queue);
         report(SyncReport::OutboxChanged);
         assert!(requests.blocking_recv().is_none());
+    }
+
+    /// A search goes a session a step, and only while nothing is queued.
+    #[test]
+    fn a_queued_request_is_answered_before_a_search_step() {
+        let replica = Replica::new();
+        let mut worker = replica.worker(AT_SEVEN);
+        let timer = runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (queue, mut requests) = unbounded_channel();
+        let open = SearchIntent::Open {
+            epoch: 0,
+            visit: 1,
+            session_id: None,
+            query: Some("fox".into()),
+        };
+        worker.answer(Request::Search(open));
+        queue.send(Request::Probe(ProbeIntent::Add)).unwrap();
+
+        let first = next(&worker, &mut requests, &timer);
+        assert!(
+            matches!(first, Some(Request::Probe(ProbeIntent::Add))),
+            "{first:?}"
+        );
+        let second = next(&worker, &mut requests, &timer).unwrap();
+        assert!(matches!(second, Request::SearchStep), "{second:?}");
+        worker.answer(second);
+        assert!(
+            worker.due_step().is_none(),
+            "no session to search: one step"
+        );
+
+        drop(queue);
+        assert!(next(&worker, &mut requests, &timer).is_none());
     }
 
     #[test]

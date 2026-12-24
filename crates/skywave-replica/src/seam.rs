@@ -27,14 +27,12 @@ use crate::client::{Core, CoreError, State, lock};
 use crate::engine::downloads::Queue;
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
-use crate::engine::search::Query;
 use crate::identity::{PairedCredentials, Pairing};
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
-use crate::searcher::Searcher;
 use crate::store::{Applied, DeviceScanStep, LogCheck, Reclaim, StoreError};
 use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
@@ -180,15 +178,6 @@ pub enum Request {
         index: Arc<LineIndex>,
         window: Range<u32>,
     },
-    /// Search every session for `query`, or only `scope`, for the search page,
-    /// off the owner's thread: it reads whole histories. Needs no server.
-    /// Reported as a `SyncReport::Answer` to `req`, which goes to the page and
-    /// is not stored.
-    Search {
-        req: u64,
-        query: Query,
-        scope: Option<SessionId>,
-    },
     /// Store what `source` names for a draft to carry
     /// ([`attach`](crate::attachment::attach)), for the session page, off the
     /// owner's thread: an image is decoded and shrunk. Needs no server. Reported
@@ -233,8 +222,6 @@ pub struct EngineStart {
     pub server: Option<LinkServer>,
     /// The blobs to download.
     pub downloads: Queue,
-    /// Searches the sessions ([`Request::Search`]).
-    pub searcher: Searcher,
 }
 
 impl Seam {
@@ -263,7 +250,6 @@ impl Seam {
             data_dir: self.data_dir(),
             server: self.link_server(),
             downloads,
-            searcher: self.core.searcher(),
         }
     }
 

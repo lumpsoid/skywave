@@ -96,8 +96,12 @@ pub(crate) enum Request {
     /// The time [`Worker::next_wake`] asked for came, at the instant given:
     /// what waited on a pause is due, a draft or a read mark.
     Wake(Instant),
-    /// The hub is closing: save what must be saved. The last request, but
-    /// for what sync may still report.
+    /// Search the next session of the search page's search. Queued by no
+    /// one: the thread asks for it while nothing else waits
+    /// ([`Worker::due_step`]).
+    SearchStep,
+    /// The hub is closing: save what must be saved, drop the search under
+    /// way. The last request, but for what sync may still report.
     Stop,
     Approvals(ApprovalsIntent),
     Crop(CropIntent),
@@ -317,8 +321,12 @@ impl Worker {
                 session::wake(shared, &mut pages.session, now);
                 Vec::new()
             }
+            Request::SearchStep => search::step(shared, &mut pages.search, self.clock)
+                .into_iter()
+                .collect(),
             Request::Stop => {
                 session::away(shared, &mut pages.session, now);
+                pages.search.stop();
                 Vec::new()
             }
             Request::Booted => {
@@ -367,12 +375,6 @@ impl Worker {
                 req,
                 answer: PageAnswer::LinesRead(result),
             }) => crop::lines_read(shared, &mut pages.crop, req, result)
-                .into_iter()
-                .collect(),
-            Request::Sync(SyncReport::Answer {
-                req,
-                answer: PageAnswer::Searched(result),
-            }) => search::searched(shared, &mut pages.search, req, result, self.clock)
                 .into_iter()
                 .collect(),
             Request::Sync(SyncReport::Answer {
@@ -460,6 +462,12 @@ impl Worker {
     /// while nothing waits.
     pub(crate) fn next_wake(&self, now: Instant) -> Option<Instant> {
         session::next_wake(&self.shared, &self.pages.session, now)
+    }
+
+    /// Work to do while nothing is queued: [`Request::SearchStep`] while the
+    /// search page has a search under way. `None` while there is none.
+    pub(crate) fn due_step(&self) -> Option<Request> {
+        self.pages.search.searching().then_some(Request::SearchStep)
     }
 }
 

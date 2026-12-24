@@ -25,7 +25,6 @@ use skywave_proto::{
 
 use crate::attachment::Attached;
 use crate::engine::downloads::{BlobFacts, BlobQueueChange};
-use crate::engine::search::SessionsFound;
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobLease, BlobRecord, BlobRefusal, BlobStatus, CropSource, OutboxFile,
@@ -181,8 +180,6 @@ pub enum PageAnswer {
     /// To [`Request::ReadLines`](crate::Request::ReadLines): each line's text
     /// ([`LineIndex::texts`]).
     LinesRead(Result<Vec<String>, String>),
-    /// To [`Request::Search`](crate::Request::Search).
-    Searched(Result<SessionsFound, String>),
     /// To [`Request::PrepareAttachment`](crate::Request::PrepareAttachment).
     AttachmentPrepared(Result<Attached, String>),
 }

@@ -25,6 +25,7 @@ use crate::action::{Action, Route};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
 use crate::engine::projection::{blob_refs, is_notable};
+use crate::engine::search::SearchTarget;
 use crate::identity::{Identity, Pairing, cert_fingerprint};
 use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
@@ -143,16 +144,6 @@ struct Title {
     named: bool,
     /// This device's latest rename, until its effect is in the replica.
     rename: Option<Outgoing>,
-}
-
-/// A session a search looks through.
-pub(crate) struct SearchTarget {
-    pub id: SessionId,
-    pub title: String,
-    /// `title` is a name the user gave, not the session's first prompt.
-    pub named: bool,
-    pub workdir: Option<String>,
-    pub last_activity: DateTime<Utc>,
 }
 
 /// The screen shown, with what only that screen keeps: leaving it drops

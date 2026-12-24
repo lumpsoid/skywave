@@ -1072,8 +1072,8 @@ D9. The server owns a CA; every device holds a certificate it signed.
 
 `skywave-replica`. `Core::open(data_dir, requests)`, `dispatch(Action)`,
 `changes()`, its reads (`screen()`, `link_facts()`, `attention()` and the
-narrower views the GUI's pages use) and `searcher()` (its search blocks, see **Search**
-below). The core runs nothing itself: no runtime, no thread, and it pushes
+narrower views the GUI's pages use) and `search()` with `search_step()` (a
+session a step, see **Search** below). The core runs nothing itself: no runtime, no thread, and it pushes
 nothing. The state machine (`Model`) does no I/O: the network tasks receive
 `Request`s and report results as `SyncReport`s to the replica's owner,
 `SyncInbox` (see **Sync engine**); every report is persisted, and the head
@@ -1928,12 +1928,17 @@ no longer decodes rather than failing.
   failed answer shows on the page until the user's next one. Open on an item
   goes to its session, and back from there returns to the page, unless that
   session lay under it.
-- **Search** (`Searcher::search(query, scope)`, D66) finds the hits in every
+- **Search** (`Core::search(query, scope)`, D66) finds the hits in every
   session (`None`) or in one. The core has no screen for it: the GUI's page is
   on the worker (**Search page** below), and the TUI has only its own `/`
-  search of a timeline. Each session's timeline is built under the state lock, one
-  session at a time; matching and reading downloaded outputs happen outside
-  it, so sync is not stalled by a long search. One hit per item, from the main
+  search of a timeline. It returns a `SessionSearch`, which its holder takes a
+  session at a time (`Core::search_step`, `More` until `Done(SessionsFound)`),
+  as with the device report: copying the sessions out to search on another
+  thread would itself read them all on the owner (D72). Each step builds one
+  session's timeline under the state lock; matching and reading downloaded
+  outputs happen outside it. A session that can't be read is skipped with a
+  warning, so a search can't fail. What is kept is
+  `engine::search::Gathering`'s, a pure rule. One hit per item, from the main
   timeline's `Logged` items only (no subagent items, no pending ones); a
   session hit when its name (one the user gave) or workdir matches. At most
   `engine::search::SEARCH_HITS_MAX` (200) item hits, and `more` says the search stopped
@@ -2506,7 +2511,9 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   core must be let go of first. The hub task tells it when the app comes on screen or leaves it; leaving,
   and `Request::Stop`, save the session page's draft at once. It wakes itself for what is due without input:
   while nothing is queued its thread waits until `Worker::next_wake` (the session page's draft, once its
-  typing paused), then answers `Request::Wake` with that instant. Its panic is
+  typing paused), then answers `Request::Wake` with that instant. Before it
+  waits, it takes the work `Worker::due_step` names (a step of the search
+  page's search), one step per turn, so anything queued goes first. Its panic is
   caught on its thread and fails the hub like the engine's. Each
   page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`
@@ -2654,8 +2661,12 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   accept, Esc closes.
 - **Search page** (D66). A page on the worker (`skywave_pages::pages::search`,
   `SearchIntent` and `SearchShown`), Dart's `SearchRoute`. The field sends its
-  text 250 ms after typing pauses (`searchAfter`); each search is the engine's
-  `Request::Search`, and only the newest one's answer is kept. It runs again
+  text 250 ms after typing pauses (`searchAfter`); each search replaces the
+  one under way, which the page holds. The worker takes a step of it
+  (`Request::SearchStep`, one session) whenever nothing else is queued, so
+  sync and the other pages wait at most one session's search; the page shows
+  `searching…` until the last step, then its hits. A sync does not restart it.
+  A close or `Request::Stop` drops it. It runs again
   when the page opens, its scope changes or nothing covers it any more. A row
   is the snippet with its marks, the kind, the session and the time:
   `skywave_present::search_hits` words the kind, cuts the snippet round the

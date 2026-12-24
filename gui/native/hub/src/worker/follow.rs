@@ -544,6 +544,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SearchIntent::Search { .. }
             | SearchIntent::SearchEverywhere,
         )
+        | Request::SearchStep
         | Request::Booted
         | Request::Link(_)
         | Request::Pairing(_)

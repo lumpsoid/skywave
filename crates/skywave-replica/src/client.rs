@@ -15,12 +15,13 @@ use crate::attachment::attachment_path;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
+use crate::engine::search::Query;
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
 use crate::pairing::PairUri;
 use crate::seam::{EngineStart, LinkServer, Request, Seam};
-use crate::searcher::Searcher;
+use crate::session_search::{SearchStep, SessionSearch};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
 use crate::store::{Db, DeviceScan, DeviceScanStep, Store, StoreError};
@@ -526,9 +527,24 @@ impl Core {
         lock(&self.shared.state).model.can_go_back()
     }
 
-    /// What searches the sessions, off this thread.
-    pub fn searcher(&self) -> Searcher {
-        Searcher::new(&self.shared)
+    /// A search for `query` through every session, or only `scope`'s, to
+    /// take a session at a time with [`Core::search_step`]. An empty query
+    /// searches nothing.
+    pub fn search(&self, query: Query, scope: Option<SessionId>) -> SessionSearch {
+        let targets = lock(&self.shared.state).model.search_targets(scope);
+        SessionSearch::new(query, targets)
+    }
+
+    /// Searches the next session of `search`. It holds the state only while
+    /// that session's timeline is built: matching and reading its downloaded
+    /// outputs happen outside the lock. A session that can't be read is
+    /// skipped with a warning, so a search can't fail.
+    pub fn search_step(&self, search: &mut SessionSearch) -> SearchStep {
+        search.step(|session| {
+            let state = lock(&self.shared.state);
+            let events = state.store.session_events(session)?;
+            Ok(state.model.search_timeline(session, &events))
+        })
     }
 
     /// Takes one step of `scan`, this device's storage report

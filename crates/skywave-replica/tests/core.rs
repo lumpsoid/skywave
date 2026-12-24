@@ -17,9 +17,9 @@ use skywave_replica::{
     ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
     FullView, ImageType, Link, OutboxStatus, Outgoing, PairedCredentials, PairedLink,
     PairingStatus, Pause, Query, Request, Route, RunWhen, Screen, ScreenAction, ScreenDevice,
-    ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, ServerAddress, SessionView,
-    SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store, StoreError,
-    TimelineItem,
+    ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, SearchStep, ServerAddress,
+    SessionView, SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState, ShellView, Store,
+    StoreError, TimelineItem,
 };
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
@@ -3185,21 +3185,34 @@ fn two_sessions_with_fox(seam: &Seam, device: DeviceId) -> (SessionId, SessionId
     (a, b)
 }
 
+/// Searches as the search page's holder does: a step at a time, until done.
 fn search(core: &Core, text: &str, scope: Option<SessionId>) -> SessionsFound {
-    core.searcher().search(&Query::new(text), scope).unwrap()
+    search_steps(core, text, scope).1
+}
+
+/// [`search`], and how many steps it took.
+fn search_steps(core: &Core, text: &str, scope: Option<SessionId>) -> (usize, SessionsFound) {
+    let mut search = core.search(Query::new(text), scope);
+    for steps in 1.. {
+        if let SearchStep::Done(found) = core.search_step(&mut search) {
+            return (steps, found);
+        }
+    }
+    unreachable!("a search ends")
 }
 
 #[test]
-fn a_search_after_the_core_closed_fails() {
+fn a_search_takes_a_step_per_session() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, seam, _requests, _device) = paired_core(dir.path());
-    let searcher = core.searcher();
-    drop(seam);
-    core.close().unwrap();
-    assert!(matches!(
-        searcher.search(&Query::new("fox"), None),
-        Err(StoreError::Closed)
-    ));
+    let (core, seam, _requests, device) = paired_core(dir.path());
+    let (a, _) = two_sessions_with_fox(&seam, device);
+    assert_eq!(search_steps(&core, "fox", None).0, 2);
+    assert_eq!(search_steps(&core, "fox", Some(a)).0, 1);
+    assert_eq!(
+        search_steps(&core, "", None).0,
+        1,
+        "an empty query searches nothing"
+    );
 }
 
 #[test]

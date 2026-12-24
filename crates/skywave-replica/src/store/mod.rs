@@ -120,9 +120,6 @@ pub enum StoreError {
         "the database cannot give its free space back until the app starts with more free disk"
     )]
     NotReclaimable,
-    /// A [`Searcher`](crate::Searcher) outlived the core it searches.
-    #[error("the replica is closed")]
-    Closed,
 }
 
 impl StoreError {

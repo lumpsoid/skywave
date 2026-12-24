@@ -484,6 +484,109 @@ fn cut_round_match(line: &str, query: &Query) -> String {
     out
 }
 
+/// A session a search over sessions looks through.
+#[derive(Debug, Clone)]
+pub(crate) struct SearchTarget {
+    pub id: SessionId,
+    pub title: String,
+    /// `title` is a name the user gave, not the session's first prompt.
+    pub named: bool,
+    pub workdir: Option<String>,
+    pub last_activity: DateTime<Utc>,
+}
+
+impl SearchTarget {
+    /// A hit in this session: `item`, or the session itself for `None`.
+    fn hit(&self, item: Option<ItemHit>) -> SessionHit {
+        SessionHit {
+            session: self.id,
+            title: self.title.clone(),
+            workdir: self.workdir.clone(),
+            last_activity: self.last_activity,
+            item,
+        }
+    }
+}
+
+/// What a search over sessions has found so far, taken one session at a
+/// time: the sessions whose name or workdir matches, in the order they came,
+/// and at most [`SEARCH_HITS_MAX`] item hits.
+#[derive(Debug, Default)]
+pub(crate) struct Gathering {
+    sessions: Vec<SessionHit>,
+    items: Vec<SessionHit>,
+    more: bool,
+    not_downloaded: usize,
+    cut: usize,
+}
+
+impl Gathering {
+    /// Takes `target`'s own hit when `query` matches the name the user gave
+    /// it or its workdir. Returns whether its items are still wanted: once
+    /// [`SEARCH_HITS_MAX`] item hits are in they are not, and more may match.
+    pub(crate) fn take_session(&mut self, target: &SearchTarget, query: &Query) -> bool {
+        let workdir_matches = target
+            .workdir
+            .as_deref()
+            .is_some_and(|workdir| query.matches(workdir));
+        // An unnamed session's title is its first prompt, already an item hit.
+        if (target.named && query.matches(&target.title)) || workdir_matches {
+            self.sessions.push(target.hit(None));
+        }
+        if self.items.len() >= SEARCH_HITS_MAX {
+            self.more = true;
+            return false;
+        }
+        true
+    }
+
+    /// Takes the items of `target`'s `timeline` that `found` holds, newest
+    /// first, so the cap keeps each session's newest; `texts` are the blob
+    /// texts `find` read. Counts the content it could not search.
+    pub(crate) fn take_items(
+        &mut self,
+        target: &SearchTarget,
+        timeline: &[TimelineItem],
+        found: &Found,
+        query: &Query,
+        texts: &HashMap<BlobId, BlobText>,
+    ) {
+        self.not_downloaded += found.not_downloaded;
+        self.cut += found.cut;
+        for hit in found.hits.iter().rev() {
+            if self.items.len() >= SEARCH_HITS_MAX {
+                self.more = true;
+                return;
+            }
+            let item = timeline
+                .get(hit.index)
+                .and_then(|item| item_hit(item, hit, query, texts));
+            if let Some(item) = item {
+                self.items.push(target.hit(Some(item)));
+            }
+        }
+    }
+
+    /// What was found: session hits first, then item hits newest first.
+    pub(crate) fn finish(self) -> SessionsFound {
+        let Gathering {
+            mut sessions,
+            mut items,
+            more,
+            not_downloaded,
+            cut,
+        } = self;
+        items.sort_by_key(|hit| std::cmp::Reverse(hit.item.as_ref().map(|item| item.at)));
+        sessions.extend(items);
+        SessionsFound {
+            hits: sessions,
+            more,
+            not_downloaded,
+            cut,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -976,5 +1079,141 @@ mod tests {
         assert_eq!(Query::new("Three").first_line(text), Some(2));
         assert_eq!(Query::new("tHree").first_line(text), None);
         assert_eq!(Query::new("").first_line(text), None);
+    }
+
+    fn target(title: &str, named: bool, workdir: &str) -> SearchTarget {
+        SearchTarget {
+            id: crate::view::SessionId::new(),
+            title: title.into(),
+            named,
+            workdir: Some(workdir.into()),
+            last_activity: DateTime::UNIX_EPOCH,
+        }
+    }
+
+    /// Agent messages saying `texts`, the `n`th at `n` seconds.
+    fn said(texts: &[&str]) -> Vec<TimelineItem> {
+        (0..)
+            .zip(texts)
+            .map(|(n, text)| TimelineItem::Logged {
+                parent: None,
+                seq: Seq(n + 1),
+                at: DateTime::from_timestamp(i64::try_from(n).unwrap(), 0).unwrap(),
+                context: ContextId::first_of(crate::view::SessionId::new()),
+                entry: Entry::AgentMessage {
+                    text: (*text).into(),
+                    full: None,
+                },
+            })
+            .collect()
+    }
+
+    /// Takes `target` with the items of `timeline` `query` matches.
+    fn take(
+        gathering: &mut Gathering,
+        target: &SearchTarget,
+        timeline: &[TimelineItem],
+        query: &Query,
+    ) {
+        if gathering.take_session(target, query) {
+            let found = find(timeline, query, &mut |_| None);
+            gathering.take_items(target, timeline, &found, query, &HashMap::new());
+        }
+    }
+
+    fn lines(found: &SessionsFound) -> Vec<Option<&str>> {
+        found
+            .hits
+            .iter()
+            .map(|hit| hit.item.as_ref().map(|item| item.line.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn sessions_come_first_then_items_newest_first() {
+        let fox = Query::new("fox");
+        let named = target("Fox den", true, "/srv/a");
+        let unnamed = target("fox asked", false, "/srv/b");
+        let mut gathering = Gathering::default();
+        take(
+            &mut gathering,
+            &named,
+            &said(&["a fox", "no", "two fox"]),
+            &fox,
+        );
+        take(
+            &mut gathering,
+            &unnamed,
+            &said(&["fox asked", "fox again"]),
+            &fox,
+        );
+        let found = gathering.finish();
+
+        // An unnamed session's title is its first prompt: no session hit.
+        assert_eq!(found.hits[0].session, named.id);
+        assert_eq!(
+            lines(&found),
+            [
+                None,
+                Some("two fox"),
+                Some("fox again"),
+                Some("a fox"),
+                Some("fox asked")
+            ]
+        );
+        assert!(!found.more);
+    }
+
+    #[test]
+    fn the_cap_keeps_each_sessions_newest_items_and_says_more_may_match() {
+        let fox = Query::new("fox");
+        let many: Vec<String> = (0..SEARCH_HITS_MAX).map(|n| format!("fox {n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let first = target("one", false, "/srv/a");
+        let mut gathering = Gathering::default();
+        take(&mut gathering, &first, &said(&many), &fox);
+        assert!(!gathering.more, "exactly at the cap, nothing was left out");
+
+        let second = target("two", false, "/srv/fox");
+        assert!(
+            !gathering.take_session(&second, &fox),
+            "its items are not wanted"
+        );
+        let found = gathering.finish();
+        assert!(found.more);
+        assert_eq!(found.hits.len(), SEARCH_HITS_MAX + 1);
+        assert_eq!(
+            found.hits[0].session, second.id,
+            "its workdir still matches"
+        );
+        let newest = format!("fox {}", SEARCH_HITS_MAX - 1);
+        assert_eq!(lines(&found)[1], Some(newest.as_str()));
+    }
+
+    #[test]
+    fn a_session_past_the_cap_keeps_its_newest_items() {
+        let fox = Query::new("fox");
+        let many: Vec<String> = (0..SEARCH_HITS_MAX - 1)
+            .map(|n| format!("fox {n}"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let mut gathering = Gathering::default();
+        take(
+            &mut gathering,
+            &target("one", false, "/srv/a"),
+            &said(&many),
+            &fox,
+        );
+        take(
+            &mut gathering,
+            &target("two", false, "/srv/b"),
+            &said(&["old fox", "new fox"]),
+            &fox,
+        );
+        let found = gathering.finish();
+        assert!(found.more);
+        assert_eq!(found.hits.len(), SEARCH_HITS_MAX);
+        assert!(lines(&found).contains(&Some("new fox")));
+        assert!(!lines(&found).contains(&Some("old fox")));
     }
 }

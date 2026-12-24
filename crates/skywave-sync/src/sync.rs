@@ -152,7 +152,7 @@ use skywave_replica::workdir::{
 use skywave_replica::{
     CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, EngineStart, LOGIN_TIMEOUT, LineIndex,
     LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT,
-    Searcher, SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
+    SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -253,7 +253,6 @@ pub(crate) struct Engine {
     tasks: EngineTasks,
     /// Where this device's files are.
     data_dir: PathBuf,
-    searcher: Searcher,
     /// The server of the last [`Request::Connect`], or the one the core
     /// opened with; `None` before pairing.
     server: Option<LinkServer>,
@@ -333,7 +332,6 @@ impl Engine {
         Engine {
             tasks,
             data_dir: start.data_dir,
-            searcher: start.searcher,
             server: start.server,
             blobs: Downloads::new(start.downloads, reports.clone()),
             reports,
@@ -570,15 +568,6 @@ impl Engine {
                 move || index.texts(window.start.into()..window.end.into()),
                 PageAnswer::LinesRead,
             ),
-            Request::Search { req, query, scope } => {
-                let searcher = self.searcher.clone();
-                self.read_device(
-                    "a search",
-                    req,
-                    move || searcher.search(&query, scope),
-                    PageAnswer::Searched,
-                );
-            }
             Request::PrepareAttachment { req, source } => {
                 let data_dir = self.data_dir.clone();
                 self.read_device(
@@ -1694,7 +1683,6 @@ mod tests {
     use skywave_replica::attachment::attachment_dir;
     use skywave_replica::engine::link::WALL_CHECK;
     use skywave_replica::engine::outbox::MAX_SERVER_ERRORS;
-    use skywave_replica::engine::search::{Query, SessionsFound};
     use skywave_replica::engine::upload::UploadRefusal;
     use skywave_replica::identity::PairedCredentials;
     use skywave_replica::model::{AttachedImage, OutboxEntry, OutboxStatus};
@@ -2755,18 +2743,6 @@ mod tests {
         assert_eq!(
             reports.recv().await,
             Some(SyncReport::Answer { req: 10, answer })
-        );
-
-        let search = Request::Search {
-            req: 11,
-            query: Query::new("fox"),
-            scope: None,
-        };
-        requests.send(search).unwrap();
-        let answer = PageAnswer::Searched(Ok(SessionsFound::default()));
-        assert_eq!(
-            reports.recv().await,
-            Some(SyncReport::Answer { req: 11, answer })
         );
 
         use skywave_replica::attachment::{AttachSource, Attached};
