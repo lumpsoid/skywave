@@ -2539,6 +2539,17 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   and `Close` also carry its `visit`, a number per opening: Flutter keeps a
   popped page through its exit animation, so a reopened page's `Open` can come
   before the old one's `Close`, which then changes nothing.
+- **Lending the core** (C3): `Core`'s methods that change the model take
+  `&mut self` (`dispatch`, `open_usage_limits`, `refresh_usage_limits`,
+  `read_workdir`, `reread_workdir`, `want_workdir_content`, `pair`); its reads,
+  `request` (it only sends) and `approvals` take `&self`. A page operation that
+  writes takes its `<Page>Modules`, which lends `&mut Core` (and `&mut
+  Preferences` where it writes them), so the signature shows the write; a read
+  takes `&Core` (and `&Preferences`) as plain parameters. The worker lends
+  them from its `Shared` per call. The session and workdir pages' looks ask
+  for what they show (a download, a file's content), so their `synced` takes
+  Modules too and `follow::refresh` takes `&mut Shared`. `Core` stays `Clone`
+  with a lock inside, for the TUI's inbox thread.
 - **Navigation** (D72): Dart's `RouteStack` (`gui/lib/home/route_stack.dart`)
   holds the app's pages, and `ScreenNavigator` draws them. Dart opens and
   closes every page, a session's among them; the core's place is the TUI's,
