@@ -554,8 +554,7 @@ fn draft_survives_restart() {
         session_id: sid,
         text: "half a thöught".into(),
     };
-    let conn =
-        rusqlite::Connection::open(dir.path().join(skywave_replica::store::DB_FILE)).unwrap();
+    let conn = rusqlite::Connection::open(dir.path().join(skywave_replica::DB_FILE)).unwrap();
     conn.execute_batch(
         "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )
@@ -2942,7 +2941,7 @@ fn replica_to_reset() -> ToReset {
 }
 
 fn sql(dir: &Path, statements: &str) {
-    rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE))
+    rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE))
         .unwrap()
         .execute_batch(statements)
         .unwrap();
@@ -3063,7 +3062,7 @@ fn a_setting_this_build_cannot_read_is_dropped_in_place_and_the_rest_kept() {
     let kept = store.load().unwrap();
     assert_eq!(kept.drafts.len(), 1, "reset in place: drafts stay");
     assert_eq!(kept.snippets.len(), 1, "reset in place: snippets stay");
-    let other: String = rusqlite::Connection::open(dir.join(skywave_replica::store::DB_FILE))
+    let other: String = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE))
         .unwrap()
         .query_row(
             "SELECT value FROM settings WHERE key = 'from_a_newer_build'",
@@ -3099,7 +3098,7 @@ fn a_replica_that_cannot_be_reset_in_place_is_created_again_with_its_settings() 
     assert!(Store::open(dir).unwrap().drafts().unwrap().is_empty());
 
     // Not a database at all: created again from nothing.
-    std::fs::write(dir.join(skywave_replica::store::DB_FILE), b"not sqlite").unwrap();
+    std::fs::write(dir.join(skywave_replica::DB_FILE), b"not sqlite").unwrap();
     for wal in ["core.db-wal", "core.db-shm"] {
         let _ = std::fs::remove_file(dir.join(wal));
     }

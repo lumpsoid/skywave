@@ -1608,7 +1608,6 @@ mod tests {
     use skywave_replica::engine::upload::UploadRefusal;
     use skywave_replica::identity::PairedCredentials;
     use skywave_replica::model::{AttachedImage, OutboxEntry, OutboxStatus};
-    use skywave_replica::store::schema::*;
     use skywave_replica::transport::BlobDownload;
     use skywave_replica::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
     use skywave_replica::{Core, OwnerRequest, Seam, SyncInbox};
@@ -1747,7 +1746,7 @@ mod tests {
         fn new(seam: &Seam, engine: impl Fn(Request) + Send + Sync + 'static) -> Arc<Owner> {
             Arc::new(Owner {
                 seam: seam.clone(),
-                inbox: Mutex::new(SyncInbox::new(seam.clone())),
+                inbox: Mutex::new(SyncInbox::new(seam.core())),
                 changes: Mutex::new(seam.core().changes()),
                 links: Arc::new(Mutex::new(vec![seam.core().link_facts().link])),
                 engine: Box::new(engine),
@@ -2826,7 +2825,7 @@ mod tests {
     impl RecordingServer {
         fn new(dir: &std::path::Path) -> Self {
             RecordingServer {
-                db: dir.join(skywave_replica::store::DB_FILE),
+                db: dir.join(skywave_replica::DB_FILE),
                 seen: Mutex::new(Vec::new()),
             }
         }
@@ -2858,7 +2857,7 @@ mod tests {
             let db = rusqlite::Connection::open(&self.db).unwrap();
             let tries: u32 = db
                 .query_row(
-                    &format!("SELECT {TRIES} FROM {OUTBOX} WHERE {COMMAND_ID} = ?1"),
+                    "SELECT tries FROM outbox WHERE command_id = ?1",
                     [command.id.0.to_string()],
                     |row| row.get(0),
                 )

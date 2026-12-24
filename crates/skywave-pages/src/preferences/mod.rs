@@ -414,8 +414,7 @@ mod tests {
 
         Db::open(&data)
             .unwrap()
-            .lock()
-            .pragma_update(None, "user_version", 999)
+            .run_sql("PRAGMA user_version = 999")
             .unwrap();
         Store::reset_replica(&data).unwrap();
         assert!(open().plain_list());

@@ -9,10 +9,15 @@
 //!
 //! - [`view`]: the snapshot types heads render.
 //! - [`action`]: the user intents heads dispatch.
-//! - [`seam`]: the engine-side API for transport, sync and blob downloads.
+//! - [`Request`] and [`EngineStart`]: what the core asks of the sync engine
+//!   and what an engine starts from; [`SyncInbox`] writes what it reports.
 //! - [`model`]: the value types the replica and the pages share.
-//! - [`store`]: the local replica (SQLite) — events, session projection,
-//!   outbox, cursor, blobs, settings — over the one connection, [`Db`].
+//! - the local replica (SQLite) — events, session projection, outbox,
+//!   cursor, blobs, settings — over the one connection, [`Db`].
+//! - `fakes` (a feature, for the tests of crates above): `Seam`, which
+//!   plays the engine and the owner against a detached core
+//!   (`Core::open_detached`), the `Store` behind the model, and fake
+//!   servers.
 //! - [`engine`]: the pure rules, such as the fold from events to session
 //!   summaries, when the link connects again, and what a failed send or an
 //!   upload's answer means.
@@ -45,13 +50,13 @@ pub mod lock;
 mod login;
 pub mod model;
 pub mod pairing;
-pub mod seam;
+mod seam;
 mod session_search;
 mod shell_history;
 mod snippets;
 mod state_machine;
 mod storage;
-pub mod store;
+mod store;
 mod sync_inbox;
 mod sync_messages;
 pub mod transcription;
@@ -83,7 +88,9 @@ pub use model::{
     SnippetId, TurnRecord, WorktreeSession,
 };
 pub use pairing::{PairCode, PairError, PairUri, Paired, parse_fingerprint, parse_pair_uri};
-pub use seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
+#[cfg(feature = "fakes")]
+pub use seam::Seam;
+pub use seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request};
 pub use session_search::{SearchStep, SessionSearch};
 pub use skywave_proto::PROTOCOL_VERSION;
 pub use skywave_proto::{
@@ -91,9 +98,9 @@ pub use skywave_proto::{
     ScreenKey, ScreenOutcome, ScreenShot,
 };
 pub use storage::Storage;
-pub use store::{
-    Applied, Db, DeviceScan, DeviceScanStep, LogCheck, Reclaim, Snapshot, Store, StoreError,
-};
+#[cfg(feature = "fakes")]
+pub use store::{Applied, LogCheck, Store};
+pub use store::{DB_FILE, Db, DeviceScan, DeviceScanStep, Reclaim, SCHEMA_VERSION, StoreError};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,

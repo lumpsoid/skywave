@@ -111,7 +111,7 @@ impl Harness {
     /// Makes every enqueue fail (`true`), as a full disk would, or work
     /// again.
     fn fail_enqueue(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
@@ -124,7 +124,7 @@ impl Harness {
     /// Makes every draft save fail (`true`), as a full disk would, or work
     /// again.
     fn fail_draft_save(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full_drafts BEFORE INSERT ON drafts BEGIN SELECT RAISE(ABORT, 'disk full'); END;"

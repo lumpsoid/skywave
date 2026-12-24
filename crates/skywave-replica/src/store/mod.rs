@@ -42,7 +42,7 @@ use crate::workdir::{WorkdirAnswer, WorkdirAsk};
 mod db;
 mod device;
 mod migrations;
-pub mod schema;
+pub(crate) mod schema;
 
 pub use db::{DB_FILE, Db};
 pub use device::{DeviceScan, DeviceScanStep};
@@ -286,6 +286,10 @@ impl Settings {
 }
 
 /// What [`Store::take_server_log`] found.
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogCheck {
     /// The log holds everything the replica has seen of it.
@@ -326,6 +330,10 @@ pub enum Reclaim {
 }
 
 /// Result of a [`Store::put_workdir`] that wrote.
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkdirStored {
     /// Blobs the answer names that the replica did not know, now registered
@@ -337,6 +345,10 @@ pub struct WorkdirStored {
 }
 
 /// Result of [`Store::apply_batch`].
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Applied {
     /// Cursor after the batch.
@@ -367,6 +379,10 @@ pub struct Applied {
 
 /// Everything the replica holds except the events themselves, as read on
 /// startup.
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub cursor: Seq,
@@ -422,10 +438,18 @@ pub struct Snapshot {
 }
 
 /// Handle to the replica database.
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 pub struct Store {
     db: Db,
 }
 
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 impl Store {
     /// Opens (creating if needed) the replica in `data_dir` and migrates it
     /// to the current schema.
@@ -455,6 +479,7 @@ impl Store {
 
     /// A replica that lives only in memory, for tests of components above
     /// the store.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn open_in_memory() -> Result<Store, StoreError> {
         Store::over(Db::open_in_memory()?)
     }
@@ -901,6 +926,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    #[cfg(any(test, feature = "fakes"))]
     pub fn session(&self, id: SessionId) -> Result<Option<SessionSummary>, StoreError> {
         read_session(&self.db.lock(), id)
     }

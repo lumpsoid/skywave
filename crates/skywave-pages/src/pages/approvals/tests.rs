@@ -238,8 +238,7 @@ fn a_refused_approval_saves_none_of_its_rules() {
     // The rule's write would succeed on its own; only the approval's fails.
     f.core
         .db()
-        .lock()
-        .execute_batch(
+        .run_sql(
             "CREATE TEMP TRIGGER refuse_approval BEFORE INSERT ON outbox
              WHEN NEW.command LIKE '%\"type\":\"resolve_approval\"%'
              BEGIN SELECT RAISE(ABORT, 'refused'); END;",

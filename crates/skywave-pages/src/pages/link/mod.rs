@@ -642,11 +642,7 @@ mod tests {
         f.core.db().refuse_writes().unwrap();
         assert_eq!(f.reset(), Err(LinkPageError::NotReset));
         assert_eq!(f.synced().unwrap().state, LinkState::HistoryLost);
-        f.core
-            .db()
-            .lock()
-            .pragma_update(None, "query_only", false)
-            .unwrap();
+        f.core.db().allow_writes().unwrap();
 
         let screen = f.reset().unwrap().unwrap();
         assert_eq!(screen.state, LinkState::Connecting);

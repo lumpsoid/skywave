@@ -1132,7 +1132,7 @@ mod tests {
         fn restore(seam: &Seam) -> (Arc<Owner>, Downloads) {
             let owner = Arc::new(Owner {
                 seam: seam.clone(),
-                inbox: Mutex::new(SyncInbox::new(seam.clone())),
+                inbox: Mutex::new(SyncInbox::new(seam.core())),
                 answers: OnceLock::new(),
                 requests: Mutex::default(),
             });
@@ -2267,9 +2267,9 @@ mod tests {
             };
             assert!(matches!(
                 seam.leased_blob_status(again.id, held, done),
-                Err(CoreError::Store(
-                    skywave_replica::store::StoreError::UnknownBlob(_)
-                ))
+                Err(CoreError::Store(skywave_replica::StoreError::UnknownBlob(
+                    _
+                )))
             ));
             assert_eq!(
                 seam.blob(again.id).unwrap().map(|b| b.status),

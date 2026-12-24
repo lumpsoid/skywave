@@ -444,7 +444,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join(DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join(skywave_replica::store::DB_FILE), b"not sqlite").unwrap();
+        std::fs::write(data.join(skywave_replica::DB_FILE), b"not sqlite").unwrap();
         let err = open(boot_in(dir.path(), false)).await.err().unwrap();
         assert!(err.unreadable, "{err:?}");
         // A retry alone fails the same way.

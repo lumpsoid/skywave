@@ -38,6 +38,8 @@ chrono.workspace = true
 signal-hook.workspace = true
 
 [dev-dependencies]
+# The tests play the engine and read the store through `fakes`.
+skywave-replica = { workspace = true, features = ["fakes"] }
 # Tests play the engine through `core.seam()`, which speaks proto types.
 tempfile.workspace = true
 rusqlite.workspace = true

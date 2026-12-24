@@ -96,20 +96,20 @@ pub(crate) fn refresh_echo(shared: &Shared, page: &mut EchoPage) -> Option<Out> 
     Some(Out::Echo(EchoShown { count }))
 }
 
-/// The table is the connection's own (`TEMP`): another connection to the
-/// same file sees none.
-const TABLE: &str = "CREATE TEMP TABLE IF NOT EXISTS probe (n INTEGER)";
+/// The tally lives in the replica's settings, under this namespace.
+const NAMESPACE: &str = "probe";
 
 fn raise(db: &Db) -> Result<(), String> {
-    db.lock()
-        .execute_batch(&format!("{TABLE}; INSERT INTO probe VALUES (1);"))
+    let next = (tally(db)? + 1).to_string();
+    db.put_settings(NAMESPACE, &[("tally", &next)])
         .map_err(|err| err.to_string())
 }
 
-/// How often the tally was raised over `db`'s connection.
+/// How often the tally was raised over `db`.
 pub(crate) fn tally(db: &Db) -> Result<u32, String> {
-    let conn = db.lock();
-    conn.execute_batch(TABLE).map_err(|err| err.to_string())?;
-    conn.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))
-        .map_err(|err| err.to_string())
+    let stored = db.settings(NAMESPACE).map_err(|err| err.to_string())?;
+    Ok(stored
+        .iter()
+        .find_map(|(key, value)| (key == "tally").then(|| value.parse().unwrap_or(0)))
+        .unwrap_or(0))
 }

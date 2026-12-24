@@ -1812,8 +1812,7 @@ async fn a_log_restored_from_an_older_backup_stops_the_link_until_the_replica_is
 
     // A reset that cannot be stored keeps the link stopped, so it can be
     // tried again, rather than showing a connect that was never sent.
-    let db = rusqlite::Connection::open(client.dir.path().join(skywave_replica::store::DB_FILE))
-        .unwrap();
+    let db = rusqlite::Connection::open(client.dir.path().join(skywave_replica::DB_FILE)).unwrap();
     db.execute_batch(
         "CREATE TRIGGER full BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )

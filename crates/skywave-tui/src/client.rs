@@ -87,7 +87,7 @@ impl Client {
             threads: Vec::new(),
         };
 
-        let mut inbox = SyncInbox::new(client.core.seam());
+        let mut inbox = SyncInbox::new(&client.core);
         let synced = events.clone();
         client.spawn("skywave-inbox", &events, move || {
             loop {

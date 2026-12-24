@@ -14,6 +14,7 @@ use std::convert::Infallible;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(any(test, feature = "fakes"))]
 use std::sync::mpsc::Receiver;
 
 use chrono::Utc;
@@ -220,6 +221,10 @@ impl From<OwnerRequest> for Ask {
 }
 
 /// Engine-side handle to a [`Core`]; see the module docs.
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Clone)]
 pub struct Seam {
     pub(crate) core: Core,
@@ -249,6 +254,10 @@ pub struct EngineStart {
     pub downloads: Queue,
 }
 
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 impl Seam {
     pub(crate) fn new(core: Core) -> Seam {
         Seam { core, epoch: None }
@@ -311,6 +320,7 @@ impl Seam {
     }
 
     /// The request channel. There is one receiver; later calls get `None`.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn take_requests(&self) -> Option<Receiver<Request>> {
         lock(&self.core.shared.request_rx).take()
     }
@@ -318,6 +328,7 @@ impl Seam {
     /// A detached core's channel of what it asks of the replica's owner
     /// ([`Core::open_detached`]). There is one receiver; later calls, and a
     /// core with an owner, get `None`.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn take_owner_requests(&self) -> Option<Receiver<OwnerRequest>> {
         lock(&self.core.shared.owner_rx).take()
     }
@@ -329,6 +340,7 @@ impl Seam {
 
     /// The device's pairing — its identity and the server's addresses —
     /// `None` before pairing.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn pairing(&self) -> Option<Arc<Pairing>> {
         self.with_state(|state| state.pairing.clone())
     }
@@ -365,6 +377,7 @@ impl Seam {
     }
 
     /// One blob, `None` if no event references it.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn blob(&self, id: BlobId) -> Result<Option<BlobRecord>, CoreError> {
         Ok(self.with_state(|state| state.store.blob(id))?)
     }
@@ -1056,6 +1069,7 @@ impl Seam {
     }
 
     /// Download progress, completion or failure of a blob.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn blob_status(&self, id: BlobId, status: BlobStatus) -> Result<(), CoreError> {
         self.report_blob(id, None, status)
     }
@@ -1088,6 +1102,7 @@ impl Seam {
     /// The download of `id` was given up for `reason`: it is
     /// [`BlobStatus::Failed`], stored, so it stays so across restarts and
     /// shows the reason until it is asked for again.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn blob_failed(&self, id: BlobId, reason: impl Into<String>) -> Result<(), CoreError> {
         let reason = reason.into();
         self.report_blob(id, None, BlobStatus::Failed { reason })

@@ -66,7 +66,7 @@ impl Running {
             drop(asked.send(ToOwner::Owner(request)));
         })
         .unwrap();
-        let mut inbox = SyncInbox::new(core.seam());
+        let mut inbox = SyncInbox::new(&core);
         let view = Shown::read(&core);
         let links = Arc::new(Mutex::new(vec![view.link.clone()]));
         let views = Arc::new(watch::channel(view).0);

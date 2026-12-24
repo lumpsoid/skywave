@@ -41,6 +41,7 @@ impl Db {
     }
 
     /// A database that lives only in memory, migrated: for tests.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn open_in_memory() -> Result<Db, StoreError> {
         Db::migrated(Connection::open_in_memory()?)
     }
@@ -55,7 +56,7 @@ impl Db {
     /// the guard must not call anything that locks again. A thread that
     /// panicked with the guard rolled its transaction back, so its poison is
     /// ignored.
-    pub fn lock(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -98,6 +99,20 @@ impl Db {
     #[cfg(any(test, feature = "fakes"))]
     pub fn refuse_writes(&self) -> Result<(), StoreError> {
         Ok(self.lock().pragma_update(None, "query_only", true)?)
+    }
+
+    /// Lets writes through again after [`Db::refuse_writes`].
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn allow_writes(&self) -> Result<(), StoreError> {
+        Ok(self.lock().pragma_update(None, "query_only", false)?)
+    }
+
+    /// Runs `sql`, one or more statements, on the connection: for a test
+    /// that needs the database in a state no operation leaves it in (a
+    /// trigger that refuses one write, free pages, a newer schema).
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn run_sql(&self, sql: &str) -> Result<(), StoreError> {
+        Ok(self.lock().execute_batch(sql)?)
     }
 }
 

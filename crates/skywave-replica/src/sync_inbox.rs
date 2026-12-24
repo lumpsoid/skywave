@@ -9,7 +9,7 @@ use std::fmt;
 
 use skywave_proto::{EventBatch, HelloResponse};
 
-use crate::client::CoreError;
+use crate::client::{Core, CoreError};
 use crate::engine::downloads::{BlobFacts, BlobQueueChange};
 use crate::engine::outbox::{HandOver, Step};
 use crate::model::BlobRefusal;
@@ -36,11 +36,11 @@ pub struct SyncInbox {
 }
 
 impl SyncInbox {
-    /// The owner of `seam`'s replica, with no connection open. Whoever
+    /// The owner of `core`'s replica, with no connection open. Whoever
     /// starts the engine makes one, and passes it every report.
-    pub fn new(seam: Seam) -> SyncInbox {
+    pub fn new(core: &Core) -> SyncInbox {
         SyncInbox {
-            seam,
+            seam: core.seam(),
             newest: 0,
             open: None,
         }
@@ -464,7 +464,7 @@ mod tests {
             let owner = seam.take_owner_requests().unwrap();
             Fixture {
                 _dir: dir,
-                inbox: SyncInbox::new(seam.clone()),
+                inbox: SyncInbox::new(seam.core()),
                 seam,
                 requests,
                 owner,

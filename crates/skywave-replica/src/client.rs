@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt;
 use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "fakes"))]
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -101,8 +102,10 @@ pub(crate) struct Shared {
     /// the receiver.
     owner: Box<dyn Fn(OwnerRequest) + Send + Sync>,
     /// A detached core's receiver, for [`Seam::take_requests`].
+    #[cfg(any(test, feature = "fakes"))]
     pub(crate) request_rx: Mutex<Option<Receiver<Request>>>,
     /// A detached core's receiver, for [`Seam::take_owner_requests`].
+    #[cfg(any(test, feature = "fakes"))]
     pub(crate) owner_rx: Mutex<Option<Receiver<OwnerRequest>>>,
     /// Last, so it is released only once the store above has closed.
     _lock: DataDirLock,
@@ -151,7 +154,9 @@ impl Core {
         let sinks = Sinks {
             requests: Box::new(requests),
             owner: Box::new(owner),
+            #[cfg(any(test, feature = "fakes"))]
             request_rx: None,
+            #[cfg(any(test, feature = "fakes"))]
             owner_rx: None,
         };
         let shared = Shared::open(data_dir, sinks)?;
@@ -164,6 +169,7 @@ impl Core {
     /// [`Seam::take_requests`] for whoever plays the engine, and owner
     /// requests in [`Seam::take_owner_requests`] for whoever plays the owner
     /// (tests).
+    #[cfg(any(test, feature = "fakes"))]
     pub fn open_detached(data_dir: &Path) -> Result<Core, CoreError> {
         let (requests, request_rx) = mpsc::channel();
         let (owner, owner_rx) = mpsc::channel();
@@ -603,9 +609,17 @@ impl Core {
             .map_err(|_| StillInUse)
     }
 
-    /// The engine-side API (T13 transport and pairing, T14 sync, T15
-    /// blobs). Heads never use it.
+    /// The replica's side of the engine and the owner, which [`SyncInbox`]
+    /// writes through. Heads never use it; the tests above play the engine
+    /// and the owner through it (`fakes`).
+    #[cfg(any(test, feature = "fakes"))]
     pub fn seam(&self) -> Seam {
+        Seam::new(self.clone())
+    }
+
+    /// See the `fakes` build of this method.
+    #[cfg(not(any(test, feature = "fakes")))]
+    pub(crate) fn seam(&self) -> Seam {
         Seam::new(self.clone())
     }
 }
@@ -615,7 +629,9 @@ impl Core {
 struct Sinks {
     requests: Box<dyn Fn(Request) + Send + Sync>,
     owner: Box<dyn Fn(OwnerRequest) + Send + Sync>,
+    #[cfg(any(test, feature = "fakes"))]
     request_rx: Option<Receiver<Request>>,
+    #[cfg(any(test, feature = "fakes"))]
     owner_rx: Option<Receiver<OwnerRequest>>,
 }
 
@@ -655,7 +671,9 @@ impl Shared {
             }),
             requests: sinks.requests,
             owner: sinks.owner,
+            #[cfg(any(test, feature = "fakes"))]
             request_rx: Mutex::new(sinks.request_rx),
+            #[cfg(any(test, feature = "fakes"))]
             owner_rx: Mutex::new(sinks.owner_rx),
             _lock: lock,
         }))

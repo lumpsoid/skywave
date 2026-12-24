@@ -657,7 +657,7 @@ impl Client {
 /// to `Queued`, which would meddle with the engine under test.
 fn replica(dir: &Path) -> rusqlite::Connection {
     let db = rusqlite::Connection::open_with_flags(
-        dir.join(skywave_replica::store::DB_FILE),
+        dir.join(skywave_replica::DB_FILE),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();

@@ -304,13 +304,7 @@ mod tests {
             let ballast = "CREATE TABLE ballast (x);
                 INSERT INTO ballast VALUES (zeroblob(65536));
                 DROP TABLE ballast;";
-            synced
-                .replica
-                .core
-                .db()
-                .lock()
-                .execute_batch(ballast)
-                .unwrap();
+            synced.replica.core.db().run_sql(ballast).unwrap();
 
             let mut f = Fixture {
                 synced,

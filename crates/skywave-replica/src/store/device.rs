@@ -59,6 +59,10 @@ pub enum DeviceScanStep {
 /// The events of one step: each one's seq, session and stored JSON.
 type EventRows = Vec<(Seq, SessionId, String)>;
 
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 impl Store {
     /// Takes one step of `scan`, this device's report over `data_dir`: first
     /// the totals, then [`EVENTS_PER_STEP`] events at a time. Each step locks

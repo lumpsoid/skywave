@@ -140,7 +140,7 @@ fn recv(requests: &Receiver<Request>) -> Request {
 /// Pairs as the engine does, and has the replica's owner take the outcome.
 async fn pair_as_engine(seam: &Seam, to: &PairUri, device_name: &str) {
     let outcome = pair(to, device_name, &config()).await;
-    SyncInbox::new(seam.clone()).take(SyncReport::Pairing(outcome));
+    SyncInbox::new(seam.core()).take(SyncReport::Pairing(outcome));
 }
 
 /// What to pair with, from what `skywaved pair` printed.

@@ -29,6 +29,8 @@ uuid.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+# The integration tests reach the store through `fakes`.
+skywave-replica = { path = ".", features = ["fakes"] }
 skywaved = { path = "../skywaved" }
 rcgen.workspace = true
 tempfile.workspace = true

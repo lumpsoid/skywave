@@ -284,7 +284,7 @@ impl Worker {
     /// stored in it, the app on screen.
     pub(crate) fn new(core: Core, preferences: Preferences, clock: WallClock) -> Worker {
         Worker {
-            inbox: SyncInbox::new(core.seam()),
+            inbox: SyncInbox::new(&core),
             alerts: Alerts::default(),
             seen_changes: None,
             shared: Shared {

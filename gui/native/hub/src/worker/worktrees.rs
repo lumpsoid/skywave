@@ -309,7 +309,7 @@ mod tests {
             matches!(&outs[..], [Out::Worktrees(WorktreesShown::Failed { .. })]),
             "{outs:?}"
         );
-        db.lock().pragma_update(None, "query_only", false).unwrap();
+        db.allow_writes().unwrap();
 
         let outs = synced.worker.answer(remove(session.0.to_string()));
         assert_eq!(feature(&outs).removal_label.as_deref(), Some("queued"));
