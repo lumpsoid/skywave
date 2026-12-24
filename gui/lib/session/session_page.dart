@@ -8,7 +8,6 @@ import 'package:skywave_gui/link/link_status.dart';
 import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/session/agent_pickers.dart';
 import 'package:skywave_gui/session/agent_settings.dart';
-import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
 import 'package:skywave_gui/session/ask_strip.dart';
 import 'package:skywave_gui/session/background_work.dart';
@@ -70,7 +69,6 @@ class SessionPage extends StatefulWidget {
     required this.onDetails,
     required this.onWorkdir,
     required this.onCrop,
-    this.appScreen,
     this.hit,
     this.onHitTaken,
     super.key,
@@ -100,9 +98,6 @@ class SessionPage extends StatefulWidget {
 
   /// Opens the crop page on an output.
   final void Function(BlobTargetView target) onCrop;
-
-  /// The app's app-screen holder; without one the page keeps its own.
-  final AppScreenHolder? appScreen;
 
   /// The search page hit to open the session at: the page's next `Open`
   /// carries it, then hands it to [onHitTaken].
@@ -143,10 +138,6 @@ class _SessionPageState extends State<SessionPage> {
 
   /// The number of the row effect carried out last since the last `Open`.
   int? _effectDone;
-  AppScreenHolder? _ownAppScreen;
-
-  AppScreenHolder get _appScreenHolder =>
-      widget.appScreen ?? (_ownAppScreen ??= AppScreenHolder());
 
   SessionScreen get _screen => widget.screen;
 
@@ -357,7 +348,6 @@ class _SessionPageState extends State<SessionPage> {
     _shown.dispose();
     _composerFocus.dispose();
     _searchFocus.dispose();
-    _ownAppScreen?.dispose();
     _work.dispose();
     super.dispose();
   }
@@ -909,8 +899,8 @@ class _SessionPageState extends State<SessionPage> {
                       ),
                       SessionViewKind.screen => AppScreenView(
                         sessionId: screen.sessionId,
-                        holder: _appScreenHolder,
-                        send: widget.send,
+                        pane: shown?.appScreen,
+                        sendSession: _send,
                       ),
                       null => const SizedBox.shrink(),
                     },

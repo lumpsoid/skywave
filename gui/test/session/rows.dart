@@ -330,8 +330,9 @@ BackgroundWorkView workWith({
 
 /// Rust's side of the session page's channel: it answers each `Open` with
 /// [frame], [shown], [contexts], [now], [ask], [attachments], [composer],
-/// [work], [agent], [safetyCheck], [rows], [search], [shell] and [rowEffect] once the
-/// frame that sent it is over, and records what the page [sent].
+/// [work], [agent], [safetyCheck], [rows], [search], [shell], [appScreen] and
+/// [rowEffect] once the frame that sent it is over, and records what the page
+/// [sent].
 class FakeSession {
   FakeSession({
     SessionFrameView? frame,
@@ -347,6 +348,7 @@ class FakeSession {
     this.rows = const [],
     this.search,
     this.shell = const [],
+    this.appScreen,
     this.rowEffect,
   }) : frame = frame ?? frameWith(),
        shown = shown ?? tabsWith(),
@@ -374,6 +376,9 @@ class FakeSession {
 
   /// The Shell tab's runs, oldest first.
   List<ShellRunView> shell;
+
+  /// The app screen, while it is the view shown.
+  ScreenPaneView? appScreen;
 
   /// Set, then [show], to ask something of Dart once.
   RowEffectView? rowEffect;
@@ -426,6 +431,7 @@ class FakeSession {
     SafetyCheckView? safetyCheck,
     List<TimelineRow>? rows,
     List<ShellRunView>? shell,
+    ScreenPaneView? appScreen,
     String sessionId = 's1',
   }) {
     this.frame = frame ?? this.frame;
@@ -439,6 +445,7 @@ class FakeSession {
     this.safetyCheck = safetyCheck ?? this.safetyCheck;
     this.rows = rows ?? this.rows;
     this.shell = shell ?? this.shell;
+    this.appScreen = appScreen ?? this.appScreen;
     _show(sessionId);
   }
 
@@ -465,7 +472,7 @@ class FakeSession {
     rows: rows,
     search: search,
     shell: shell,
-    appScreen: null,
+    appScreen: appScreen,
     rowEffect: rowEffect,
   );
 }

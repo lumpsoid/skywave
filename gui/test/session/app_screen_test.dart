@@ -1,67 +1,66 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:skywave_gui/session/app_screen_holder.dart';
 import 'package:skywave_gui/session/app_screen_view.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// A phone's capture: 1080x2400 pixels, not yet downloaded (its file does
-/// not exist, so the image shows its error stand-in).
-const phoneCapture = AppScreenCapture(
+import 'rows.dart';
+
+/// A phone's capture: 1080x2400 pixels, its file missing (so the image shows
+/// its error stand-in).
+const phoneCapture = ScreenCaptureView(
   captureId: 'c1',
   path: '/nonexistent/skywave-screen.png',
   width: 1080,
   height: 2400,
 );
 
-AppScreenUpdate screenUpdate({
-  AppScreenCapture? capture,
-  List<AppScreenRow> requests = const [],
-  List<AppScreenDevice> devices = const [],
+ScreenPaneView paneWith({
+  ScreenCaptureView? capture,
+  List<ScreenRequestView> requests = const [],
+  List<ScreenDeviceView> devices = const [],
   String? device,
-  AppScreenTextResult? textResult,
-}) => AppScreenUpdate(
-  sessionId: 's1',
+  int textRev = 1,
+}) => ScreenPaneView(
   devices: devices,
   device: device,
   capture: capture,
   requests: requests,
-  textResult: textResult,
+  textRev: textRev,
 );
 
-AppScreenRow screenRow(
+ScreenRequestView request(
   String key,
   String label,
   String stateLabel, {
-  bool waiting = false,
   bool stale = false,
   bool refused = false,
   bool discardable = false,
-}) => AppScreenRow(
+}) => ScreenRequestView(
   key: key,
   label: label,
   stateLabel: stateLabel,
-  waiting: waiting,
+  waiting: false,
   stale: stale,
   refused: refused,
   discardable: discardable,
 );
 
-/// Pumps the view over [holder] in a 540x1200 box, sending into [sent].
-Future<void> pumpScreen(
-  WidgetTester tester,
-  AppScreenHolder holder,
-  List<GuiIntent> sent,
-) => tester.pumpWidget(
-  MaterialApp(
-    home: Scaffold(
-      body: SizedBox(
-        width: 540,
-        height: 1200,
-        child: AppScreenView(sessionId: 's1', holder: holder, send: sent.add),
-      ),
+/// The session page on its Screen tab, Rust answering with [pane]; returns
+/// Rust's side. A tall window, so the capture has room.
+Future<FakeSession> pumpScreen(WidgetTester tester, ScreenPaneView? pane) {
+  tester.view.physicalSize = const Size(540, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  return pumpSession(
+    tester,
+    screen: screenWith(),
+    session: FakeSession(
+      shown: tabsWith(view: SessionViewKind.screen, screen: true),
+      appScreen: pane,
     ),
-  ),
-);
+    sent: [],
+  );
+}
 
 IconButton iconButton(WidgetTester tester, String key) =>
     tester.widget<IconButton>(find.byKey(Key(key)));
@@ -73,47 +72,28 @@ String _fieldText(WidgetTester tester) => tester
     .text;
 
 void main() {
-  test('the holder keeps the last update', () {
-    final holder = AppScreenHolder();
-    var notified = 0;
-    holder.addListener(() => notified++);
-    expect(holder.update, isNull);
-    holder
-      ..apply(screenUpdate(device: 'a'))
-      ..apply(screenUpdate(device: 'b'));
-    expect(holder.update?.device, 'b');
-    expect(notified, 2);
-  });
-
   testWidgets('a tap on the image goes out in capture pixels', (tester) async {
-    final holder = AppScreenHolder()
-      ..apply(screenUpdate(capture: phoneCapture));
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
+    final session = await pumpScreen(tester, paneWith(capture: phoneCapture));
 
     await tester.tap(find.byKey(const Key('app-screen-image')));
     await tester.pump();
 
-    expect(sent, hasLength(1));
-    final tap = sent.single as GuiIntentAppScreenTap;
+    final tap = session.asked.single as SessionIntentTapScreen;
+    expect(tap.sessionId, 's1');
     expect(tap.captureId, 'c1');
     expect((tap.x - 1080 ~/ 2).abs(), lessThanOrEqualTo(1));
     expect((tap.y - 2400 ~/ 2).abs(), lessThanOrEqualTo(1));
   });
 
   testWidgets('a drag goes out as a swipe', (tester) async {
-    final holder = AppScreenHolder()
-      ..apply(screenUpdate(capture: phoneCapture));
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
+    final session = await pumpScreen(tester, paneWith(capture: phoneCapture));
 
     final image = find.byKey(const Key('app-screen-image'));
     final down = tester.getCenter(image);
     await tester.drag(image, const Offset(0, -200));
     await tester.pump();
 
-    expect(sent, hasLength(1));
-    final swipe = sent.single as GuiIntentAppScreenSwipe;
+    final swipe = session.asked.single as SessionIntentSwipeScreen;
     expect(swipe.captureId, 'c1');
     expect(swipe.fromY, greaterThan(swipe.toY));
     // It starts where the finger went down, within 2 capture pixels.
@@ -122,256 +102,172 @@ void main() {
     expect((swipe.fromY - downY).abs(), lessThanOrEqualTo(2));
   });
 
-  testWidgets('a refused request can be dismissed', (tester) async {
-    final holder = AppScreenHolder()
-      ..apply(
-        screenUpdate(
-          capture: phoneCapture,
-          requests: [
-            screenRow(
-              'r1',
-              'tap 10,20',
-              'failed',
-              refused: true,
-              discardable: true,
-            ),
-            // Refused but not discardable: no dismiss button.
-            screenRow('r2', 'tap 5,5', 'failed', refused: true),
-          ],
+  testWidgets('the keys, the device list, a pick and a capture each send '
+      'their intent', (tester) async {
+    final session = await pumpScreen(
+      tester,
+      paneWith(
+        capture: phoneCapture,
+        devices: const [
+          ScreenDeviceView(serial: 'a', label: 'Pixel a', ready: true),
+          ScreenDeviceView(serial: 'b', label: 'Pixel b', ready: true),
+        ],
+        device: 'a',
+      ),
+    );
+
+    for (final (key, view) in [
+      ('app-screen-back', AppScreenKeyView.back),
+      ('app-screen-home', AppScreenKeyView.home),
+      ('app-screen-recents', AppScreenKeyView.recents),
+    ]) {
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pump();
+      expect(
+        session.asked.last,
+        SessionIntentPressScreenKey(
+          sessionId: 's1',
+          captureId: 'c1',
+          key: view,
         ),
+        reason: key,
       );
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
+    }
+
+    await tester.tap(find.byKey(const Key('app-screen-devices')));
+    await tester.pump();
+    expect(
+      session.asked.last,
+      const SessionIntentListScreenDevices(sessionId: 's1'),
+    );
+
+    await tester.tap(find.byKey(const Key('app-screen-capture')));
+    await tester.pump();
+    expect(
+      session.asked.last,
+      const SessionIntentCaptureScreen(sessionId: 's1'),
+    );
+
+    await tester.tap(find.byKey(const Key('app-screen-device')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pixel b').last);
+    await tester.pumpAndSettle();
+    expect(
+      session.asked.last,
+      const SessionIntentPickScreenDevice(sessionId: 's1', serial: 'b'),
+    );
+  });
+
+  testWidgets('keys and the send are off without a capture, and without an '
+      'app screen at all', (tester) async {
+    for (final pane in [paneWith(), null]) {
+      final session = await pumpScreen(tester, pane);
+
+      for (final key in [
+        'app-screen-back',
+        'app-screen-home',
+        'app-screen-recents',
+        'app-screen-send',
+      ]) {
+        expect(iconButton(tester, key).onPressed, isNull, reason: '$pane $key');
+      }
+      expect(find.text('No devices listed yet'), findsOneWidget);
+      expect(session.asked, isEmpty);
+    }
+  });
+
+  testWidgets('a refused request can be dismissed', (tester) async {
+    final session = await pumpScreen(
+      tester,
+      paneWith(
+        capture: phoneCapture,
+        requests: [
+          request(
+            'r1',
+            'tap 10,20',
+            'failed',
+            refused: true,
+            discardable: true,
+          ),
+          // Refused but not discardable: no dismiss button.
+          request('r2', 'tap 5,5', 'failed', refused: true),
+        ],
+      ),
+    );
 
     expect(find.byKey(const Key('app-screen-dismiss-r2')), findsNothing);
     await tester.tap(find.byKey(const Key('app-screen-dismiss-r1')));
     await tester.pump();
 
-    expect(sent, hasLength(1));
-    final dismiss = sent.single as GuiIntentAppScreenDismiss;
-    expect(dismiss.sessionId, 's1');
-    expect(dismiss.requestId, 'r1');
+    expect(
+      session.asked.single,
+      const SessionIntentDiscard(sessionId: 's1', commandId: 'r1'),
+    );
   });
 
-  testWidgets('keys are off without a capture', (tester) async {
-    final holder = AppScreenHolder()..apply(screenUpdate());
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
+  testWidgets('every request Rust sends shows: Dart cuts none', (tester) async {
+    await pumpScreen(
+      tester,
+      paneWith(
+        capture: phoneCapture,
+        requests: [
+          for (var i = 0; i < 7; i++) request('r$i', 'tap $i,$i', 'done'),
+        ],
+      ),
+    );
 
-    expect(iconButton(tester, 'app-screen-back').onPressed, isNull);
-    expect(iconButton(tester, 'app-screen-home').onPressed, isNull);
-    expect(iconButton(tester, 'app-screen-recents').onPressed, isNull);
-    expect(sent, isEmpty);
+    for (var i = 0; i < 7; i++) {
+      expect(find.text('tap $i,$i — done'), findsOneWidget);
+    }
   });
 
-  testWidgets('typed text stays until the hub says it was queued', (
-    tester,
-  ) async {
-    final holder = AppScreenHolder()
-      ..apply(screenUpdate(capture: phoneCapture));
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
+  testWidgets('typed text goes out with the rev, and stays until the rev '
+      'moves on', (tester) async {
+    final session = await pumpScreen(
+      tester,
+      paneWith(capture: phoneCapture, textRev: 3),
+    );
 
     await tester.enterText(find.byKey(const Key('app-screen-text')), 'hello');
     await tester.tap(find.byKey(const Key('app-screen-send')));
     await tester.pump();
 
-    final text = sent.single as GuiIntentAppScreenText;
-    expect(text.text, 'hello');
-    expect(text.captureId, 'c1');
+    expect(
+      session.asked.single,
+      const SessionIntentTypeOnScreen(
+        sessionId: 's1',
+        captureId: 'c1',
+        rev: 3,
+        text: 'hello',
+      ),
+    );
     expect(_fieldText(tester), 'hello');
 
-    // The hub queued this send: its answer clears the field.
-    final seq = (sent.last as GuiIntentAppScreenText).seq;
-    holder.apply(
-      screenUpdate(
-        capture: phoneCapture,
-        textResult: AppScreenTextResult(seq: seq, queued: true),
-      ),
-    );
-    await tester.pump();
-    expect(_fieldText(tester), '');
-
-    // Text edited after the send is the user's: a queued answer to that send
-    // keeps the text typed since.
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'a');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    final again = (sent.last as GuiIntentAppScreenText).seq;
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'ab');
-    holder.apply(
-      screenUpdate(
-        capture: phoneCapture,
-        textResult: AppScreenTextResult(seq: again, queued: true),
-      ),
-    );
-    await tester.pump();
-    expect(_fieldText(tester), 'ab');
-  });
-
-  testWidgets('a second send of waiting text waits for it', (tester) async {
-    final holder = AppScreenHolder()
-      ..apply(screenUpdate(capture: phoneCapture));
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
-
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'hello');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-
-    // The second press types nothing: the first is still waiting.
-    expect(sent, hasLength(1));
-    expect((sent.single as GuiIntentAppScreenText).captureId, 'c1');
-
-    // A new capture is a new aim: the waiting text goes to it.
-    const next = AppScreenCapture(
-      captureId: 'c2',
-      path: '/nonexistent/skywave-screen.png',
-      width: 1080,
-      height: 2400,
-    );
-    holder.apply(screenUpdate(capture: next));
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-
-    expect(sent, hasLength(2));
-    final retry = sent.last as GuiIntentAppScreenText;
-    expect(retry.captureId, 'c2');
-    expect(retry.text, 'hello');
-  });
-
-  testWidgets('a failed send can be sent again', (tester) async {
-    final holder = AppScreenHolder()
-      ..apply(screenUpdate(capture: phoneCapture));
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
-
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'hello');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    final seq = (sent.last as GuiIntentAppScreenText).seq;
-
-    // The hub could not queue it: the text stays.
-    holder.apply(
-      screenUpdate(
-        capture: phoneCapture,
-        textResult: AppScreenTextResult(seq: seq, queued: false),
-      ),
+    // Another screen of the same rev (a refused send, a new capture) keeps
+    // the text.
+    session.show(
+      appScreen: paneWith(capture: phoneCapture, textRev: 3, device: 'a'),
     );
     await tester.pump();
     expect(_fieldText(tester), 'hello');
 
-    // Pressing send again sends it, with a number of its own.
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    expect(sent, hasLength(2));
-    final again = sent.last as GuiIntentAppScreenText;
-    expect(again.text, 'hello');
-    expect(again.captureId, 'c1');
-    expect(again.seq, isNot(seq));
-  });
-
-  testWidgets("an older send's answer leaves newer text", (tester) async {
-    final holder = AppScreenHolder()
-      ..apply(screenUpdate(capture: phoneCapture));
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
-
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'a');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    final seqA = (sent.last as GuiIntentAppScreenText).seq;
-
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'b');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    expect(sent, hasLength(2));
-    final seqB = (sent.last as GuiIntentAppScreenText).seq;
-
-    // The answer to the first send comes late: the field keeps 'b'.
-    holder.apply(
-      screenUpdate(
-        capture: phoneCapture,
-        textResult: AppScreenTextResult(seq: seqA, queued: true),
-      ),
-    );
-    await tester.pump();
-    expect(_fieldText(tester), 'b');
-
-    // The answer to the second send clears it.
-    holder.apply(
-      screenUpdate(
-        capture: phoneCapture,
-        textResult: AppScreenTextResult(seq: seqB, queued: true),
-      ),
-    );
+    // Queued: the rev moves on and the field empties.
+    session.show(appScreen: paneWith(capture: phoneCapture, textRev: 4));
     await tester.pump();
     expect(_fieldText(tester), '');
-  });
-
-  testWidgets("an older send's failure leaves the newer send waiting", (
-    tester,
-  ) async {
-    final holder = AppScreenHolder()
-      ..apply(screenUpdate(capture: phoneCapture));
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
-
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'a');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    final seqA = (sent.last as GuiIntentAppScreenText).seq;
-
-    await tester.enterText(find.byKey(const Key('app-screen-text')), 'b');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    expect(sent, hasLength(2));
-    final seqB = (sent.last as GuiIntentAppScreenText).seq;
-
-    // The first send's refusal is stale: 'b' still waits, so a press adds
-    // nothing.
-    holder.apply(
-      screenUpdate(
-        capture: phoneCapture,
-        textResult: AppScreenTextResult(seq: seqA, queued: false),
-      ),
-    );
-    await tester.pump();
-    expect(_fieldText(tester), 'b');
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    expect(sent, hasLength(2));
-
-    // The second send's refusal lets 'b' go out again.
-    holder.apply(
-      screenUpdate(
-        capture: phoneCapture,
-        textResult: AppScreenTextResult(seq: seqB, queued: false),
-      ),
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('app-screen-send')));
-    await tester.pump();
-    expect(sent, hasLength(3));
-    expect((sent.last as GuiIntentAppScreenText).text, 'b');
   });
 
   testWidgets('stale requests show in the error colour', (tester) async {
-    final holder = AppScreenHolder()
-      ..apply(
-        screenUpdate(
-          capture: phoneCapture,
-          requests: [
-            screenRow('r1', 'tap 10,20', 'failed', stale: true),
-            screenRow('r2', 'capture', 'done'),
-          ],
-        ),
-      );
-    final sent = <GuiIntent>[];
-    await pumpScreen(tester, holder, sent);
+    await pumpScreen(
+      tester,
+      paneWith(
+        capture: phoneCapture,
+        requests: [
+          request('r1', 'tap 10,20', 'failed', stale: true),
+          request('r2', 'capture', 'done'),
+        ],
+      ),
+    );
 
     final error = Theme.of(tester.element(find.byType(AppScreenView)))
         .colorScheme

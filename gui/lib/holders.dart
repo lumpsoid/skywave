@@ -1,7 +1,6 @@
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/home/route_stack.dart';
 import 'package:skywave_gui/screen/screen_holder.dart';
-import 'package:skywave_gui/session/app_screen_holder.dart';
 
 /// One holder per Rust signal, created once at start and kept for the
 /// app's lifetime. Each subscribes in [connect], before `Boot` goes out,
@@ -14,7 +13,6 @@ class Holders {
   }
 
   final screen = ScreenHolder();
-  final appScreen = AppScreenHolder();
   final EffectsListener effects;
 
   /// The pages of the app, those Rust navigates to among them.
@@ -22,7 +20,6 @@ class Holders {
 
   void connect() {
     screen.connect();
-    appScreen.connect();
     effects.connect();
   }
 }
