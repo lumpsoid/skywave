@@ -938,7 +938,6 @@ dependencies = [
  "skywave-proto",
  "skywave-replica",
  "skywave-replica-https",
- "skywave-safety",
  "skywave-sync",
  "skywave-version",
  "tempfile",
