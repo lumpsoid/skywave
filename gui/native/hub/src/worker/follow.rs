@@ -17,14 +17,10 @@ use super::{
     Clock, Out, Pages, Request, Shared, approvals, crop, link, pairing, search, server_addresses,
     session, session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
 };
-use crate::head::HeadPreferences;
 
 /// The pages a request changes besides its own, one field each.
 #[derive(Debug, Default)]
 pub(crate) struct Followers {
-    /// The head, as long as it reads the preferences: they say which alerts it
-    /// posts.
-    head: bool,
     approvals: bool,
     crop: bool,
     link: bool,
@@ -69,8 +65,9 @@ pub(crate) struct Followers {
 ///   sync's to bring.
 /// - What the session list and the worktrees page queue, the link page counts.
 ///   Each of the two can remove a worktree the other shows.
-/// - The notification switches are the head's to know. The list's layout is
-///   the session list's alone.
+/// - The notification switches are read by the alerts at each change to the
+///   replica, so they need no follow. The list's layout is the session list's
+///   alone.
 /// - The settings page shows the trusted commands, the login and its expiry in
 ///   days, and sums up the notification switches. The changes to a trusted
 ///   command it queues, the link page counts.
@@ -157,7 +154,6 @@ pub(crate) fn followers(request: &Request) -> Followers {
             ..Followers::default()
         },
         Request::Notifications(NotificationsIntent::Turn { .. }) => Followers {
-            head: true,
             settings: true,
             ..Followers::default()
         },
@@ -582,7 +578,8 @@ fn synced(report: &SyncReport) -> Followers {
             usage_limits: true,
             workdir: true,
             worktrees: true,
-            ..Followers::default()
+            #[cfg(test)]
+            echo: false,
         },
         // Into a draft, which the session list marks.
         SyncReport::Answer {
@@ -676,9 +673,6 @@ pub(crate) fn refresh(
     }
     if followers.worktrees {
         outs.extend(worktrees::refresh(shared, &mut pages.worktrees));
-    }
-    if followers.head {
-        outs.push(Out::Head(HeadPreferences::of(&shared.preferences)));
     }
     #[cfg(test)]
     if followers.echo {

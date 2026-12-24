@@ -34,7 +34,7 @@ use crate::view::{
     SessionScopeView, SessionSettingsView, SessionTimelineView, StorageView, UsageLimitsView,
     UsageView, ViewState, WorkdirPane, WorkdirView,
 };
-use crate::view::{ComposerMode, DraftAttachments, SettingsView, ShellView};
+use crate::view::{Attention, ComposerMode, DraftAttachments, SettingsView, ShellView};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -482,6 +482,13 @@ impl Core {
             }
         }
         model.approvals_view()
+    }
+
+    /// The approvals waiting on the user, and the alerts the replica counted,
+    /// as of now: what [`ViewState::attention`] says, without the rest of a
+    /// snapshot.
+    pub fn attention(&self) -> Attention {
+        lock(&self.shared.state).model.attention()
     }
 
     /// The agent account's usage limits as last read, and where a read of them

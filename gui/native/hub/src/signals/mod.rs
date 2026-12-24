@@ -4,6 +4,8 @@
 //! `rinf gen` reads every signal type in the crate into one flat namespace,
 //! so names are unique across files and avoid Flutter's own.
 //!
+//! - [`alerts`]: the system notifications to post or take down (`AlertShown`),
+//!   the one signal of no page.
 //! - [`approvals`]: the approvals page's own channel (`ApprovalsIntent` in,
 //!   `ApprovalsShown` out).
 //! - [`boot`]: `Boot` in, `Booted`/`BootFailed` out, `HubFailed` on a
@@ -47,6 +49,7 @@
 //! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
 //!   `WorktreesShown` out).
 
+mod alerts;
 mod approvals;
 mod boot;
 mod crop;
@@ -70,6 +73,7 @@ mod usage_limits;
 mod workdir;
 mod worktrees;
 
+pub use alerts::{AlertShown, NotifyKind};
 pub use approvals::{
     ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
 };
@@ -78,7 +82,7 @@ pub use crop::{
     BlobTargetView, CropContent, CropIntent, CropLine, CropPresetView, CropScreen, CropShown,
     CropWindow, LineSpanView,
 };
-pub use effects::{NotifyKind, PlatformEffect};
+pub use effects::PlatformEffect;
 pub use intents::{ActionIntent, DecisionView, GuiIntent};
 pub use link::{
     ApprovalsElsewhereView, LinkBannerView, LinkIntent, LinkShown, LinkState, RepairNoticeView,

@@ -2,20 +2,13 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:rinf/rinf.dart';
+import 'package:skywave_gui/effects/alerts.dart';
 import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/notifications.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Carries out platform effects; one method per [PlatformEffect] variant.
 abstract interface class EffectSink {
-  void notify({
-    required int id,
-    required String title,
-    required String body,
-    required NotifyKind kind,
-    String? sessionId,
-  });
-  void dismiss(int id);
   void error(String text);
   void backgroundService({required bool run});
 }
@@ -36,17 +29,7 @@ class EffectsListener {
 
   /// Performs one effect.
   void apply(PlatformEffect effect) {
-    if (effect is PlatformEffectNotify) {
-      sink.notify(
-        id: effect.id,
-        title: effect.title,
-        body: effect.body,
-        kind: effect.kind,
-        sessionId: effect.sessionId,
-      );
-    } else if (effect is PlatformEffectDismiss) {
-      sink.dismiss(effect.id);
-    } else if (effect is PlatformEffectError) {
+    if (effect is PlatformEffectError) {
       sink.error(effect.text);
     } else if (effect is PlatformEffectBackgroundService) {
       sink.backgroundService(run: effect.run);
@@ -58,7 +41,7 @@ class EffectsListener {
 
 /// The app's sink: system notifications, snackbars through
 /// [messenger], and Android's stay-connected service.
-class AppEffectSink implements EffectSink {
+class AppEffectSink implements EffectSink, AlertSink {
   AppEffectSink(this.messenger, this.notifications, this.background);
 
   final GlobalKey<ScaffoldMessengerState> messenger;

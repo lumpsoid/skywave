@@ -75,7 +75,6 @@ mod tests {
     use super::super::tests::Synced;
     use super::super::{Request, Worker};
     use super::*;
-    use crate::head::HeadPreferences;
 
     const OPEN: NotificationsIntent = NotificationsIntent::Open { epoch: 0, visit: 1 };
 
@@ -87,41 +86,38 @@ mod tests {
         NotificationsIntent::Turn { which, on }
     }
 
-    /// The page with `switches`, then what the head is told of them.
-    fn turned(switches: NotificationSwitches) -> [Out; 2] {
-        [
-            Out::Notifications(NotificationsShown::Switches {
-                all: switches.all,
-                approvals: switches.approvals,
-                idle: switches.idle,
-                shell: switches.shell,
-                kinds_enabled: switches.all,
-            }),
-            Out::Head(HeadPreferences {
-                notifications: switches,
-            }),
-        ]
+    /// The page with `switches`.
+    fn turned(switches: NotificationSwitches) -> Out {
+        Out::Notifications(NotificationsShown::Switches {
+            all: switches.all,
+            approvals: switches.approvals,
+            idle: switches.idle,
+            shell: switches.shell,
+            kinds_enabled: switches.all,
+        })
     }
 
     #[test]
-    fn each_switch_turns_its_own_and_the_head_hears_of_it() {
+    fn each_switch_turns_its_own() {
         let mut worker = Synced::new().worker;
-        let [shown, _] = turned(NotificationSwitches::ON);
-        assert_eq!(answer(&mut worker, OPEN), [shown]);
+        assert_eq!(
+            answer(&mut worker, OPEN),
+            [turned(NotificationSwitches::ON)]
+        );
 
         let mut switches = NotificationSwitches::ON;
         switches.approvals = false;
         let outs = answer(&mut worker, turn(NotificationSwitchView::Approvals, false));
-        assert_eq!(outs, turned(switches));
+        assert_eq!(outs, [turned(switches)]);
         switches.idle = false;
         let outs = answer(&mut worker, turn(NotificationSwitchView::Idle, false));
-        assert_eq!(outs, turned(switches));
+        assert_eq!(outs, [turned(switches)]);
         switches.shell = false;
         let outs = answer(&mut worker, turn(NotificationSwitchView::Shell, false));
-        assert_eq!(outs, turned(switches));
+        assert_eq!(outs, [turned(switches)]);
         switches.all = false;
         let outs = answer(&mut worker, turn(NotificationSwitchView::All, false));
-        assert_eq!(outs, turned(switches));
+        assert_eq!(outs, [turned(switches)]);
     }
 
     #[test]
@@ -133,11 +129,10 @@ mod tests {
             &mut synced.worker,
             turn(NotificationSwitchView::Idle, false),
         );
-        let [_, unchanged] = turned(NotificationSwitches::ON);
         let failed = Out::Notifications(NotificationsShown::Failed {
             message: PreferencesError::NotSaved.to_string(),
         });
-        assert_eq!(outs, [failed, unchanged]);
+        assert_eq!(outs, [failed]);
     }
 
     #[test]

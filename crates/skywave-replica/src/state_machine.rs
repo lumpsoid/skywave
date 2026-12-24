@@ -3476,7 +3476,7 @@ impl Model {
             .count()
     }
 
-    fn attention(&self) -> Attention {
+    pub(crate) fn attention(&self) -> Attention {
         let open = self.watched_session();
         let approvals: Vec<PendingApprovalRef> = self
             .waiting_approvals()

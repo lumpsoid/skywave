@@ -6,16 +6,14 @@
 
 use std::time::Instant;
 
-use skywave_pages::preferences::{NotificationSwitches, Preferences};
-use skywave_present::policy::{AlertWatcher, IdleWatcher, ReadMarker, ShellAlertWatcher};
+use skywave_present::policy::ReadMarker;
 use skywave_replica::{Action, Screen, SessionId, SessionView, ViewState};
 
 use crate::dispatcher::{Dispatched, Tag};
 #[cfg(test)]
 use crate::lifecycle::Target;
 use crate::lifecycle::{Awake, Call, Moved};
-use crate::notify::{Kind, NotificationIds};
-use crate::signals::{GuiIntent, NotifyKind, PlatformEffect, ScreenUpdate};
+use crate::signals::{GuiIntent, PlatformEffect, ScreenUpdate};
 
 use crate::{intents, screen};
 
@@ -85,57 +83,23 @@ struct Sent {
     screen: Option<ScreenUpdate>,
 }
 
-/// The preferences the head reads, as the worker last told it. Goes with the
-/// alerts it posts, which read them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HeadPreferences {
-    /// Which alerts become system notifications.
-    pub notifications: NotificationSwitches,
-}
-
-impl HeadPreferences {
-    pub fn of(preferences: &Preferences) -> HeadPreferences {
-        HeadPreferences {
-            notifications: preferences.notifications(),
-        }
-    }
-}
-
-impl Default for HeadPreferences {
-    fn default() -> HeadPreferences {
-        HeadPreferences {
-            notifications: NotificationSwitches::ON,
-        }
-    }
-}
-
 /// The GUI head's state. See the module docs.
 #[derive(Debug, Default)]
 pub struct Head {
     view: Option<ViewState>,
-    alerts: Option<AlertWatcher>,
-    /// From 0, not from the first snapshot: a run that finished in a
-    /// catch-up before it is still news.
-    shell_alerts: ShellAlertWatcher,
-    /// From 0, like `shell_alerts`.
-    idle_alerts: IdleWatcher,
-    /// Each session's system notification ids.
-    notifications: NotificationIds,
     next_tag: Tag,
     session: Option<SessionHead>,
     sent: Sent,
     /// Who holds the link: whether the core runs.
     awake: Awake,
-    preferences: HeadPreferences,
 }
 
 impl Head {
     /// A head that starts with `awake`'s holders rather than on screen:
     /// the one a hub failure off screen restarts, while the service still
     /// runs and Dart reports no move.
-    pub fn holding(preferences: HeadPreferences, awake: Awake) -> Head {
+    pub fn holding(awake: Awake) -> Head {
         Head {
-            preferences,
             awake,
             ..Head::default()
         }
@@ -144,81 +108,16 @@ impl Head {
     /// A head for `target` rather than the one built for.
     #[cfg(test)]
     pub(crate) fn with_target(target: Target) -> Head {
-        Head::holding(HeadPreferences::default(), Awake::new(target))
+        Head::holding(Awake::new(target))
     }
 
     pub(crate) fn awake(&self) -> &Awake {
         &self.awake
     }
 
-    /// The worker stored a preference.
-    pub fn on_preferences(&mut self, preferences: HeadPreferences) {
-        self.preferences = preferences;
-    }
-
     /// A snapshot from the core.
     pub fn on_view(&mut self, view: ViewState, clock: Clock) -> Vec<Out> {
         let mut out = Vec::new();
-        match &mut self.alerts {
-            // The first snapshot's approvals need no alert.
-            None => self.alerts = Some(AlertWatcher::new(&view.attention)),
-            Some(alerts) => {
-                let update = alerts.observe(&view.attention);
-                for session in update.cleared {
-                    out.push(Out::Effect(PlatformEffect::Dismiss {
-                        id: self.notifications.id(session, Kind::Approval),
-                    }));
-                }
-                // An alert whose approvals were all answered by the same
-                // snapshot names no session: nothing is left to show.
-                if let Some((alert, session)) = update
-                    .alert
-                    .and_then(|alert| alert.session_id.map(|s| (alert, s)))
-                    && self.preferences.notifications.all
-                    && self.preferences.notifications.approvals
-                {
-                    out.push(Out::Effect(PlatformEffect::Notify {
-                        id: self.notifications.id(session, Kind::Approval),
-                        body: alert.notice(),
-                        title: alert.title.unwrap_or_default(),
-                        session_id: Some(session.0.to_string()),
-                        kind: NotifyKind::Approval,
-                    }));
-                }
-            }
-        }
-        if let Some(notice) = self.shell_alerts.observe(&view.attention)
-            && let Some(last) = &view.attention.last_shell
-            && self.preferences.notifications.all
-            && self.preferences.notifications.shell
-        {
-            out.push(Out::Effect(PlatformEffect::Notify {
-                id: self.notifications.id(last.session_id, Kind::Shell),
-                body: notice.notice(),
-                title: notice.title,
-                session_id: Some(last.session_id.0.to_string()),
-                kind: NotifyKind::Shell,
-            }));
-        }
-        let update = self.idle_alerts.observe(&view.attention);
-        for session in update.cleared {
-            out.push(Out::Effect(PlatformEffect::Dismiss {
-                id: self.notifications.id(session, Kind::Idle),
-            }));
-        }
-        for notice in update
-            .notices
-            .into_iter()
-            .filter(|_| self.preferences.notifications.all && self.preferences.notifications.idle)
-        {
-            out.push(Out::Effect(PlatformEffect::Notify {
-                id: self.notifications.id(notice.session_id, Kind::Idle),
-                body: notice.notice(),
-                title: notice.title,
-                session_id: Some(notice.session_id.0.to_string()),
-                kind: NotifyKind::Idle,
-            }));
-        }
         self.view = Some(view);
         self.follow_session();
         self.after(clock, &mut out);

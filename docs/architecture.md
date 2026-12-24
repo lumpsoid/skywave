@@ -2134,7 +2134,7 @@ enum CropContent {
 | `AwaitingApproval` while offline | Show request; the answer is queued like any command. |
 | Approval answered elsewhere | "Approved on <device>", controls removed. |
 | Question pending (`SessionView::pending_question`) | A question panel instead of the approval prompt: each question with its options, their descriptions and previews, and the user's own answer. The picks stay on this device, in a `skywave_present::question::QuestionDraft` (TUI: behind `a`; GUI: the session page's controller, which keeps them when the page closes; one single-select question goes on a tap) until every question has an answer, then go as one `Action::AnswerQuestion`; `x` / Decline is a denial. Its call's row reads "needs an answer", then "answered here / on <device>" (`ApprovalStatus::Answered`), with what was picked in its result. |
-| New approval while `Online` (`attention.alerts` grows) | Bell or desktop notification naming the session, once; never at start, after a catch-up that resolved it, or for one answered here. The GUI keeps one notification per session (ids from the hub, `PlatformEffect::Notify { id }`) and takes it down (`Dismiss`) once that session has no approval pending, however it went (`AlertUpdate::cleared`); a terminal bell has nothing to take down. |
+| New approval while `Online` (`attention.alerts` grows) | Bell or desktop notification naming the session, once; never at start, after a catch-up that resolved it, or for one answered here. The GUI keeps one notification per session (ids from the alerts, `AlertShown::Post { id }`) and takes it down (`Dismiss`) once that session has no approval pending, however it went (`AlertUpdate::cleared`); a terminal bell has nothing to take down. |
 | Long shell run of this device's finished, at least 10 s (`attention.shell_alerts` grows; `last_shell`), not while its session is in view in shell mode | Notification naming the command, how it ended and the session, once per run, on the `shell` switch and the `activity` channel (D64). Read from the `ShellFinished` alone, so a catch-up's finish alerts too; heads count from 0. A terminal bell or OSC, as for approvals. |
 | An agent went from working to idle (`attention.idle_alerts` grows; `attention.idle` lists the sessions) | Notification `agent idle · <title>`, once per session, on the `idle` switch and the `activity` channel (D64). Only work this device saw, online or busy at start; stopped, errored and deleted sessions never ring. Taken down (`Dismiss`) once the session works again or is gone. In memory only. The TUI has none yet (D64). |
 | Approvals pending in other sessions (`attention.elsewhere`) | TUI: banner: N approvals elsewhere. GUI: a bell badged with N among every page's app bar actions. A tap opens the Approvals page (`ApprovalsRoute`) over the page on screen; it answers them all; Ctrl+G opens the next one instead. |
@@ -2561,15 +2561,18 @@ skywave-replica              all logic, replica; skywave-sync runs beside it
   own. The worker owns them; they are `preferences.*` rows of the replica's
   `settings` table, which every reset keeps. The file an older build kept them
   in, `<app support>/skywave-gui.json`, is moved in at the first boot and
-  removed. `Head` still reads the notification switches, for the alerts: the
-  worker hands it a copy (`HeadPreferences`) at boot and after each change.
-- **Notifications** (D64). The hub's `PlatformEffect::Notify` carries a
+  removed. The alerts read the notification switches from them.
+- **Notifications** (D64, D72). The `alerts` concept
+  (`skywave_pages::alerts`) owns the watchers, the switch check and the ids.
+  The worker runs it on every change to the replica (`Request::ReplicaChanged`),
+  with or without a page open, and sends each answer as `AlertShown`, the one
+  signal of no page (`worker/alerts.rs`). `AlertShown::Post` carries a
   `NotifyKind` (`Approval`, `Shell`, `Idle`, `Stopped`), and Dart picks its
   channel in `gui/lib/effects/notifications.dart`: `Approval` and `Stopped` on
   `approvals` (high importance), `Shell` and `Idle` on `activity` ("Agent
-  activity", default importance). Ids are `slot * 4 + kind` in `notify.rs`
-  (approval 0, shell 1, idle 2), one per kind per session, so a `Dismiss`
-  takes down only its kind. A notice of kind K posts only if `all && K` in
+  activity", default importance). Ids are `slot * 4 + kind` in
+  `alerts/ids.rs` (approval 0, shell 1, idle 2), one per kind per session, so
+  a `Dismiss` takes down only its kind; the hub-stopped notice is -2. A notice of kind K posts only if `all && K` in
   the preferences' `NotificationSwitches` (all on by default); dismissals,
   the watchers and the hub-stopped notice go on regardless.
 - **Settings** (GUI, `gui/lib/settings/settings_page.dart`): a page on the

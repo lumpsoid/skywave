@@ -9,10 +9,12 @@
 //! - [`Worker::answer`]: a request in, the signals it sends out.
 //! - `worker/<page>.rs`: one page's mapping.
 //! - [`stay_connected`]: when Dart is asked for the background service.
+//! - [`alerts`]: the system notifications each change to the replica asks for.
 //! - [`follow`]: which other pages a request changes.
 //! - [`forward`]: a page's Dart channel into the worker's queue.
 //! - [`thread`]: the thread and its queue.
 
+mod alerts;
 mod approvals;
 pub(crate) mod crop;
 mod follow;
@@ -43,6 +45,7 @@ use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use rinf::RustSignal;
+use skywave_pages::alerts::Alerts;
 use skywave_pages::pages::approvals::ApprovalsPage;
 use skywave_pages::pages::crop::CropPage;
 use skywave_pages::pages::link::LinkPage;
@@ -61,11 +64,9 @@ use skywave_pages::pages::workdir::WorkdirPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
 use skywave_replica::{Core, Db, PageAnswer, SyncInbox, SyncReport};
-use tokio::sync::mpsc::UnboundedSender;
 
-use crate::head::HeadPreferences;
 use crate::signals::{
-    ApprovalsIntent, ApprovalsShown, CropIntent, CropShown, LinkIntent, LinkShown,
+    AlertShown, ApprovalsIntent, ApprovalsShown, CropIntent, CropShown, LinkIntent, LinkShown,
     NotificationsIntent, NotificationsShown, PairingIntent, PairingShown, PlatformEffect,
     SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent,
     SessionInfoShown, SessionIntent, SessionShown, SessionsIntent, SessionsShown, SettingsIntent,
@@ -85,8 +86,9 @@ pub(crate) enum Request {
     OnScreen(bool),
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
-    /// The replica changed, by sync or by what the head dispatched. Goes with
-    /// the head: then only the worker writes the replica.
+    /// The replica changed, by sync or by what the head dispatched: what it
+    /// shows may have moved, and the alerts may have news. Goes with the
+    /// head: then only the worker writes the replica.
     ReplicaChanged,
     /// A minute passed: what says how long ago something was may be out of
     /// date.
@@ -119,10 +121,10 @@ pub(crate) enum Request {
     Echo(probe::EchoIntent),
 }
 
-/// One signal to Dart, or word to the head. Each page that moves adds its
-/// `Shown`.
+/// One signal to Dart. Each page that moves adds its `Shown`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
+    Alert(AlertShown),
     Approvals(ApprovalsShown),
     Crop(CropShown),
     Link(LinkShown),
@@ -141,8 +143,6 @@ pub(crate) enum Out {
     Worktrees(WorktreesShown),
     /// Of no page: the background service.
     Effect(PlatformEffect),
-    /// The preferences the head still reads, as they now are.
-    Head(HeadPreferences),
     #[cfg(test)]
     Probe(probe::ProbeShown),
     #[cfg(test)]
@@ -150,9 +150,10 @@ pub(crate) enum Out {
 }
 
 impl Out {
-    /// Sends the signal to Dart, and what is the head's to `head`.
-    pub(crate) fn send(self, head: &UnboundedSender<HeadPreferences>) {
+    /// Sends the signal to Dart.
+    pub(crate) fn send(self) {
         match self {
+            Out::Alert(shown) => shown.send_signal_to_dart(),
             Out::Approvals(shown) => shown.send_signal_to_dart(),
             Out::Crop(shown) => shown.send_signal_to_dart(),
             Out::Link(shown) => shown.send_signal_to_dart(),
@@ -170,10 +171,6 @@ impl Out {
             Out::Workdir(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
             Out::Effect(effect) => effect.send_signal_to_dart(),
-            // The loop is gone during shutdown.
-            Out::Head(preferences) => {
-                let _ = head.send(preferences);
-            }
             // No Dart side.
             #[cfg(test)]
             Out::Probe(_) | Out::Echo(_) => {}
@@ -226,6 +223,9 @@ pub(crate) struct Worker {
     pages: Pages,
     /// Writes what sync brings. No page is lent it.
     inbox: SyncInbox,
+    /// The system notifications each change to the replica asks for. No
+    /// page is lent it.
+    alerts: Alerts,
     clock: Clock,
     /// Whether the app is on screen. Off it the system may kill the app at
     /// any time, so nothing may wait to be saved.
@@ -238,6 +238,7 @@ impl Worker {
     pub(crate) fn new(core: Core, preferences: Preferences, clock: Clock) -> Worker {
         Worker {
             inbox: SyncInbox::new(core.seam()),
+            alerts: Alerts::default(),
             shared: Shared {
                 db: core.db(),
                 core,
@@ -341,7 +342,8 @@ impl Worker {
                 self.inbox.take(report);
                 Vec::new()
             }
-            Request::ReplicaChanged | Request::Tick => Vec::new(),
+            Request::ReplicaChanged => alerts::synced(shared, &mut self.alerts),
+            Request::Tick => Vec::new(),
             Request::Approvals(intent) => approvals::handle(shared, &mut pages.approvals, intent),
             Request::Crop(intent) => crop::handle(shared, &mut pages.crop, intent)
                 .into_iter()

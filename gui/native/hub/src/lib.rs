@@ -22,7 +22,6 @@ mod head;
 mod intents;
 mod lifecycle;
 mod logging;
-mod notify;
 mod panics;
 mod run;
 mod screen;

@@ -33,10 +33,9 @@ use crate::boot::{self, Running};
 use crate::dispatcher::Report;
 use crate::head::{Clock, Head, Out};
 use crate::lifecycle::{Awake, Holder};
-use crate::notify;
 use crate::panics::panic_message;
 use crate::signals::{
-    ApprovalsIntent, Boot, Booted, CropIntent, GuiIntent, HubFailed, LinkIntent,
+    AlertShown, ApprovalsIntent, Boot, Booted, CropIntent, GuiIntent, HubFailed, LinkIntent,
     NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, ScreenUpdate, ScreenView,
     SearchIntent, ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent,
     SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
@@ -287,14 +286,19 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
     }
 }
 
+/// The notification saying the hub stopped off screen: negative, apart from
+/// every session's (`NotificationId` is positive), and not -1, the background
+/// service's (`StayConnectedService.NOTIFICATION_ID`).
+const STOPPED: i32 = -2;
+
 /// Stops the background service, whose notification would claim a link
 /// that is gone, and says the hub stopped. The Restart page waits for the
 /// user; a successful boot takes the notification down.
 fn give_up() {
     tracing::error!("hub failed off screen again: stopping the background service");
     PlatformEffect::BackgroundService { run: false }.send_signal_to_dart();
-    PlatformEffect::Notify {
-        id: notify::STOPPED,
+    AlertShown::Post {
+        id: STOPPED,
         title: "Skywave stopped".to_owned(),
         body: "An internal error stopped it in the background. Open it to restart.".to_owned(),
         session_id: None,
@@ -387,7 +391,7 @@ async fn open_on_boot(
                         booted(&running);
                         // Up if the hub gave up off screen; the user has
                         // restarted it now.
-                        PlatformEffect::Dismiss { id: notify::STOPPED }.send_signal_to_dart();
+                        AlertShown::Dismiss { id: STOPPED }.send_signal_to_dart();
                         return Some((running, again));
                     }
                     Err(failed) => {
@@ -466,7 +470,7 @@ async fn run(
     recovery: &mut Recovery,
     stop: &mut Stop,
 ) -> Result<(), String> {
-    let mut head = Head::holding(hub.preferences, recovery.holders);
+    let mut head = Head::holding(recovery.holders);
     recovery.stepped(*head.awake());
     // The worker starts on screen; a restarted head may start away.
     let mut on_screen = true;
@@ -502,11 +506,6 @@ async fn run(
                 // actions change.
                 hub.worker.send(Request::ReplicaChanged);
                 head.on_view(view, Clock::read())
-            }
-            // Closed only with the worker, whose panic arrives below.
-            Some(preferences) = hub.preferences_changed.recv() => {
-                head.on_preferences(preferences);
-                Vec::new()
             }
             // The channel closes only when the dispatch thread ends, which
             // while the hub runs means it panicked: then no action is

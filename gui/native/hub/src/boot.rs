@@ -19,7 +19,6 @@ use tokio::sync::{Mutex, MutexGuard, oneshot};
 
 use crate::delivery::DeliveryThread;
 use crate::dispatcher::{Dispatcher, Report};
-use crate::head::HeadPreferences;
 use crate::signals::{Boot, BootFailed};
 use crate::worker::{Clock, Out, Worker, WorkerThread, sync_reports};
 
@@ -52,11 +51,6 @@ pub struct Running {
     pub failed: oneshot::Receiver<String>,
     pub worker: WorkerThread,
     pub worker_failed: oneshot::Receiver<String>,
-    /// The preferences the head reads, as they were at boot. The worker owns
-    /// them.
-    pub preferences: HeadPreferences,
-    /// The same after each change.
-    pub preferences_changed: UnboundedReceiver<HeadPreferences>,
     delivery: DeliveryThread,
     subscription: SubscriptionId,
     slot: MutexGuard<'static, ()>,
@@ -129,10 +123,8 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     opening.beside.dispatcher = Some(dispatcher);
     let (worker_failed_tx, worker_failed) = oneshot::channel();
     let stored = Preferences::open(core.db(), &app_dir, BACKGROUND_SERVICE);
-    let preferences = HeadPreferences::of(&stored);
-    let (preferences_tx, preferences_changed) = unbounded_channel();
     let worker = Worker::new(core.clone(), stored, Clock::WALL);
-    let emit = move |out: Out| out.send(&preferences_tx);
+    let emit = |out: Out| out.send();
     let worker = WorkerThread::start(worker, queue, requests, emit, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
     opening.beside.worker = Some(worker);
@@ -169,8 +161,6 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         failed: core_failed,
         worker,
         worker_failed,
-        preferences,
-        preferences_changed,
         subscription,
         slot,
     })
@@ -245,12 +235,10 @@ impl Running {
             failed,
             worker,
             worker_failed,
-            preferences: _,
-            preferences_changed,
             subscription,
             slot,
         } = self;
-        drop((views, results, failed, worker_failed, preferences_changed));
+        drop((views, results, failed, worker_failed));
         log_closed(close_core(
             core,
             Beside {
@@ -346,6 +334,8 @@ pub(crate) mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use skywave_pages::preferences::NotificationSwitches;
+
     use crate::signals::{NotificationSwitchView, NotificationsIntent};
     use crate::worker::Request;
     use crate::worker::probe::{self, ProbeIntent};
@@ -433,13 +423,17 @@ pub(crate) mod tests {
         close_core(core, beside, Some(subscription)).unwrap();
     }
 
-    /// The head hears of a change the worker stores, and the next boot reads
-    /// it, after a reset too.
+    /// The notification switches `running`'s worker reads.
+    fn switches(running: &Running, dir: &Path) -> NotificationSwitches {
+        Preferences::open(running.core.db(), dir, BACKGROUND_SERVICE).notifications()
+    }
+
+    /// The next boot reads a change the worker stores, after a reset too.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_preference_reaches_the_head_and_survives_a_reset() {
+    async fn a_preference_the_worker_stores_survives_a_reset() {
         let dir = tempfile::tempdir().unwrap();
-        let mut running = open(boot_in(dir.path(), false)).await.unwrap();
-        assert_eq!(running.preferences, HeadPreferences::default());
+        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        assert_eq!(switches(&running, dir.path()), NotificationSwitches::ON);
         for intent in [
             NotificationsIntent::Open { epoch: 0, visit: 1 },
             NotificationsIntent::Turn {
@@ -449,14 +443,13 @@ pub(crate) mod tests {
         ] {
             running.worker.send(Request::Notifications(intent));
         }
-        let told = running.preferences_changed.recv().await.unwrap();
-        let mut idle_off = HeadPreferences::default();
-        idle_off.notifications.idle = false;
-        assert_eq!(told, idle_off);
+        // Closing answers what the worker was sent first.
         running.close();
 
         let running = open(boot_in(dir.path(), true)).await.unwrap();
-        assert_eq!(running.preferences, idle_off);
+        let mut idle_off = NotificationSwitches::ON;
+        idle_off.idle = false;
+        assert_eq!(switches(&running, dir.path()), idle_off);
         running.close();
     }
 
@@ -468,7 +461,7 @@ pub(crate) mod tests {
         let kept = r#"{"notifications":{"all":false,"approvals":true,"idle":true,"shell":true}}"#;
         std::fs::write(&file, kept).unwrap();
         let running = open(boot_in(dir.path(), false)).await.unwrap();
-        assert!(!running.preferences.notifications.all);
+        assert!(!switches(&running, dir.path()).all);
         assert!(!file.exists());
         running.close();
     }

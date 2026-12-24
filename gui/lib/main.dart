@@ -8,6 +8,7 @@ import 'package:skywave_gui/app.dart';
 import 'package:skywave_gui/approvals/approvals_page.dart';
 import 'package:skywave_gui/boot/boot_holder.dart';
 import 'package:skywave_gui/crop/crop_page.dart';
+import 'package:skywave_gui/effects/alerts.dart';
 import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/effects/notifications.dart';
@@ -48,9 +49,9 @@ Future<void> main() async {
   );
   // Listening before runApp: Kotlin may report the service already.
   final background = BackgroundService(sendToRust)..listen();
-  holders = Holders(
-    effects: AppEffectSink(messenger, notifications, background),
-  )..connect();
+  final sink = AppEffectSink(messenger, notifications, background);
+  holders = Holders(effects: sink)..connect();
+  AlertsListener(sink).connect();
   CoveredSession(holders.routes, sendToRust);
   // Not awaited: on iOS and macOS it waits for the permission prompt.
   unawaited(notifications.init());

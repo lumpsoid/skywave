@@ -8,40 +8,30 @@
 //! session is answered), moved on to the next free one if another session
 //! of this run already has it. A session's ids are its slot times four plus
 //! the kind: approval 0, shell 1, idle 2 (3 is spare). All fit an Android
-//! `int` (positive `i32`).
+//! `int` (positive `i32`), so a negative id is free for notifications of no
+//! session.
 
 use std::collections::HashMap;
 
 use skywave_replica::SessionId;
 
-/// Which notification of a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Approval,
-    Shell,
-    Idle,
-}
-
-/// The notification saying the hub stopped off screen: negative, apart
-/// from every session's, and not -1, the background service's
-/// (`StayConnectedService.NOTIFICATION_ID`).
-pub const STOPPED: i32 = -2;
+use super::{AlertKind, NotificationId};
 
 /// Slots are 29 bits, so a slot times four (plus a kind, 0 to 2) stays a
 /// positive `i32`, the largest one short of `i32::MAX`.
 const SLOT_MASK: i32 = (1 << 29) - 1;
 
 /// Each session's slot, for this run. Slots are never given back, so an id
-/// means one session for the hub's lifetime.
+/// means one session for the worker's lifetime.
 #[derive(Debug, Default)]
-pub struct NotificationIds {
+pub(super) struct NotificationIds {
     slots: HashMap<SessionId, i32>,
     taken: HashMap<i32, SessionId>,
 }
 
 impl NotificationIds {
     /// `session`'s notification id of `kind`.
-    pub fn id(&mut self, session: SessionId, kind: Kind) -> i32 {
+    pub(super) fn id(&mut self, session: SessionId, kind: AlertKind) -> NotificationId {
         let slot = match self.slots.get(&session) {
             Some(slot) => *slot,
             None => {
@@ -54,17 +44,17 @@ impl NotificationIds {
                 slot
             }
         };
-        id_of(slot, kind)
+        NotificationId(id_of(slot, kind))
     }
 }
 
 /// The id of `kind` in `slot`.
-fn id_of(slot: i32, kind: Kind) -> i32 {
+fn id_of(slot: i32, kind: AlertKind) -> i32 {
     slot * 4
         + match kind {
-            Kind::Approval => 0,
-            Kind::Shell => 1,
-            Kind::Idle => 2,
+            AlertKind::Approval => 0,
+            AlertKind::Shell => 1,
+            AlertKind::Idle => 2,
         }
 }
 
@@ -86,14 +76,17 @@ mod tests {
     fn ids_are_stable_per_session_and_kind() {
         let (a, b) = (SessionId::new(), SessionId::new());
         let mut ids = NotificationIds::default();
-        let approval = ids.id(a, Kind::Approval);
+        let approval = ids.id(a, AlertKind::Approval).0;
         assert_eq!(approval % 4, 0);
-        assert_eq!(ids.id(a, Kind::Shell), approval + 1);
-        assert_eq!(ids.id(a, Kind::Idle), approval + 2);
-        assert_eq!(ids.id(a, Kind::Approval), approval);
-        assert_ne!(ids.id(b, Kind::Approval), approval);
+        assert_eq!(ids.id(a, AlertKind::Shell).0, approval + 1);
+        assert_eq!(ids.id(a, AlertKind::Idle).0, approval + 2);
+        assert_eq!(ids.id(a, AlertKind::Approval).0, approval);
+        assert_ne!(ids.id(b, AlertKind::Approval).0, approval);
         // The same in a later run.
-        assert_eq!(NotificationIds::default().id(a, Kind::Approval), approval);
+        assert_eq!(
+            NotificationIds::default().id(a, AlertKind::Approval).0,
+            approval
+        );
     }
 
     #[test]
@@ -101,9 +94,9 @@ mod tests {
         let a = SessionId::new();
         let mut ids = NotificationIds::default();
         let (approval, shell, idle) = (
-            ids.id(a, Kind::Approval),
-            ids.id(a, Kind::Shell),
-            ids.id(a, Kind::Idle),
+            ids.id(a, AlertKind::Approval),
+            ids.id(a, AlertKind::Shell),
+            ids.id(a, AlertKind::Idle),
         );
         assert_ne!(approval, shell);
         assert_ne!(shell, idle);
@@ -118,13 +111,13 @@ mod tests {
         let slot = hash(a);
         ids.taken.insert(slot, b);
         ids.slots.insert(b, slot);
-        let id = ids.id(a, Kind::Approval);
-        assert_eq!(id, id_of((slot + 1) & SLOT_MASK, Kind::Approval));
-        assert_ne!(id, ids.id(b, Kind::Approval));
+        let id = ids.id(a, AlertKind::Approval);
+        assert_eq!(id.0, id_of((slot + 1) & SLOT_MASK, AlertKind::Approval));
+        assert_ne!(id, ids.id(b, AlertKind::Approval));
         // The last slot's ids still fit (the spare value is `i32::MAX`), and
         // probing past it wraps to 0.
-        assert_eq!(id_of(SLOT_MASK, Kind::Idle), i32::MAX - 1);
-        assert!(id_of(SLOT_MASK, Kind::Approval) >= 0);
+        assert_eq!(id_of(SLOT_MASK, AlertKind::Idle), i32::MAX - 1);
+        assert!(id_of(SLOT_MASK, AlertKind::Approval) >= 0);
         assert_eq!((SLOT_MASK + 1) & SLOT_MASK, 0);
     }
 }

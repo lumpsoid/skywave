@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:skywave_gui/effects/alerts.dart';
 import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/holders.dart';
 import 'package:skywave_gui/home/page_channels.dart';
@@ -7,7 +8,7 @@ import 'package:skywave_gui/page_channel.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Records every effect it is asked to carry out, as `kind: text`.
-class FakeEffectSink implements EffectSink {
+class FakeEffectSink implements EffectSink, AlertSink {
   final done = <String>[];
 
   @override
