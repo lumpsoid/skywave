@@ -1874,6 +1874,13 @@ mod tests {
         /// it changed the core.
         fn take(&self, report: SyncReport) {
             self.inbox.lock().unwrap().take(report);
+            self.record();
+        }
+
+        /// Records the link the core shows, if the core changed since the
+        /// last record: after a report, or a change the test made, as a head
+        /// reads the core after its own dispatch.
+        fn record(&self) {
             let core = self.seam.core();
             let now = core.changes();
             let mut changes = self.changes.lock().unwrap();
@@ -2189,6 +2196,7 @@ mod tests {
         };
         let link = TestLink::new(&seam, config);
         let links = link.owner.links.clone();
+        let owner = link.owner.clone();
         let retry_now = link.ctx.retry_now.clone();
         let link = link.spawn();
 
@@ -2234,9 +2242,7 @@ mod tests {
                 worktree: None,
             })
             .unwrap();
-        while links.lock().unwrap().len() == published {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        owner.record();
         {
             let mut links = links.lock().unwrap();
             assert_eq!(
