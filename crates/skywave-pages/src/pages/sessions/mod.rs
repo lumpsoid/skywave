@@ -316,10 +316,12 @@ impl SessionsPage {
         if let Some(row) = self.find(session, modules)
             && let Some(workdir) = row.workdir
         {
-            save(modules.core, Action::CreateSessionLike(session), || {
-                SessionsPageError::NotCreated {
-                    workdir: clean_line(&workdir),
-                }
+            let action = Action::CreateSessionLike {
+                from: session,
+                session_id: SessionId::new(),
+            };
+            save(modules.core, action, || SessionsPageError::NotCreated {
+                workdir: clean_line(&workdir),
             })?;
         }
         Ok(self.answer(modules, now))

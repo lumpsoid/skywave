@@ -2214,6 +2214,7 @@ mod tests {
         let published = links.lock().unwrap().len();
         seam.core()
             .dispatch(skywave_replica::Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: None,
                 workdir: "/srv".into(),
                 worktree: None,
@@ -3045,6 +3046,7 @@ mod tests {
     fn create(seam: &Seam, workdir: &str) {
         seam.core()
             .dispatch(skywave_replica::Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: None,
                 workdir: workdir.into(),
                 worktree: None,

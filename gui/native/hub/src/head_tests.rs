@@ -359,6 +359,7 @@ impl Rig {
     fn creates(&mut self, conversation: &str) {
         self.core
             .dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 workdir: "/srv/app".into(),
                 conversation: Some(conversation.into()),
                 worktree: None,

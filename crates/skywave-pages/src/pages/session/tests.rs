@@ -3669,6 +3669,7 @@ impl Fixture {
     fn refused_create(&mut self) -> SessionId {
         self.core
             .dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 workdir: "/srv/app".into(),
                 conversation: Some("abc-123".into()),
                 worktree: None,
@@ -3757,6 +3758,7 @@ fn recreate_opens_only_on_a_refused_create() {
     assert_eq!(f.start_recreate(), None, "a session created long ago");
     f.core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: "/srv/app".into(),
             conversation: None,
             worktree: None,

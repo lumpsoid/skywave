@@ -1563,9 +1563,11 @@ no longer decodes rather than failing.
   an import longer than one pull shows the session beside its still
   pending creation (`PendingSession::conversation`) until then.
 - **Creating sessions** (D68): `Action::CreateSession` and
-  `CreateSessionLike` (from a list or the source session) mint the new
-  session's id, open its page at once, and queue the create through the
-  outbox under that id. Until its `SessionCreated` is in the replica the
+  `CreateSessionLike` (from a list or the source session) take the new
+  session's id from the asker, which makes it where the intent is decided
+  so it can name the session (an id held or creating changes nothing),
+  open its page at once, and queue the create through the outbox under
+  that id. Until its `SessionCreated` is in the replica the
   session is creating (`SessionView::creating`): it takes `SendMessage`,
   `SaveDraft`, `Attach` and `AttachFile`, and nothing else. A message sent meanwhile queues behind
   the create, which the FIFO outbox and the serial server land first. A
@@ -1611,8 +1613,8 @@ no longer decodes rather than failing.
   deleted here, already pulled). Only the latest request's answer is kept;
   offline (or with the server unreachable) it is `Unavailable(Offline)`,
   at once when the link is down, and nothing is asked later. Continuing is
-  `CreateSession { workdir, conversation, worktree }` (no worktree; the core
-  mints the session's id and adds this device's new-session defaults, D67),
+  `CreateSession { session_id, workdir, conversation, worktree }` (no
+  worktree; the core adds this device's new-session defaults, D67),
   which opens the new session's page (D68) and ends the picker, as do
   `EndConversations` and leaving the list.
   Nothing is stored: the listing goes stale at once. That is the TUI's way

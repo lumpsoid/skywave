@@ -754,12 +754,13 @@ impl Model {
                 vec![Effect::SaveServerAddresses(paired.addresses.clone())]
             }
             Action::CreateSession {
+                session_id,
                 workdir,
                 conversation,
                 worktree,
             } => {
                 let workdir = workdir.trim();
-                if workdir.is_empty() {
+                if workdir.is_empty() || self.session_or_creating(session_id).is_some() {
                     return Vec::new();
                 }
                 if let Place::SessionList(page) = &mut self.place {
@@ -769,7 +770,6 @@ impl Model {
                 // silent drop would lose what the user typed. The server's
                 // `BadConversation` shows as a failed pending session.
                 let at = self.opening_from();
-                let session_id = SessionId::new();
                 let kind = self.create_command(session_id, workdir, conversation, worktree);
                 let mut effects = self.enqueue(kind, Vec::new());
                 // Open the new session now, as a creating one: it takes
@@ -780,7 +780,10 @@ impl Model {
                 }
                 effects
             }
-            Action::CreateSessionLike(from) => {
+            Action::CreateSessionLike { from, session_id } => {
+                if self.session_or_creating(session_id).is_some() {
+                    return Vec::new();
+                }
                 let opens_here = self.opening_from().is_some_and(|at| match at {
                     OpeningFrom::SessionList | OpeningFrom::Archived | OpeningFrom::All => true,
                     OpeningFrom::Session(id) => id == from,
@@ -791,7 +794,6 @@ impl Model {
                 let Some(workdir) = self.summary(from).and_then(|s| s.workdir.clone()) else {
                     return Vec::new();
                 };
-                let session_id = SessionId::new();
                 let mut effects = self.enqueue(
                     CommandKind::CreateSession {
                         session_id,
@@ -7269,6 +7271,7 @@ mod tests {
         assert!(
             model
                 .dispatch(Action::CreateSession {
+                    session_id: SessionId::new(),
                     conversation: None,
                     workdir: "/srv/x".into(),
                     worktree: None,
@@ -11547,6 +11550,7 @@ mod tests {
 
         let command = queued(
             &f.dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: None,
                 workdir: "/srv/a".into(),
                 worktree: None,
@@ -11567,6 +11571,7 @@ mod tests {
         // The server refuses a mode with an adopted conversation.
         let command = queued(
             &f.dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: Some("abc".into()),
                 workdir: "/srv/a".into(),
                 worktree: None,
@@ -11591,6 +11596,7 @@ mod tests {
         f.dispatch(Action::SetDefaultMode(Some(PermissionMode::Bypass)));
         let mode_sent = |f: &mut Fixture| match queued(
             &f.dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: None,
                 workdir: "/srv/a".into(),
                 worktree: None,
@@ -11616,7 +11622,10 @@ mod tests {
         f.dispatch(Action::SetDefaultMode(Some(PermissionMode::AcceptEdits)));
         f.dispatch(Action::SetDefaultSafetyCheck(true));
         f.open(old);
-        let effects = f.dispatch(Action::CreateSessionLike(old));
+        let effects = f.dispatch(Action::CreateSessionLike {
+            from: old,
+            session_id: SessionId::new(),
+        });
         let command = queued(&effects[..2]);
         assert_eq!(
             command.kind,
@@ -11637,6 +11646,7 @@ mod tests {
         let old = f.session("/srv/old");
         assert!(
             f.dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: None,
                 workdir: "   ".into(),
                 worktree: None,
@@ -11644,6 +11654,7 @@ mod tests {
             .is_empty()
         );
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: " /srv/new ".into(),
             worktree: None,
@@ -11701,11 +11712,26 @@ mod tests {
         let list = f.session("/srv/b");
         // Only from the session on screen or a session list.
         f.dispatch(Action::Navigate(Route::Settings));
-        assert!(f.dispatch(Action::CreateSessionLike(old)).is_empty());
+        assert!(
+            f.dispatch(Action::CreateSessionLike {
+                from: old,
+                session_id: SessionId::new()
+            })
+            .is_empty()
+        );
         f.open(list);
-        assert!(f.dispatch(Action::CreateSessionLike(old)).is_empty());
+        assert!(
+            f.dispatch(Action::CreateSessionLike {
+                from: old,
+                session_id: SessionId::new()
+            })
+            .is_empty()
+        );
         f.open(old);
-        let effects = f.dispatch(Action::CreateSessionLike(old));
+        let effects = f.dispatch(Action::CreateSessionLike {
+            from: old,
+            session_id: SessionId::new(),
+        });
         let command = queued(&effects[..2]);
         let new = created_id(&command);
         assert_eq!(
@@ -11744,7 +11770,10 @@ mod tests {
 
         // Gone elsewhere meanwhile: stays there.
         f.open(old);
-        let effects = f.dispatch(Action::CreateSessionLike(old));
+        let effects = f.dispatch(Action::CreateSessionLike {
+            from: old,
+            session_id: SessionId::new(),
+        });
         let command = queued(&effects[..2]);
         f.open(list);
         f.log_commands(
@@ -11755,7 +11784,10 @@ mod tests {
 
         // From a row of the session list: opens it too.
         f.dispatch(Action::Navigate(Route::SessionList));
-        let effects = f.dispatch(Action::CreateSessionLike(old));
+        let effects = f.dispatch(Action::CreateSessionLike {
+            from: old,
+            session_id: SessionId::new(),
+        });
         let command = queued(&effects[..2]);
         assert_eq!(
             command.kind,
@@ -11772,7 +11804,10 @@ mod tests {
 
         // Left the list meanwhile: stays where it went.
         f.dispatch(Action::Navigate(Route::ArchivedSessions));
-        let effects = f.dispatch(Action::CreateSessionLike(old));
+        let effects = f.dispatch(Action::CreateSessionLike {
+            from: old,
+            session_id: SessionId::new(),
+        });
         let command = queued(&effects[..2]);
         f.dispatch(Action::Navigate(Route::Settings));
         f.log_commands(created_id(&command), vec![(Some(command.id), created)]);
@@ -11780,10 +11815,38 @@ mod tests {
     }
 
     #[test]
+    fn a_create_under_an_id_held_or_creating_changes_nothing() {
+        let mut f = Fixture::paired();
+        let old = f.session("/srv/a");
+        let new = SessionId::new();
+        let create = |session_id| Action::CreateSession {
+            session_id,
+            workdir: "/srv/b".into(),
+            conversation: None,
+            worktree: None,
+        };
+        let command = queued(&f.dispatch(create(new))[..2]);
+        assert_eq!(created_id(&command), new);
+
+        // The same request again, as a create or a create like another.
+        assert!(f.dispatch(create(new)).is_empty());
+        let like = |session_id| Action::CreateSessionLike {
+            from: old,
+            session_id,
+        };
+        assert!(f.dispatch(like(new)).is_empty());
+        // A session the replica holds.
+        assert!(f.dispatch(create(old)).is_empty());
+        assert!(f.dispatch(like(old)).is_empty());
+        assert_eq!(f.model.outbox.len(), 1);
+    }
+
+    #[test]
     fn a_session_created_from_the_dialog_opens_at_once() {
         let mut f = Fixture::paired();
         f.dispatch(Action::Navigate(Route::SessionList));
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: "/srv/new".into(),
             conversation: None,
             worktree: None,
@@ -11814,6 +11877,7 @@ mod tests {
         // Gone elsewhere meanwhile: stays there.
         f.dispatch(Action::Navigate(Route::SessionList));
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: "/srv/new".into(),
             conversation: None,
             worktree: None,
@@ -11831,6 +11895,7 @@ mod tests {
         f.dispatch(Action::SetDefaultSafetyCheck(true));
         f.dispatch(Action::Navigate(Route::SessionList));
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/new".into(),
             worktree: None,
@@ -11886,6 +11951,7 @@ mod tests {
         let mut f = Fixture::paired();
         f.dispatch(Action::Navigate(Route::SessionList));
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/new".into(),
             worktree: None,
@@ -11944,6 +12010,7 @@ mod tests {
         let mut f = Fixture::paired();
         f.dispatch(Action::Navigate(Route::SessionList));
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/new".into(),
             worktree: None,
@@ -11991,6 +12058,7 @@ mod tests {
         let mut f = Fixture::paired();
         f.dispatch(Action::Navigate(Route::SessionList));
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/new".into(),
             worktree: None,
@@ -12064,6 +12132,7 @@ mod tests {
         let mut f = Fixture::paired();
         f.dispatch(Action::Navigate(Route::SessionList));
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/new".into(),
             worktree: None,
@@ -13101,6 +13170,7 @@ mod tests {
         // The id is minted per create, so each expected kind takes the one sent.
         let create = |f: &mut Fixture, conversation: Option<&str>| {
             let effects = f.dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 workdir: "/srv/a".into(),
                 conversation: conversation.map(str::to_owned),
                 worktree: None,
@@ -13133,6 +13203,7 @@ mod tests {
         // The id is minted per create, so each expected kind takes the one sent.
         let create = |f: &mut Fixture, worktree: Option<&str>| {
             let effects = f.dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 workdir: "/srv/app".into(),
                 conversation: None,
                 worktree: worktree.map(str::to_owned),
@@ -13158,6 +13229,7 @@ mod tests {
     fn a_refused_conversation_is_a_discardable_failed_creation() {
         let mut f = Fixture::paired();
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: "/srv/a".into(),
             conversation: Some("nope".into()),
             worktree: None,
@@ -13252,6 +13324,7 @@ mod tests {
         let mut f = Fixture::paired();
         f.dispatch(Action::Navigate(Route::SessionList));
         f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/new".into(),
             worktree: None,
@@ -13653,6 +13726,7 @@ mod tests {
     fn an_adopting_creation_is_pending_with_its_conversation_until_its_import_is_in() {
         let mut f = Fixture::paired();
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: "/srv/a".into(),
             conversation: Some("conv-1".into()),
             worktree: None,
@@ -13728,12 +13802,14 @@ mod tests {
     fn discard_refused_creation_hides_row() {
         let mut f = Fixture::paired();
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/etc".into(),
             worktree: None,
         });
         let refused = queued(&effects[..2]);
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/new".into(),
             worktree: None,
@@ -15828,6 +15904,7 @@ mod tests {
         assert!(complete(&mut f, "/srv/").is_some());
         // Creating the session ends the completion.
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/x".into(),
             worktree: None,
@@ -16913,6 +16990,7 @@ mod tests {
         let pick = picker(&f).items.remove(0);
 
         let effects = f.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: pick.workdir,
             conversation: Some(pick.id),
             worktree: None,

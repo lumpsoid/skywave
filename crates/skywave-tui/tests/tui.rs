@@ -538,6 +538,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
     let mut h = Harness::paired();
     h.core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/a".into(),
             worktree: None,
@@ -545,6 +546,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
         .unwrap();
     h.core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/b".into(),
             worktree: None,
@@ -570,6 +572,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
     // Another snapshot in the same wait does not restart the countdown.
     h.core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: "/srv/c".into(),
             worktree: None,
@@ -1209,12 +1212,8 @@ fn create_session_goes_from_queued_to_the_real_row() {
     // The listings the typing asked for; Enter asks for none.
     h.drain_requests();
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            conversation: None,
-            workdir: "/srv/new".into(),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/new".into(), None, None))
     );
     assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
@@ -1518,12 +1517,8 @@ fn tab_fills_in_the_only_directory() {
     assert!(!popup(&h.screen()).is_empty());
     // Enter, with no row highlighted, creates the session as usual.
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            conversation: None,
-            workdir: "/srv/api/".into(),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/api/".into(), None, None))
     );
 }
 
@@ -1575,12 +1570,12 @@ fn pasting_an_outside_conversation_asks_the_workdir_then_the_id() {
     // A pasted id, with its trailing newline, is the whole input.
     h.app.on_paste(" 0b6c1a2e-1111-4222-8333-444455556666\n");
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            workdir: "/srv/api/".into(),
-            conversation: Some("0b6c1a2e-1111-4222-8333-444455556666".into()),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some((
+            "/srv/api/".into(),
+            Some("0b6c1a2e-1111-4222-8333-444455556666".into()),
+            None
+        ))
     );
     assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
@@ -1693,12 +1688,8 @@ fn c_lists_the_servers_conversations_and_enter_continues_one() {
     assert_eq!(h.key(KeyCode::Down), None);
     assert_contains(&line_with(&h.screen(), "first prompt of c-old"), "> ");
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            workdir: "/srv/web".into(),
-            conversation: Some("c-old".into()),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/web".into(), Some("c-old".into()), None))
     );
     assert!(h.app.conversation_picker().is_none(), "the core closes it");
     assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
@@ -1974,12 +1965,8 @@ fn stale_rows_cannot_be_chosen_while_a_new_directory_loads() {
     h.key(KeyCode::Down);
     assert!(!h.screen().contains("Esc unselect"));
     assert_eq!(
-        h.key(KeyCode::Enter),
-        Some(Action::CreateSession {
-            conversation: None,
-            workdir: "/srv/api/".into(),
-            worktree: None,
-        })
+        create_asked(h.key(KeyCode::Enter)),
+        Some(("/srv/api/".into(), None, None))
     );
 }
 
@@ -10218,4 +10205,18 @@ fn storage_rows_move_with_j_k_and_act_on_their_blob() {
             title: "a · tool output".into(),
         })
     );
+}
+
+/// What a create asks for, but its new session's id, which is fresh on every
+/// key: its workdir, conversation and worktree.
+fn create_asked(action: Option<Action>) -> Option<(String, Option<String>, Option<String>)> {
+    match action {
+        Some(Action::CreateSession {
+            workdir,
+            conversation,
+            worktree,
+            ..
+        }) => Some((workdir, conversation, worktree)),
+        _ => None,
+    }
 }

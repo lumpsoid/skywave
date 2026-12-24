@@ -520,7 +520,11 @@ impl SessionPage {
         self.change(session, modules, |frame| {
             let workdir = clean_line(frame.workdir.as_deref()?);
             let failure = SessionPageError::NotCreated { workdir };
-            Some((Action::CreateSessionLike(session), failure))
+            let action = Action::CreateSessionLike {
+                from: session,
+                session_id: SessionId::new(),
+            };
+            Some((action, failure))
         })
     }
 

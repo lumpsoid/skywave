@@ -58,15 +58,23 @@ pub enum Action {
     /// Opens the new session at once, from a session list or a session's
     /// page; it shows as creating, and takes messages, until its
     /// `SessionCreated` reaches the replica.
+    ///
+    /// `session_id` is the new session's, made where the intent is decided,
+    /// so the asker can name it; an id the replica already holds, or
+    /// creates, changes nothing (a repeated request).
     CreateSession {
+        session_id: SessionId,
         workdir: String,
         conversation: Option<String>,
         worktree: Option<String>,
     },
-    /// Start a session in the session's workdir, from its page or from a
-    /// session list, and open it at once, as a creating session (see
-    /// [`Action::CreateSession`]).
-    CreateSessionLike(SessionId),
+    /// Start session `session_id` in `from`'s workdir, from its page or from
+    /// a session list, and open it at once, as a creating session (see
+    /// [`Action::CreateSession`], also for `session_id`).
+    CreateSessionLike {
+        from: SessionId,
+        session_id: SessionId,
+    },
     /// Ask again for a session the server refused, under the same id, and
     /// send its refused or still queued messages again behind it, in order.
     /// Does nothing unless the session's create was refused.

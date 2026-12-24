@@ -2423,6 +2423,7 @@ impl App {
                 None
             }
             KeyCode::Enter => item.map(|item| Action::CreateSession {
+                session_id: SessionId::new(),
                 workdir: item.workdir.clone(),
                 conversation: Some(item.id.clone()),
                 worktree: None,
@@ -2501,6 +2502,7 @@ impl App {
                     });
                 }
                 return Some(Action::CreateSession {
+                    session_id: SessionId::new(),
                     conversation: None,
                     workdir: create.text.clone(),
                     worktree: None,
@@ -2533,6 +2535,7 @@ impl App {
             KeyCode::Enter => {
                 prompt.submitted = true;
                 return Some(Action::CreateSession {
+                    session_id: SessionId::new(),
                     workdir: prompt.workdir.clone().unwrap_or_default(),
                     conversation: Some(prompt.text.clone()),
                     worktree: None,

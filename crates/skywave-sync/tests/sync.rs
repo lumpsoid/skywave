@@ -126,6 +126,7 @@ async fn offline_queue_drains_exactly_once() {
     client
         .core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: daemon.workdir(),
             worktree: None,
@@ -226,6 +227,7 @@ async fn a_message_queued_behind_an_offline_create_lands_after_it() {
         .wait("the link to drop", |_, view| is_reconnecting(&view.link))
         .await;
     client.dispatch(Action::CreateSession {
+        session_id: SessionId::new(),
         conversation: None,
         workdir: daemon.workdir(),
         worktree: None,
@@ -413,6 +415,7 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
     client
         .core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: daemon.workdir(),
             worktree: None,
@@ -429,6 +432,7 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
     client
         .core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: daemon.workdir(),
             worktree: None,
@@ -643,6 +647,7 @@ async fn suspend_pauses_and_resume_syncs() {
     client
         .core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: daemon.workdir(),
             worktree: None,
@@ -2002,6 +2007,7 @@ fn fresh_connections() -> EngineConfig {
 /// returns its command.
 fn queue_session(client: &Client, daemon: &Daemon) -> CommandId {
     client.dispatch(Action::CreateSession {
+        session_id: SessionId::new(),
         conversation: None,
         workdir: daemon.workdir(),
         worktree: None,

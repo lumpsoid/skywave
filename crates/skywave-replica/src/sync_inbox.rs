@@ -489,6 +489,7 @@ mod tests {
             self.seam
                 .core
                 .dispatch(Action::CreateSession {
+                    session_id: SessionId::new(),
                     workdir: "/srv/a".into(),
                     conversation: None,
                     worktree: None,

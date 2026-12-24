@@ -673,6 +673,7 @@ pub(crate) mod tests {
         assert_eq!(synced.orders(), [LinkOrder::Start { after: Seq::ZERO }]);
 
         let create = Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: "/srv/a".into(),
             conversation: None,
             worktree: None,

@@ -470,6 +470,7 @@ fn create(
 ) -> Result<(), SessionsPageError> {
     let named = clean_line(workdir.trim());
     let action = Action::CreateSession {
+        session_id: SessionId::new(),
         workdir,
         conversation,
         worktree,

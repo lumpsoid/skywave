@@ -547,6 +547,7 @@ impl Client {
     /// command has its result.
     pub async fn create_session(&self, daemon: &Daemon) -> SessionId {
         self.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: None,
             workdir: daemon.workdir(),
             worktree: None,

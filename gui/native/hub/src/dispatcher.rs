@@ -113,7 +113,7 @@ impl Dispatcher {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::CommandKind;
-    use skywave_replica::{DeviceId, PairedCredentials};
+    use skywave_replica::{DeviceId, PairedCredentials, SessionId};
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
@@ -155,6 +155,7 @@ mod tests {
             dispatcher.send(
                 tag as Tag,
                 Action::CreateSession {
+                    session_id: SessionId::new(),
                     conversation: None,
                     workdir: workdir.clone(),
                     worktree: None,

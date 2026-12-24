@@ -9,7 +9,9 @@
 mod support;
 
 use chrono::{TimeZone, Utc};
-use skywave_replica::{Action, ConversationPicker, ConversationsStatus, Route, Screen, ViewState};
+use skywave_replica::{
+    Action, ConversationPicker, ConversationsStatus, Route, Screen, SessionId, ViewState,
+};
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript};
 use skywaved::agent::{HistoryRead, Listed, OutsideConversation};
 use support::{Client, Daemon, adopted_history, config};
@@ -69,6 +71,7 @@ async fn a_conversation_picked_and_continued_shows_as_continued() {
     assert_eq!(outside.lists(), 1);
 
     client.dispatch(Action::CreateSession {
+        session_id: SessionId::new(),
         workdir: pick.workdir.clone(),
         conversation: Some(pick.id.clone()),
         worktree: None,

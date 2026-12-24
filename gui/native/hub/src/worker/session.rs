@@ -1185,6 +1185,7 @@ mod tests {
         let (mut synced, _) = synced();
         let core = &synced.replica.core;
         core.dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             workdir: "/srv/app".into(),
             conversation: None,
             worktree: None,

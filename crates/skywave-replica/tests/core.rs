@@ -210,6 +210,7 @@ fn a_new_server_address_reconnects_keeps_the_pairing_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let (core, seam, requests, device) = paired_core(dir.path());
     core.dispatch(Action::CreateSession {
+        session_id: SessionId::new(),
         workdir: "/srv/a".into(),
         conversation: None,
         worktree: None,

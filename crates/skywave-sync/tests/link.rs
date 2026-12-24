@@ -185,6 +185,7 @@ async fn commands_survive(n: usize, profile: LinkProfile, limit: Duration) {
         texts.push(text);
         if i % 10 == 9 {
             client.dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: None,
                 workdir: daemon.workdir(),
                 worktree: None,
@@ -357,6 +358,7 @@ async fn two_devices_converge_over_different_links() {
 
     // Sessions made on each side; A's appear on B and B's on A.
     a.dispatch(Action::CreateSession {
+        session_id: SessionId::new(),
         conversation: None,
         workdir: daemon.workdir(),
         worktree: None,
@@ -436,6 +438,7 @@ async fn an_adopting_create_over_a_lossy_link_settles_once_and_converges() {
     let (b, proxy_b) = device(&daemon, seed ^ 0xB, "device b", slow()).await;
 
     a.dispatch(Action::CreateSession {
+        session_id: SessionId::new(),
         conversation: Some("conv-1".into()),
         workdir: daemon.workdir(),
         worktree: None,
@@ -733,6 +736,7 @@ async fn offline_compose_drains_over_a_lossy_link() {
         });
     }
     client.dispatch(Action::CreateSession {
+        session_id: SessionId::new(),
         conversation: None,
         workdir: daemon.workdir(),
         worktree: None,
@@ -1107,6 +1111,7 @@ async fn soak_two_devices_random_links() {
             let sessions = client.sessions();
             match rng.below(100) {
                 0..=4 if sessions.len() < 12 => client.dispatch(Action::CreateSession {
+                    session_id: SessionId::new(),
                     conversation: None,
                     workdir: daemon.workdir(),
                     worktree: None,

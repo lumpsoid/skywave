@@ -165,6 +165,7 @@ impl Daemon {
         client
             .core
             .dispatch(Action::CreateSession {
+                session_id: SessionId::new(),
                 conversation: None,
                 workdir: self.tmp.path().join("root/project").display().to_string(),
                 worktree: None,
@@ -950,6 +951,7 @@ async fn imported_blobs_download_under_eager_and_wait_under_on_demand() {
     eager
         .core
         .dispatch(Action::CreateSession {
+            session_id: SessionId::new(),
             conversation: Some("conv-1".into()),
             workdir: workdir.display().to_string(),
             worktree: None,
