@@ -29,14 +29,12 @@ use skywave_replica::{
 use super::clip::CopyTarget;
 
 pub use model::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
-    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, RowMarks, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView,
-    SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow, TimelineSearchScreen,
-    ToolFacts, ToolKindView, ToolState,
+    LineMarks, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
+    MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowMarks, RowOffers, SafetyFeedbackFacts,
+    SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow,
+    TimelineSearchScreen, ToolFacts, ToolKindView, ToolState,
 };
 use row::{BlobHeads, RuleCandidates, creating_row, is_expanded, logged_at, row};
-pub(super) use row::{blob_facts, can_download, target_view};
 use search::{Searching, Showing};
 
 /// What the page holds of one session's timeline besides the replica's: which

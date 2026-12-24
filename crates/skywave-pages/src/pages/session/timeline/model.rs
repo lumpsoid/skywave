@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use skywave_present::sections::ItemKey;
 use skywave_replica::{BlobId, CallId, CommandId, Seq};
 
+use crate::pieces::{BlobFacts, BlobTargetView, OutgoingView};
+
 /// What a row stands for, and the name an intent gives it: rows reorder, so
 /// an intent names a row by this, never by its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -225,22 +227,6 @@ pub enum RowKind {
     Steps,
 }
 
-/// A command's delivery state with its words.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutgoingView {
-    pub state: OutgoingState,
-    /// `queued`, `sending`, `accepted`, `failed: <why>`.
-    pub label: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutgoingState {
-    Queued,
-    Sending,
-    Accepted,
-    Failed,
-}
-
 /// A tool item's head line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolFacts {
@@ -442,51 +428,6 @@ pub struct MarkdownSpan {
     pub strike: bool,
     /// A web or mail link the GUI may open, after showing where it goes.
     pub link: Option<String>,
-}
-
-/// A blob behind a section.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobFacts {
-    /// For `DownloadBlob`.
-    pub blob_id: BlobId,
-    pub state: BlobStateKind,
-    /// Where its download stands: `not downloaded · 4.0 KiB`,
-    /// `downloading · 1.0 KiB of 4.0 KiB (25%)`, `downloaded`.
-    pub label: String,
-    /// `DownloadBlob` would fetch it: not downloaded, or failed.
-    pub can_download: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlobStateKind {
-    NotDownloaded,
-    Requested,
-    Downloading,
-    Paused,
-    Failed,
-    Available,
-}
-
-/// The blob a timeline item's output, a shell run's output or a storage
-/// row stands for, and what may be done to it: every field is final, so
-/// Dart decides nothing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobTargetView {
-    /// For a delete and the crop page: the blob a view shows now, a crop's
-    /// after a crop.
-    pub blob_id: BlobId,
-    /// The crop page is offered.
-    pub can_crop: bool,
-    /// What to ask before a delete; `None` when it is not offered. Only the
-    /// confirmed dialog sends it.
-    pub delete_question: Option<String>,
-    /// This device's own delete or crop of it on its way, or refused:
-    /// `Delete queued`, `Crop failed: …`. Shown instead of the offers.
-    pub pending_note: Option<String>,
-    /// The command `Discard` takes back, while it still can.
-    pub discard_id: Option<CommandId>,
-    /// What the crop page calls it.
-    pub title: String,
 }
 
 /// The search through the timeline, while one is open: how it stands and

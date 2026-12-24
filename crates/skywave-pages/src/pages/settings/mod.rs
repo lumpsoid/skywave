@@ -50,6 +50,8 @@ pub struct SettingsScreen {
     pub login_expiry: Option<String>,
     /// `None` while unpaired.
     pub login: Option<LoginPanel>,
+    /// This build's version: `0.1.0 (2391c1d)`.
+    pub version: &'static str,
 }
 
 /// A mode new sessions can start in.
@@ -100,8 +102,10 @@ pub struct SettingsModules<'a> {
 type Answer = Result<Option<SettingsScreen>, SettingsPageError>;
 
 /// The settings page.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SettingsPage {
+    /// The build's version, which the screen shows.
+    version: &'static str,
     state: State,
 }
 
@@ -118,6 +122,14 @@ enum State {
 }
 
 impl SettingsPage {
+    /// A closed page of a build whose version is `version`.
+    pub fn new(version: &'static str) -> SettingsPage {
+        SettingsPage {
+            version,
+            state: State::Closed,
+        }
+    }
+
     /// Opens the page for `visit`.
     pub fn open(
         &mut self,
@@ -126,7 +138,7 @@ impl SettingsPage {
         preferences: &Preferences,
         now: i64,
     ) -> SettingsScreen {
-        let shown = look(core, preferences, now);
+        let shown = look(core, preferences, self.version, now);
         self.state = State::Open {
             visit,
             shown: Box::new(shown.clone()),
@@ -290,7 +302,7 @@ impl SettingsPage {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        let next = look(core, preferences, now);
+        let next = look(core, preferences, self.version, now);
         (**shown != next).then(|| {
             **shown = next.clone();
             next
@@ -320,7 +332,9 @@ impl SettingsPage {
         if !self.is_open() {
             return Ok(None);
         }
-        if let Some((action, failure)) = decide(&look(modules.core, modules.preferences, now)) {
+        if let Some((action, failure)) =
+            decide(&look(modules.core, modules.preferences, self.version, now))
+        {
             modules.core.dispatch(action).map_err(|error| {
                 tracing::warn!(%error, "a settings intent failed");
                 failure
@@ -339,19 +353,20 @@ impl SettingsPage {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        **shown = look(core, preferences, now);
+        **shown = look(core, preferences, self.version, now);
         Some((**shown).clone())
     }
 }
 
-fn look(core: &Core, preferences: &Preferences, now: i64) -> SettingsScreen {
+fn look(core: &Core, preferences: &Preferences, version: &'static str, now: i64) -> SettingsScreen {
     let now = DateTime::from_timestamp(now, 0).unwrap_or_default();
-    screen(&core.settings(), preferences, now)
+    screen(&core.settings(), preferences, version, now)
 }
 
 fn screen(
     settings: &SettingsView,
     preferences: &Preferences,
+    version: &'static str,
     now: DateTime<Utc>,
 ) -> SettingsScreen {
     let paired = settings.device_id;
@@ -385,6 +400,7 @@ fn screen(
         fingerprint: settings.server_fingerprint.map(|f| f.to_string()),
         login_expiry: paired.map(|_| expiry_label(settings.login.expires, now)),
         login: paired.map(|_| login::panel(&settings.login, now)),
+        version,
     }
 }
 
@@ -414,6 +430,7 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_794_000_000;
+    const VERSION: &str = "0.1.0 (2391c1d)";
 
     /// A paired, online core with no engine, and the page over it, open for
     /// visit 1.
@@ -445,7 +462,7 @@ mod tests {
                 _dir: dir,
                 core,
                 seam,
-                page: SettingsPage::default(),
+                page: SettingsPage::new(VERSION),
             };
             fixture.call(|page, modules| {
                 Ok(Some(page.open(1, modules.core, modules.preferences, NOW)))
@@ -532,7 +549,7 @@ mod tests {
         settings.device_id = None;
         settings.server_address = None;
         let now = DateTime::from_timestamp(NOW, 0).unwrap();
-        let shown = screen(&settings, &f.preferences, now);
+        let shown = screen(&settings, &f.preferences, VERSION, now);
         assert_eq!(shown.server, "not paired");
         assert_eq!(shown.device, "not paired");
         assert_eq!(shown.server_addresses, None);
@@ -550,7 +567,7 @@ mod tests {
         let now = DateTime::from_timestamp(NOW, 0).unwrap();
         for allowed in [false, true] {
             settings.bypass_allowed = allowed;
-            let shown = screen(&settings, &f.preferences, now);
+            let shown = screen(&settings, &f.preferences, VERSION, now);
             assert_eq!(shown.default_mode, bypass);
             let current = shown.modes.iter().find(|choice| choice.current);
             assert_eq!(current.map(|c| c.mode), bypass.filter(|_| allowed));

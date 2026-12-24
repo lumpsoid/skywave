@@ -7,12 +7,11 @@ use skywave_present::sections::ItemKey;
 use skywave_replica::Seq;
 
 use crate::signals::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineHit, LineStyle, MarkdownAlign, MarkdownBlock,
-    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView,
-    RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, RowOffers, SafetyFeedbackFacts,
-    SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView, ShellRunKind,
-    ShellRunView, TakeBack, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView, ToolState,
-    Utf16Range, count,
+    LineHit, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
+    MarkdownSpan, RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, RowOffers,
+    SafetyFeedbackFacts, SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView,
+    ShellRunKind, ShellRunView, TakeBack, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView,
+    ToolState, Utf16Range, count,
 };
 
 /// The key a creating session's first row goes by.
@@ -235,26 +234,6 @@ impl From<page::RowImage> for RowImage {
     }
 }
 
-impl From<page::OutgoingView> for OutgoingView {
-    fn from(outgoing: page::OutgoingView) -> Self {
-        Self {
-            state: outgoing.state.into(),
-            label: outgoing.label,
-        }
-    }
-}
-
-impl From<page::OutgoingState> for OutgoingState {
-    fn from(state: page::OutgoingState) -> Self {
-        match state {
-            page::OutgoingState::Queued => Self::Queued,
-            page::OutgoingState::Sending => Self::Sending,
-            page::OutgoingState::Accepted => Self::Accepted,
-            page::OutgoingState::Failed => Self::Failed,
-        }
-    }
-}
-
 impl From<page::ToolFacts> for ToolFacts {
     fn from(tool: page::ToolFacts) -> Self {
         Self {
@@ -436,43 +415,6 @@ impl From<page::MarkdownSpan> for MarkdownSpan {
             code: span.code,
             strike: span.strike,
             link: span.link,
-        }
-    }
-}
-
-impl From<page::BlobFacts> for BlobFacts {
-    fn from(blob: page::BlobFacts) -> Self {
-        Self {
-            blob_id: blob.blob_id.0.to_string(),
-            state: blob.state.into(),
-            label: blob.label,
-            can_download: blob.can_download,
-        }
-    }
-}
-
-impl From<page::BlobStateKind> for BlobStateKind {
-    fn from(state: page::BlobStateKind) -> Self {
-        match state {
-            page::BlobStateKind::NotDownloaded => Self::NotDownloaded,
-            page::BlobStateKind::Requested => Self::Requested,
-            page::BlobStateKind::Downloading => Self::Downloading,
-            page::BlobStateKind::Paused => Self::Paused,
-            page::BlobStateKind::Failed => Self::Failed,
-            page::BlobStateKind::Available => Self::Available,
-        }
-    }
-}
-
-impl From<page::BlobTargetView> for BlobTargetView {
-    fn from(target: page::BlobTargetView) -> Self {
-        Self {
-            blob_id: target.blob_id.0.to_string(),
-            can_crop: target.can_crop,
-            delete_question: target.delete_question,
-            pending_note: target.pending_note,
-            discard_id: target.discard_id.map(|id| id.0.to_string()),
-            title: target.title,
         }
     }
 }

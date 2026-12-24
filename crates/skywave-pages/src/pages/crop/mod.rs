@@ -19,6 +19,7 @@ use skywave_replica::{
     LineIndex, LineSpan, Request,
 };
 
+use crate::pieces::BlobFacts;
 use lines::ShownLines;
 
 /// What the crop page shows.
@@ -53,7 +54,7 @@ pub enum Content {
     Unready {
         message: String,
         /// The output, while it is not on this device.
-        download: Option<BlobView>,
+        download: Option<BlobFacts>,
     },
     Ready(Ready),
 }
@@ -415,12 +416,12 @@ impl Opened {
                     message: format!(
                         "This output isn't on this device. Download{size} to choose lines."
                     ),
-                    download: Some(BlobView {
+                    download: Some(BlobFacts::of(&BlobView {
                         id: self.blob,
                         state,
                         change: None,
                         pending: None,
-                    }),
+                    })),
                 }
             }
             CropContent::Counting => unready("Counting its lines…".to_owned()),

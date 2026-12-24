@@ -70,11 +70,10 @@ use settings::{agent_settings, safety_check, switches_effort, switches_mode, swi
 use shell::run_stop;
 pub use shell::{ShellRunKind, ShellRunRow};
 pub use timeline::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
-    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, RowMarks, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView,
-    SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow, TimelineSearchScreen,
-    ToolFacts, ToolKindView, ToolState,
+    LineMarks, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
+    MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowMarks, RowOffers, SafetyFeedbackFacts,
+    SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow,
+    TimelineSearchScreen, ToolFacts, ToolKindView, ToolState,
 };
 pub use views::{Shown, ShownSubagent, ViewKind, ViewTab};
 use views::{can_show, needs_devices, shown};

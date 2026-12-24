@@ -9,9 +9,10 @@ use skywave_present::format::approval_origin;
 use skywave_present::sections::approval_lost;
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    Action, ApprovalId, ApprovalPrompt, Asks, Core, Decision, FullView, Outgoing, SessionId,
-    WaitingApproval,
+    Action, ApprovalId, ApprovalPrompt, Asks, Core, Decision, FullView, SessionId, WaitingApproval,
 };
+
+use crate::pieces::OutgoingView;
 
 /// Most lines of what a call will do that a prompt shows.
 const PREVIEW_LINES: usize = 10;
@@ -71,7 +72,7 @@ pub struct Prompt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GivenAnswer {
     pub label: String,
-    pub outgoing: Outgoing,
+    pub outgoing: OutgoingView,
 }
 
 /// Why an answer was not given.
@@ -261,7 +262,7 @@ fn prompt(asked: &ApprovalPrompt) -> Prompt {
         answer: asked.answer.as_ref().and_then(|answer| {
             Some(GivenAnswer {
                 label: answer_label(asked)?,
-                outgoing: answer.outgoing,
+                outgoing: OutgoingView::of(&answer.outgoing),
             })
         }),
     }

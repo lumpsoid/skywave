@@ -13,7 +13,6 @@
 //!   the core, per platform.
 
 mod boot;
-mod crop;
 mod intents;
 mod lifecycle;
 mod logging;

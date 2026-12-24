@@ -8,6 +8,7 @@ use skywave_replica::{
 };
 
 use super::*;
+use crate::pieces::BlobTargetView;
 
 impl SessionShow {
     /// The screen, for a test whose session is held.

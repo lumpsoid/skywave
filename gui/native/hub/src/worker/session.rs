@@ -35,7 +35,7 @@ use crate::signals::{
     SessionShown, SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings,
     StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
-use crate::views::{blob_facts, format_view, line_style_view, outgoing_view};
+use crate::views::{format_view, line_style_view};
 
 impl PageIntent for SessionIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -1039,7 +1039,7 @@ fn call_key(seq: Seq) -> String {
 fn answer_view(answer: GivenAnswer) -> GivenAnswerView {
     GivenAnswerView {
         label: answer.label,
-        outgoing: outgoing_view(&answer.outgoing),
+        outgoing: answer.outgoing.into(),
     }
 }
 
@@ -1061,7 +1061,7 @@ fn preview_view(preview: Preview) -> SectionView {
             .collect(),
         markdown: Vec::new(),
         note: preview.note,
-        blob: preview.blob.as_ref().map(blob_facts),
+        blob: preview.blob.map(Into::into),
         cut_short: false,
     }
 }

@@ -4,11 +4,11 @@
 use std::path::PathBuf;
 
 use skywave_pages::pages::workdir::{
-    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PushRow, PushStage, Text,
+    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PushRow, Text,
     WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
 };
 use skywave_present::workdir::DiffLine;
-use skywave_replica::{BlobState, BlobView, ContentHash, FileChange, WorkdirPane};
+use skywave_replica::{ContentHash, FileChange, WorkdirPane};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
@@ -18,7 +18,6 @@ use crate::signals::{
     WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
     WorkdirPaneKind, WorkdirPushRow, WorkdirScreen as WorkdirScreenView, WorkdirShown,
 };
-use crate::views::blob_facts;
 
 impl PageIntent for WorkdirIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -176,7 +175,7 @@ fn view(screen: WorkdirScreen) -> WorkdirScreenView {
         notes: screen.note.into_iter().collect(),
         changes: screen.changes.into_iter().map(change_row).collect(),
         commits: screen.commits.into_iter().map(commit_row).collect(),
-        can_go_up: pane == WorkdirPaneKind::Dir && screen.can_go_back,
+        can_go_up: screen.can_go_up,
         entries: screen.entries.into_iter().map(entry_row).collect(),
         content: screen.content.map(content),
         downloads: screen.downloads.into_iter().map(download_row).collect(),
@@ -232,21 +231,11 @@ fn content(content: Content) -> WorkdirContent {
         None => (Vec::new(), None, None),
     };
     WorkdirContent {
-        blob: blob_facts(&content.blob),
-        local_path: local_path(&content.blob),
+        blob: content.blob.into(),
+        local_path: content.local_path.map(|path| path.display().to_string()),
         lines,
         cut,
         error,
-    }
-}
-
-fn local_path(blob: &BlobView) -> Option<String> {
-    match &blob.state {
-        BlobState::Available { path } => Some(path.display().to_string()),
-        BlobState::NotDownloaded { .. }
-        | BlobState::Requested { .. }
-        | BlobState::Downloading { .. }
-        | BlobState::Failed { .. } => None,
     }
 }
 
@@ -277,26 +266,20 @@ fn download_row(row: DownloadRow) -> WorkdirDownloadRow {
         path: row.path,
         label: row.label,
         failed: row.failed,
-        blob: row.blob.as_ref().map(blob_facts),
+        blob: row.blob.map(Into::into),
         local_path: row.file.map(|file| file.display().to_string()),
         can_cancel: row.can_cancel,
     }
 }
 
 fn push_row(row: PushRow) -> WorkdirPushRow {
-    let (existing_sha256, failed, can_cancel) = match row.stage {
-        PushStage::Sending => (None, false, true),
-        PushStage::Done => (None, false, false),
-        PushStage::Exists(there) => (Some(there.to_string()), false, false),
-        PushStage::Failed => (None, true, false),
-    };
     WorkdirPushRow {
         path: row.path,
         source: row.source.display().to_string(),
         label: row.label,
-        existing_sha256,
-        failed,
-        can_cancel,
+        existing_sha256: row.stage.existing().map(|there| there.to_string()),
+        failed: row.stage.failed(),
+        can_cancel: row.stage.can_cancel(),
     }
 }
 

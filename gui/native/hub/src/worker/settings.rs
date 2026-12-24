@@ -130,7 +130,7 @@ fn shown(screen: SettingsScreen) -> SettingsShown {
         fingerprint: screen.fingerprint,
         login_expiry: screen.login_expiry,
         login: screen.login.map(login_panel),
-        version: skywave_version::VERSION.to_owned(),
+        version: screen.version.to_owned(),
     }
 }
 

@@ -62,10 +62,22 @@ pub struct Total {
 }
 
 /// One part of a stacked bar of what takes the disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kind {
     pub label: &'static str,
     pub bytes: u64,
+    /// `bytes` in words: `2.0 MiB`.
+    pub size: String,
+}
+
+impl Kind {
+    fn of(label: &'static str, bytes: u64) -> Kind {
+        Kind {
+            label,
+            bytes,
+            size: format::bytes(bytes),
+        }
+    }
 }
 
 /// One row of a list, largest first.
@@ -252,26 +264,11 @@ pub fn device_totals(device: &DeviceStorage) -> Vec<Total> {
 /// [`totals`] lists them.
 pub fn server_kinds(report: &StorageReport) -> Vec<Kind> {
     vec![
-        Kind {
-            label: "Database",
-            bytes: report.database,
-        },
-        Kind {
-            label: "Event blobs",
-            bytes: report.event_blobs,
-        },
-        Kind {
-            label: "Workdir blobs",
-            bytes: report.workdir_blobs,
-        },
-        Kind {
-            label: "Running shell output",
-            bytes: report.shell_running,
-        },
-        Kind {
-            label: "Log file",
-            bytes: report.log_file.unwrap_or(0),
-        },
+        Kind::of("Database", report.database),
+        Kind::of("Event blobs", report.event_blobs),
+        Kind::of("Workdir blobs", report.workdir_blobs),
+        Kind::of("Running shell output", report.shell_running),
+        Kind::of("Log file", report.log_file.unwrap_or(0)),
     ]
 }
 
@@ -279,18 +276,9 @@ pub fn server_kinds(report: &StorageReport) -> Vec<Kind> {
 /// [`device_totals`] lists them.
 pub fn device_kinds(device: &DeviceStorage) -> Vec<Kind> {
     vec![
-        Kind {
-            label: "Database",
-            bytes: device.database,
-        },
-        Kind {
-            label: "Blobs",
-            bytes: device.blobs,
-        },
-        Kind {
-            label: "Attachments",
-            bytes: device.attachments,
-        },
+        Kind::of("Database", device.database),
+        Kind::of("Blobs", device.blobs),
+        Kind::of("Attachments", device.attachments),
     ]
 }
 
@@ -627,15 +615,18 @@ mod tests {
             vec![
                 Kind {
                     label: "Database",
-                    bytes: 3 * 1024 * 1024
+                    bytes: 3 * 1024 * 1024,
+                    size: "3.0 MiB".into()
                 },
                 Kind {
                     label: "Blobs",
-                    bytes: 2 * 1024 * 1024
+                    bytes: 2 * 1024 * 1024,
+                    size: "2.0 MiB".into()
                 },
                 Kind {
                     label: "Attachments",
-                    bytes: 512 * 1024
+                    bytes: 512 * 1024,
+                    size: "512.0 KiB".into()
                 },
             ]
         );

@@ -5,17 +5,16 @@ use skywave_pages::pages::storage::{
     Grouping, Kind, Question, Reclaim, Selection, StorageModules, StoragePage, StoragePageError,
     StorageRow, StorageScreen, Store, StoredSession, Total,
 };
-use skywave_present::format::bytes;
 use skywave_replica::{SessionId, StorageReport, TransportError};
 
 use super::forward::PageIntent;
 use super::{Out, Shared};
+use crate::intents;
 use crate::signals::{
     StorageGroupingView, StorageIntent, StorageKindView, StorageQuestionView, StorageReclaimView,
     StorageRowView, StorageSelectionView, StorageSessionView, StorageShown, StorageStoreView,
     StorageTotalView, count,
 };
-use crate::{crop, intents};
 
 impl PageIntent for StorageIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -177,7 +176,7 @@ fn kind_view(kind: Kind) -> StorageKindView {
     StorageKindView {
         label: kind.label.to_owned(),
         bytes: i64::try_from(kind.bytes).unwrap_or(i64::MAX),
-        size: bytes(kind.bytes),
+        size: kind.size,
     }
 }
 
@@ -193,7 +192,7 @@ fn row_view(row: StorageRow) -> StorageRowView {
         label: row.label,
         detail: row.detail,
         size: row.size,
-        target: row.target.as_ref().map(crop::target_view),
+        target: row.target.map(Into::into),
         session: row.session.map(session_view),
     }
 }

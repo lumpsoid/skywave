@@ -244,7 +244,7 @@ impl Pages {
             session: SessionPage::new(SessionId::new()),
             session_info: SessionInfoPage::default(),
             sessions: SessionsPage::new(SessionId::new()),
-            settings: SettingsPage::default(),
+            settings: SettingsPage::new(skywave_version::VERSION),
             storage: StoragePage::default(),
             usage: UsagePage::default(),
             usage_limits: UsageLimitsPage::default(),

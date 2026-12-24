@@ -191,7 +191,7 @@ fn a_diff_asks_for_its_content_once_and_not_after_a_stop() {
     f.answer(Ok(changes(DiffBody::Blob(content.clone()))));
     let shown = f.synced().unwrap().unwrap();
     assert_eq!(shown.header, "M a.txt  +1 \u{2212}1");
-    assert_eq!(shown.content.unwrap().blob.id, content.id);
+    assert_eq!(shown.content.unwrap().blob.blob_id, content.id);
     assert_eq!(f.asked().1, [content.id]);
 
     f.core

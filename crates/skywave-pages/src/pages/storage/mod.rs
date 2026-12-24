@@ -22,6 +22,7 @@ use skywave_replica::{
     OwnerRequest, SessionId, Storage, StorageReport, StorageStatus, StorageView, TransportError,
 };
 
+use crate::pieces::BlobTargetView;
 use selection::{Bulk, sessions_of};
 
 pub use selection::{Question, Selection};
@@ -79,7 +80,7 @@ pub struct StorageRow {
     pub size: String,
     /// The blob the row stands for; `None` for a session, and for a run kept
     /// as no blob.
-    pub target: Option<BlobTarget>,
+    pub target: Option<BlobTargetView>,
     /// The session of a session's row.
     pub session: Option<StoredSession>,
 }
@@ -490,7 +491,7 @@ fn screen(view: &StorageView, grouping: Grouping, ticked: &HashSet<SessionId>) -
             label: clean_line(&row.label),
             detail: clean_line(&row.detail),
             size: row.size,
-            target,
+            target: target.as_ref().map(BlobTargetView::of),
             session: row.session.map(|facts| stored(&facts, ticked)),
         })
         .collect();
@@ -913,14 +914,14 @@ mod tests {
             .unwrap();
         assert_eq!(f.queued(), 1, "a second tap");
 
-        let pending = screen.rows[0].target.as_ref().unwrap().pending.unwrap();
+        let discard = screen.rows[0].target.as_ref().unwrap().discard_id.unwrap();
         let screen = f
-            .call(|page, modules| page.discard(pending.command, modules))
+            .call(|page, modules| page.discard(discard, modules))
             .unwrap()
             .unwrap();
         assert_eq!(f.queued(), 0);
         let target = screen.rows[0].target.as_ref().unwrap();
-        assert!(target.offers.contains(&BlobAction::Delete));
+        assert!(target.delete_question.is_some());
     }
 
     #[test]

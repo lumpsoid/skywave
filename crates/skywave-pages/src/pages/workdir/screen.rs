@@ -25,6 +25,7 @@ use skywave_replica::{
 };
 
 use super::{OpenFile, Text};
+use crate::pieces::BlobFacts;
 
 /// What the page shows of its session's workdir.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +38,8 @@ pub struct WorkdirScreen {
     pub last_dir: String,
     /// Back stays on the page; elsewhere it closes it.
     pub can_go_back: bool,
+    /// Up is offered: a directory with one above it, which back shows.
+    pub can_go_up: bool,
     /// What the pane shows and when it was read: `main @ 1a2b3c4 · taken
     /// 14:02:11`, `M src/a.rs  +1 −2`.
     pub header: String,
@@ -103,7 +106,9 @@ pub struct EntryRow {
 /// The diff or file shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
-    pub blob: BlobView,
+    pub blob: BlobFacts,
+    /// The file on this device, once downloaded.
+    pub local_path: Option<PathBuf>,
     /// Its text, or why it could not be read; `None` until it is here.
     pub text: Option<Result<Arc<Text>, String>>,
 }
@@ -115,7 +120,7 @@ pub struct DownloadRow {
     pub label: String,
     /// It can be tried again.
     pub failed: bool,
-    pub blob: Option<BlobView>,
+    pub blob: Option<BlobFacts>,
     /// The file, once on this device.
     pub file: Option<PathBuf>,
     pub can_cancel: bool,
@@ -139,6 +144,26 @@ pub enum PushStage {
     Exists(ContentHash),
     /// It can be tried again.
     Failed,
+}
+
+impl PushStage {
+    /// The push can be cancelled: it is still sending.
+    pub fn can_cancel(self) -> bool {
+        matches!(self, PushStage::Sending)
+    }
+
+    /// The push failed, and can be tried again.
+    pub fn failed(self) -> bool {
+        matches!(self, PushStage::Failed)
+    }
+
+    /// The hash of the file already at the path, to replace it with.
+    pub fn existing(self) -> Option<ContentHash> {
+        match self {
+            PushStage::Exists(there) => Some(there),
+            PushStage::Sending | PushStage::Done | PushStage::Failed => None,
+        }
+    }
 }
 
 /// The pane back leads to from `pane`; `None` where back leaves the page.
@@ -187,6 +212,7 @@ pub(super) fn screen(
         pane: view.pane.clone(),
         last_dir: view.last_dir.clone(),
         can_go_back: up(&view.pane).is_some(),
+        can_go_up: matches!(view.pane, WorkdirPane::Dir { .. }) && up(&view.pane).is_some(),
         header: header(view, now),
         fetch: fetch_label(&view.fetch).map(|label| Fetch {
             label: clean_line(&label),
@@ -249,7 +275,14 @@ pub(super) fn screen(
     }
     if screen.wording.is_none() {
         screen.content = shown_blob(view).map(|blob| Content {
-            blob: blob.clone(),
+            blob: BlobFacts::of(blob),
+            local_path: match &blob.state {
+                BlobState::Available { path } => Some(path.clone()),
+                BlobState::NotDownloaded { .. }
+                | BlobState::Requested { .. }
+                | BlobState::Downloading { .. }
+                | BlobState::Failed { .. } => None,
+            },
             text,
         });
     }
@@ -381,7 +414,7 @@ fn download_row(download: &WorkdirDownload) -> DownloadRow {
                 }
                 BlobState::NotDownloaded { .. } => {}
             }
-            row.blob = Some(blob.clone());
+            row.blob = Some(BlobFacts::of(blob));
             let state = download_state(&blob.state);
             match change_note(blob) {
                 Some(note) => format!("{state} \u{b7} {note}"),

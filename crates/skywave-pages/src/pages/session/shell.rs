@@ -21,7 +21,7 @@ use skywave_replica::{
     ShellView,
 };
 
-use super::timeline::{BlobFacts, BlobTargetView, blob_facts, target_view};
+use crate::pieces::{BlobFacts, BlobTargetView};
 
 /// Most lines of a run's tail its row shows; what it leaves out is counted in
 /// [`ShellRunRow::tail_note`].
@@ -232,12 +232,16 @@ fn row(run: &ShellRun, session: SessionId) -> ShellRunRow {
         by_label: (!run.by.me).then(|| format!("by {}", clean_line(&run.by.label()))),
         tail,
         tail_note,
-        output: run.output.as_ref().and_then(FullView::blob).map(blob_facts),
+        output: run
+            .output
+            .as_ref()
+            .and_then(FullView::blob)
+            .map(BlobFacts::of),
         output_note: match &run.output {
             Some(FullView::Deleted { by }) => Some(deleted_note(by)),
             Some(FullView::Blob(_) | FullView::Inline(_) | FullView::Lost) | None => None,
         },
-        target: run_target(run, session).as_ref().map(target_view),
+        target: run_target(run, session).as_ref().map(BlobTargetView::of),
         expanded: false,
         whole: None,
         whole_note: None,

@@ -15,7 +15,6 @@ use crate::signals::{
     CropContent, CropIntent, CropLine, CropPresetView, CropScreen as CropScreenView, CropShown,
     CropWindow, LineSpanView,
 };
-use crate::views::blob_facts;
 
 impl PageIntent for CropIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -129,7 +128,7 @@ fn content(content: Content) -> CropContent {
     match content {
         Content::Unready { message, download } => CropContent::Unready {
             message,
-            download: download.as_ref().map(blob_facts),
+            download: download.map(Into::into),
         },
         Content::Ready(ready) => CropContent::Ready {
             lines: ready.lines,

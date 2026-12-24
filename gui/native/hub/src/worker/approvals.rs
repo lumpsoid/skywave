@@ -11,7 +11,6 @@ use crate::intents;
 use crate::signals::{
     ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
 };
-use crate::views::outgoing_view;
 
 impl PageIntent for ApprovalsIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -102,7 +101,7 @@ fn item_view(item: Item) -> WaitingApprovalView {
 fn prompt_view(prompt: Prompt) -> ApprovalPromptView {
     let (answer_label, answer) = prompt
         .answer
-        .map(|answer| (answer.label, outgoing_view(&answer.outgoing)))
+        .map(|answer| (answer.label, answer.outgoing.into()))
         .unzip();
     ApprovalPromptView {
         from: prompt.from,

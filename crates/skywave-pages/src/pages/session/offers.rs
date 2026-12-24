@@ -6,10 +6,9 @@
 use skywave_present::sections::ItemKey;
 use skywave_replica::{BlobId, CallId, CommandId, SafetyJudgment, Seq};
 
-use super::timeline::{
-    BlobTargetView, RowKey, SafetyJudgmentView, TakeBack, TimelineRow, can_download,
-};
+use super::timeline::{RowKey, SafetyJudgmentView, TakeBack, TimelineRow};
 use super::{Ask, CopyTarget, SessionScreen, ShellRunRow};
+use crate::pieces::BlobTargetView;
 
 /// Logged item `seq` shows, with more to show: a tap on it may download.
 pub(super) fn item_download(screen: &SessionScreen, seq: Seq) -> bool {
@@ -38,7 +37,7 @@ pub(super) fn download(screen: &SessionScreen, blob: BlobId) -> bool {
             .preview
             .as_ref()
             .and_then(|preview| preview.blob.as_ref())
-            .is_some_and(|view| view.id == blob && can_download(&view.state)),
+            .is_some_and(|facts| facts.blob_id == blob && facts.can_download),
         Some(Ask::Question(_)) | None => false,
     };
     let in_run = |run: &ShellRunRow| {

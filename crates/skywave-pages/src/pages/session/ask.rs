@@ -11,9 +11,11 @@ use skywave_present::sections::{
 };
 use skywave_present::text::{clean, clean_line};
 use skywave_replica::{
-    ApprovalId, ApprovalPrompt, ApprovalStatus, BlobView, BodyFormat, Entry, Outgoing, Question,
-    QuestionAnswer, QuestionPrompt, Seq, SessionAskView, TimelineItem, ToolView,
+    ApprovalId, ApprovalPrompt, ApprovalStatus, BodyFormat, Entry, Question, QuestionAnswer,
+    QuestionPrompt, Seq, SessionAskView, TimelineItem, ToolView,
 };
+
+use crate::pieces::{BlobFacts, OutgoingView};
 
 /// Most lines of what a call will do that an approval shows.
 const PREVIEW_LINES: usize = 10;
@@ -69,7 +71,7 @@ pub struct Preview {
     /// What `lines` leave out: `… +12 lines`.
     pub note: Option<String>,
     /// The whole content, when the event did not hold all of it.
-    pub blob: Option<BlobView>,
+    pub blob: Option<BlobFacts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +133,7 @@ pub struct OwnAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenAnswer {
     pub label: String,
-    pub outgoing: Outgoing,
+    pub outgoing: OutgoingView,
 }
 
 /// What the user has picked and written so far for one question.
@@ -300,7 +302,7 @@ fn preview(section: &Section) -> Preview {
         numbered: section.numbered,
         note: more_note(section, all.len(), lines.len()),
         lines,
-        blob: section.blob().cloned(),
+        blob: section.blob().map(BlobFacts::of),
     }
 }
 
@@ -355,7 +357,7 @@ fn question(
 fn given(label: Option<String>, answer: Option<&skywave_replica::Answer>) -> Option<GivenAnswer> {
     Some(GivenAnswer {
         label: label?,
-        outgoing: answer?.outgoing,
+        outgoing: OutgoingView::of(&answer?.outgoing),
     })
 }
 
@@ -383,8 +385,8 @@ fn seq(item: &TimelineItem) -> Option<Seq> {
 mod tests {
     use skywave_present::sections::INPUT_LOST;
     use skywave_replica::{
-        BlobId, BlobState, BodyView, CallId, ContextId, FullView, QuestionOption, RuleScope,
-        RuleSuggestion, ToolApproval, ToolKind, ToolOutcome,
+        BlobId, BlobState, BlobView, BodyView, CallId, ContextId, FullView, QuestionOption,
+        RuleScope, RuleSuggestion, ToolApproval, ToolKind, ToolOutcome,
     };
 
     use super::*;
