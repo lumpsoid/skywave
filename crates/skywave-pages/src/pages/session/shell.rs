@@ -99,34 +99,27 @@ pub enum ShellRunKind {
 /// once and not on every screen. A downloaded blob's file does not change.
 #[derive(Debug)]
 pub(super) struct ShellRuns {
-    session: SessionId,
     expanded: HashSet<CommandId>,
     read: HashMap<BlobId, Result<String, String>>,
 }
 
 impl ShellRuns {
-    /// Session `session`'s runs, none expanded.
-    pub(super) fn new(session: SessionId) -> Self {
+    /// Runs, none expanded.
+    pub(super) fn new() -> Self {
         Self {
-            session,
             expanded: HashSet::new(),
             read: HashMap::new(),
         }
     }
 
-    /// The session they are of.
-    pub(super) fn session(&self) -> SessionId {
-        self.session
-    }
-
-    /// Every run of `shell`, oldest first; the expanded ones with their whole
-    /// output.
-    pub(super) fn rows(&mut self, shell: &ShellView) -> Vec<ShellRunRow> {
+    /// Every run of `shell`, `session`'s, oldest first; the expanded ones
+    /// with their whole output.
+    pub(super) fn rows(&mut self, session: SessionId, shell: &ShellView) -> Vec<ShellRunRow> {
         shell
             .runs
             .iter()
             .map(|run| {
-                let mut row = row(run, self.session);
+                let mut row = row(run, session);
                 if self.expanded.contains(&run.run) {
                     row.expanded = true;
                     (row.whole, row.whole_note) = self.whole(run);

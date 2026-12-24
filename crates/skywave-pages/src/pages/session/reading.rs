@@ -12,10 +12,10 @@ use super::{SessionModules, SessionPage, SessionScreen, Shown, State, ViewKind};
 
 /// How far the session the page was last open on is read, and whether the
 /// head shows its newest row. Kept over a close and a cover, so the throttle
-/// holds; another session's takes its place when the page opens on it.
+/// holds; another session's takes its place when the page opens on it
+/// ([`super::Held`]).
 #[derive(Debug)]
 pub(super) struct Reading {
-    session: SessionId,
     marker: ReadMarker,
     /// The newest row of the session's own timeline is on screen, as the head
     /// said last.
@@ -26,14 +26,9 @@ impl Reading {
     /// `session`'s, its newest row not said to be on screen yet.
     pub(super) fn new(session: SessionId) -> Reading {
         Reading {
-            session,
             marker: ReadMarker::new(session),
             following: false,
         }
-    }
-
-    pub(super) fn session(&self) -> SessionId {
-        self.session
     }
 }
 
@@ -47,12 +42,8 @@ impl SessionPage {
         if subagent.is_some() {
             return;
         }
-        if let Some(reading) = self
-            .reading
-            .as_mut()
-            .filter(|reading| reading.session == session)
-        {
-            reading.following = following;
+        if let Some(held) = self.held.as_mut().filter(|held| held.session() == session) {
+            held.reading.following = following;
         }
     }
 
@@ -78,10 +69,10 @@ impl SessionPage {
         let Some(last_seq) = modules.core.session_last_seq(session) else {
             return false;
         };
-        let Some(reading) = &mut self.reading else {
+        let Some(held) = &mut self.held else {
             return false;
         };
-        let Some(action) = reading.marker.mark(now, last_seq, on_screen, force) else {
+        let Some(action) = held.reading.marker.mark(now, last_seq, on_screen, force) else {
             return false;
         };
         if let Err(error) = modules.core.dispatch(action) {
@@ -96,8 +87,9 @@ impl SessionPage {
     pub(super) fn read_wake(&self, now: Instant, modules: SessionModules<'_>) -> Option<Instant> {
         let (session, on_screen) = self.read_view()?;
         let last_seq = modules.core.session_last_seq(session)?;
-        self.reading
+        self.held
             .as_ref()?
+            .reading
             .marker
             .next_wake(now, last_seq, on_screen)
     }
@@ -109,10 +101,10 @@ impl SessionPage {
         let State::Open { session, shown, .. } = &self.state else {
             return None;
         };
-        let reading = self
-            .reading
+        let held = self
+            .held
             .as_ref()
-            .filter(|reading| reading.session == *session)?;
+            .filter(|held| held.session() == *session)?;
         let chat = matches!(
             &**shown,
             Some(SessionScreen {
@@ -123,6 +115,6 @@ impl SessionPage {
                 ..
             })
         );
-        Some((*session, reading.following && chat))
+        Some((*session, held.reading.following && chat))
     }
 }

@@ -12,6 +12,7 @@ mod composer;
 mod contexts;
 mod effect;
 mod frame;
+mod held;
 mod now;
 mod offers;
 mod reading;
@@ -59,16 +60,15 @@ use effect::Effects;
 pub use effect::{RowEffect, RowEffectKind};
 pub use frame::{BackgroundWork, Frame, Loop, RenameNote, StopHeadings, Task};
 use frame::{background_work, frame};
+use held::{Held, held_of};
 pub use now::{Background, Now, NowState, Offline, Step, Stop, StopTarget};
 use now::{can_interrupt, now};
-use reading::Reading;
 pub use recreate::Recreate;
 use recreate::recreate_screen;
 pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyCheck};
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
+use shell::run_stop;
 pub use shell::{ShellRunKind, ShellRunRow};
-use shell::{ShellRuns, run_stop};
-use timeline::Timeline;
 pub use timeline::{
     BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
     MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
@@ -255,40 +255,28 @@ pub struct SessionPage {
     composer: Option<Composer>,
     /// The last `rev` the composer's field was given; each new one is higher.
     revs: u32,
-    /// What the page holds of the timeline of the session it was last open on,
-    /// kept over a close and the views of that session, and dropped when it
-    /// opens on another.
-    timeline: Option<Timeline>,
-    /// What the page holds of the shell runs of the session it was last open
-    /// on, kept and dropped as `timeline` is.
-    shell: Option<ShellRuns>,
-    /// What the page holds of the app screen of the session it was last open
-    /// on, kept and dropped as `timeline` is.
-    app_screen: Option<ScreenPicks>,
+    /// What the page holds of the session it was last open on, besides its
+    /// composer; `None` until the first `Open`.
+    held: Option<Held>,
     /// What row actions asked of the head while the page is open.
     effects: Effects,
     /// The last `rev` the recreate prompt's fields were filled at, kept over a
     /// close, so an edit of an earlier prompt fits no later one.
     prompt_revs: u32,
-    /// The session whose app screen showed when a page of the head's covered
-    /// the page ([`SessionPage::cover`]): back on top it shows it again.
-    app_screen_kept: Option<SessionId>,
-    /// The visit a cover ended and its session, which the replica stays on
-    /// until the next `Open`, or that visit's `Close` once the page is gone.
-    covered: Option<(u32, SessionId)>,
     /// The page's move of a context of a session, until the context names the
     /// session it went to; kept over a close, dropped by an `Open` on another
     /// session.
     moving: Option<(SessionId, ContextId)>,
-    /// How far the session the page was last open on is read, and whether its
-    /// newest row is on screen; replaced when the page opens on another.
-    reading: Option<Reading>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 enum State {
-    #[default]
-    Closed,
+    Closed {
+        /// The visit a cover ended ([`SessionPage::cover`]), while the replica
+        /// stays on its session: until the next `Open`, or that visit's `Close`
+        /// once the page is gone.
+        covered: Option<Covered>,
+    },
     Open {
         /// The `Open` that showed the page; only its own `Close` ends it.
         visit: u32,
@@ -306,6 +294,15 @@ enum State {
     },
 }
 
+/// A visit a page of the head's covered, and what it showed.
+#[derive(Debug, Clone, Copy)]
+struct Covered {
+    visit: u32,
+    session: SessionId,
+    /// The app screen showed: back on top on the same session, it shows again.
+    app_screen: bool,
+}
+
 /// The screen, or why the intent failed; `None` while the page is closed or
 /// the replica does not hold its session, which [`SessionShow::Gone`] said
 /// already.
@@ -316,21 +313,16 @@ impl SessionPage {
     /// `next_session`.
     pub fn new(next_session: SessionId) -> Self {
         Self {
-            state: State::Closed,
+            state: State::Closed { covered: None },
             next_session,
             picks: None,
             preparations: Preparations::default(),
             composer: None,
             revs: 0,
-            timeline: None,
-            shell: None,
-            app_screen: None,
+            held: None,
             effects: Effects::default(),
             prompt_revs: 0,
-            app_screen_kept: None,
-            covered: None,
             moving: None,
-            reading: None,
         }
     }
 
@@ -394,20 +386,17 @@ impl SessionPage {
     ) -> SessionShow {
         // What was seen is marked before the replica moves off it.
         self.mark_read(now, true, modules);
-        if self
-            .reading
-            .as_ref()
-            .is_none_or(|reading| reading.session() != session)
-        {
-            self.reading = Some(Reading::new(session));
-        }
-        let kept = self.app_screen_kept.take() == Some(session);
-        self.covered = None;
-        let app_screen = kept
-            || matches!(
-                &self.state,
-                State::Open { session: open, app_screen: true, .. } if *open == session
-            );
+        held_of(&mut self.held, session);
+        let app_screen = match self.state {
+            State::Open {
+                session: open,
+                app_screen,
+                ..
+            } => open == session && app_screen,
+            State::Closed { covered } => {
+                covered.is_some_and(|covered| covered.session == session && covered.app_screen)
+            }
+        };
         self.state = State::Open {
             visit,
             session,
@@ -424,7 +413,9 @@ impl SessionPage {
         self.follow_composer(now, modules);
         self.refill_composer(session);
         if let Some((query, at)) = hit {
-            self.timeline_of(session).open_hit(query, at);
+            held_of(&mut self.held, session)
+                .timeline
+                .open_hit(query, at);
         }
         let shown = self.look(session, app_screen, modules);
         self.show(shown.clone());
@@ -435,14 +426,17 @@ impl SessionPage {
     /// and takes the replica off its session, which is out of view from then
     /// on; a `Close` that comes after the next `Open` changes nothing. A
     /// `Close` of the visit a cover ended takes the replica off the session it
-    /// left covered. Leaving the session closes the app screen.
+    /// left covered and closes the app screen it kept. Leaving the session
+    /// closes the app screen.
     pub fn close(&mut self, visit: u32, now: Instant, modules: SessionModules<'_>) {
-        match self.covered.take() {
-            Some((covered, session)) if covered == visit => leave_session(session, modules),
-            kept => {
-                self.covered = kept;
-                self.end(visit, false, now, modules);
+        match self.state {
+            State::Closed {
+                covered: Some(covered),
+            } if covered.visit == visit => {
+                self.state = State::Closed { covered: None };
+                leave_session(covered.session, modules);
             }
+            State::Closed { .. } | State::Open { .. } => self.end(visit, false, now, modules),
         }
     }
 
@@ -454,7 +448,7 @@ impl SessionPage {
         self.end(visit, true, now, modules);
     }
 
-    fn end(&mut self, visit: u32, covered: bool, now: Instant, modules: SessionModules<'_>) {
+    fn end(&mut self, visit: u32, cover: bool, now: Instant, modules: SessionModules<'_>) {
         if let State::Open {
             visit: open,
             session,
@@ -467,12 +461,16 @@ impl SessionPage {
             self.mark_read(now, true, modules);
             // Seen by now.
             self.preparations.clear_refusals(session);
-            self.app_screen_kept = (covered && app_screen).then_some(session);
-            self.state = State::Closed;
+            self.state = State::Closed {
+                covered: cover.then_some(Covered {
+                    visit,
+                    session,
+                    app_screen,
+                }),
+            };
             self.effects = Effects::default();
             self.save_now(now, modules);
-            if covered {
-                self.covered = Some((visit, session));
+            if cover {
                 in_view(Some(session), modules);
             } else {
                 leave_session(session, modules);
@@ -1090,7 +1088,9 @@ impl SessionPage {
         modules: SessionModules<'_>,
     ) -> Answer {
         let asked = match modules.core.session_timeline(session) {
-            Some(view) if self.is_open_on(session) => self.timeline_of(session).expand(seq, &view),
+            Some(view) if self.is_open_on(session) => {
+                held_of(&mut self.held, session).timeline.expand(seq, &view)
+            }
             Some(_) | None => None,
         };
         if let Some(action) = asked
@@ -1110,7 +1110,7 @@ impl SessionPage {
         modules: SessionModules<'_>,
     ) -> Answer {
         if self.is_open_on(session) {
-            self.timeline_of(session).collapse(seq);
+            held_of(&mut self.held, session).timeline.collapse(seq);
         }
         Ok(self.current(modules))
     }
@@ -1126,7 +1126,9 @@ impl SessionPage {
         modules: SessionModules<'_>,
     ) -> Answer {
         if self.is_open_on(session) {
-            self.timeline_of(session).unfold(run, unfold);
+            held_of(&mut self.held, session)
+                .timeline
+                .unfold(run, unfold);
         }
         Ok(self.current(modules))
     }
@@ -1144,7 +1146,9 @@ impl SessionPage {
         modules: SessionModules<'_>,
     ) -> Answer {
         if self.is_open_on(session) {
-            self.timeline_of(session).open_hit(query, at);
+            held_of(&mut self.held, session)
+                .timeline
+                .open_hit(query, at);
         }
         Ok(self.current(modules))
     }
@@ -1162,7 +1166,9 @@ impl SessionPage {
         if self.is_open_on(session)
             && let Some(view) = modules.core.session_timeline(session)
         {
-            self.timeline_of(session).step_search(older, &view);
+            held_of(&mut self.held, session)
+                .timeline
+                .step_search(older, &view);
         }
         Ok(self.current(modules))
     }
@@ -1170,7 +1176,7 @@ impl SessionPage {
     /// Closes the search through `session`'s timeline; what it expanded stays.
     pub fn close_search(&mut self, session: SessionId, modules: SessionModules<'_>) -> Answer {
         if self.is_open_on(session) {
-            self.timeline_of(session).close_search();
+            held_of(&mut self.held, session).timeline.close_search();
         }
         Ok(self.current(modules))
     }
@@ -1325,7 +1331,7 @@ impl SessionPage {
             } if *open == session => (**shown)
                 .as_ref()
                 .is_some_and(|screen| offers::edit_queued(screen, command)),
-            State::Open { .. } | State::Closed => false,
+            State::Open { .. } | State::Closed { .. } => false,
         };
         if offered {
             // The core puts the message before its draft: typing not saved
@@ -1443,7 +1449,9 @@ impl SessionPage {
             .filter(|screen| offers::show_call(screen, call))
             .and_then(|_| modules.core.session_timeline(session));
         if let Some(view) = view {
-            if let Some(action) = self.timeline_of(session).reveal(call, &view)
+            if let Some(action) = held_of(&mut self.held, session)
+                .timeline
+                .reveal(call, &view)
                 && let Err(error) = modules.core.dispatch(action)
             {
                 tracing::warn!(session = %session.0, %error, "download not asked for");
@@ -1470,7 +1478,7 @@ impl SessionPage {
             .is_some_and(|screen| offers::shell_run(screen, run))
         {
             let shell = modules.core.session_shell(session);
-            if let Some(action) = self.shell_of(session).expand(run, &shell)
+            if let Some(action) = held_of(&mut self.held, session).shell.expand(run, &shell)
                 && let Err(error) = modules.core.dispatch(action)
             {
                 tracing::warn!(session = %session.0, %error, "download not asked for");
@@ -1488,7 +1496,7 @@ impl SessionPage {
         modules: SessionModules<'_>,
     ) -> Answer {
         if self.is_open_on(session) {
-            self.shell_of(session).collapse(run);
+            held_of(&mut self.held, session).shell.collapse(run);
         }
         Ok(self.current(modules))
     }
@@ -1615,7 +1623,7 @@ impl SessionPage {
                 tracing::warn!(session = %session.0, %error, "capture not asked for");
                 return Err(SessionPageError::CaptureNotAsked { device: serial });
             }
-            picks_of(&mut self.app_screen, session).pick(serial);
+            held_of(&mut self.held, session).screen.pick(serial);
         }
         Ok(self.current(modules))
     }
@@ -1699,7 +1707,7 @@ impl SessionPage {
                 tracing::warn!(session = %session.0, %error, "text not typed");
                 return Err(SessionPageError::TextNotTyped);
             }
-            picks_of(&mut self.app_screen, session).typed();
+            held_of(&mut self.held, session).screen.typed();
         }
         Ok(self.current(modules))
     }
@@ -1744,7 +1752,7 @@ impl SessionPage {
                 shown,
                 ..
             } if *open == session => (**shown).as_ref(),
-            State::Open { .. } | State::Closed => None,
+            State::Open { .. } | State::Closed { .. } => None,
         }
     }
 
@@ -1762,7 +1770,7 @@ impl SessionPage {
                 shown,
                 ..
             } if *open == session => (**shown).as_ref().and_then(action),
-            State::Open { .. } | State::Closed => None,
+            State::Open { .. } | State::Closed { .. } => None,
         };
         self.run(session, modules, || decided)
     }
@@ -1992,18 +2000,18 @@ impl SessionPage {
         app_screen: bool,
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
-        let timeline = self.timeline_of(session);
+        let held = held_of(&mut self.held, session);
         let view = modules.core.session_timeline(session)?;
-        timeline.follow_search(&view);
-        for action in timeline.due(&view) {
+        held.timeline.follow_search(&view);
+        for action in held.timeline.due(&view) {
             dispatch_download(action, modules);
         }
-        let rows = timeline.rows(&view, modules.core.data_dir());
-        let search = timeline.search_screen(&view, &rows);
-        let shell = self
-            .shell_of(session)
-            .rows(&modules.core.session_shell(session));
-        let screen_picks = &*picks_of(&mut self.app_screen, session);
+        let rows = held.timeline.rows(session, &view, modules.core.data_dir());
+        let search = held.timeline.search_screen(&view, &rows);
+        let shell = held
+            .shell
+            .rows(session, &modules.core.session_shell(session));
+        let screen_picks = &held.screen;
         let page = Looked {
             picks: self.picks.as_ref(),
             preparations: &self.preparations,
@@ -2013,34 +2021,15 @@ impl SessionPage {
             row_effect: self.effects.last(),
             recreate: match &self.state {
                 State::Open { recreate, .. } => recreate.as_ref(),
-                State::Closed => None,
+                State::Closed { .. } => None,
             },
             opened: match &self.state {
                 State::Open { opened, .. } => *opened,
-                State::Closed => None,
+                State::Closed { .. } => None,
             },
             next_session: self.next_session,
         };
         look(session, app_screen, page, (rows, search, shell), modules)
-    }
-
-    /// What the page holds of `session`'s shell runs, in place of another
-    /// session's.
-    fn shell_of(&mut self, session: SessionId) -> &mut ShellRuns {
-        let kept = self.shell.take().filter(|kept| kept.session() == session);
-        self.shell
-            .insert(kept.unwrap_or_else(|| ShellRuns::new(session)))
-    }
-
-    /// What the page holds of `session`'s timeline, in place of another
-    /// session's.
-    fn timeline_of(&mut self, session: SessionId) -> &mut Timeline {
-        let kept = self
-            .timeline
-            .take()
-            .filter(|kept| kept.session() == session);
-        self.timeline
-            .insert(kept.unwrap_or_else(|| Timeline::new(session)))
     }
 }
 
@@ -2057,17 +2046,6 @@ struct Looked<'a> {
     recreate: Option<&'a PromptFields>,
     opened: Option<SessionId>,
     next_session: SessionId,
-}
-
-/// What `slot` holds of `session`'s app screen, in place of another session's,
-/// whose field's revision it carries on.
-fn picks_of(slot: &mut Option<ScreenPicks>, session: SessionId) -> &mut ScreenPicks {
-    let text_rev = match slot.take() {
-        Some(kept) if kept.session() == session => return slot.insert(kept),
-        Some(other) => other.text_rev() + 1,
-        None => 1,
-    };
-    slot.insert(ScreenPicks::new(session, text_rev))
 }
 
 /// `prompt` is the question `asked`, and this device may answer it.

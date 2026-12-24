@@ -45,7 +45,6 @@ use search::{Searching, Showing};
 /// so a screen does not do it again, and the search through it.
 #[derive(Debug)]
 pub(super) struct Timeline {
-    session: SessionId,
     /// Items whose content shows whole; only logged items expand.
     expanded: HashSet<Seq>,
     /// The runs of steps whose finished steps show, by their first step;
@@ -58,10 +57,9 @@ pub(super) struct Timeline {
 }
 
 impl Timeline {
-    /// Session `session`'s timeline, nothing expanded or unfolded.
-    pub(super) fn new(session: SessionId) -> Self {
+    /// A timeline with nothing expanded or unfolded.
+    pub(super) fn new() -> Self {
         Self {
-            session,
             expanded: HashSet::new(),
             unfolded: HashSet::new(),
             fetch: ExpandFetch::new(),
@@ -71,16 +69,15 @@ impl Timeline {
         }
     }
 
-    /// The session it is of.
-    pub(super) fn session(&self) -> SessionId {
-        self.session
-    }
-
-    /// The rows of `view`, this session's timeline: the creating row, if
-    /// any, then the timeline as [`layout`] orders it, each row placed
-    /// against the one shown before. `data_dir` is where a queued message's
-    /// images are.
-    pub(super) fn rows(&mut self, view: &SessionTimelineView, data_dir: &Path) -> Vec<TimelineRow> {
+    /// The rows of `view`, `session`'s timeline: the creating row, if any,
+    /// then the timeline as [`layout`] orders it, each row placed against the
+    /// one shown before. `data_dir` is where a queued message's images are.
+    pub(super) fn rows(
+        &mut self,
+        session: SessionId,
+        view: &SessionTimelineView,
+        data_dir: &Path,
+    ) -> Vec<TimelineRow> {
         let runs = steps::runs(&view.timeline);
         let mut out = Vec::with_capacity(view.timeline.len() + 1);
         if let Some(pending) = &view.creating {
@@ -93,7 +90,7 @@ impl Timeline {
                     let item = &view.timeline[index];
                     let open = is_expanded(item, &self.expanded);
                     let (heads, candidates) = (&mut self.heads, &mut self.candidates);
-                    row(item, self.session, open, heads, candidates, data_dir)
+                    row(item, session, open, heads, candidates, data_dir)
                 }
                 Shown::Steps { run, folded } => steps_row(run, folded),
             };
@@ -454,9 +451,9 @@ mod tests {
     }
 
     fn folded(view: &SessionTimelineView, unfolded: &HashSet<Seq>) -> Vec<TimelineRow> {
-        let mut timeline = Timeline::new(SessionId::new());
+        let mut timeline = Timeline::new();
         timeline.unfolded.clone_from(unfolded);
-        timeline.rows(view, Path::new("/data"))
+        timeline.rows(SessionId::new(), view, Path::new("/data"))
     }
 
     /// The key of the row of logged item `seq`.

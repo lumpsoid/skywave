@@ -109,7 +109,7 @@ impl SessionPage {
                 recreate,
                 ..
             } if *open == session => recreate.as_mut(),
-            State::Open { .. } | State::Closed => None,
+            State::Open { .. } | State::Closed { .. } => None,
         }
     }
 

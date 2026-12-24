@@ -617,6 +617,21 @@ fn back_from_a_cover_the_app_screen_shows_again() {
     assert_eq!(again.app_screen, None);
 }
 
+#[test]
+fn a_covered_visit_closed_reopens_on_the_timeline() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.on_app_screen();
+    f.call(|page, modules| page.cover(1, Instant::now(), modules));
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+
+    let again = f
+        .call(|page, modules| page.open(2, session, Instant::now(), modules))
+        .screen();
+    assert_eq!(again.app_screen, None);
+    assert_eq!(tabs_of(&again.shown).0, ViewKind::Chat);
+}
+
 fn task(id: &str, parent: Option<&str>, ambient: bool) -> BackgroundTask {
     BackgroundTask {
         call: None,
