@@ -34,7 +34,7 @@ use crate::view::{
 };
 use crate::view::{Attention, ComposerMode, DraftAttachments, SettingsView, ShellView};
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
     Store(#[from] StoreError),

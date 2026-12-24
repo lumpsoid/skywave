@@ -109,10 +109,8 @@ fn in_namespace<'a>(namespace: &str, key: &'a str) -> Option<&'a str> {
 
 /// Opens the database in `data_dir`, creating both if needed, unmigrated.
 pub(super) fn connect(data_dir: &Path) -> Result<Connection, StoreError> {
-    fs::create_dir_all(data_dir).map_err(|source| StoreError::DataDir {
-        path: data_dir.to_path_buf(),
-        source,
-    })?;
+    fs::create_dir_all(data_dir)
+        .map_err(|error| StoreError::data_dir(data_dir.to_path_buf(), &error))?;
     let conn = Connection::open(data_dir.join(DB_FILE))?;
     // rusqlite's default too; stated so it does not depend on that.
     conn.busy_timeout(BUSY_TIMEOUT)?;

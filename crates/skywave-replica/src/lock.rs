@@ -9,16 +9,13 @@ use std::path::{Path, PathBuf};
 /// File in the core's data directory that an open core holds locked.
 pub const LOCK_FILE: &str = "core.lock";
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LockError {
     /// Another core, in this process or another, has the data dir open.
     #[error("another skywave client is using {}", path.display())]
     InUse { path: PathBuf },
-    #[error("cannot lock data directory {}: {source}", path.display())]
-    Io {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    #[error("cannot lock data directory {}: {reason}", path.display())]
+    Io { path: PathBuf, reason: String },
 }
 
 /// The exclusive lock on a data dir's [`LOCK_FILE`]. The OS releases it when
@@ -34,9 +31,9 @@ impl DataDirLock {
     /// The lock belongs to the open file (`flock` on Unix), so a second
     /// core in the same process is refused too.
     pub(crate) fn take(data_dir: &Path) -> Result<DataDirLock, LockError> {
-        let io = |source| LockError::Io {
+        let io = |source: std::io::Error| LockError::Io {
             path: data_dir.to_path_buf(),
-            source,
+            reason: source.to_string(),
         };
         fs::create_dir_all(data_dir).map_err(io)?;
         let file = File::options()

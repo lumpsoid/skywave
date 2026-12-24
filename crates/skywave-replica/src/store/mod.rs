@@ -60,17 +60,24 @@ const WAL_FILES: [&str; 2] = ["core.db-wal", "core.db-shm"];
 const FRESH_DB_FILE: &str = "core.db.new";
 const FRESH_JOURNAL_FILE: &str = "core.db.new-journal";
 
-#[derive(Debug, thiserror::Error)]
+/// Why the store failed, in the replica's words: SQLite's, serde's and the
+/// file system's errors are turned into these where they arise, their cause
+/// kept as text.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StoreError {
-    #[error("sqlite: {0}")]
-    Sqlite(#[from] rusqlite::Error),
-    #[error("json: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("cannot create data directory {path}: {source}")]
-    DataDir {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    /// The database failed for a reason of the moment (a busy lock, I/O),
+    /// not because of what it holds.
+    #[error("the local database failed: {0}")]
+    Database(String),
+    /// A stored value no longer decodes, or the database file is damaged:
+    /// this build cannot read the replica.
+    #[error("the local data cannot be read: {0}")]
+    Undecodable(String),
+    /// The device's disk, or the user's quota, is full.
+    #[error("the device's disk is full")]
+    DiskFull,
+    #[error("cannot create data directory {path}: {reason}")]
+    DataDir { path: PathBuf, reason: String },
     #[error("database schema version {found} is newer than supported version {SCHEMA_VERSION}")]
     NewerSchema { found: i64 },
     /// The replica was written by a protocol version this build cannot
@@ -86,11 +93,8 @@ pub enum StoreError {
     #[error("the replica is corrupt: {0}")]
     Corrupt(&'static str),
     /// Replacing the database file ([`Store::reset_replica`]) failed.
-    #[error("cannot replace {path}: {source}")]
-    Replace {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    #[error("cannot replace {path}: {reason}")]
+    Replace { path: PathBuf, reason: String },
     /// The batch starts after `cursor + 1`; applying it would leave a hole.
     #[error("event batch from {from:?} leaves a gap after cursor {cursor:?}")]
     Gap { cursor: Seq, from: Seq },
@@ -129,24 +133,24 @@ impl StoreError {
     /// a failure of the moment (I/O, a busy lock) or of the call. Only
     /// [`Store::reset_replica`] gets past it.
     pub fn unreadable(&self) -> bool {
-        use rusqlite::Error as Sql;
         match self {
             StoreError::ProtocolMismatch { .. }
             | StoreError::NewerSchema { .. }
             | StoreError::Corrupt(_)
-            | StoreError::Json(_) => true,
-            StoreError::Sqlite(err) => match err {
-                Sql::FromSqlConversionFailure(..)
-                | Sql::InvalidColumnType(..)
-                | Sql::IntegralValueOutOfRange(..)
-                | Sql::QueryReturnedNoRows => true,
-                Sql::SqliteFailure(failure, _) => matches!(
-                    failure.code,
-                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
-                ),
-                _ => false,
-            },
-            _ => false,
+            | StoreError::Undecodable(_) => true,
+            StoreError::Database(_)
+            | StoreError::DiskFull
+            | StoreError::DataDir { .. }
+            | StoreError::Replace { .. }
+            | StoreError::Gap { .. }
+            | StoreError::BatchFromZero
+            | StoreError::OutOfRange(_)
+            | StoreError::NotWithdrawable(_)
+            | StoreError::NotResendable(_)
+            | StoreError::UnknownBlob(_)
+            | StoreError::NonUtf8Path(_)
+            | StoreError::WorkdirMismatch
+            | StoreError::NotReclaimable => false,
         }
     }
 
@@ -154,15 +158,70 @@ impl StoreError {
     /// quota) is full: SQLite's `SQLITE_FULL`, or a file the store writes
     /// failing as [`io_disk_full`] says.
     pub fn disk_full(&self) -> bool {
-        match self {
-            StoreError::Sqlite(rusqlite::Error::SqliteFailure(failure, _)) => {
-                failure.code == rusqlite::ErrorCode::DiskFull
-            }
-            StoreError::DataDir { source, .. } | StoreError::Replace { source, .. } => {
-                io_disk_full(source)
-            }
-            _ => false,
+        *self == StoreError::DiskFull
+    }
+
+    /// A file system error at `path`: [`StoreError::DiskFull`] when it says
+    /// the disk is full, else what `at` makes of its text.
+    fn io(
+        error: &std::io::Error,
+        path: PathBuf,
+        at: fn(PathBuf, String) -> StoreError,
+    ) -> StoreError {
+        if io_disk_full(error) {
+            StoreError::DiskFull
+        } else {
+            at(path, error.to_string())
         }
+    }
+
+    /// Cannot create the data directory `path`.
+    pub(crate) fn data_dir(path: PathBuf, error: &std::io::Error) -> StoreError {
+        StoreError::io(error, path, |path, reason| StoreError::DataDir {
+            path,
+            reason,
+        })
+    }
+
+    /// Cannot replace the file `path`.
+    fn replace(path: PathBuf, error: &std::io::Error) -> StoreError {
+        StoreError::io(error, path, |path, reason| StoreError::Replace {
+            path,
+            reason,
+        })
+    }
+}
+
+/// SQLite's error, sorted by what it says of the replica: a value that no
+/// longer decodes and a damaged file are [`StoreError::Undecodable`], a
+/// full disk is [`StoreError::DiskFull`], and the rest
+/// [`StoreError::Database`].
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> StoreError {
+        use rusqlite::Error as Sql;
+        use rusqlite::ErrorCode as Code;
+        match &error {
+            Sql::FromSqlConversionFailure(..)
+            | Sql::InvalidColumnType(..)
+            | Sql::IntegralValueOutOfRange(..)
+            | Sql::QueryReturnedNoRows => StoreError::Undecodable(error.to_string()),
+            Sql::SqliteFailure(failure, _) => match failure.code {
+                Code::DatabaseCorrupt | Code::NotADatabase => {
+                    StoreError::Undecodable(error.to_string())
+                }
+                Code::DiskFull => StoreError::DiskFull,
+                _ => StoreError::Database(error.to_string()),
+            },
+            _ => StoreError::Database(error.to_string()),
+        }
+    }
+}
+
+/// Stored JSON that no longer decodes (or, never in practice, a value that
+/// does not encode).
+impl From<serde_json::Error> for StoreError {
+    fn from(error: serde_json::Error) -> StoreError {
+        StoreError::Undecodable(error.to_string())
     }
 }
 
@@ -2321,11 +2380,11 @@ fn setting_rows(conn: &Connection) -> rusqlite::Result<Vec<SettingRow>> {
 /// rename, never after, so SQLite never replays old frames into the new
 /// file; a crash before the rename leaves the old database, to reset again.
 fn recreate_replica(data_dir: &Path) -> Result<(), StoreError> {
-    let replace = |path: PathBuf| move |source| StoreError::Replace { path, source };
+    let replace = |path: PathBuf| move |error| StoreError::replace(path, &error);
     let remove = |path: PathBuf| match fs::remove_file(&path) {
         Ok(()) => Ok(()),
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(StoreError::Replace { path, source }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(StoreError::replace(path, &error)),
     };
     let settings = salvage_settings(data_dir);
     let fresh = data_dir.join(FRESH_DB_FILE);

@@ -136,17 +136,17 @@ pub enum Attached {
 #[derive(Debug, thiserror::Error)]
 pub enum AttachFailure {
     #[error("the file could not be read: {0}")]
-    FileUnreadable(io::Error),
+    FileUnreadable(String),
     #[error("the file has no usable name")]
     FileUnnamed,
     #[error("the file could not be saved: {0}")]
-    FileNotSaved(io::Error),
+    FileNotSaved(String),
     #[error("the image could not be read: {0}")]
-    ImageUnreadable(io::Error),
+    ImageUnreadable(String),
     #[error(transparent)]
     ImageRefused(#[from] AttachRefusal),
     #[error("the image could not be saved: {0}")]
-    ImageNotSaved(io::Error),
+    ImageNotSaved(String),
 }
 
 /// Most bytes read from a file to tell an image by its header.
@@ -160,9 +160,11 @@ pub fn attach(data_dir: &Path, source: AttachSource) -> Result<Attached, AttachF
         AttachSource::File(path) => path,
         AttachSource::Bytes(bytes) => return attach_image(data_dir, &bytes),
     };
-    let head = file_head(&path).map_err(AttachFailure::FileUnreadable)?;
+    let head =
+        file_head(&path).map_err(|error| AttachFailure::FileUnreadable(error.to_string()))?;
     if ImageType::sniff(&head).is_some() {
-        let bytes = fs::read(&path).map_err(AttachFailure::ImageUnreadable)?;
+        let bytes =
+            fs::read(&path).map_err(|error| AttachFailure::ImageUnreadable(error.to_string()))?;
         return attach_image(data_dir, &bytes);
     }
     let name = path
@@ -170,7 +172,8 @@ pub fn attach(data_dir: &Path, source: AttachSource) -> Result<Attached, AttachF
         .and_then(|name| name.to_str())
         .ok_or(AttachFailure::FileUnnamed)?
         .to_owned();
-    let (sha256, size) = store_file(data_dir, &path).map_err(AttachFailure::FileNotSaved)?;
+    let (sha256, size) = store_file(data_dir, &path)
+        .map_err(|error| AttachFailure::FileNotSaved(error.to_string()))?;
     Ok(Attached::File(AttachedFile {
         sha256,
         name,
@@ -181,7 +184,7 @@ pub fn attach(data_dir: &Path, source: AttachSource) -> Result<Attached, AttachF
 
 fn attach_image(data_dir: &Path, bytes: &[u8]) -> Result<Attached, AttachFailure> {
     let prepared = prepare(bytes)?;
-    store(data_dir, &prepared).map_err(AttachFailure::ImageNotSaved)?;
+    store(data_dir, &prepared).map_err(|error| AttachFailure::ImageNotSaved(error.to_string()))?;
     Ok(Attached::Image(prepared.attached()))
 }
 

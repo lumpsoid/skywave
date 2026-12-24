@@ -744,10 +744,7 @@ async fn make_crop(ctx: &BlobCtx, crop: PendingCrop) -> Result<(), FetchError> {
         return Ok(());
     }
     let Some(source) = source else {
-        return Err(FetchError::File(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "the cropped blob is not here",
-        )));
+        return Err(FetchError::File("the cropped blob is not here".into()));
     };
     tokio::fs::create_dir_all(&dir).await?;
     let part = part_path(&dir, crop.into);

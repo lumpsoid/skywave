@@ -613,14 +613,19 @@ impl Queue {
 }
 
 /// Why one try at a blob failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FetchError {
     #[error(transparent)]
     Transport(#[from] TransportError),
     #[error(transparent)]
     Replica(#[from] BlobRefusal),
+    /// The blob's file could not be read or written.
     #[error("blob file: {0}")]
-    File(#[from] std::io::Error),
+    File(String),
+    /// Writing the blob's file found the device's disk, or the user's
+    /// quota, full.
+    #[error("blob file: the device's disk is full")]
+    DiskFull,
     #[error("blob size mismatch: expected {expected} bytes, the server has {actual}")]
     Size { expected: u64, actual: u64 },
     #[error("asked for the blob from byte {asked}, the server sent it from {sent}")]
@@ -642,13 +647,26 @@ impl FetchError {
     /// with the blob, and no try succeeds until space is freed.
     pub fn is_disk_full(&self) -> bool {
         match self {
-            FetchError::File(error) => io_disk_full(error),
+            FetchError::DiskFull => true,
             FetchError::Replica(refusal) => *refusal == BlobRefusal::DiskFull,
-            FetchError::Transport(_)
+            FetchError::File(_)
+            | FetchError::Transport(_)
             | FetchError::Size { .. }
             | FetchError::Offset { .. }
             | FetchError::Hash { .. }
             | FetchError::Stopped => false,
+        }
+    }
+}
+
+/// A file system error at the blob's file: [`FetchError::DiskFull`] when
+/// it says the disk is full, else [`FetchError::File`].
+impl From<std::io::Error> for FetchError {
+    fn from(error: std::io::Error) -> FetchError {
+        if io_disk_full(&error) {
+            FetchError::DiskFull
+        } else {
+            FetchError::File(error.to_string())
         }
     }
 }
@@ -714,6 +732,7 @@ impl Tries {
             FetchError::Replica(BlobRefusal::DiskFull | BlobRefusal::Failed(_)) => {}
             FetchError::Transport(_)
             | FetchError::File(_)
+            | FetchError::DiskFull
             | FetchError::Size { .. }
             | FetchError::Offset { .. }
             | FetchError::Hash { .. } => return AfterFailure::GiveUp,
@@ -1223,7 +1242,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn only_a_full_disk_or_quota_is_disk_full() {
-        let file = |raw| FetchError::File(std::io::Error::from_raw_os_error(raw));
+        let file = |raw| FetchError::from(std::io::Error::from_raw_os_error(raw));
         assert!(file(libc::ENOSPC).is_disk_full());
         assert!(file(libc::EDQUOT).is_disk_full());
         assert!(!file(libc::EACCES).is_disk_full());

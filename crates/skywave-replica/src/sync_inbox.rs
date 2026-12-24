@@ -1150,7 +1150,7 @@ mod tests {
         let id = BlobId::new();
         let sqlite = |code| {
             let error = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
-            refusal(id, &StoreError::Sqlite(error).into())
+            refusal(id, &StoreError::from(error).into())
         };
         assert_eq!(sqlite(rusqlite::ffi::SQLITE_FULL), BlobRefusal::DiskFull);
         let busy = sqlite(rusqlite::ffi::SQLITE_BUSY);
