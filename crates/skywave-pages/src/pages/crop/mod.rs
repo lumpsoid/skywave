@@ -172,7 +172,8 @@ impl CropPage {
             lines: ShownLines::default(),
             shown: None,
         });
-        let screen = opened.answer(&mut self.last_req, core);
+        opened.follow(&mut self.last_req, core);
+        let screen = opened.answer(core);
         self.state = State::Open(opened);
         screen
     }
@@ -239,7 +240,7 @@ impl CropPage {
         };
         let blob = open.blob;
         let pending = modules.core.blob_pending(blob);
-        let content = open.content(&mut self.last_req, modules.core);
+        let content = open.content(modules.core);
         if keep != open.keep || !crop_enabled(&content, keep, pending.as_ref()) {
             return Ok(self.answer(modules.core));
         }
@@ -324,8 +325,9 @@ impl CropPage {
         let State::Open(open) = &mut self.state else {
             return None;
         };
+        open.follow(&mut self.last_req, core);
         let before = open.shown.take();
-        let next = open.answer(&mut self.last_req, core);
+        let next = open.answer(core);
         (before.as_ref() != Some(&next)).then_some(next)
     }
 
@@ -338,17 +340,21 @@ impl CropPage {
 
     fn answer(&mut self, core: &Core) -> Option<CropScreen> {
         match &mut self.state {
-            State::Open(open) => Some(open.answer(&mut self.last_req, core)),
+            State::Open(open) => {
+                open.follow(&mut self.last_req, core);
+                Some(open.answer(core))
+            }
             State::Closed => None,
         }
     }
 }
 
 impl Opened {
-    /// The page as the replica now has it, kept as the last answer.
-    fn answer(&mut self, last_req: &mut u64, core: &Core) -> CropScreen {
+    /// The page as the replica now has it, kept as the last answer. Asks for
+    /// nothing.
+    fn answer(&mut self, core: &Core) -> CropScreen {
         let pending = core.blob_pending(self.blob);
-        let content = self.content(last_req, core);
+        let content = self.content(core);
         let screen = CropScreen::Crop(Box::new(Crop {
             blob: self.blob,
             title: self.title.clone(),
@@ -362,9 +368,42 @@ impl Opened {
         screen
     }
 
-    /// Where the output stands. One that came here has its lines indexed, then
-    /// the window asked for read; one that went is read anew once it is back.
-    fn content(&mut self, last_req: &mut u64, core: &Core) -> CropContent {
+    /// Follows the output: one that went forgets its lines, and one that came
+    /// here has them indexed, then the window asked for read.
+    fn follow(&mut self, last_req: &mut u64, core: &Core) {
+        match core.blob_state(self.blob) {
+            None => {}
+            Some(BlobState::Available { path }) => match &self.index {
+                Index::Unasked => {
+                    *last_req += 1;
+                    let req = *last_req;
+                    self.index = Index::Asked { req };
+                    core.request(Request::IndexLines { req, path });
+                }
+                Index::Built { index, lines } => {
+                    let req = *last_req + 1;
+                    if let Some(window) = self.lines.start_read(req, *lines) {
+                        *last_req = req;
+                        let index = Arc::clone(index);
+                        core.request(Request::ReadLines { req, index, window });
+                    }
+                }
+                Index::Asked { .. } | Index::Failed(_) => {}
+            },
+            Some(
+                BlobState::NotDownloaded { .. }
+                | BlobState::Requested { .. }
+                | BlobState::Downloading { .. }
+                | BlobState::Failed { .. },
+            ) => {
+                self.index = Index::Unasked;
+                self.lines.forget();
+            }
+        }
+    }
+
+    /// Where the output stands. Asks for nothing: [`Opened::follow`] does.
+    fn content(&self, core: &Core) -> CropContent {
         let path = match core.blob_state(self.blob) {
             None => return CropContent::Gone,
             Some(BlobState::Available { path }) => path,
@@ -373,33 +412,14 @@ impl Opened {
                 | BlobState::Requested { .. }
                 | BlobState::Downloading { .. }
                 | BlobState::Failed { .. }),
-            ) => {
-                self.index = Index::Unasked;
-                self.lines.forget();
-                return CropContent::NotHere(state);
-            }
+            ) => return CropContent::NotHere(state),
         };
         match &self.index {
-            Index::Unasked => {
-                *last_req += 1;
-                let req = *last_req;
-                self.index = Index::Asked { req };
-                core.request(Request::IndexLines { req, path });
-                CropContent::Counting
-            }
-            Index::Asked { .. } => CropContent::Counting,
-            Index::Built { index, lines } => {
-                let req = *last_req + 1;
-                if let Some(window) = self.lines.start_read(req, *lines) {
-                    *last_req = req;
-                    let index = Arc::clone(index);
-                    core.request(Request::ReadLines { req, index, window });
-                }
-                CropContent::Ready {
-                    path,
-                    lines: *lines,
-                }
-            }
+            Index::Unasked | Index::Asked { .. } => CropContent::Counting,
+            Index::Built { lines, .. } => CropContent::Ready {
+                path,
+                lines: *lines,
+            },
             Index::Failed(reason) => CropContent::Unreadable {
                 reason: reason.clone(),
             },
