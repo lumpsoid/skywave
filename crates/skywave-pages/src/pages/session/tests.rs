@@ -2450,10 +2450,11 @@ fn a_saved_shell_command_lists_in_shell_mode_and_runs_as_it_is() {
 fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
     let mut f = Fixture::new();
     let requests = f.seam.take_requests().unwrap();
-    let rev = f.on_screen().composer.rev;
     assert_eq!(f.on_screen().composer.microphone, Microphone::Off);
     f.hello_with(false, false, true);
-    assert_eq!(f.synced().unwrap().composer.microphone, Microphone::Offered);
+    let offered = f.synced().unwrap().composer;
+    assert_eq!(offered.microphone, Microphone::Offered);
+    let rev = offered.rev;
     let recording = f._dir.path().join("recording.m4a");
     std::fs::write(&recording, b"audio").unwrap();
     let path = recording.clone();
