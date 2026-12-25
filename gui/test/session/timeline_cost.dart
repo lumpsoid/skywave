@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/session_page.dart';
@@ -63,18 +64,95 @@ Future<RowsSent> pumpRows(WidgetTester tester, List<TimelineRow> rows) async {
   return RowsSent(await pumpSession(tester, sessionId: 's1', timeline: rows));
 }
 
-/// Pumps [count] rows in the scrollbar test's mix, then sends the session page
-/// anew 20 times, each with the newest row changed, as the hub does once per
-/// event, and times each: decoding the bytes Rust sent, and the frame that
-/// takes and draws the screen. Prints the size of one screen and a summary of
-/// both times. Nothing is asserted about the times: they depend on the machine.
-Future<void> measureDecodeAndDraw(WidgetTester tester, int count) async {
-  final rows = [
-    for (var i = 0; i < count; i++)
-      i % 3 == 0 ? detailed(i, count: 4 + i % 7) : row('s:$i', 'row $i'),
-  ];
+/// The agent message of the hub's session probe
+/// (`gui/native/hub/examples/session_cost.rs`), as Rust renders its markdown.
+const _probeMessage =
+    'I read the module and the tests.\n\n'
+    '- `store.rs` holds the queries\n- `rules.rs` decides\n\n'
+    '```rust\nfn due(now: i64) -> bool {\n    now > 0\n}\n```\n\n'
+    'Next I run the tests and fix what fails.';
+
+MarkdownSpan _span(String text, {bool code = false}) => MarkdownSpan(
+  text: text,
+  bold: false,
+  italic: false,
+  code: code,
+  strike: false,
+);
+
+MarkdownBlock _item(String name, String rest) => MarkdownBlock(
+  kind: MarkdownKindParagraph(spans: [_span(name, code: true), _span(rest)]),
+  depth: 1,
+  quote: 0,
+  marker: '•',
+);
+
+final _probeMarkdown = [
+  MarkdownBlock(
+    kind: MarkdownKindParagraph(
+      spans: [_span('I read the module and the tests.')],
+    ),
+    depth: 0,
+    quote: 0,
+  ),
+  _item('store.rs', ' holds the queries'),
+  _item('rules.rs', ' decides'),
+  const MarkdownBlock(
+    kind: MarkdownKindCode(
+      lang: 'rust',
+      text: 'fn due(now: i64) -> bool {\n    now > 0\n}',
+    ),
+    depth: 0,
+    quote: 0,
+  ),
+  MarkdownBlock(
+    kind: MarkdownKindParagraph(
+      spans: [_span('Next I run the tests and fix what fails.')],
+    ),
+    depth: 0,
+    quote: 0,
+  ),
+];
+
+/// The rows Rust sends for [events] events of the hub's session probe: a turn
+/// every eight events, which the timeline shows as a folded row of its three
+/// tool calls and two agent messages in markdown. 10,000 events are 3,750 rows
+/// and about 1.7 MiB, as that probe measured.
+List<TimelineRow> probeRows(int events) => [
+  for (var i = 0; i < events * 3 ~/ 8; i++)
+    i % 3 == 0
+        ? anyRow(
+            's:$i',
+            RowKind.steps,
+            [for (var c = 1; c < 6; c += 2) 'ran cargo test -p crate${i + c}']
+                .join(', '),
+            copy: false,
+            expandable: true,
+            stepsLabel: '3 steps',
+          )
+        : anyRow(
+            's:$i',
+            RowKind.agentMessage,
+            _probeMessage,
+            author: 'agent',
+            markdown: _probeMarkdown,
+            readable: true,
+          ),
+];
+
+/// Pumps the rows of [events] events of the hub's session probe, then sends
+/// the session page anew 20 times, each with the newest row changed, as the
+/// hub does once per event, and times each: decoding the bytes Rust sent,
+/// taking the screen (the page's listener, up to its `setState`), and the frame
+/// that draws it (build, layout and paint on the UI thread). Prints the size of
+/// one screen and a summary of the three times. Nothing is asserted about the
+/// times: they depend on the machine.
+Future<void> measureDecodeAndDraw(WidgetTester tester, int events) async {
+  final rows = probeRows(events);
+  final count = rows.length;
   final sent = await pumpRows(tester, rows);
   final decode = <int>[];
+  final take = <int>[];
   final draw = <int>[];
   var bytes = 0;
   for (var step = 0; step < 20; step++) {
@@ -87,11 +165,18 @@ Future<void> measureDecodeAndDraw(WidgetTester tester, int count) async {
     final decodeWatch = Stopwatch()..start();
     final shown = SessionShown.bincodeDeserialize(encoded);
     decodeWatch.stop();
-    final drawWatch = Stopwatch()..start();
+    final takeWatch = Stopwatch()..start();
     sent.session.send(shown);
+    takeWatch.stop();
+    // The frame's own work: from its first callback to its last, both run on
+    // the UI thread, so waiting for the vsync is left out.
+    final drawWatch = Stopwatch();
+    SchedulerBinding.instance
+      ..scheduleFrameCallback((_) => drawWatch.start())
+      ..addPostFrameCallback((_) => drawWatch.stop());
     await tester.pump();
-    drawWatch.stop();
     decode.add(decodeWatch.elapsedMicroseconds);
+    take.add(takeWatch.elapsedMicroseconds);
     draw.add(drawWatch.elapsedMicroseconds);
   }
   expect(
@@ -104,13 +189,15 @@ Future<void> measureDecodeAndDraw(WidgetTester tester, int count) async {
   String summary(List<int> micros) {
     final timed = micros.sublist(2)..sort();
     final mean = timed.reduce((a, b) => a + b) ~/ timed.length;
+    final p50 = timed[(timed.length * 0.5).ceil() - 1];
     final p90 = timed[(timed.length * 0.9).ceil() - 1];
-    return 'mean=$meanµs p90=$p90µs max=${timed.last}µs';
+    return 'mean=$meanµs p50=$p50µs p90=$p90µs max=${timed.last}µs';
   }
 
   debugPrint(
-    'decode and draw: rows=$count bytes=$bytes screens=18 (2 warm-up '
-    'dropped) decode ${summary(decode)}; take and draw ${summary(draw)}',
+    'decode and draw: events=$events rows=$count bytes=$bytes screens=18 '
+    '(2 warm-up dropped) decode ${summary(decode)}; take ${summary(take)}; '
+    'draw ${summary(draw)}',
   );
 }
 
