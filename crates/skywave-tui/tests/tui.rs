@@ -41,7 +41,9 @@ use skywave_tui::clipboard::{self, Clip};
 use skywave_tui::ui;
 use skywave_tui::{App, Snapshot};
 
-const FP: &str = "ab:cd:ef";
+/// A well-formed fingerprint: the core parses it before the engine is asked.
+const FP: &str = "01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:\
+                  01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef";
 
 /// A core over a temp dir, the TUI over it, and the engine's side.
 struct Harness {
