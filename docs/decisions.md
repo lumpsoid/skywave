@@ -1934,6 +1934,13 @@ search marks the matches there, so the results only lead into a session.
 - **A session per step.** The worker searches one session per step, when
   nothing else is queued, so sync and the pages wait at most one session's
   search. A new query, scope, close or stop drops the search under way.
+  Measured 2026-12-25 (dba756, 391582c6) on a session as large as the
+  largest real one (4.5 MB of event JSON): one step holds the worker 128 ms
+  on the OnePlus 6 (43 ms on the maintainer's machine), plus about 39 ms
+  (17.5) for each downloaded output whose 1 MiB head it reads, so 916 ms
+  with 20 outputs and 4.08 s with 100. Past about three outputs a step keeps
+  a tap waiting longer than the 250 ms of DESIGN-PRINCIPLES rule 6, so the
+  output heads are to be read a few a step (f0f3fa).
 - **Bounded.** At most 200 item hits (`search::SEARCH_HITS_MAX`), with `more`
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and
